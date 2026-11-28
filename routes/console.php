@@ -144,6 +144,8 @@ Schedule::command('finance:generate-recurring-obligations')->dailyAt('00:10')->w
 // Correctness does not depend on the mutex: occurrences are claimed under row locks.
 Schedule::command('follow-ups:notify-due')->everyFiveMinutes()->withoutOverlapping();
 Schedule::command('follow-ups:generate-recurring')->everyFiveMinutes()->withoutOverlapping();
+// Read-only inventory diagnostics (never repairs anything); each organization chooses daily, weekly or off.
+Schedule::command('inventory:integrity-scan')->dailyAt('02:40')->withoutOverlapping();
 // Read-only on business documents; episodes are DB-unique, so overlap is safe even without the mutex.
 Schedule::command('attention:scan')->everyFifteenMinutes()->withoutOverlapping();
 Schedule::call(fn () => SystemHealthHeartbeat::beat('scheduler'))

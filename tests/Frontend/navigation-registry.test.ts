@@ -111,6 +111,15 @@ test('hides entries the user may not open and never leaks group names', () => {
     assert.deepEqual(flat(none).map((i) => i.href), ['/platform', '/account/notifications', '/settings/ai-mcp']);
 });
 
+test('the inventory integrity center needs its own view permission', () => {
+    const listed = (permissions: string[]) => {
+        const t = tenant(permissions);
+        return flat(nav.visibleNavGroups(build('fr', t), t)).some((item) => item.href === '/settings/maintenance/inventory-integrity');
+    };
+    assert.equal(listed(['inventory.integrity.view']), true);
+    assert.equal(listed(['inventory.view', 'inventory.adjust', 'system.data_reset']), false);
+});
+
 test('store-bound entries disappear without an active store', () => {
     const permissions = everyPermission(build('fr', tenant([])));
     const t = tenant(permissions, { store: false });

@@ -75,7 +75,8 @@ class ReleaseOrphanReservationAction
 
         return DB::transaction(function () use ($actor, $organization, $reservation, $reason) {
             // Ledger lock order: balance, then reservation. Ownership is judged on the locked row.
-            $this->balances->lock($organization, $reservation->warehouse, $reservation->productVariant);
+            $balance = $this->balances->lock($organization, $reservation->warehouse, $reservation->productVariant);
+            $before = ['on_hand' => $balance->on_hand, 'reserved' => $balance->reserved, 'available' => $balance->available];
             $locked = InventoryReservation::query()->where('organization_id', $organization->getKey())
                 ->whereKey($reservation->getKey())->lockForUpdate()->firstOrFail();
             $blockers = $this->blockers($locked);
@@ -83,8 +84,10 @@ class ReleaseOrphanReservationAction
                 throw ValidationException::withMessages(['reservation' => 'Not a proven orphan: '.implode('; ', $blockers).'.']);
             }
             $released = $this->reservations->release($actor, $organization, $locked);
-            $this->audit->record('inventory.reservation.orphan_released', $actor, $organization, auditable: $released, newValues: [
-                'warehouse_id' => $released->warehouse_id, 'product_variant_id' => $released->product_variant_id,
+            $balance->refresh();
+            $this->audit->record('inventory.reservation.orphan_released', $actor, $organization, auditable: $released, oldValues: $before, newValues: [
+                'on_hand' => $balance->on_hand, 'reserved' => $balance->reserved, 'available' => $balance->available,
+                'anomaly_type' => 'orphan_reservation', 'warehouse_id' => $released->warehouse_id, 'product_variant_id' => $released->product_variant_id,
                 'quantity' => $released->quantity, 'reference_type' => $released->reference_type,
                 'reference_id' => $released->reference_id, 'reason' => $reason,
             ]);

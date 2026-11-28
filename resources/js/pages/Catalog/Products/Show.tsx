@@ -1,3 +1,4 @@
+import ReservationDiagnostics, { type ProductIntegrity } from "@/components/inventory-integrity/ReservationDiagnostics";
 import { useConfirm } from '@/components/ui/ConfirmDialog';
 import ProductImage from "@/components/catalog/ProductImage";
 import type { SupplierRelation } from "@/components/procurement/SupplierRelationDialog";
@@ -74,7 +75,9 @@ export default function ProductShow({
     supplierCatalog,
     defaultCurrency,
     can,
+    integrity = null,
 }: {
+    integrity?: ProductIntegrity | null;
     product: Product;
     stock: Stock;
     priceByVariant: Record<string, PriceInfo>;
@@ -219,6 +222,8 @@ export default function ProductShow({
                         )}
                     </div>
                 </section>
+
+                {integrity && <ReservationDiagnostics integrity={integrity} />}
 
                 {can.stock && stock && (
                     <section className="surface-card p-5 sm:p-6">
