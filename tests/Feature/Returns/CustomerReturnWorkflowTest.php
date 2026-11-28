@@ -5,6 +5,7 @@ namespace Tests\Feature\Returns;
 use App\Actions\Documents\CreateFullInvoiceFromSalesOrderAction;
 use App\Actions\Documents\IssueInvoiceAction;
 use App\Actions\Pos\AddItemsToCompletedPosOrderAction;
+use App\Actions\Returns\CancelCustomerReturnAction;
 use App\Actions\Returns\CreateCustomerReturnAction;
 use App\Actions\Returns\ReceiveCustomerReturnAction;
 use App\Actions\Returns\RefundCustomerReturnAction;
@@ -27,7 +28,9 @@ use App\Services\Finance\FinanceJournalService;
 use App\Services\Finance\FinanceMonthlyReportService;
 use App\Services\Finance\FinancePeriod;
 use App\Services\Finance\FinanceReceivablesService;
+use App\Services\Procurement\SalesOrderProcurementPlanner;
 use App\Services\ReturnPolicyService;
+use App\Services\Returns\ReturnableQuantities;
 use App\Support\Decimal;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
@@ -191,6 +194,57 @@ class CustomerReturnWorkflowTest extends PosTestCase
         $this->assertStringStartsWith('AV-', $note->credit_note_number);
         $this->assertSame($originalTotal, $invoice->fresh()->total_incl_tax);
         $this->assertSame('issued', $invoice->fresh()->status->value);
+    }
+
+    public function test_fully_returned_order_offers_no_further_return_and_restocked_units_are_available(): void
+    {
+        [$owner, $order, $balance] = $this->fulfilledOrder();
+        $lineId = $order->lines()->sole()->id;
+        $this->actingAs($owner)->get(route('sales.orders.show', $order))->assertInertia(fn (Assert $page) => $page
+            ->where('returnState', 'available')->where('can.createReturn', true));
+
+        $return = $this->createReturn($owner, $order, '2.0000');
+        $this->actingAs($owner)->get(route('sales.orders.show', $order))->assertInertia(fn (Assert $page) => $page
+            ->where('returnState', 'pending_reception')->where('can.createReturn', false));
+        app(ReceiveCustomerReturnAction::class)->execute($owner, $return);
+
+        $this->assertSame(['2.0000', '0.0000', '2.0000'], [$balance->fresh()->on_hand, $balance->fresh()->reserved, $balance->fresh()->available]);
+        $this->actingAs($owner)->get(route('sales.orders.show', $order))->assertInertia(fn (Assert $page) => $page
+            ->where('returnState', 'all_returned')->where('can.createReturn', false)->where('can.createExchange', false)
+            ->where('commercialSummary.fully_returned', true)->where('order.fulfillment_status', 'fulfilled'));
+        $this->actingAs($owner)->get(route('sales.returns.search', ['search' => $order->order_number]))->assertJsonPath('data.0.return_state', 'all_returned');
+        $this->actingAs($owner)->get(route('sales.orders.returns.create', $order))->assertInertia(fn (Assert $page) => $page
+            ->where('returnState', 'all_returned')->where('lines.0.returnable', '0.0000'));
+
+        // A consumed reservation is history, never reported as stock held for the order.
+        $data = app(SalesOrderProcurementPlanner::class)->plan($order->fresh());
+        $this->assertSame('0.0000', $data['lines'][0]['already_reserved_for_this_order']);
+
+        app()->setLocale('fr');
+        $payload = ['client_operation_id' => (string) Str::uuid(), 'reason' => 'x', 'disposition' => 'restock', 'lines' => []];
+        $this->actingAs($owner)->post(route('sales.orders.returns.store', $order), $payload)
+            ->assertSessionHasErrors(['lines' => 'Sélectionnez au moins un article à retourner, avec une quantité supérieure à zéro.']);
+        try {
+            app(CreateCustomerReturnAction::class)->execute($owner, $order->fresh(), [['sales_order_line_id' => $lineId, 'quantity' => '1']], 'Retour', 'restock', (string) Str::uuid());
+            $this->fail('A second return must be refused.');
+        } catch (ValidationException $exception) {
+            $this->assertStringContainsString('déjà été entièrement retourné', $exception->errors()['lines'][0]);
+        }
+        $this->assertSame(1, CustomerReturn::query()->count());
+        $this->assertSame(1, InventoryMovement::query()->where('movement_type', 'customer_return')->count());
+    }
+
+    public function test_cancelled_and_partial_returns_leave_the_remainder_returnable(): void
+    {
+        [$owner, $order] = $this->fulfilledOrder();
+        $draft = $this->createReturn($owner, $order, '2.0000');
+        app(CancelCustomerReturnAction::class)->execute($owner, $draft, 'Erreur de saisie');
+        $this->assertSame('available', app(ReturnableQuantities::class)->for($order->fresh())['state']);
+
+        app(ReceiveCustomerReturnAction::class)->execute($owner, $this->createReturn($owner, $order->fresh(), '1.0000'));
+        $availability = app(ReturnableQuantities::class)->for($order->fresh());
+        $this->assertSame('available', $availability['state']);
+        $this->assertSame('1.0000', $availability['lines'][$order->lines()->sole()->id]['returnable']);
     }
 
     public function test_over_return_and_cross_tenant_access_are_blocked(): void
