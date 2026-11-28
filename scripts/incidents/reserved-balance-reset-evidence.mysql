@@ -1,0 +1,28 @@
+-- Did a data reset strand the reserved balances? READ ONLY: SELECT statements only.
+-- Organization 1. Run:
+--   mysql --table --default-character-set=utf8mb4 DATABASE < scripts/incidents/reserved-balance-reset-evidence.mysql
+SET SESSION TRANSACTION READ ONLY;
+
+-- E1. Data resets. `defective_version` = 1 identifies the reset code of 2026-10-22 (commit 3cd4d35), the only
+--     one recording BOTH counters: it deleted reservations without lowering inventory_balances.reserved.
+SELECT 'E1_data_resets' AS section, g.id, g.created_at, g.actor_id, g.event,
+       JSON_UNQUOTE(JSON_EXTRACT(g.new_values, '$.scope')) AS scope,
+       JSON_EXTRACT(g.new_values, '$.affected."sales_and_documents.inventory_reservations"') AS reservation_counter,
+       JSON_EXTRACT(g.new_values, '$.affected."sales_and_documents.sales_order_inventory_allocations"') AS allocation_counter,
+       (JSON_EXTRACT(g.new_values, '$.affected."sales_and_documents.inventory_reservations"') IS NOT NULL
+        AND JSON_EXTRACT(g.new_values, '$.affected."sales_and_documents.sales_order_inventory_allocations"') IS NOT NULL) AS defective_version
+FROM audit_logs g
+WHERE g.organization_id = 1 AND g.event LIKE 'organization.data_reset%'
+ORDER BY g.id;
+
+-- E2. History of reservations of the three variants that the audit log saw but that no longer exist.
+--     A last event of created / increased / decreased means the row disappeared while still active.
+SELECT 'E2_vanished_reservations' AS section, g.auditable_id AS reservation_id, g.id AS audit_id, g.created_at, g.event,
+       JSON_UNQUOTE(JSON_EXTRACT(g.new_values, '$.product_variant_id')) AS product_variant_id,
+       JSON_UNQUOTE(JSON_EXTRACT(g.new_values, '$.warehouse_id')) AS warehouse_id,
+       JSON_UNQUOTE(JSON_EXTRACT(g.new_values, '$.quantity')) AS quantity
+FROM audit_logs g
+LEFT JOIN inventory_reservations r ON r.id = g.auditable_id
+WHERE g.organization_id = 1 AND g.event LIKE 'inventory.reservation.%' AND r.id IS NULL
+  AND CAST(JSON_UNQUOTE(JSON_EXTRACT(g.new_values, '$.product_variant_id')) AS UNSIGNED) IN (1, 13, 34)
+ORDER BY g.auditable_id, g.id;
