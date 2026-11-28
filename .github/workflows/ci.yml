@@ -384,6 +384,9 @@ jobs:
       - name: Race - orphan reservation release and duplicate customer return / reception
         run: php tests/Concurrency/inventory_integrity_race.php --sessions=4 --rounds=2 --database=commerce_erp_race_test
 
+      - name: Race - reserved-balance reconciliation against reserve, release and consume
+        run: php tests/Concurrency/reserved_balance_reconciliation_race.php --rounds=3 --database=commerce_erp_race_test
+
   frontend:
     name: Frontend (typecheck and production build)
     runs-on: ubuntu-24.04

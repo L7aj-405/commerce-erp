@@ -35,6 +35,7 @@ final class AuditLogPresenter
         'quotation.issued' => 'Devis émis',
         'delivery_note.issued' => 'Bon de livraison émis',
         'inventory.adjusted' => 'Stock ajusté',
+        'inventory.balance.reserved_reconciled' => 'Quantité réservée réconciliée',
         'inventory.opening_stock' => 'Stock initial enregistré',
         'inventory.transferred' => 'Stock transféré',
         'payment.posted' => 'Paiement enregistré',

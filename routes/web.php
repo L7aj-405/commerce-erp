@@ -107,6 +107,7 @@ use App\Http\Controllers\Sales\SalesOrderLifecycleController;
 use App\Http\Controllers\Sales\SalesOrderLineController;
 use App\Http\Controllers\Settings\ActiveSessionController;
 use App\Http\Controllers\Settings\ActivityAuditController;
+use App\Http\Controllers\Settings\InventoryIntegrityController;
 use App\Http\Controllers\Settings\McpConnectionController;
 use App\Http\Controllers\Settings\NotificationPreferenceController;
 use App\Http\Controllers\Settings\OrganizationBackupCloudController;
@@ -356,6 +357,16 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
     Route::post('/settings/data-reset/selective/execute', [OrganizationDataResetController::class, 'selectiveExecute'])
         ->middleware('throttle:data-reset-execute')
         ->name('settings.data-reset.selective.execute');
+    // Inventory Integrity Center: read-only diagnostics and audited corrections (permissions checked per action).
+    Route::prefix('/settings/maintenance/inventory-integrity')->name('settings.inventory-integrity.')
+        ->controller(InventoryIntegrityController::class)->group(function () {
+            Route::get('/', 'index')->name('index');
+            Route::get('/records', 'records')->middleware('throttle:60,1')->name('records');
+            Route::post('/scan', 'scan')->middleware('throttle:10,1')->name('scan');
+            Route::post('/preview', 'preview')->middleware('throttle:30,1')->name('preview');
+            Route::post('/apply', 'apply')->middleware('throttle:10,1')->name('apply');
+            Route::put('/schedule', 'schedule')->middleware('throttle:10,1')->name('schedule');
+        });
     // Real (protected) vs declared test fiscal data — see FiscalDocumentProtection.
     Route::post('/settings/data-reset/fiscal-mode', [OrganizationDataResetController::class, 'fiscalMode'])
         ->middleware('throttle:10,1')

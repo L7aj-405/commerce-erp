@@ -54,6 +54,12 @@ return [
         'inventory.transfer' => 'Transfer inventory',
         'inventory.reserve' => 'Reserve inventory',
         'inventory.release' => 'Release inventory reservations',
+        // Inventory Integrity Center. Owner only by default: no operational role
+        // receives these without an explicit grant in the role editor.
+        'inventory.integrity.view' => 'View inventory integrity diagnostics',
+        'inventory.integrity.preview' => 'Preview inventory integrity corrections',
+        'inventory.integrity.apply' => 'Apply inventory integrity corrections and schedule diagnostics',
+        'inventory.integrity.history' => 'View inventory integrity correction history',
         'inventory.consume' => 'Consume inventory reservations',
         'inventory.transfer_requests.view' => 'View internal transfer requests',
         'inventory.transfer_requests.manage' => 'Prepare, ship, cancel transfer requests and configure replenishment',
