@@ -195,7 +195,7 @@ export default function InventoryIntegrity({ organization, anomalies, summary, f
                                     <td className="px-4 py-3 text-end tabular-nums" dir="ltr">{formatQuantity(anomaly.quantity)}</td>
                                     <td className="px-4 py-3"><Badge variant={anomaly.repair ? 'info' : 'warning'}>{t(anomaly.repair ? `integrity.repair.${anomaly.repair}` : 'integrity.manual')}</Badge></td>
                                     <td className="px-4 py-3 text-end">
-                                        <Button variant="ghost" size="sm" onClick={() => setTarget(anomaly)}>{t('integrity.inspect')}</Button>
+                                        {anomaly.warehouse_id !== null && <Button variant="ghost" size="sm" onClick={() => setTarget(anomaly)}>{t('integrity.inspect')}</Button>}
                                     </td>
                                 </tr>
                             ))}

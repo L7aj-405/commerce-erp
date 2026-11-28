@@ -40,9 +40,17 @@ While a mismatch exists, a "Sales and documents" reset of that organization is r
 
 | Type | Correction |
 |---|---|
-| `reserved_without_holds`, `reserved_mismatch` | Rewrite `reserved` to the sum of active reservations. Refused if reserved is lower than the holds, holds exceed on hand, a quantity is not positive, or a confirmed open order expects this stock without holding it |
+| `reserved_without_holds`, `reserved_mismatch` | Rewrite `reserved` to the sum of active reservations. Refused if reserved is lower than the holds, holds exceed on hand, a quantity is not positive, or any order has an uncovered quantity of this product (below), in any warehouse |
 | `orphan_reservation` | `ReleaseOrphanReservationAction` (PR #74): the Sales owner no longer exists |
 | `closed_order_reservation`, `unverified_reservation`, `open_order_missing_hold`, `hold_without_balance`, `return_without_movement`, `duplicate_movement` (candidates), `ledger_mismatch`, `impossible_quantity` | None: manual investigation |
+
+### Order coverage (`CommitmentCoverage`)
+* Confirmed, not fulfilled order: line quantity = shipped + held by active reservations + still awaited from a
+  supplier. An allocation without a live hold counts as uncovered even if the totals add up. A line with no
+  allocation at all is caught.
+* Draft order: supplier goods already received must still be held.
+* A shortfall is not reliably tied to a warehouse, so it blocks the product everywhere and stays listed under any
+  warehouse filter. A supplier delivery that is only awaited does not block.
 
 A missing order link alone never makes a reservation an orphan; manual holds are not anomalies. A correction never
 writes on hand, never creates a reservation or movement and never deletes anything.
@@ -64,7 +72,12 @@ writes on hand, never creates a reservation or movement and never deletes anythi
 
 `inventory.integrity.view`, `.preview`, `.apply` (corrections and schedule), `.history`.
 Migration `2026_12_03_000002_provision_inventory_integrity_permissions` grants them to the system **Owner** role
-only; assign others in the role editor. Releasing an orphan also requires the existing `inventory.release`.
+only; new organizations get them through the Owner role; assign others in the role editor. Releasing an orphan
+also requires the existing `inventory.release` (shown as a refusal with that reason otherwise).
+
+**Warehouse boundaries:** the ERP has no per-member or per-role warehouse restriction (a member's default warehouse
+grants and restricts nothing). A role holding these permissions covers every warehouse of its organization and
+nothing outside it.
 No table or column change. The scan state reuses `system_health_heartbeats`; the schedule lives in
 `organizations.settings`.
 

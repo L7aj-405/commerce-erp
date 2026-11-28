@@ -48,7 +48,7 @@ class InventoryReconciliationService
         $current = $this->scanner->scan((int) $organization->getKey())->keyBy('key');
 
         return array_map(
-            fn (string $key) => $current->get($key) ?? ['key' => $key, 'type' => null, 'repair' => null, 'resolved' => true],
+            fn (string $key) => $current->has($key) ? $this->permitted($actor, $organization, $current->get($key)) : ['key' => $key, 'type' => null, 'repair' => null, 'resolved' => true],
             $this->ordered($keys),
         );
     }
@@ -75,6 +75,7 @@ class InventoryReconciliationService
 
                 continue;
             }
+            $anomaly = $this->permitted($actor, $organization, $anomaly);
             if ($anomaly['repair'] === null) {
                 $results[] = $this->result($key, self::REFUSED, trim(__('inventory_integrity.not_repairable').' '.ReconcileReservedBalanceAction::describe($anomaly['blockers'])), $anomaly, code: 'not_repairable');
 
@@ -94,6 +95,25 @@ class InventoryReconciliationService
         }
 
         return $results;
+    }
+
+    /**
+     * Releasing an orphan goes through the reservation ledger, which has its own
+     * permission: without it the record is shown as not applicable, with the reason.
+     *
+     * @param  array<string, mixed>  $anomaly
+     * @return array<string, mixed>
+     */
+    private function permitted(User $actor, Organization $organization, array $anomaly): array
+    {
+        if ($anomaly['repair'] !== 'release_orphan' || $actor->hasPermission($organization, 'inventory.release')) {
+            return $anomaly;
+        }
+
+        return array_replace($anomaly, [
+            'repair' => null, 'proposed' => null, 'fingerprint' => null,
+            'blockers' => [['code' => 'release_permission_required', 'params' => []]],
+        ]);
     }
 
     /** @param array<string, mixed> $anomaly */

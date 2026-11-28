@@ -37,7 +37,7 @@ export default function ReservationDiagnostics({ integrity }: { integrity: Produ
                                 <span>
                                     <bdi>{anomaly.sku ?? '—'}</bdi> · {anomaly.warehouse ?? '—'} · {t(typeKey(anomaly.type))} · <bdi>{formatQuantity(anomaly.quantity)}</bdi>
                                 </span>
-                                <Button variant="ghost" size="sm" onClick={() => setTarget(anomaly)}>{t('integrity.inspect')}</Button>
+                                {anomaly.warehouse_id !== null && <Button variant="ghost" size="sm" onClick={() => setTarget(anomaly)}>{t('integrity.inspect')}</Button>}
                             </li>
                         ))}
                     </ul>

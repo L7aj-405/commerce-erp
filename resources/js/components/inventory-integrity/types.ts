@@ -8,7 +8,8 @@ export type Blocker = { code: string; params: Record<string, string> };
 export type Anomaly = {
     key: string;
     type: string;
-    warehouse_id: number;
+    /** null when an uncovered order has no warehouse to point at. */
+    warehouse_id: number | null;
     product_variant_id: number;
     warehouse: string | null;
     sku: string | null;

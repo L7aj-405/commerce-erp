@@ -28,7 +28,7 @@ export default function CorrectionPreview({ items, onInspect }: { items: Preview
                                     {item.blockers.map((blocker) => <li key={blocker.code}>{blockerText(t, blocker)}</li>)}
                                 </ul>
                             )}
-                            {onInspect && (
+                            {onInspect && item.warehouse_id !== null && (
                                 <Button variant="ghost" size="sm" className="mt-1" onClick={() => onInspect(item)}>{t('integrity.inspect')}</Button>
                             )}
                         </>

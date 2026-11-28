@@ -10,7 +10,7 @@ import axios from 'axios';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import type { Records } from './types';
 
-export type RecordsTarget = { warehouse_id: number; product_variant_id: number; sku: string | null; warehouse: string | null };
+export type RecordsTarget = { warehouse_id: number | null; product_variant_id: number; sku: string | null; warehouse: string | null };
 
 /** Business records around one product in one warehouse. Read only. */
 export default function RecordsDialog({ target, onClose }: { target: RecordsTarget | null; onClose: () => void }) {

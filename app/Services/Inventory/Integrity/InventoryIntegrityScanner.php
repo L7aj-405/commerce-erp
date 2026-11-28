@@ -41,6 +41,7 @@ class InventoryIntegrityScanner
     public function __construct(
         private readonly ReconcileReservedBalanceAction $reconcile,
         private readonly ReleaseOrphanReservationAction $release,
+        private readonly CommitmentCoverage $coverage,
     ) {}
 
     /**
@@ -160,22 +161,14 @@ class InventoryIntegrityScanner
         return hash('sha256', implode('|', ['release', $reservationId, InventoryQuantity::normalize($quantity)]));
     }
 
+    /** A shortfall without a known warehouse stays listed under every warehouse filter. */
     private function ordersWithoutHold(): Collection
     {
-        return $this->query('sales_order_inventory_allocations', 'a', variantColumn: 'l.product_variant_id')
-            ->join('sales_order_lines as l', 'l.id', '=', 'a.sales_order_line_id')
-            ->join('sales_orders as o', 'o.id', '=', 'l.sales_order_id')
-            ->leftJoin('inventory_reservations as r', 'r.id', '=', 'a.inventory_reservation_id')
-            ->whereNull('o.sandbox_id')->whereNotNull('l.product_variant_id')
-            ->where('o.status', SalesOrderStatus::Confirmed->value)
-            ->where('o.fulfillment_status', '!=', SalesOrderFulfillmentStatus::Fulfilled->value)
-            ->where(fn (Builder $query) => $query->whereNull('r.id')->orWhere('r.status', InventoryReservationStatus::Released->value))
-            ->orderBy('a.id')
-            ->get(['a.id', 'a.warehouse_id', 'l.product_variant_id', 'a.quantity', 'o.id as order_id', 'o.order_number', 'r.id as reservation_id'])
-            ->map(fn (object $row) => $this->anomaly(AnomalyType::OpenOrderMissingHold, "open_order_missing_hold:{$row->id}", $row->warehouse_id, $row->product_variant_id, $row->quantity, [
-                'order_id' => (int) $row->order_id, 'reservation_id' => $row->reservation_id === null ? null : (int) $row->reservation_id,
-                'details' => ['order_number' => $row->order_number],
-            ]));
+        return $this->coverage->shortfalls($this->organizationId, $this->variantIds)
+            ->filter(fn (array $row) => $this->warehouseId === null || $row['warehouse_id'] === null || $row['warehouse_id'] === $this->warehouseId)
+            ->map(fn (array $row) => $this->anomaly(AnomalyType::OpenOrderMissingHold, "open_order_missing_hold:{$row['line_id']}", $row['warehouse_id'], $row['product_variant_id'], $row['quantity'], [
+                'order_id' => $row['order_id'], 'details' => ['order_number' => $row['order_number']],
+            ]))->values();
     }
 
     private function holdsWithoutBalance(): Collection
@@ -302,7 +295,7 @@ class InventoryIntegrityScanner
     {
         return array_replace([
             'key' => $key, 'type' => $type->value,
-            'warehouse_id' => (int) $warehouseId, 'product_variant_id' => (int) $variantId,
+            'warehouse_id' => $warehouseId === null ? null : (int) $warehouseId, 'product_variant_id' => (int) $variantId,
             'quantity' => InventoryQuantity::normalize((string) $quantity),
             'repair' => null, 'blockers' => [], 'details' => [], 'state' => null, 'proposed' => null, 'fingerprint' => null,
             'balance_id' => null, 'reservation_id' => null, 'order_id' => null, 'return_id' => null, 'movement_ids' => [],
@@ -316,7 +309,7 @@ class InventoryIntegrityScanner
             return collect();
         }
         $warehouses = DB::table('warehouses')->where('organization_id', $this->organizationId)
-            ->whereIn('id', $anomalies->pluck('warehouse_id')->unique()->all())->pluck('name', 'id');
+            ->whereIn('id', $anomalies->pluck('warehouse_id')->filter()->unique()->all())->pluck('name', 'id');
         $variants = collect();
         foreach ($anomalies->pluck('product_variant_id')->unique()->chunk(500) as $ids) {
             $variants = $variants->concat(DB::table('product_variants as v')->join('products as p', 'p.id', '=', 'v.product_id')
@@ -326,7 +319,7 @@ class InventoryIntegrityScanner
         $variants = $variants->keyBy('id');
 
         return $anomalies->map(fn (array $anomaly) => $anomaly + [
-            'warehouse' => $warehouses[$anomaly['warehouse_id']] ?? null,
+            'warehouse' => $anomaly['warehouse_id'] === null ? null : ($warehouses[$anomaly['warehouse_id']] ?? null),
             'sku' => $variants[$anomaly['product_variant_id']]->sku ?? null,
             'product' => $variants[$anomaly['product_variant_id']]->name ?? null,
             'product_id' => isset($variants[$anomaly['product_variant_id']]) ? (int) $variants[$anomaly['product_variant_id']]->product_id : null,

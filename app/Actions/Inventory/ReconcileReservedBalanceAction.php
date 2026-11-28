@@ -4,14 +4,12 @@ namespace App\Actions\Inventory;
 
 use App\Actions\Inventory\Concerns\AuthorizesInventoryAction;
 use App\Enums\InventoryReservationStatus;
-use App\Enums\SalesOrderFulfillmentStatus;
-use App\Enums\SalesOrderStatus;
 use App\Models\InventoryBalance;
 use App\Models\InventoryReservation;
 use App\Models\Organization;
-use App\Models\SalesOrderInventoryAllocation;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\Inventory\Integrity\CommitmentCoverage;
 use App\Support\InventoryQuantity;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -24,14 +22,14 @@ use Illuminate\Validation\ValidationException;
  * Only that projection is rewritten, to the sum of the active reservations. On
  * hand, reservations, allocations and the stock ledger are never touched.
  * Anything else is refused: an under-reserved balance, active reservations
- * larger than the stock on hand, or a confirmed open order that expects stock
- * here without holding it (the difference might be that order's).
+ * larger than the stock on hand, or an order that expects this product without
+ * anything covering it (see CommitmentCoverage).
  */
 class ReconcileReservedBalanceAction
 {
     use AuthorizesInventoryAction;
 
-    public function __construct(private readonly AuditLogger $audit) {}
+    public function __construct(private readonly AuditLogger $audit, private readonly CommitmentCoverage $coverage) {}
 
     public function authorize(User $actor, Organization $organization): void
     {
@@ -132,22 +130,15 @@ class ReconcileReservedBalanceAction
         });
     }
 
-    /** @return list<string> order numbers */
+    /**
+     * Any open demand for this product that nothing covers, in whatever warehouse: the stranded
+     * quantity might be meant for it.
+     *
+     * @return list<string> order numbers
+     */
     private function openOrdersWithoutHold(InventoryBalance $balance): array
     {
-        $allocations = SalesOrderInventoryAllocation::environmentTable();
-        $reservations = InventoryReservation::environmentTable();
-
-        return SalesOrderInventoryAllocation::query()->from("{$allocations} as a")
-            ->join('sales_order_lines as l', 'l.id', '=', 'a.sales_order_line_id')
-            ->join('sales_orders as o', 'o.id', '=', 'l.sales_order_id')
-            ->leftJoin("{$reservations} as r", 'r.id', '=', 'a.inventory_reservation_id')
-            ->where('a.organization_id', $balance->organization_id)
-            ->where('a.warehouse_id', $balance->warehouse_id)
-            ->where('l.product_variant_id', $balance->product_variant_id)
-            ->where('o.status', SalesOrderStatus::Confirmed->value)
-            ->where('o.fulfillment_status', '!=', SalesOrderFulfillmentStatus::Fulfilled->value)
-            ->where(fn ($query) => $query->whereNull('r.id')->orWhere('r.status', InventoryReservationStatus::Released->value))
-            ->distinct()->orderBy('o.order_number')->pluck('o.order_number')->all();
+        return $this->coverage->shortfalls((int) $balance->organization_id, [(int) $balance->product_variant_id])
+            ->pluck('order_number')->unique()->sort()->values()->all();
     }
 }
