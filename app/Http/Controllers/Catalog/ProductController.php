@@ -16,11 +16,16 @@ use App\Models\TaxRate;
 use App\Models\UnitOfMeasure;
 use App\Services\ActiveTenantContext;
 use App\Services\Catalog\CatalogProductDataValidator;
-use App\Services\ProductPriceResolver;
+use App\Services\Inventory\Integrity\AnomalyType;
+use App\Services\Inventory\Integrity\InventoryIntegrityMonitor;
+use App\Services\Inventory\Integrity\InventoryIntegrityScanner;
 use App\Services\Procurement\SupplierCatalogQuery;
+use App\Services\ProductPriceResolver;
+use App\Services\Sandbox\SandboxContext;
 use App\Support\InventoryQuantity;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -183,6 +188,17 @@ class ProductController extends Controller
             ];
         }
 
+        // Reservation diagnostics, for members allowed to see them (read-only; Production stock only).
+        $integrity = null;
+        if ($request->user()->hasPermission($product->organization_id, 'inventory.integrity.view') && ! app(SandboxContext::class)->isSandbox()) {
+            $anomalies = app(InventoryIntegrityScanner::class)->scan((int) $product->organization_id, null, $product->variants->pluck('id')->all())
+                ->whereIn('type', AnomalyType::reservationTypes())->values();
+            $integrity = [
+                'url' => InventoryIntegrityMonitor::URL.'?product='.$product->getKey(),
+                'anomalies' => $anomalies->map(fn (array $anomaly) => Arr::only($anomaly, ['key', 'type', 'sku', 'warehouse', 'warehouse_id', 'product_variant_id', 'quantity', 'repair'])),
+            ];
+        }
+
         // Supplier catalog (B1): one grouped read for all variants of the product.
         $organizationId = (int) $product->organization_id;
         $canViewSuppliers = $request->user()->hasPermission($organizationId, 'suppliers.view');
@@ -194,6 +210,7 @@ class ProductController extends Controller
         return Inertia::render('Catalog/Products/Show', [
             'product' => $product,
             'stock' => $stock,
+            'integrity' => $integrity,
             'priceByVariant' => $priceByVariant,
             'supplierCatalog' => $supplierCatalog === null ? null : (object) $supplierCatalog,
             'defaultCurrency' => config('platform.currency_code', 'MAD'),
@@ -253,5 +270,4 @@ class ProductController extends Controller
             'taxRates' => TaxRate::query()->where('organization_id', $organizationId)->where('status', 'active')->orderBy('name')->get(['id', 'name', 'rate', 'is_default']),
         ];
     }
-
 }

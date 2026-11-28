@@ -76,7 +76,7 @@ class InventoryReconciliationService
                 continue;
             }
             if ($anomaly['repair'] === null) {
-                $results[] = $this->result($key, self::REFUSED, trim(__('inventory_integrity.not_repairable').' '.ReconcileReservedBalanceAction::describe($anomaly['blockers'])), $anomaly);
+                $results[] = $this->result($key, self::REFUSED, trim(__('inventory_integrity.not_repairable').' '.ReconcileReservedBalanceAction::describe($anomaly['blockers'])), $anomaly, code: 'not_repairable');
 
                 continue;
             }
@@ -85,7 +85,8 @@ class InventoryReconciliationService
                     ? $this->reconcileBalance($actor, $organization, $anomaly, (string) $reviewed[$key], $reason)
                     : $this->releaseOrphan($actor, $organization, $anomaly, (string) $reviewed[$key], $reason);
             } catch (ValidationException $exception) {
-                $results[] = $this->result($key, self::REFUSED, collect($exception->errors())->flatten()->implode(' '), $anomaly);
+                $results[] = $this->result($key, self::REFUSED, collect($exception->errors())->flatten()->implode(' '), $anomaly,
+                    code: array_key_exists('fingerprint', $exception->errors()) ? 'changed' : self::REFUSED);
             } catch (Throwable $exception) {
                 report($exception);
                 $results[] = $this->result($key, self::FAILED, __('inventory_integrity.failed'), $anomaly);
@@ -165,10 +166,11 @@ class InventoryReconciliationService
      * @param  array<string, mixed>|null  $anomaly
      * @return array<string, mixed>
      */
-    private function result(string $key, string $status, string $message, ?array $anomaly = null, ?AuditLog $log = null): array
+    private function result(string $key, string $status, string $message, ?array $anomaly = null, ?AuditLog $log = null, ?string $code = null): array
     {
         return [
-            'key' => $key, 'status' => $status, 'message' => $message,
+            // `code` lets the interface translate the outcome; `message` is the server wording.
+            'key' => $key, 'status' => $status, 'code' => $code ?? $status, 'message' => $message,
             'type' => $anomaly['type'] ?? null, 'sku' => $anomaly['sku'] ?? null, 'warehouse' => $anomaly['warehouse'] ?? null,
             'blockers' => $status === self::REFUSED ? ($anomaly['blockers'] ?? []) : [],
             'before' => $log === null ? null : array_intersect_key($log->old_values ?? [], array_flip(['on_hand', 'reserved', 'available'])),

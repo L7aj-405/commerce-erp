@@ -21,6 +21,15 @@ enum AnomalyType: string
     case LedgerMismatch = 'ledger_mismatch';
     case ImpossibleQuantity = 'impossible_quantity';
 
+    /** @return list<string> the anomalies that concern what is held on a product */
+    public static function reservationTypes(): array
+    {
+        return array_column([
+            self::ReservedWithoutHolds, self::ReservedMismatch, self::OrphanReservation, self::ClosedOrderReservation,
+            self::UnverifiedReservation, self::OpenOrderMissingHold, self::HoldWithoutBalance, self::ImpossibleQuantity,
+        ], 'value');
+    }
+
     /** @return list<string> */
     public static function values(): array
     {

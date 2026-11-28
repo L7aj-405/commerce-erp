@@ -46,7 +46,7 @@ class ReservedBalanceReconciliationTest extends InventoryIntegrityTestCase
 
     public function test_the_three_production_mismatches_are_previewed_then_corrected_once(): void
     {
-        $variants = ['VXS8W' => $this->stocked('VXS8W', '2.0000'), 'NSAW392BL' => $this->stocked('NSAW392BL', '1.0000'), 'AG01B' => $this->stocked('AG01B', '1.0000')];
+        $variants = ['SKU-A' => $this->stocked('SKU-A', '2.0000'), 'SKU-B' => $this->stocked('SKU-B', '1.0000'), 'SKU-C' => $this->stocked('SKU-C', '1.0000')];
         $ids = array_map(fn (ProductVariant $variant) => $this->strand($variant), $variants);
         $movements = DB::table('inventory_movements')->count();
         $arguments = ['--organization' => $this->org->id, '--warehouse' => $this->showroom->id, '--balance' => array_values($ids)];
@@ -60,9 +60,9 @@ class ReservedBalanceReconciliationTest extends InventoryIntegrityTestCase
 
         $apply = [...$arguments, '--apply' => true, '--actor' => $this->owner->email, '--reason' => 'Physical count 2026-11-28'];
         $this->artisan('inventory:reconcile-reserved-balances', $apply)->expectsOutputToContain('Corrected: 3. Refused: 0.')->assertSuccessful();
-        $this->assertStock($variants['VXS8W'], '2.0000', '0.0000');
-        $this->assertStock($variants['NSAW392BL'], '1.0000', '0.0000');
-        $this->assertStock($variants['AG01B'], '1.0000', '0.0000');
+        $this->assertStock($variants['SKU-A'], '2.0000', '0.0000');
+        $this->assertStock($variants['SKU-B'], '1.0000', '0.0000');
+        $this->assertStock($variants['SKU-C'], '1.0000', '0.0000');
         $this->assertSame($movements, DB::table('inventory_movements')->count());
         $this->assertSame(0, DB::table('inventory_reservations')->count());
 

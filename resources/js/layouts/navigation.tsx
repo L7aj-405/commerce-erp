@@ -250,6 +250,14 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
                     ],
                 },
                 {
+                    key: 'admin-maintenance',
+                    label: t('nav.section.maintenance'),
+                    icon: <IconShield />,
+                    items: [
+                        { href: '/settings/maintenance/inventory-integrity', label: t('nav.inventoryIntegrity'), permission: 'inventory.integrity.view', icon: <IconChecklist /> },
+                    ],
+                },
+                {
                     key: 'admin-integrations',
                     label: t('nav.integrations'),
                     icon: <IconPlug />,
