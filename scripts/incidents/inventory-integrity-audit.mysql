@@ -1,0 +1,147 @@
+-- Inventory integrity audit (AG01B, NSAW392BL, global). READ ONLY: SELECT statements only.
+-- All organizations and warehouses, Production ledger (Test Mode lives in separate sandbox_ tables; Test sales are excluded).
+--   mysql --table --default-character-set=utf8mb4 DATABASE < scripts/incidents/inventory-integrity-audit.mysql > audit.txt
+SET SESSION TRANSACTION READ ONLY;
+
+-- A1. Every active reservation with its owner, classified.
+--     ORPHAN: the Sales owner no longer exists (releasable with inventory:release-orphan-reservation).
+--     UNLINKED / STALE / CLOSED_ORDER / MANUAL: review by a person first.
+SELECT 'A1_active_reservations' AS section, x.*
+FROM (
+    SELECT r.organization_id, r.id AS reservation_id, r.warehouse_id, r.product_variant_id, v.sku, r.quantity,
+           SUBSTRING_INDEX(r.reference_type, CHAR(92), -1) AS ref_type, r.reference_id, r.reference, r.created_at,
+           o.order_number, o.status AS order_status, o.fulfillment_status,
+           CASE
+             WHEN o.id IS NOT NULL AND (o.status = 'cancelled' OR o.fulfillment_status = 'fulfilled') THEN 'CLOSED_ORDER'
+             WHEN a.id IS NOT NULL THEN 'OWNED'
+             WHEN r.reference_type LIKE '%SalesOrderInventoryAllocation' AND ra.id IS NULL THEN 'ORPHAN'
+             WHEN r.reference_type LIKE '%SalesOrderInventoryAllocation' THEN 'UNLINKED'
+             WHEN r.reference_type LIKE '%SalesOrderProcurement' AND p.id IS NULL THEN 'ORPHAN'
+             WHEN r.reference_type LIKE '%SalesOrderProcurement' AND po.status = 'draft' THEN 'OWNED'
+             WHEN r.reference_type LIKE '%SalesOrderProcurement' THEN 'STALE'
+             ELSE 'MANUAL'
+           END AS classification
+    FROM inventory_reservations r
+    JOIN product_variants v ON v.id = r.product_variant_id
+    LEFT JOIN sales_order_inventory_allocations a ON a.inventory_reservation_id = r.id AND a.organization_id = r.organization_id
+    LEFT JOIN sales_order_lines l ON l.id = a.sales_order_line_id
+    LEFT JOIN sales_orders o ON o.id = l.sales_order_id
+    LEFT JOIN sales_order_inventory_allocations ra ON r.reference_type LIKE '%SalesOrderInventoryAllocation' AND ra.id = r.reference_id AND ra.organization_id = r.organization_id
+    LEFT JOIN sales_order_procurements p ON r.reference_type LIKE '%SalesOrderProcurement' AND p.id = r.reference_id AND p.organization_id = r.organization_id
+    LEFT JOIN sales_orders po ON po.id = p.sales_order_id
+    WHERE r.status = 'active'
+) x
+ORDER BY FIELD(x.classification, 'ORPHAN', 'CLOSED_ORDER', 'STALE', 'UNLINKED', 'MANUAL', 'OWNED'), x.organization_id, x.reservation_id;
+
+-- A2. Balances that disagree with their active reservations, or are impossible (expected: no row).
+SELECT 'A2_balance_mismatch' AS section, b.organization_id, b.warehouse_id, b.product_variant_id, b.on_hand, b.reserved,
+       COALESCE(SUM(r.quantity), 0) AS active_reservations, b.reserved - COALESCE(SUM(r.quantity), 0) AS unexplained
+FROM inventory_balances b
+LEFT JOIN inventory_reservations r ON r.organization_id = b.organization_id AND r.warehouse_id = b.warehouse_id
+     AND r.product_variant_id = b.product_variant_id AND r.status = 'active'
+GROUP BY b.id, b.organization_id, b.warehouse_id, b.product_variant_id, b.on_hand, b.reserved
+HAVING b.reserved <> COALESCE(SUM(r.quantity), 0) OR b.reserved > b.on_hand OR b.reserved < 0 OR b.on_hand < 0;
+
+-- A3. On hand that disagrees with the last movement of the immutable ledger (expected: no row).
+SELECT 'A3_on_hand_vs_ledger' AS section, b.organization_id, b.warehouse_id, b.product_variant_id, b.on_hand,
+       m.quantity_after AS last_movement_after, m.id AS last_movement_id
+FROM inventory_balances b
+JOIN inventory_movements m ON m.id = (
+    SELECT MAX(m2.id) FROM inventory_movements m2 WHERE m2.organization_id = b.organization_id
+      AND m2.warehouse_id = b.warehouse_id AND m2.product_variant_id = b.product_variant_id)
+WHERE b.on_hand <> m.quantity_after;
+
+-- A4. Open orders whose allocation points at an inactive reservation (a screen may show it as held).
+SELECT 'A4_inactive_on_open_order' AS section, o.organization_id, o.order_number, o.status, o.fulfillment_status,
+       a.id AS allocation_id, a.warehouse_id, a.quantity, r.id AS reservation_id, r.status AS reservation_status
+FROM sales_order_inventory_allocations a
+JOIN inventory_reservations r ON r.id = a.inventory_reservation_id AND r.organization_id = a.organization_id
+JOIN sales_order_lines l ON l.id = a.sales_order_line_id
+JOIN sales_orders o ON o.id = l.sales_order_id
+WHERE o.sandbox_id IS NULL AND r.status <> 'active' AND o.status <> 'cancelled' AND o.fulfillment_status <> 'fulfilled'
+  AND NOT (r.status = 'consumed' AND o.fulfillment_status = 'partially_fulfilled');
+
+-- A5. Received restock return lines without exactly one matching movement (expected: no row).
+SELECT 'A5_return_movement' AS section, c.organization_id, c.return_number, c.warehouse_id, rl.id AS return_line_id,
+       rl.product_variant_id, rl.quantity AS returned, COUNT(m.id) AS movements, COALESCE(SUM(m.quantity), 0) AS moved
+FROM customer_returns c
+JOIN customer_return_lines rl ON rl.customer_return_id = c.id AND rl.organization_id = c.organization_id
+LEFT JOIN inventory_movements m ON m.organization_id = c.organization_id AND m.movement_type = 'customer_return'
+     AND m.reference_id = c.id AND m.reference_type LIKE '%CustomerReturn'
+     AND CAST(JSON_UNQUOTE(JSON_EXTRACT(m.metadata, '$.customer_return_line_id')) AS UNSIGNED) = rl.id
+WHERE c.sandbox_id IS NULL AND c.status = 'received' AND c.disposition = 'restock'
+GROUP BY c.organization_id, c.return_number, c.warehouse_id, rl.id, rl.product_variant_id, rl.quantity
+HAVING COUNT(m.id) <> 1 OR COALESCE(SUM(m.quantity), 0) <> rl.quantity;
+
+-- A6. Movements that must not exist or look duplicated (expected: no row).
+SELECT 'A6_movement_for_unrestocked_return' AS section, c.organization_id, c.return_number, c.status, c.disposition, m.id AS movement_id
+FROM inventory_movements m
+JOIN customer_returns c ON c.id = m.reference_id AND m.reference_type LIKE '%CustomerReturn' AND c.organization_id = m.organization_id
+WHERE c.status <> 'received' OR c.disposition <> 'restock';
+
+SELECT 'A6_duplicate_movement' AS section, organization_id, movement_type, reference_type, reference_id, reference,
+       warehouse_id, product_variant_id, quantity, JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.customer_return_line_id')) AS return_line,
+       COUNT(*) AS copies, GROUP_CONCAT(id ORDER BY id) AS movement_ids
+FROM inventory_movements
+WHERE reference_id IS NOT NULL OR reference_type = 'inventory_transfer'
+GROUP BY organization_id, movement_type, reference_type, reference_id, reference, warehouse_id, product_variant_id, quantity, return_line
+HAVING COUNT(*) > 1;
+
+-- A7. Line quantity claimed by returns beyond what was sold (expected: no row).
+SELECT 'A7_over_returned' AS section, l.organization_id, l.id AS sales_order_line_id, l.quantity AS sold, SUM(rl.quantity) AS claimed
+FROM sales_order_lines l
+JOIN customer_return_lines rl ON rl.sales_order_line_id = l.id AND rl.organization_id = l.organization_id
+JOIN customer_returns c ON c.id = rl.customer_return_id AND c.status IN ('draft', 'received')
+GROUP BY l.organization_id, l.id, l.quantity
+HAVING SUM(rl.quantity) > l.quantity;
+
+-- A8. Stock fully blocked although no open order owns the hold (what users see as "in the shop but unavailable").
+SELECT 'A8_blocked_without_open_order' AS section, b.organization_id, b.warehouse_id, b.product_variant_id, v.sku, b.on_hand, b.reserved
+FROM inventory_balances b
+JOIN product_variants v ON v.id = b.product_variant_id
+WHERE b.reserved > 0 AND NOT EXISTS (
+    SELECT 1 FROM sales_order_inventory_allocations a
+    JOIN inventory_reservations r ON r.id = a.inventory_reservation_id AND r.status = 'active'
+    JOIN sales_order_lines l ON l.id = a.sales_order_line_id
+    JOIN sales_orders o ON o.id = l.sales_order_id
+    WHERE a.organization_id = b.organization_id AND a.warehouse_id = b.warehouse_id AND l.product_variant_id = b.product_variant_id
+      AND o.status <> 'cancelled' AND o.fulfillment_status <> 'fulfilled');
+
+-- B. Dossier of the two reported variants: 34 (AG01B) and 13 (NSAW392BL).
+SELECT 'B1_balances' AS section, organization_id, warehouse_id, product_variant_id, on_hand, reserved, updated_at
+FROM inventory_balances WHERE product_variant_id IN (13, 34) ORDER BY product_variant_id, warehouse_id;
+
+SELECT 'B2_reservations_all_statuses' AS section, id, organization_id, warehouse_id, product_variant_id, quantity, status,
+       reference_type, reference_id, reference, created_by_user_id, created_at, updated_at
+FROM inventory_reservations WHERE product_variant_id IN (13, 34) ORDER BY product_variant_id, id;
+
+SELECT 'B3_movements' AS section, id, warehouse_id, product_variant_id, movement_type, quantity, quantity_before, quantity_after,
+       reference_type, reference_id, reference, reason, created_at
+FROM inventory_movements WHERE product_variant_id IN (13, 34) ORDER BY product_variant_id, id;
+
+SELECT 'B4_order_lines' AS section, l.product_variant_id, o.order_number, o.status, o.fulfillment_status, o.store_id, l.id AS line_id,
+       l.quantity, a.id AS allocation_id, a.warehouse_id, a.quantity AS allocated, a.inventory_reservation_id
+FROM sales_order_lines l
+JOIN sales_orders o ON o.id = l.sales_order_id
+LEFT JOIN sales_order_inventory_allocations a ON a.sales_order_line_id = l.id
+WHERE l.product_variant_id IN (13, 34) ORDER BY l.product_variant_id, o.id, l.id;
+
+SELECT 'B5_returns' AS section, c.return_number, c.status, c.disposition, c.warehouse_id, c.sales_order_id, c.received_at,
+       rl.product_variant_id, rl.sales_order_line_id, rl.quantity
+FROM customer_returns c JOIN customer_return_lines rl ON rl.customer_return_id = c.id
+WHERE rl.product_variant_id IN (13, 34) ORDER BY c.id;
+
+SELECT 'B6_procurements_transfers' AS section, 'procurement' AS kind, p.procurement_number AS number, p.status, p.sales_order_id,
+       l.product_variant_id, p.quantity
+FROM sales_order_procurements p JOIN sales_order_lines l ON l.id = p.sales_order_line_id WHERE l.product_variant_id IN (13, 34)
+UNION ALL
+SELECT 'B6_procurements_transfers', 'transfer', t.request_number, t.status, t.sales_order_id, tl.product_variant_id, tl.quantity
+FROM transfer_requests t JOIN transfer_request_lines tl ON tl.transfer_request_id = t.id WHERE tl.product_variant_id IN (13, 34);
+
+-- B7. Audit trail of those reservations, and every data reset or order deletion ever recorded.
+SELECT 'B7_audit' AS section, g.id, g.created_at, g.organization_id, g.actor_id, g.event, g.auditable_type, g.auditable_id, g.new_values
+FROM audit_logs g
+WHERE (g.auditable_type LIKE '%InventoryReservation' AND g.auditable_id IN (SELECT id FROM inventory_reservations WHERE product_variant_id IN (13, 34)))
+   OR (g.event LIKE 'inventory.%' AND CAST(JSON_UNQUOTE(JSON_EXTRACT(g.new_values, '$.product_variant_id')) AS UNSIGNED) IN (13, 34))
+   OR g.event LIKE 'organization.data_reset%' OR g.event = 'sales_order.pos_draft_discarded'
+ORDER BY g.id;

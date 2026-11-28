@@ -1,6 +1,8 @@
 import DatePicker from '@/components/ui/DatePicker';
 import { Dialog } from '@/components/ui/Dialog';
+import ReturnAvailabilityNotice from '@/components/sales/ReturnAvailabilityNotice';
 import { Alert } from '@/components/ui/Alert';
+import { returnPolicyKey, type ReturnState } from '@/utils/returns';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
 import DocBadge from '@/components/ui/DocBadge';
 import { posJson } from '@/pages/Pos/api';
@@ -263,6 +265,7 @@ type Props = {
     customerReturns: any[];
     customerExchanges: CustomerExchange[];
     returnPolicy: any | null;
+    returnState: ReturnState | null;
     commercialSummary: { gross: string; returns: string; net: string; state: 'none' | 'partial' | 'full'; fully_returned: boolean };
     marginSummary: { net_revenue_excl_tax: string; covered_revenue_excl_tax: string; cost_total: string; gross_margin_amount: string; gross_margin_rate: string | null; missing_cost_line_count: number } | null;
     salespersons: { id: number; name: string }[];
@@ -307,7 +310,7 @@ function Card({ label: l, children }: { label: string; children: ReactNode }) {
     );
 }
 
-export default function ShowOrder({ order, paymentSummary, payments, refunds, financialAccounts, documents, awaitingReplenishment, fulfillmentRouting, procurement, procurementPlan, fulfillment, transferRequests, revisions, activeCorrection, pendingReplacementInvoice, invoiceStaleAfterCompletion, addenda, customerReturns, customerExchanges, returnPolicy, commercialSummary, marginSummary, salespersons, completionEligibility, posDraft, can }: Props) {
+export default function ShowOrder({ order, paymentSummary, payments, refunds, financialAccounts, documents, awaitingReplenishment, fulfillmentRouting, procurement, procurementPlan, fulfillment, transferRequests, revisions, activeCorrection, pendingReplacementInvoice, invoiceStaleAfterCompletion, addenda, customerReturns, customerExchanges, returnPolicy, returnState, commercialSummary, marginSummary, salespersons, completionEligibility, posDraft, can }: Props) {
     const { t } = useI18n();
     const businessToday = useBusinessToday();
     const [confirmCancel, setConfirmCancel] = useState(false);
@@ -457,6 +460,8 @@ export default function ShowOrder({ order, paymentSummary, payments, refunds, fi
                             {fulfillment ? t(`fulfillment.logistics.${fulfillment.logistics_state}` as TranslationKey) : label(fulfillmentLabel, order.fulfillment_status)}
                         </DocBadge>
                         <DocBadge tone={paymentStatusTone(paymentSummary.status)}>{label(paymentStatusLabel, paymentSummary.status)}</DocBadge>
+                        {/* Net return position, beside (never instead of) the physical fulfillment status. */}
+                        {commercialSummary.state !== 'none' && <DocBadge tone={commercialSummary.fully_returned ? 'danger' : 'warning'}>{commercialSummary.fully_returned ? t('orders.show.fullyReturned') : t('orders.show.partialReturn')}</DocBadge>}
                     </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -630,9 +635,10 @@ export default function ShowOrder({ order, paymentSummary, payments, refunds, fi
             {customerReturns.length > 0 && (
                 <section className="mb-6 surface-card p-5">
                     <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="font-semibold">{t('orders.show.returns')}</h2>{commercialSummary.state !== 'none' && <span className={`rounded-full px-3 py-1 text-xs font-semibold ${commercialSummary.fully_returned ? 'bg-danger-soft text-danger' : 'bg-warning-soft text-warning'}`}>{commercialSummary.fully_returned ? t('orders.show.fullyReturned') : t('orders.show.partialReturn')}</span>}</div>
+                    {returnState && <div className="mt-3"><ReturnAvailabilityNotice state={returnState} /></div>}
                     <div className="mt-3 grid gap-3 sm:grid-cols-3"><Card label={t('orders.show.initialSale')}>{formatMoney(commercialSummary.gross, order.currency_code)}</Card><Card label={t('orders.show.returns')}>-{formatMoney(commercialSummary.returns, order.currency_code)}</Card><Card label={t('orders.show.commercialNet')}>{formatMoney(commercialSummary.net, order.currency_code)}</Card></div>
                     <div className="mt-3 divide-y divide-line">{customerReturns.map((item) => <Link key={item.id} href={`/sales/returns/${item.id}`} className="flex justify-between py-2 text-sm"><span>{item.return_number} · {item.status}</span><span>-{formatMoney(item.total_incl_tax, order.currency_code)}</span></Link>)}</div>
-                    {returnPolicy && <p className="mt-3 text-xs text-ink-muted">{returnPolicy.status === 'within_window' ? t('orders.show.returnAllowed') : returnPolicy.status === 'disabled' ? t('orders.show.returnDisabled') : t('orders.show.returnExpired')} · {t('orders.show.deadline')} {returnPolicy.deadline ? formatDateTime(returnPolicy.deadline) : '—'}</p>}
+                    {returnPolicy && returnState === 'available' && <p className="mt-3 text-xs text-ink-muted">{t(returnPolicyKey(returnPolicy.status))} · {t('orders.show.deadline')} {returnPolicy.deadline ? formatDateTime(returnPolicy.deadline) : '—'}</p>}
                 </section>
             )}
 

@@ -34,6 +34,9 @@ use App\Models\Warehouse;
 use App\Services\Attention\AttentionScanner;
 use App\Services\InventoryReservationManager;
 use App\Services\Mcp\Sales\SalesOrderReadService;
+use App\Services\OrganizationDataReset\OrganizationDataResetExecutor;
+use App\Services\OrganizationDataReset\OrganizationDataResetPreviewService;
+use App\Services\OrganizationDataReset\OrganizationDataResetScope;
 use App\Services\Procurement\SalesOrderProcurementPlanner;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Str;
@@ -461,6 +464,24 @@ class SalesOrderProcurementReceiptTest extends QuotationTestCase
     {
         return app(ReceiveProcurementAction::class)->execute($actor ?? $this->owner, SalesOrderProcurement::query()->findOrFail($poLine->sales_order_procurement_id),
             $warehouse ?? $this->warehouse, [...$data, 'quantity' => $quantity, 'purchase_order_line_id' => $poLine->id]);
+    }
+
+    /** Incident 2026-11-28: the reset deleted the draft order but left its received-goods hold blocking stock. */
+    public function test_sales_reset_releases_the_receipt_hold_of_a_draft_order(): void
+    {
+        [, , , $poLine] = $this->orderedFlow();
+        $this->receive($poLine, '2');
+        $hold = InventoryReservation::query()->sole();
+        $balance = InventoryBalance::query()->where('warehouse_id', $hold->warehouse_id)->where('product_variant_id', $hold->product_variant_id)->sole();
+        $this->assertSame(SalesOrderProcurement::class, $hold->reference_type);
+        $onHand = $balance->on_hand;
+
+        $plan = app(OrganizationDataResetPreviewService::class)->preview($this->organization, OrganizationDataResetScope::SalesAndDocuments);
+        app(OrganizationDataResetExecutor::class)->execute($this->organization, $this->owner, $plan);
+
+        $this->assertDatabaseCount('sales_orders', 0);
+        $this->assertDatabaseCount('inventory_reservations', 0);
+        $this->assertSame([$onHand, '0.0000'], [$balance->fresh()->on_hand, $balance->fresh()->reserved]);
     }
 
     /** @return array{summary: array<string, mixed>, lines: list<array<string, mixed>>} */

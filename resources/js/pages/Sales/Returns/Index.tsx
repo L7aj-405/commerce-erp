@@ -11,6 +11,7 @@ import SalesLayout from '@/layouts/SalesLayout';
 import type { SharedPageProps } from '@/types/app';
 import type { BadgeTone } from '@/utils/labels';
 import { formatDateTime as formatDate, formatMoney } from '@/utils/format';
+import { returnPolicyKey, returnStateKey, type ReturnState } from '@/utils/returns';
 import { Head, Link, usePage } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
 
@@ -23,6 +24,8 @@ type Result = {
     deadline: string;
     eligible: boolean;
     returns_enabled: boolean;
+    status: string;
+    return_state: ReturnState;
     invoice_numbers: string[];
 };
 type ReturnRow = {
@@ -122,15 +125,20 @@ export default function ReturnsIndex({ returns, searchUrl }: Props) {
                                             .replace('{date}', formatDate(row.fulfilled_at))}
                                     </p>
                                     <div className="mt-1.5">
-                                        <DocBadge tone={row.eligible ? 'positive' : 'danger'}>
-                                            {row.eligible ? t('returns.authorized') : row.returns_enabled ? t('returns.deadlineExceeded') : t('returns.disabled')} ·{' '}
-                                            {t('returns.until').replace('{date}', row.deadline ? formatDate(row.deadline) : '—')}
-                                        </DocBadge>
+                                        {row.return_state === 'available' ? (
+                                            <DocBadge tone={row.eligible ? 'positive' : 'danger'}>
+                                                {t(returnPolicyKey(row.status))} · {t('returns.until').replace('{date}', row.deadline ? formatDate(row.deadline) : '—')}
+                                            </DocBadge>
+                                        ) : (
+                                            <DocBadge tone="info">{t(returnStateKey(row.return_state))}</DocBadge>
+                                        )}
                                     </div>
                                 </div>
-                                <ButtonLink href={`/sales/orders/${row.id}/returns/create`} size="sm" variant="secondary">
-                                    {t('returns.create')}
-                                </ButtonLink>
+                                {row.return_state === 'available' && (
+                                    <ButtonLink href={`/sales/orders/${row.id}/returns/create`} size="sm" variant="secondary">
+                                        {t('returns.create')}
+                                    </ButtonLink>
+                                )}
                             </div>
                         ))}
                     </div>

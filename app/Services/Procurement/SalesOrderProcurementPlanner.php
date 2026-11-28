@@ -52,11 +52,17 @@ use Illuminate\Support\Collection;
 final class SalesOrderProcurementPlanner
 {
     public const COVERED = 'covered_by_stock';
+
     public const REQUIRED = 'procurement_required';
+
     public const ORDERED = 'procurement_ordered';
+
     public const PARTIALLY_RECEIVED = 'procurement_partially_received';
+
     public const RECEIVED = 'procurement_received';
+
     public const UNRESOLVED = 'unresolved';
+
     public const NOT_APPLICABLE = 'not_applicable';
 
     private const CONFIRMING = [
@@ -158,7 +164,7 @@ final class SalesOrderProcurementPlanner
     private function context(SalesOrder $order): array
     {
         $lines = SalesOrderLine::query()->where('organization_id', $order->organization_id)->where('sales_order_id', $order->getKey())
-            ->with(['productVariant', 'allocations'])->orderBy('position')->orderBy('id')->get();
+            ->with(['productVariant', 'allocations.inventoryReservation'])->orderBy('position')->orderBy('id')->get();
 
         $procurements = SalesOrderProcurement::query()->where('organization_id', $order->organization_id)->where('sales_order_id', $order->getKey())
             ->with(['supplier:id,name', 'sourceQuotation:id,quotation_number,revision_number'])->orderBy('id')->get();
@@ -267,6 +273,11 @@ final class SalesOrderProcurementPlanner
         // reserved for this order are not free and are counted apart).
         $confirmed = $order->status === SalesOrderStatus::Confirmed;
         $allocated = $line->allocations->reduce(fn (string $sum, $allocation) => Decimal::add($sum, (string) $allocation->quantity), '0.0000');
+        // Coverage counts every allocation (goods already shipped stay covered), but only an
+        // active reservation is stock held right now.
+        $activelyHeld = $line->allocations
+            ->filter(fn ($allocation) => $allocation->inventoryReservation?->status === InventoryReservationStatus::Active)
+            ->reduce(fn (string $sum, $allocation) => Decimal::add($sum, (string) $allocation->quantity), '0.0000');
         $free = $confirmed ? null : Decimal::normalize($this->stock->availableForLine($order, $line->productVariant, $line));
         $stock = $confirmed ? $allocated : $free;
         $stock = Decimal::compare($stock, $quantity) > 0 ? $quantity : Decimal::normalize($stock);
@@ -362,7 +373,7 @@ final class SalesOrderProcurementPlanner
             'uncovered_quantity' => $uncovered,
             // Canonical coverage figures.
             'internal_available_unreserved' => $free,
-            'already_reserved_for_this_order' => $confirmed ? $allocated : $held,
+            'already_reserved_for_this_order' => $confirmed ? $activelyHeld : $held,
             'procurement_ordered' => $ordered,
             'procurement_received' => $received,
             'procurement_remaining' => $candidate !== null ? $uncovered : $this->atLeastZero(Decimal::subtract($procured, $received)),

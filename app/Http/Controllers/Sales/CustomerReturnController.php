@@ -9,12 +9,12 @@ use App\Actions\Returns\RefundCustomerReturnAction;
 use App\Enums\InvoiceStatus;
 use App\Http\Controllers\Controller;
 use App\Models\CustomerReturn;
-use App\Models\CustomerReturnLine;
 use App\Models\Payment;
 use App\Models\PaymentAllocation;
 use App\Models\SalesOrder;
 use App\Services\ActiveTenantContext;
 use App\Services\ReturnPolicyService;
+use App\Services\Returns\ReturnableQuantities;
 use App\Support\Decimal;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -37,7 +37,7 @@ class CustomerReturnController extends Controller
         ]);
     }
 
-    public function search(Request $request, ActiveTenantContext $context, ReturnPolicyService $policies): JsonResponse
+    public function search(Request $request, ActiveTenantContext $context, ReturnPolicyService $policies, ReturnableQuantities $returnable): JsonResponse
     {
         $organization = $context->organizationOrFail();
         $store = $context->storeOrFail();
@@ -52,25 +52,25 @@ class CustomerReturnController extends Controller
             ->with(['organization', 'store', 'invoices' => fn ($query) => $query->whereIn('status', [InvoiceStatus::Issued->value, InvoiceStatus::Superseded->value])->select('id', 'sales_order_id', 'invoice_number')])
             ->latest('fulfilled_at')->limit(15)->get();
 
-        return response()->json(['data' => $orders->map(function (SalesOrder $order) use ($policies) {
+        return response()->json(['data' => $orders->map(function (SalesOrder $order) use ($policies, $returnable) {
             $policy = $policies->evaluate($order);
 
-            return ['id' => $order->id, 'order_number' => $order->order_number, 'customer_name' => $order->customer_name, 'fulfilled_at' => $order->fulfilled_at?->toIso8601String(), 'deadline' => $policy['deadline'], 'eligible' => $policy['within_policy'], 'returns_enabled' => $policy['enabled'], 'status' => $policy['status'], 'invoice_numbers' => $order->invoices->pluck('invoice_number')->filter()->values()];
+            return ['id' => $order->id, 'order_number' => $order->order_number, 'customer_name' => $order->customer_name, 'fulfilled_at' => $order->fulfilled_at?->toIso8601String(), 'deadline' => $policy['deadline'], 'eligible' => $policy['within_policy'], 'returns_enabled' => $policy['enabled'], 'status' => $policy['status'], 'return_state' => $returnable->for($order)['state'], 'invoice_numbers' => $order->invoices->pluck('invoice_number')->filter()->values()];
         })->values()]);
     }
 
-    public function create(Request $request, SalesOrder $order, ReturnPolicyService $policies): Response
+    public function create(Request $request, SalesOrder $order, ReturnPolicyService $policies, ReturnableQuantities $returnable): Response
     {
         $this->authorize('view', $order);
         abort_unless($request->user()->hasPermission($order->organization_id, 'sales_returns.create'), 403);
         $order->load(['organization', 'store', 'lines']);
-        $accepted = CustomerReturnLine::query()->where('organization_id', $order->organization_id)->whereIn('sales_order_line_id', $order->lines->pluck('id'))
-            ->whereHas('customerReturn', fn ($query) => $query->whereIn('status', ['draft', 'received']))->selectRaw('sales_order_line_id, SUM(quantity) as quantity')->groupBy('sales_order_line_id')->pluck('quantity', 'sales_order_line_id');
+        $availability = $returnable->for($order);
 
         return Inertia::render('Sales/Returns/Create', [
             'order' => [...$order->only(['id', 'order_number', 'customer_name', 'fulfilled_at', 'currency_code']), 'invoices' => $order->invoices()->whereIn('status', ['issued', 'superseded'])->get(['id', 'invoice_number', 'status'])],
             'policy' => $policies->evaluate($order),
-            'lines' => $order->lines->whereNotNull('product_variant_id')->map(fn ($line) => [...$line->only(['id', 'product_name', 'variant_name', 'sku', 'reference', 'unit_label', 'quantity', 'unit_price_incl_tax', 'total_incl_tax']), 'already_returned' => (string) ($accepted[$line->id] ?? '0.0000'), 'returnable' => Decimal::subtract($line->quantity, (string) ($accepted[$line->id] ?? '0.0000'))])->values(),
+            'lines' => $order->lines->whereNotNull('product_variant_id')->map(fn ($line) => [...$line->only(['id', 'product_name', 'variant_name', 'sku', 'reference', 'unit_label', 'quantity', 'unit_price_incl_tax', 'total_incl_tax']), 'already_returned' => $availability['lines'][$line->id]['claimed'], 'returnable' => $availability['lines'][$line->id]['returnable']])->values(),
+            'returnState' => $availability['state'],
             'canOverride' => $request->user()->hasPermission($order->organization_id, 'sales_returns.override_policy'),
             'submitUrl' => route('sales.orders.returns.store', $order),
         ]);
@@ -82,7 +82,7 @@ class CustomerReturnController extends Controller
             'client_operation_id' => ['required', 'uuid'], 'reason' => ['nullable', 'string', 'max:2000'], 'disposition' => ['required', 'in:restock,damaged'],
             'override_policy' => ['sometimes', 'boolean'], 'override_reason' => ['nullable', 'string', 'max:2000'], 'lines' => ['required', 'array', 'min:1'],
             'lines.*.sales_order_line_id' => ['required', 'integer'], 'lines.*.quantity' => ['required', 'numeric', 'gt:0'],
-        ]);
+        ], ['lines.required' => __('returns.select_lines'), 'lines.min' => __('returns.select_lines')]);
         $return = $action->execute($request->user(), $order, $data['lines'], (string) ($data['reason'] ?? ''), $data['disposition'], $data['client_operation_id'], (bool) ($data['override_policy'] ?? false), $data['override_reason'] ?? null);
 
         return redirect()->route('sales.returns.show', $return)->with('success', 'Retour créé. Le stock ne changera qu’à la réception physique.');

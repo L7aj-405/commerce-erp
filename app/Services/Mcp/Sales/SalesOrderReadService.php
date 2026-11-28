@@ -2,6 +2,7 @@
 
 namespace App\Services\Mcp\Sales;
 
+use App\Enums\InventoryReservationStatus;
 use App\Enums\InvoiceStatus;
 use App\Enums\SalesOrderPaymentStatus;
 use App\Enums\SalesOrderStatus;
@@ -31,7 +32,7 @@ final class SalesOrderReadService
     ) {}
 
     /**
-     * @param array{query?: ?string, status?: ?string, payment_status?: ?string, customer_id?: ?int, store_id?: ?int, date_from?: ?string, date_to?: ?string, page?: int, per_page?: int} $filters
+     * @param  array{query?: ?string, status?: ?string, payment_status?: ?string, customer_id?: ?int, store_id?: ?int, date_from?: ?string, date_to?: ?string, page?: int, per_page?: int}  $filters
      * @return array<string, mixed>
      */
     public function search(Organization $organization, array $filters): array
@@ -44,12 +45,22 @@ final class SalesOrderReadService
         $dateFrom = $filters['date_from'] ?? null;
         $dateTo = $filters['date_to'] ?? null;
 
-        if (mb_strlen($queryText) > 255) throw new InvalidArgumentException('query_too_long');
-        if ($status !== null && SalesOrderStatus::tryFrom((string) $status) === null) throw new InvalidArgumentException('invalid_status');
-        if ($paymentStatus !== null && SalesOrderPaymentStatus::tryFrom((string) $paymentStatus) === null) throw new InvalidArgumentException('invalid_status');
-        if ($page < 1 || $page > 100000 || $perPage < 1 || $perPage > 100) throw new InvalidArgumentException('invalid_pagination');
+        if (mb_strlen($queryText) > 255) {
+            throw new InvalidArgumentException('query_too_long');
+        }
+        if ($status !== null && SalesOrderStatus::tryFrom((string) $status) === null) {
+            throw new InvalidArgumentException('invalid_status');
+        }
+        if ($paymentStatus !== null && SalesOrderPaymentStatus::tryFrom((string) $paymentStatus) === null) {
+            throw new InvalidArgumentException('invalid_status');
+        }
+        if ($page < 1 || $page > 100000 || $perPage < 1 || $perPage > 100) {
+            throw new InvalidArgumentException('invalid_pagination');
+        }
         foreach ([$dateFrom, $dateTo] as $date) {
-            if ($date !== null && ! preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $date)) throw new InvalidArgumentException('invalid_date');
+            if ($date !== null && ! preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $date)) {
+                throw new InvalidArgumentException('invalid_date');
+            }
         }
 
         $storeIds = $this->stores->storeIds();
@@ -112,13 +123,17 @@ final class SalesOrderReadService
     /** Organisation + accessible-store scoped lookup; anything else is "not found". */
     public function find(Organization $organization, int $orderId, bool $lock = false): SalesOrder
     {
-        if ($orderId < 1) throw new InvalidArgumentException('invalid_id');
+        if ($orderId < 1) {
+            throw new InvalidArgumentException('invalid_id');
+        }
 
         $query = SalesOrder::query()
             ->where('organization_id', $organization->getKey())
             ->whereIn('store_id', $this->stores->storeIds())
             ->whereKey($orderId);
-        if ($lock) $query->lockForUpdate();
+        if ($lock) {
+            $query->lockForUpdate();
+        }
 
         return $query->with(['lines', 'store', 'organization', 'currentRevision'])->first()
             ?? throw (new ModelNotFoundException)->setModel(SalesOrder::class, [$orderId]);
@@ -136,7 +151,9 @@ final class SalesOrderReadService
     public function present(SalesOrder $order, bool $withAllocations): array
     {
         $order->loadMissing(['store', 'confirmedBy:id,name']);
-        if ($withAllocations) $order->loadMissing(['lines.allocations.warehouse:id,name,code', 'lines.allocations.inventoryReservation:id,status']);
+        if ($withAllocations) {
+            $order->loadMissing(['lines.allocations.warehouse:id,name,code', 'lines.allocations.inventoryReservation:id,status']);
+        }
         $payment = $this->payments->summary($order);
 
         return [
@@ -265,7 +282,7 @@ final class SalesOrderReadService
             $data['allocations'] = $line->allocations->map(fn (SalesOrderInventoryAllocation $allocation) => [
                 'warehouse' => ['id' => $allocation->warehouse_id, 'name' => $allocation->warehouse?->name, 'code' => $allocation->warehouse?->code],
                 'quantity' => (string) $allocation->quantity,
-                'reserved' => $allocation->inventory_reservation_id !== null,
+                'reserved' => $allocation->inventoryReservation?->status === InventoryReservationStatus::Active,
                 'reservation_status' => $allocation->inventoryReservation?->status?->value,
             ])->values()->all();
         }
