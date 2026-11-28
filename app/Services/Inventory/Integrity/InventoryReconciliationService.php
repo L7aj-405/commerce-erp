@@ -103,7 +103,7 @@ class InventoryReconciliationService
         if ($done === null) {
             return $this->result($anomaly['key'], self::RESOLVED, __('inventory_integrity.already_resolved'), $anomaly);
         }
-        $log = AuditLog::query()->find($done['audit_id']);
+        $log = AuditLog::query()->where('organization_id', $organization->getKey())->find($done['audit_id']);
 
         return $this->result($anomaly['key'], self::APPLIED, __('inventory_integrity.applied'), $anomaly, $log);
     }

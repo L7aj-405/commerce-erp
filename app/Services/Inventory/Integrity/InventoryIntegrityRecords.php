@@ -26,7 +26,7 @@ class InventoryIntegrityRecords
             ->where("{$prefix}product_variant_id", $variantId);
 
         return [
-            'reservations' => $identity(DB::table('inventory_reservations'))->orderByDesc('id')->limit(self::LIMIT)
+            'reservations' => $identity(DB::table('inventory_reservations')->where('organization_id', $organizationId))->orderByDesc('id')->limit(self::LIMIT)
                 ->get(['id', 'quantity', 'status', 'reference_type', 'reference_id', 'reference', 'created_at', 'updated_at'])
                 ->map(fn (object $row) => ['reference_type' => class_basename((string) $row->reference_type)] + (array) $row)->values(),
             'orders' => DB::table('sales_order_lines as l')
@@ -47,7 +47,7 @@ class InventoryIntegrityRecords
                 ->where(fn (Builder $query) => $query->where('t.source_warehouse_id', $warehouseId)->orWhere('t.destination_warehouse_id', $warehouseId))
                 ->orderByDesc('t.id')->limit(self::LIMIT)
                 ->get(['t.id', 't.request_number', 't.status', 'tl.quantity']),
-            'movements' => $identity(DB::table('inventory_movements'))->orderByDesc('id')->limit(self::LIMIT)
+            'movements' => $identity(DB::table('inventory_movements')->where('organization_id', $organizationId))->orderByDesc('id')->limit(self::LIMIT)
                 ->get(['id', 'movement_type', 'quantity', 'quantity_before', 'quantity_after', 'reference', 'created_at']),
             'vanished_reservations' => $this->vanished($organizationId, $warehouseId, $variantId),
             'data_resets' => $this->dataResets($organizationId),
@@ -67,7 +67,7 @@ class InventoryIntegrityRecords
         if ($events->isEmpty()) {
             return collect();
         }
-        $existing = DB::table('inventory_reservations')->whereIn('id', $events->pluck('auditable_id')->unique()->all())->pluck('id')->flip();
+        $existing = DB::table('inventory_reservations')->where('organization_id', $organizationId)->whereIn('id', $events->pluck('auditable_id')->unique()->all())->pluck('id')->flip();
 
         return $events->reject(fn (object $event) => $existing->has($event->auditable_id))
             ->groupBy('auditable_id')
