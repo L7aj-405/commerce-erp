@@ -1,3 +1,4 @@
+import ReturnAvailabilityNotice from "@/components/sales/ReturnAvailabilityNotice";
 import SandboxReturnsBadge from "@/components/SandboxReturnsBadge";
 import { Button } from "@/components/ui/Button";
 import SalesLayout from "@/layouts/SalesLayout";
@@ -7,6 +8,7 @@ import {
     formatMoney,
     formatQuantity,
 } from "@/utils/format";
+import { hasReturnSelection, returnPolicyKey, type ReturnState } from "@/utils/returns";
 import { Head, Link, useForm } from "@inertiajs/react";
 import type { FormEvent } from "react";
 import { newOperationId } from '@/utils/uuid';
@@ -26,6 +28,7 @@ type Line = {
 };
 type Policy = {
     enabled: boolean;
+    status: string;
     within_policy: boolean;
     deadline: string | null;
     fulfilled_at: string | null;
@@ -48,6 +51,7 @@ type Props = {
     lines: Line[];
     canOverride: boolean;
     submitUrl: string;
+    returnState: ReturnState;
 };
 export default function ReturnCreate({
     order,
@@ -55,6 +59,7 @@ export default function ReturnCreate({
     lines,
     canOverride,
     submitUrl,
+    returnState,
 }: Props) {
     const { t } = useI18n();
     const form = useForm({
@@ -93,7 +98,10 @@ export default function ReturnCreate({
         }));
         form.post(submitUrl);
     };
+    const nothingLeft = returnState !== "available";
     const blocked =
+        nothingLeft ||
+        !hasReturnSelection(form.data.lines, lines) ||
         !policy.enabled ||
         (!policy.within_policy &&
             !(
@@ -124,15 +132,12 @@ export default function ReturnCreate({
                             .join(", ") || t("returns.notIssued")}
                     </p>
                 </header>
-                <section
+                <ReturnAvailabilityNotice state={returnState} />
+                {!nothingLeft && <section
                     className={`rounded-card border p-4 ${policy.within_policy ? "border-success/30 bg-success/5" : "border-danger/30 bg-danger/5"}`}
                 >
                     <p className="font-medium">
-                        {policy.within_policy
-                            ? `✓ ${t("returns.authorized")}`
-                            : policy.enabled
-                              ? `⛔ ${t("returns.deadlineExceeded")}`
-                              : `⛔ ${t("returns.disabled")}`}
+                        {policy.within_policy ? "✓" : "⛔"} {t(returnPolicyKey(policy.status))}
                     </p>
                     <p className="text-sm">
                         {t("returns.deliveredOn")} :{" "}
@@ -175,20 +180,20 @@ export default function ReturnCreate({
                                 )}
                             </div>
                         )}
-                </section>
+                </section>}
                 <form onSubmit={submit} className="space-y-5">
                     <section className="overflow-x-auto surface-card">
                         <div className="flex justify-between p-4">
                             <h2 className="font-semibold">
                                 {t("returns.deliveredItems")}
                             </h2>
-                            <button
+                            {!nothingLeft && <button
                                 type="button"
                                 onClick={all}
                                 className="text-sm font-medium text-primary"
                             >
                                 {t("returns.returnAll")}
-                            </button>
+                            </button>}
                         </div>
                         <table className="erp-table w-full text-sm">
                             <thead className="bg-raised text-start text-[13px] text-ink-muted font-medium">
@@ -277,7 +282,7 @@ export default function ReturnCreate({
                             </tbody>
                         </table>
                     </section>
-                    <section className="grid gap-4 surface-card p-5 sm:grid-cols-2">
+                    {!nothingLeft && <section className="grid gap-4 surface-card p-5 sm:grid-cols-2">
                         <label className="text-sm font-medium">
                             {t("returns.itemDisposition")}
                             <select
@@ -332,7 +337,7 @@ export default function ReturnCreate({
                                 {t("returns.noStockBeforeReceipt")}
                             </p>
                         </div>
-                    </section>
+                    </section>}
                 </form>
             </div>
         </SalesLayout>

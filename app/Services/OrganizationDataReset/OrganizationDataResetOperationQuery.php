@@ -2,18 +2,19 @@
 
 namespace App\Services\OrganizationDataReset;
 
-use App\Models\CustomerReturn;
 use App\Models\CustomerExchange;
+use App\Models\CustomerReturn;
 use App\Models\DeliveryNote;
 use App\Models\InventoryMovement;
 use App\Models\InventoryReservation;
 use App\Models\Organization;
 use App\Models\SalesOrder;
-use App\Models\SalesOrderLine;
 use App\Models\SalesOrderInventoryAllocation;
+use App\Models\SalesOrderLine;
 use App\Models\SalesOrderProcurement;
 use App\Support\InventoryQuantity;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
@@ -191,7 +192,7 @@ class OrganizationDataResetOperationQuery
         };
     }
 
-    private function salesTransferGraphRows(int $organizationId): \Illuminate\Support\Collection
+    private function salesTransferGraphRows(int $organizationId): Collection
     {
         $requests = $this->salesTransferRequests($organizationId)->get()->map(function (object $row): object {
             $row->__reset_table = 'transfer_requests';
@@ -211,7 +212,7 @@ class OrganizationDataResetOperationQuery
         return $requests->concat($transfers);
     }
 
-    private function salesReservationGraphRows(int $organizationId): \Illuminate\Support\Collection
+    private function salesReservationGraphRows(int $organizationId): Collection
     {
         $allocations = DB::table('sales_order_inventory_allocations')
             ->where('organization_id', $organizationId)
@@ -287,6 +288,9 @@ class OrganizationDataResetOperationQuery
             DeliveryNote::class,
             CustomerReturn::class,
             CustomerExchange::class,
+            // Supplier goods received for a draft order are held by a reservation no
+            // allocation owns yet: the requirement is deleted by this reset, so is its hold.
+            SalesOrderProcurement::class,
             'sales_order',
             'sales_order_line',
             'delivery_note',

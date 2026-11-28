@@ -381,6 +381,9 @@ jobs:
       - name: Race - customer transfer receipt (double receipt, receipt vs new orders)
         run: php tests/Concurrency/transfer_receipt_race.php --rivals=4 --rounds=2 --database=commerce_erp_race_test
 
+      - name: Race - orphan reservation release and duplicate customer return / reception
+        run: php tests/Concurrency/inventory_integrity_race.php --sessions=4 --rounds=2 --database=commerce_erp_race_test
+
   frontend:
     name: Frontend (typecheck and production build)
     runs-on: ubuntu-24.04

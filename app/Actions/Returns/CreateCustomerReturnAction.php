@@ -97,6 +97,9 @@ class CreateCustomerReturnAction
                     ->lockForUpdate()->get(['quantity', 'subtotal_excl_tax', 'discount_amount', 'taxable_amount', 'tax_amount', 'total_incl_tax']);
                 $already = $previousLines->reduce(fn (string $sum, CustomerReturnLine $returnLine) => Decimal::add($sum, $returnLine->quantity), '0.0000');
                 $remaining = Decimal::subtract($line->quantity, $already);
+                if (Decimal::compare($remaining, '0') <= 0) {
+                    throw ValidationException::withMessages(['lines' => __('returns.line_fully_claimed', ['product' => $line->product_name])]);
+                }
                 if (Decimal::compare($quantity, $remaining) > 0) {
                     throw ValidationException::withMessages(['lines' => "La quantité retournée dépasse le solde pour {$line->product_name}."]);
                 }
