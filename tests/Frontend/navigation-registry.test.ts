@@ -22,6 +22,7 @@ const baseline = JSON.parse(readFileSync(path.join(import.meta.dirname, 'support
 let server: ViteDevServer;
 let nav: any;
 let kit: any;
+let logic: any;
 let i18n: { fr: Record<string, string>; ar: Record<string, string> };
 
 before(async () => {
@@ -36,6 +37,7 @@ before(async () => {
     });
     nav = await server.ssrLoadModule('/resources/js/layouts/navigation.tsx');
     kit = await server.ssrLoadModule('/resources/js/components/finance/FinanceClientsKit.tsx');
+    logic = await server.ssrLoadModule('/resources/js/components/shell/shellLogic.ts');
     i18n = (await server.ssrLoadModule('/resources/js/i18n/translations.ts')) as any;
 });
 
@@ -322,44 +324,56 @@ test('supplier invoices stay behind the kill switch and Test Mode, shortcuts inc
     for (const [opts, expected] of [[{}, true], [{ supplierInvoices: false }, false], [{ sandbox: true }, false]] as [Options, boolean][]) {
         const groups = full(opts);
         assert.equal(hrefs(groups).includes('/finance/factures-fournisseurs'), expected, JSON.stringify(opts));
-        const model = nav.buildLocalNav(groups, nav.matchActiveNav(groups, '/procurement'), '/procurement');
-        assert.equal((model?.related ?? []).length === 1, expected, 'purchasing shortcut');
+        const related = nav.relatedShortcuts(groups, nav.matchActiveNav(groups, '/procurement'), '/procurement') as Item[];
+        assert.equal(related.length === 1, expected, 'purchasing shortcut');
     }
 });
 
-// ---------------------------------------------------------------- Local navigation
+// ---------------------------------------------------------------- Header submenus and shortcuts
 
-const local = (permissions: string[], url: string) => {
-    const [p, search] = url.split('?');
+/** { tab label: [submenu pages] } of one group; an empty list is a direct link. */
+const menus = (permissions: string[], key: string) =>
+    Object.fromEntries(group(visible(permissions), key).items.map((e) => [e.label, (nav.submenuItems(e) as Item[]).map((i) => i.href)]));
+const shortcuts = (permissions: string[], url: string) => {
     const groups = visible(permissions);
-    const model = nav.buildLocalNav(groups, nav.matchActiveNav(groups, p, search ?? ''), p);
-    return model && { tabs: model.tabs.map((i: Item) => i.href), related: model.related.map((i: Item) => i.href) };
+    return (nav.relatedShortcuts(groups, nav.matchActiveNav(groups, url), url) as Item[]).map((i) => i.href);
 };
 
-test('local navigation lists the permitted pages of the active section and only offers a real choice', () => {
+test('a tab with several permitted pages opens a submenu of exactly those pages; one page is a direct link', () => {
     const all = everyPermission();
-    assert.deepEqual(local(all, '/work')?.tabs, ['/work', '/work/recurring', '/work/templates', '/my-commissions']);
-    assert.deepEqual(local(all, '/finance/commissions/ledger/4')?.tabs, ['/finance/commissions', '/finance/commissions/ledger', '/finance/commissions/rules']);
-    assert.deepEqual(local(all, '/document-stamp')?.tabs, ['/document-profile/studio', '/document-stamp']);
-    assert.equal(local(['delivery_notes.view'], '/delivery-notes'), null, 'a single page needs no local tabs');
-    assert.equal(local(all, '/quotations'), null);
-    assert.equal(local(all, '/finance/clients/comptes'), null, 'finance client pages keep their own page tabs');
+    assert.deepEqual(menus(all, 'sales'), { POS: [], Devis: [], Commandes: [], Documents: ['/invoices', '/delivery-notes'], Retours: [] });
+    assert.deepEqual(menus(all, 'dashboard')['Mon travail'], ['/work', '/work/recurring', '/work/templates', '/my-commissions']);
+    assert.deepEqual(menus(['delivery_notes.view'], 'sales'), { Documents: [] });
+    assert.equal(nav.entryItem(group(visible(['delivery_notes.view']), 'sales').items[0]).href, '/delivery-notes');
+    assert.deepEqual(menus(['products.view', 'products.import'], 'catalog'), { Produits: [] }, 'import stays a button on the directory');
 });
 
-test('product import is a contextual action: never a tab beside the directory, still the entry for import-only users', () => {
-    assert.equal(local(['products.view', 'products.import'], '/catalog/products'), null);
-    assert.equal(local(['products.import'], '/catalog/products/import'), null);
+test('the parent tab stays active on every child page and record', () => {
+    const groups = full();
+    for (const url of ['/invoices', '/invoices/4', '/delivery-notes', '/delivery-notes/9', '/credit-notes/1']) {
+        assert.equal(nav.matchActiveNav(groups, url)?.sectionKey, 'sales-documents', url);
+    }
+});
+
+test('section pages are never repeated above the page title', () => {
+    const shell = readFileSync(path.join(root, 'resources/js/layouts/ApplicationShell.tsx'), 'utf8');
+    assert.doesNotMatch(shell, /LocalNav|buildLocalNav/);
+    assert.match(shell, /<PageShortcuts items=\{shortcuts\} \/>/);
+    assert.equal((nav as Record<string, unknown>).buildLocalNav, undefined);
+});
+
+test('product import: contextual for directory users, still the entry for import-only users', () => {
     const groups = visible(['products.import']);
     assert.equal(nav.firstNavItem(group(groups, 'catalog')).href, '/catalog/products/import');
     assert.match(readFileSync(path.join(root, 'resources/js/pages/Catalog/Products/Index.tsx'), 'utf8'), /href="\/catalog\/products\/import"/);
 });
 
 test('shortcuts to Inventory Integrity and supplier invoices follow their own permissions', () => {
-    assert.deepEqual(local(['inventory.view', 'inventory.integrity.view'], '/inventory/stock')?.related, ['/settings/maintenance/inventory-integrity']);
-    assert.equal(local(['inventory.view'], '/inventory/stock'), null);
-    assert.deepEqual(local(['procurement.view', 'supplier_invoices.view'], '/procurement/purchase-orders')?.related, ['/finance/factures-fournisseurs']);
-    assert.equal(local(['procurement.view'], '/procurement/purchase-orders'), null);
-    assert.equal(local(['procurement.view', 'supplier_invoices.view'], '/procurement/purchase-orders/5'), null, 'not on record pages');
+    assert.deepEqual(shortcuts(['inventory.view', 'inventory.integrity.view'], '/inventory/stock'), ['/settings/maintenance/inventory-integrity']);
+    assert.deepEqual(shortcuts(['inventory.view'], '/inventory/stock'), []);
+    assert.deepEqual(shortcuts(['procurement.view', 'supplier_invoices.view'], '/procurement/purchase-orders'), ['/finance/factures-fournisseurs']);
+    assert.deepEqual(shortcuts(['procurement.view'], '/procurement/purchase-orders'), []);
+    assert.deepEqual(shortcuts(['procurement.view', 'supplier_invoices.view'], '/procurement/purchase-orders/5'), [], 'not on record pages');
 });
 
 // ---------------------------------------------------------------- Active state and breadcrumbs
@@ -575,4 +589,94 @@ test('the payments list stays discoverable for finance users: from Encaissements
     assert.ok(!hrefs(visible(both)).includes('/payments'));
     assert.ok(hrefs(visible(both, { restricted: true, sandbox: true })).includes('/payments'));
     assert.match(readFileSync(path.join(root, 'resources/js/pages/Finance/Encaissements.tsx'), 'utf8'), /canListPayments && <ButtonLink href="\/payments"/);
+});
+
+// ---------------------------------------------------------------- Phone bottom bar
+
+const mobile = (permissions: string[], url = '/platform', opts: Options = {}) => {
+    const groups = visible(permissions, opts);
+    return nav.buildMobileNav(groups, nav.matchActiveNav(groups, url), { home: 'Accueil', documents: 'Documents' }) as {
+        slots: { key: string; label: string; href?: string; active: boolean; entries: Entry[] }[];
+        more: Group[];
+        moreActive: boolean;
+    };
+};
+const slotLabels = (model: ReturnType<typeof mobile>) => model.slots.map((slot) => slot.label);
+/** Every page a bar offers, through a slot or through Plus. */
+const barPages = (model: ReturnType<typeof mobile>) =>
+    new Set([...model.slots.flatMap((slot) => slot.entries.flatMap((e) => e.items ?? [e])), ...flat(model.more)].map((i) => i.href));
+
+test('the full bar is the approved example: Accueil, Documents, Ventes, Stock, Plus', () => {
+    const model = mobile(everyPermission(), '/invoices', { admin: true });
+    assert.deepEqual(slotLabels(model), ['Accueil', 'Documents', 'Ventes', 'Stock']);
+    assert.ok(model.more.length > 0);
+    assert.deepEqual(model.slots.filter((slot) => slot.active).map((slot) => slot.key), ['documents'], 'documents win over Ventes');
+    assert.equal(model.slots[1]!.href, undefined, 'two documents: a sheet');
+});
+
+test('the bar never exceeds five destinations, and offers exactly the permitted pages for any role', () => {
+    const all = everyPermission();
+    for (const permissions of accessCases().filter((_, index) => index % 7 === 0)) {
+        for (const opts of [{}, { store: false }, { restricted: true, sandbox: true }] as Options[]) {
+            const model = mobile(permissions, '/platform', opts);
+            assert.ok(model.slots.length + (model.more.length ? 1 : 0) <= 5);
+            const allowed = new Set(hrefs(visible(permissions, opts)));
+            const offered = barPages(model);
+            for (const href of offered) assert.ok(allowed.has(href), `${href} offered without permission [${permissions}]`);
+            for (const href of allowed) assert.ok(offered.has(href), `${href} unreachable on the phone bar [${permissions}] ${JSON.stringify(opts)}`);
+        }
+    }
+    assert.ok(all.length > 0);
+});
+
+test('restricted roles get their own destinations and a direct link when there is only one page', () => {
+    const cashier = mobile(['payments.view'], '/payments');
+    assert.deepEqual(slotLabels(cashier), ['Accueil', 'Clients']);
+    assert.equal(cashier.slots[1]!.href, '/payments');
+    assert.ok(cashier.slots[1]!.active);
+    const invoicesOnly = mobile(['invoices.view'], '/invoices');
+    assert.deepEqual(slotLabels(invoicesOnly), ['Accueil', 'Documents'], 'Ventes would only repeat Documents');
+    assert.equal(invoicesOnly.slots[1]!.href, '/invoices');
+    assert.deepEqual(slotLabels(mobile([])), ['Accueil']);
+    assert.ok(!slotLabels(mobile(everyPermission(), '/sales/orders', { restricted: true, sandbox: true })).includes('Accueil'), 'Test Mode closes the dashboard');
+});
+
+test('a module outside the bar highlights Plus', () => {
+    const model = mobile(everyPermission(), '/finance/commissions', { admin: true });
+    assert.ok(model.moreActive);
+    assert.ok(model.slots.every((slot) => !slot.active));
+});
+
+// ---------------------------------------------------------------- Header layout and submenu behaviour
+
+test('submenu: hover previews, click or tap pins, a second click closes, leaving never closes a pinned menu', () => {
+    const next = logic.submenuNext as (state: string, event: string) => string;
+    assert.equal(next('closed', 'hover-open'), 'hover');
+    assert.equal(next('hover', 'click'), 'pinned');
+    assert.equal(next('pinned', 'hover-close'), 'pinned');
+    assert.equal(next('pinned', 'click'), 'closed');
+    assert.equal(next('closed', 'click'), 'pinned');
+    assert.equal(next('hover', 'hover-close'), 'closed');
+    assert.equal(next('closed', 'keyboard-open'), 'pinned');
+    assert.equal(next('pinned', 'dismiss'), 'closed');
+    assert.ok(logic.SUBMENU_OPEN_DELAY >= 100 && logic.SUBMENU_OPEN_DELAY <= 150);
+    assert.ok(logic.SUBMENU_CLOSE_DELAY >= 150 && logic.SUBMENU_CLOSE_DELAY <= 250);
+});
+
+test('header rows: two on tablets and touch screens, one on desktop only while the tabs fit', () => {
+    const mode = (viewport: number, extra: object = {}) => logic.headerMode({ viewport, coarse: false, inner: viewport - 64, start: 230, end: 420, tabs: 520, ...extra });
+    assert.equal(mode(1920, { end: 620 }), 'centered');
+    assert.equal(mode(1440, { tabs: 600 }), 'inline');
+    assert.equal(mode(1280, { tabs: 700 }), 'stacked');
+    for (const width of [768, 820, 1024, 1180]) assert.equal(mode(width), 'stacked', String(width));
+    assert.equal(mode(1366, { coarse: true }), 'stacked', 'iPad landscape');
+    assert.notEqual(mode(1366), 'stacked');
+});
+
+test('overlays stay below dialogs and sheets', () => {
+    const read = (file: string) => readFileSync(path.join(root, 'resources/js', file), 'utf8');
+    assert.match(read('components/shell/HeaderTabs.tsx'), /z-\[45\]/);
+    assert.match(read('components/shell/MobileNav.tsx'), /fixed inset-x-0 bottom-0 z-30/);
+    assert.match(read('components/ui/Sheet.tsx'), /z-\[60\]/);
+    assert.match(read('layouts/ApplicationShell.tsx'), /phone && !flush && <MobileNav/, 'POS keeps its full height');
 });

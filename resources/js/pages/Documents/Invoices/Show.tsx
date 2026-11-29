@@ -423,7 +423,7 @@ export default function InvoiceShow({
                 </div>
 
                 {/* RIGHT — status & actions */}
-                <aside className="space-y-4 lg:sticky lg:top-20 lg:self-start">
+                <aside className="space-y-4 lg:sticky lg:top-[calc(var(--shell-header-h)+0.75rem)] lg:self-start">
                     <section className="surface-card p-5">
                         <dl className="space-y-2 text-sm">
                             <div className="flex justify-between">

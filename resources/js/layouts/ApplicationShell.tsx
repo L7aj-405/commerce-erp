@@ -3,7 +3,11 @@ import NotificationBell from '@/components/notifications/NotificationBell';
 import SandboxBanner from '@/components/SandboxBanner';
 import Breadcrumbs from '@/components/shell/Breadcrumbs';
 import FinanceReturnLink from '@/components/shell/FinanceReturnLink';
-import LocalNav from '@/components/shell/LocalNav';
+import HeaderTabs from '@/components/shell/HeaderTabs';
+import MobileNav from '@/components/shell/MobileNav';
+import PageShortcuts from '@/components/shell/PageShortcuts';
+import { headerMode, SINGLE_ROW_MIN } from '@/components/shell/shellLogic';
+import type { HeaderMode } from '@/components/shell/shellLogic';
 import CommandPalette from '@/components/shell/CommandPalette';
 import { useToast } from '@/components/ui/toast';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
@@ -16,21 +20,18 @@ import type { MutableRefObject, PropsWithChildren, ReactNode } from 'react';
 import {
     buildAccountItems,
     buildBreadcrumbs,
-    buildLocalNav,
+    buildMobileNav,
     buildNavGroups,
     buildQuickActions,
     DisclosureChevron,
-    entryItem,
     firstNavItem,
-    fitTabs,
     hasPermission as tenantHasPermission,
-    IconChevronDown,
     IconClose,
     IconContact,
     IconCart,
+    IconChevronDown,
     IconMenu,
     IconMoon,
-    IconMore,
     IconPackage,
     IconPlus,
     IconRegister,
@@ -40,9 +41,10 @@ import {
     isNavSection,
     matchActiveNav,
     navItems,
+    relatedShortcuts,
     visibleNavGroups,
 } from './navigation';
-import type { NavEntry, NavGroup, NavItem } from './navigation';
+import type { NavGroup, NavItem } from './navigation';
 
 // Hover-intent timings: a short dwell at the edge opens; leaving the drawer corridor
 // closes only after a grace period (diagonal / overshooting movements survive).
@@ -53,7 +55,8 @@ const EDGE_ZONE = 18;
 /** Extra px beyond the drawer's inline-end edge that still count as "inside". */
 const DRAWER_CORRIDOR = 32;
 /** Header row height: the edge zone starts below it so header controls are never armed. */
-const EDGE_TOP_OFFSET = 64;
+const EDGE_TOP_OFFSET = 72;
+const PHONE_QUERY = '(max-width: 767px)';
 
 export type WorkspaceWidth = 'full' | 'reading';
 
@@ -72,32 +75,57 @@ export default function ApplicationShell({
     const widthClass = width === 'reading' ? 'max-w-7xl' : 'max-w-none';
     const [paletteOpen, setPaletteOpen] = useState(false);
 
-    // Header centering: equal side tracks sized to the wider of brand/controls, applied
-    // only from lg up and only while the centred track keeps a usable width (else the
-    // tabs take the remaining space and collapse into More — never overlap).
+    // Header layout: one row with centred tabs when they fit, otherwise two rows (see headerMode). Phones get their own.
+    const phone = useMediaQuery(PHONE_QUERY);
+    const coarse = useMediaQuery('(pointer: coarse)');
     const headerRowRef = useRef<HTMLDivElement | null>(null);
     const headerStartRef = useRef<HTMLDivElement | null>(null);
     const headerEndRef = useRef<HTMLDivElement | null>(null);
-    const [sideWidth, setSideWidth] = useState<number | null>(null);
+    const [layout, setLayout] = useState<{ mode: HeaderMode; side: number }>(() => ({
+        mode: typeof window !== 'undefined' && window.innerWidth >= SINGLE_ROW_MIN ? 'centered' : 'stacked',
+        side: 0,
+    }));
     useLayoutEffect(() => {
         const row = headerRowRef.current;
-        if (!row) return;
+        if (!row || phone) return;
         const measure = () => {
             const start = headerStartRef.current?.offsetWidth ?? 0;
             const end = headerEndRef.current?.offsetWidth ?? 0;
-            if (window.innerWidth < 1024) return setSideWidth(null);
             const styles = getComputedStyle(row);
             const inner = row.clientWidth - parseFloat(styles.paddingLeft) - parseFloat(styles.paddingRight);
+            // Natural width of the real tabs: the measuring row's last child is the (conditional) More button.
+            const measured = row.querySelector<HTMLElement>('[data-tab-measure]');
+            const tabs = measured ? measured.offsetWidth - ((measured.lastElementChild as HTMLElement | null)?.offsetWidth ?? 0) : 0;
+            const mode = headerMode({ viewport: window.innerWidth, coarse, inner, start, end, tabs });
             const side = Math.ceil(Math.max(start, end));
-            const gap = parseFloat(styles.columnGap) || 12;
-            // Centre only while every tab still fits between two equal side tracks; otherwise the tabs get all the free room.
-            const tabs = row.querySelector<HTMLElement>('[data-tab-measure]')?.offsetWidth ?? 0;
-            setSideWidth(inner - side * 2 - gap * 2 >= Math.max(320, tabs) ? side : null);
+            setLayout((current) => (current.mode === mode && current.side === side ? current : { mode, side }));
         };
         measure();
         const observer = new ResizeObserver(measure);
         [row, headerStartRef.current, headerEndRef.current].forEach((element) => element && observer.observe(element));
         void document.fonts?.ready.then(measure);
+        return () => observer.disconnect();
+    }, [phone, coarse]);
+
+    // The sticky block publishes its height for sticky panels below it, and learns that the page has scrolled from a
+    // sentinel (no scroll listener).
+    const stickyRef = useRef<HTMLDivElement | null>(null);
+    const sentinelRef = useRef<HTMLDivElement | null>(null);
+    const [scrolled, setScrolled] = useState(false);
+    useLayoutEffect(() => {
+        const block = stickyRef.current;
+        if (!block) return;
+        const publish = () => document.documentElement.style.setProperty('--shell-header-h', `${block.offsetHeight}px`);
+        publish();
+        const observer = new ResizeObserver(publish);
+        observer.observe(block);
+        return () => observer.disconnect();
+    }, []);
+    useEffect(() => {
+        const sentinel = sentinelRef.current;
+        if (!sentinel) return;
+        const observer = new IntersectionObserver(([entry]) => setScrolled(!entry!.isIntersecting));
+        observer.observe(sentinel);
         return () => observer.disconnect();
     }, []);
     const page = usePage<SharedPageProps & { sandbox?: { active: boolean; restricted?: boolean } }>();
@@ -135,7 +163,8 @@ export default function ApplicationShell({
     const activeMatch = matchActiveNav(groups, currentPath, currentSearch);
     const activeGroup = groups.find((group) => group.key === activeMatch?.groupKey);
     const breadcrumbs = useMemo(() => buildBreadcrumbs(groups, currentPath, t, currentSearch), [groups, currentPath, currentSearch, t]);
-    const localNav = buildLocalNav(groups, activeMatch, currentPath);
+    const shortcuts = relatedShortcuts(groups, activeMatch, currentPath);
+    const mobileNav = buildMobileNav(groups, activeMatch, { home: t('nav.ia.home'), documents: t('nav.ia.documents') });
 
     /* ---------------- Navigation drawer ---------------- */
     // `hover` = opened from the edge strip (closes when the pointer leaves);
@@ -261,8 +290,36 @@ export default function ApplicationShell({
         else openPinned(button);
     };
 
+    const brandBlock = (
+        <>
+            <button
+                type="button"
+                onClick={(event) => toggleFromMenuButton(event.currentTarget)}
+                aria-label={drawer === 'pinned' ? t('common.closeMenu') : t('common.openMenu')}
+                aria-expanded={drawer === 'pinned'}
+                aria-controls="erp-nav-drawer"
+                data-nav-toggle
+                className={`flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-full transition-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary md:size-10 ${
+                    drawer === 'pinned' ? 'bg-accent-soft text-accent ring-1 ring-accent/30' : 'glass-pill text-ink hover:text-accent'
+                }`}
+            >
+                <IconMenu />
+            </button>
+            <Link href={homeHref} aria-label={`${PRODUCT_NAME} — ${t('nav.dashboard')}`} className="min-w-0 rounded-lg focus-visible:outline-offset-4">
+                <BrandLockup size={34} />
+            </Link>
+        </>
+    );
+    const bell = (
+        <NotificationBell initial={notifications ?? { unread_count: 0, recent: [], poll_seconds: 20, preferences: { sound_enabled: false, sound_volume: 0.5, disabled_categories: [] } }} />
+    );
+    const profile = (
+        <ProfileMenu userName={auth.user?.name} userEmail={auth.user?.email} showSandbox={can('sandbox.access')} groups={groups} accountItems={buildAccountItems(t, tenant, restricted)} themeEntry={phone} />
+    );
+
     return (
         <div className={`app-canvas text-ink ${flush ? 'h-dvh overflow-hidden' : 'min-h-dvh'}`}>
+            <div ref={sentinelRef} aria-hidden="true" className="pointer-events-none absolute top-0 start-0 h-2 w-px" />
             <a
                 href="#erp-main"
                 className="sr-only z-[60] rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-fg focus:not-sr-only focus:fixed focus:top-3 focus:start-3"
@@ -284,7 +341,7 @@ export default function ApplicationShell({
                     aria-expanded={drawer !== 'closed'}
                     aria-hidden={drawer === 'pinned' || undefined}
                     tabIndex={drawer === 'pinned' ? -1 : undefined}
-                    className={`edge-handle fixed start-0 top-1/2 z-[41] flex h-[55px] w-[11px] cursor-pointer items-center justify-center rounded-e-[10px] bg-[linear-gradient(#b9ddd5,#248a7d,#b9ddd5)] text-white opacity-60 shadow-[0_2px_8px_rgb(0_93_86/0.25)] transition-[width,opacity] hover:w-4 hover:opacity-100 focus-visible:w-4 focus-visible:opacity-100 dark:bg-[linear-gradient(#1e4a45,#3fb8ab,#1e4a45)] ${
+                    className={`edge-handle fixed start-0 top-1/2 z-[41] hidden xl:flex h-[55px] w-[11px] cursor-pointer items-center justify-center rounded-e-[10px] bg-[linear-gradient(#b9ddd5,#248a7d,#b9ddd5)] text-white opacity-60 shadow-[0_2px_8px_rgb(0_93_86/0.25)] transition-[width,opacity] hover:w-4 hover:opacity-100 focus-visible:w-4 focus-visible:opacity-100 dark:bg-[linear-gradient(#1e4a45,#3fb8ab,#1e4a45)] ${
                         drawer === 'pinned' ? 'pointer-events-none opacity-0' : ''
                     }`}
                 >
@@ -315,82 +372,79 @@ export default function ApplicationShell({
                 homeHref={homeHref}
             />
 
-            <div className={`lg:ps-[5.625rem] ${flush ? 'flex h-dvh flex-col' : ''}`}>
-                <SandboxBanner />
-                {/* Three-region header: brand (start) · contextual navigation (centered) · user controls (end).
-                    It spans the full viewport above the rail column; the side groups are measured and
-                    given equal tracks so the navigation is centered on the header, not on leftover space. */}
-                <header
-                    className={`z-30 px-2 pt-2 sm:px-3.5 lg:-ms-[5.625rem] ${flush ? 'shrink-0' : page.props.sandbox?.active ? '' : 'sticky top-0'}`}
-                >
-                    <div ref={headerRowRef} className="glass-nav flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[19px] px-2.5 py-1.5 sm:px-4 lg:h-12 lg:flex-nowrap lg:py-0 lg:ps-6 lg:pe-3">
-                        <div className="flex shrink-0 items-center" style={sideWidth ? { width: sideWidth } : undefined}>
-                            <div ref={headerStartRef} className="flex w-max items-center gap-2">
-                                <button
-                                    type="button"
-                                    onClick={(event) => toggleFromMenuButton(event.currentTarget)}
-                                    aria-label={drawer === 'pinned' ? t('common.closeMenu') : t('common.openMenu')}
-                                    aria-expanded={drawer === 'pinned'}
-                                    aria-controls="erp-nav-drawer"
-                                    className={`flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:size-10 ${
-                                        drawer === 'pinned' ? 'bg-accent-soft text-accent ring-1 ring-accent/30' : 'glass-pill text-ink hover:text-accent'
-                                    }`}
-                                >
-                                    <IconMenu />
-                                </button>
-                                <Link href={homeHref} aria-label={`${PRODUCT_NAME} — ${t('nav.dashboard')}`} className="rounded-lg focus-visible:outline-offset-4">
-                                    <BrandLockup size={34} className="[&>span:last-child]:hidden sm:[&>span:last-child]:block" />
-                                </Link>
+            <div className={flush ? 'flex h-dvh flex-col' : ''}>
+                {/* Test Mode bar and header stick together and publish their height. */}
+                <div ref={stickyRef} className={`z-30 ${flush ? 'shrink-0' : 'sticky top-0'}`}>
+                    <SandboxBanner />
+                    <header className="shell-header" data-scrolled={scrolled || undefined} data-layout={phone ? 'phone' : layout.mode}>
+                        {phone ? (
+                            <div className="px-3 pt-[max(0.25rem,env(safe-area-inset-top))] pb-1.5">
+                                <div className="flex h-12 items-center gap-2">
+                                    {brandBlock}
+                                    <div className="ms-auto flex items-center gap-1.5">
+                                        {bell}
+                                        {profile}
+                                    </div>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                    <ContextMenu labelled />
+                                    <div className="ms-auto flex items-center gap-1.5">
+                                        <SearchTrigger onOpen={() => setPaletteOpen(true)} />
+                                        <QuickCreateMenu />
+                                    </div>
+                                </div>
                             </div>
-                        </div>
-
-                        {/* Contextual navigation: its own row below lg, centered track from lg up. */}
-                        <div className="order-last flex w-full min-w-0 justify-center lg:order-none lg:w-auto lg:flex-1">
-                            {activeGroup && activeGroup.items.length > 1 ? (
-                                <ModuleTabs key={activeGroup.key} group={activeGroup} activeHref={activeMatch?.item.href} activeSectionKey={activeMatch?.sectionKey ?? null} />
-                            ) : activeGroup ? (
-                                <p className="hidden items-center gap-2 text-sm font-semibold text-ink lg:flex">
-                                    <span aria-hidden="true" className="text-accent [&>svg]:size-[18px]">
-                                        {activeGroup.icon}
-                                    </span>
-                                    {activeGroup.label}
-                                </p>
-                            ) : null}
-                        </div>
-
-                        <div className="ms-auto flex shrink-0 items-center justify-end lg:ms-0" style={sideWidth ? { width: sideWidth } : undefined}>
-                            <div ref={headerEndRef} className="flex w-max items-center gap-1 sm:gap-2">
-                                <SearchTrigger onOpen={() => setPaletteOpen(true)} />
-                                <ContextMenu />
-                                <QuickCreateMenu />
-                                <ThemeToggle />
-                                <NotificationBell
-                                    initial={
-                                        notifications ?? {
-                                            unread_count: 0,
-                                            recent: [],
-                                            poll_seconds: 20,
-                                            preferences: { sound_enabled: false, sound_volume: 0.5, disabled_categories: [] },
-                                        }
-                                    }
-                                />
-                                <ProfileMenu userName={auth.user?.name} userEmail={auth.user?.email} showSandbox={can('sandbox.access')} groups={groups} accountItems={buildAccountItems(t, tenant, restricted)} />
+                        ) : (
+                            /* Brand (start) · contextual navigation (centre) · controls (end); two rows when they do not fit. */
+                            <div ref={headerRowRef} className={`flex items-center gap-x-3 px-4 sm:px-6 xl:px-8 ${layout.mode === 'stacked' ? 'flex-wrap pt-1' : 'h-[68px] flex-nowrap'}`}>
+                                <div className={`flex shrink-0 items-center ${layout.mode === 'stacked' ? 'h-14' : ''}`} style={layout.mode === 'centered' ? { width: layout.side } : undefined}>
+                                    <div ref={headerStartRef} className="flex w-max items-center gap-3">
+                                        {brandBlock}
+                                    </div>
+                                </div>
+                                <div className={layout.mode === 'stacked' ? 'order-last flex h-[52px] w-full min-w-0 items-center' : 'flex min-w-0 flex-1 items-center'}>
+                                    {activeGroup && (
+                                        <HeaderTabs
+                                            key={activeGroup.key}
+                                            group={activeGroup}
+                                            activeHref={activeMatch?.item.href}
+                                            activeSectionKey={activeMatch?.sectionKey ?? null}
+                                            centered={layout.mode !== 'stacked'}
+                                        />
+                                    )}
+                                </div>
+                                <div className="ms-auto flex shrink-0 items-center justify-end" style={layout.mode === 'centered' ? { width: layout.side } : undefined}>
+                                    <div ref={headerEndRef} className="flex w-max items-center gap-2">
+                                        <SearchTrigger onOpen={() => setPaletteOpen(true)} />
+                                        <ContextMenu />
+                                        <QuickCreateMenu />
+                                        <ThemeToggle />
+                                        {bell}
+                                        {profile}
+                                    </div>
+                                </div>
                             </div>
-                        </div>
-                    </div>
-                </header>
+                        )}
+                    </header>
+                </div>
 
-                {flush ? (
-                    <main id="erp-main" tabIndex={-1} className="min-h-0 flex-1 overflow-hidden focus:outline-none">{children}</main>
-                ) : (
-                    <main id="erp-main" tabIndex={-1} className={`mx-auto min-w-0 px-4 py-5 focus:outline-none sm:px-6 lg:px-7 lg:pt-[18px] lg:pb-12 min-[2000px]:pe-9 ${widthClass}`}>
-                        <FinanceReturnLink />
-                        <Breadcrumbs crumbs={breadcrumbs} />
-                        <LocalNav model={localNav} activeHref={activeMatch?.item.href} />
-                        {children}
-                    </main>
-                )}
+                <div className={`xl:ps-[5.625rem] ${flush ? 'flex min-h-0 flex-1 flex-col' : ''}`}>
+                    {flush ? (
+                        <main id="erp-main" tabIndex={-1} className="min-h-0 flex-1 overflow-hidden focus:outline-none">{children}</main>
+                    ) : (
+                        <main id="erp-main" tabIndex={-1} className={`mx-auto min-w-0 px-4 py-4 focus:outline-none max-md:pb-[calc(var(--shell-bottom-h)+1.25rem)] sm:px-6 lg:px-7 lg:pb-12 min-[2000px]:pe-9 ${widthClass}`}>
+                            <FinanceReturnLink />
+                            <div className="max-md:hidden">
+                                <Breadcrumbs crumbs={breadcrumbs} />
+                            </div>
+                            <PageShortcuts items={shortcuts} />
+                            {children}
+                        </main>
+                    )}
+                </div>
             </div>
+            {/* Full-screen workspaces (POS, template studio) keep their whole height and their own bottom actions. */}
+            {phone && !flush && <MobileNav model={mobileNav} activeHref={activeMatch?.item.href} />}
         </div>
     );
 }
@@ -406,7 +460,7 @@ function IconRail({ groups, activeGroupKey }: { groups: NavGroup[]; activeGroupK
     return (
         <aside
             aria-label={t('shell.mainNavigation')}
-            className="glass-nav fixed start-6 top-1/2 z-30 hidden h-max max-h-[calc(100dvh-8rem)] w-[57px] -translate-y-1/2 flex-col items-center rounded-[25px] py-2.5 lg:flex"
+            className="glass-nav fixed start-6 top-1/2 z-20 hidden h-max max-h-[calc(100dvh-9rem)] w-[57px] -translate-y-1/2 flex-col items-center rounded-[25px] py-2.5 xl:flex"
         >
             <nav className="flex min-h-0 w-full flex-col items-center gap-2 overflow-y-auto px-[9px] [scrollbar-width:none]">
                 {groups.map((group) => {
@@ -706,111 +760,11 @@ function NavDrawer({
 }
 
 /* ====================================================================== */
-/* Contextual header tabs with grouped dropdowns + responsive overflow     */
-/* ====================================================================== */
-
-function ModuleTabs({ group, activeHref, activeSectionKey }: { group: NavGroup; activeHref?: string; activeSectionKey: string | null }) {
-    const { t } = useI18n();
-    const containerRef = useRef<HTMLDivElement | null>(null);
-    const measureRef = useRef<HTMLDivElement | null>(null);
-    const isActive = (entry: NavEntry) => (isNavSection(entry) ? entry.key === activeSectionKey : entry.href === activeHref);
-    const activeIndex = group.items.findIndex(isActive);
-    const [shown, setShown] = useState<number[]>(() => group.items.map((_, index) => index));
-
-    const recompute = useCallback(() => {
-        const container = containerRef.current;
-        const measure = measureRef.current;
-        if (!container || !measure) return;
-        const widths = Array.from(measure.children).map((child) => (child as HTMLElement).offsetWidth + 2);
-        const moreWidth = widths.pop() ?? 96; // last measured child is the More button
-        const next = fitTabs(widths, moreWidth, container.clientWidth, activeIndex);
-        setShown((current) => (current.join() === next.join() ? current : next));
-    }, [activeIndex]);
-
-    useLayoutEffect(() => {
-        recompute();
-        const observer = new ResizeObserver(recompute);
-        if (containerRef.current) observer.observe(containerRef.current);
-        void document.fonts?.ready.then(recompute);
-        return () => observer.disconnect();
-    }, [recompute, group]);
-
-    const visible = group.items.filter((_, index) => shown.includes(index));
-    const overflow = group.items.filter((_, index) => !shown.includes(index));
-    const overflowActive = overflow.some(isActive);
-
-    return (
-        <nav aria-label={t('shell.moduleNavigation')} ref={containerRef} className="relative w-full min-w-0">
-            {/* Measuring row mirrors the real tab widths (bold, the widest state). The zero-size clipping wrapper
-                keeps it from widening the page. */}
-            <div aria-hidden="true" className="pointer-events-none invisible absolute top-0 start-0 size-0 overflow-hidden">
-                <div ref={measureRef} data-tab-measure className="flex w-max gap-0.5 whitespace-nowrap [&>*]:shrink-0">
-                    {group.items.map((entry) => (
-                        <span key={entryKey(entry)} className={tabClass(true)}>
-                            {entry.label}
-                        </span>
-                    ))}
-                    <span className={tabClass(true)}>
-                        <IconMore />
-                        {t('shell.more')}
-                        <IconChevronDown />
-                    </span>
-                </div>
-            </div>
-
-            <ul className="flex min-w-0 items-center gap-0.5 lg:justify-center">
-                {visible.map((entry) => {
-                    const active = isActive(entry);
-                    const target = entryItem(entry).href;
-                    return (
-                        <li key={entryKey(entry)} className={active ? 'min-w-0' : 'shrink-0'}>
-                            <Link href={target} aria-current={active ? (target === activeHref ? 'page' : 'true') : undefined} className={`${tabClass(active)} max-w-full`}>
-                                <span className="truncate">{entry.label}</span>
-                            </Link>
-                        </li>
-                    );
-                })}
-                {overflow.length > 0 && (
-                    <li className="shrink-0">
-                        {/* One link per hidden tab: sections are never expanded here, their pages live in the local navigation. */}
-                        <Dropdown
-                            label={t('shell.more')}
-                            icon={<IconMore />}
-                            active={overflowActive}
-                            buttonClassName={tabClass(overflowActive)}
-                            align="end"
-                            width="w-60"
-                        >
-                            {overflow.map((entry) => (
-                                <MenuLink key={entryKey(entry)} href={entryItem(entry).href} active={isActive(entry)} icon={entry.icon}>
-                                    {entry.label}
-                                </MenuLink>
-                            ))}
-                        </Dropdown>
-                    </li>
-                )}
-            </ul>
-        </nav>
-    );
-}
-
-const entryKey = (entry: NavEntry) => (isNavSection(entry) ? entry.key : entry.href);
-
-function tabClass(active: boolean) {
-    // Editorial tabs: quiet text, a petrol underline marks the current page/section.
-    return `relative inline-flex min-h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-sm tracking-[-0.01em] 2xl:text-base transition-soft after:pointer-events-none after:absolute after:inset-x-2.5 after:bottom-0 after:h-[3px] after:rounded-full after:transition-soft lg:min-h-12 lg:rounded-none 2xl:px-3.5 2xl:after:inset-x-3 ${
-        active
-            ? 'font-bold text-ink after:bg-primary'
-            : 'font-medium text-ink-muted after:bg-transparent hover:text-ink hover:after:bg-line-strong data-[active]:text-ink'
-    }`;
-}
-
-/* ====================================================================== */
 /* Header controls                                                        */
 /* ====================================================================== */
 
 const iconButton =
-    'glass-pill relative flex size-9 cursor-pointer items-center justify-center rounded-full text-ink-muted transition-soft hover:text-ink sm:size-10 [&>svg]:size-[18px]';
+    'glass-pill relative flex size-10 cursor-pointer items-center justify-center rounded-full text-ink-muted transition-soft hover:text-ink [&>svg]:size-[18px]';
 
 function ContextSelects() {
     const { t } = useI18n();
@@ -864,34 +818,35 @@ function SearchTrigger({ onOpen }: { onOpen: () => void }) {
             title={`${t('palette.title')} (${mac ? '⌘' : 'Ctrl'} K)`}
             aria-haspopup="dialog"
             aria-keyshortcuts="Control+K Meta+K"
-            className="glass-pill flex size-9 shrink-0 cursor-pointer items-center justify-center gap-2.5 rounded-full text-sm text-ink-muted transition-soft hover:text-ink sm:size-10 2xl:w-auto 2xl:min-w-[11.5rem] 2xl:ps-3 2xl:pe-1.5 [&>svg]:size-[18px]"
+            className="glass-pill flex size-11 shrink-0 cursor-pointer items-center justify-center gap-2.5 rounded-full text-sm text-ink-muted transition-soft hover:text-ink md:size-10 lg:max-xl:w-auto lg:max-xl:min-w-[11rem] lg:max-xl:ps-3 lg:max-xl:pe-1.5 2xl:w-auto 2xl:min-w-[11.5rem] 2xl:ps-3 2xl:pe-1.5 [&>svg]:size-[18px]"
         >
             <IconSearch />
-            <span className="hidden flex-1 text-start text-[13px] 2xl:inline">{t('palette.trigger')}</span>
-            <kbd className="hidden rounded-md border border-line bg-raised px-1.5 py-0.5 font-sans text-[11px] font-medium text-ink-muted 2xl:inline">{mac ? '⌘ K' : 'Ctrl K'}</kbd>
+            <span className="hidden flex-1 text-start text-[13px] lg:max-xl:inline 2xl:inline">{t('palette.trigger')}</span>
+            <kbd className="hidden rounded-md border border-line bg-raised px-1.5 py-0.5 font-sans text-[11px] font-medium text-ink-muted lg:max-xl:inline 2xl:inline">{mac ? '⌘ K' : 'Ctrl K'}</kbd>
         </button>
     );
 }
 
 /** Organization/store context — compact trigger showing the active store, selects inside. */
-function ContextMenu() {
+function ContextMenu({ labelled = false }: { labelled?: boolean }) {
     const { t } = useI18n();
     const { tenant } = usePage<SharedPageProps>().props;
     const summary = tenant.store?.name ?? tenant.organization?.name ?? t('shell.storeContext');
     return (
-        <div className="hidden sm:block">
+        <div className="min-w-0">
             <Dropdown
                 label={t('shell.context')}
                 icon={
                     <span className="flex min-w-0 items-center gap-2">
                         <IconStore />
-                        <span className="hidden max-w-40 truncate text-[13px] font-semibold text-ink 2xl:inline">{summary}</span>
+                        <span className={`max-w-40 truncate text-[13px] font-semibold text-ink md:max-lg:max-w-24 ${labelled ? 'inline' : 'hidden md:max-xl:inline 2xl:inline'}`}>{summary}</span>
+                        {(labelled || undefined) && <IconChevronDown />}
                     </span>
                 }
                 hideLabel
                 align="end"
                 width="w-72"
-                buttonClassName="glass-pill flex min-h-10 min-w-10 cursor-pointer items-center justify-center gap-2 rounded-full px-2.5 text-ink-muted transition-soft hover:text-ink 2xl:px-3 [&_svg]:size-[17px]"
+                buttonClassName="glass-pill flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-2 rounded-full px-3 text-ink-muted transition-soft hover:text-ink md:min-h-10 md:min-w-10 [&_svg]:size-[17px]"
             >
                 <div className="p-2">
                     <p className="mb-3 text-sm font-semibold text-ink">{t('shell.context')}</p>
@@ -921,7 +876,7 @@ function QuickCreateMenu() {
             icon={<IconPlus />}
             align="end"
             width="w-60"
-            buttonClassName="btn-gradient flex min-h-9 cursor-pointer items-center gap-1 rounded-full px-2.5 text-sm font-semibold text-primary-fg transition-soft hover:bg-primary-hover sm:min-h-10 md:gap-1.5 md:px-4 [&_span]:hidden md:[&_span]:inline"
+            buttonClassName="btn-gradient flex min-h-11 cursor-pointer items-center gap-1 rounded-full px-3 text-sm font-semibold text-primary-fg transition-soft hover:bg-primary-hover md:min-h-10 md:gap-1.5 lg:px-4 [&_span]:hidden lg:[&_span]:inline"
         >
             {actions.map((action) => (
                 <MenuLink key={action.href} href={action.href} icon={action.icon}>
@@ -932,7 +887,7 @@ function QuickCreateMenu() {
     );
 }
 
-function ThemeToggle() {
+function useTheme() {
     const { t } = useI18n();
     const [dark, setDark] = useState(false);
     useEffect(() => {
@@ -949,7 +904,11 @@ function ThemeToggle() {
             /* storage unavailable */
         }
     };
-    const label = dark ? t('shell.themeLight') : t('shell.themeDark');
+    return { dark, toggle, label: dark ? t('shell.themeLight') : t('shell.themeDark') };
+}
+
+function ThemeToggle() {
+    const { dark, toggle, label } = useTheme();
     return (
         <button type="button" onClick={toggle} aria-label={label} title={label} aria-pressed={dark} className={iconButton}>
             {dark ? <IconSun /> : <IconMoon />}
@@ -957,8 +916,9 @@ function ThemeToggle() {
     );
 }
 
-function ProfileMenu({ userName, userEmail, showSandbox, groups, accountItems }: { userName?: string; userEmail?: string; showSandbox: boolean; groups: NavGroup[]; accountItems: NavItem[] }) {
+function ProfileMenu({ userName, userEmail, showSandbox, groups, accountItems, themeEntry }: { userName?: string; userEmail?: string; showSandbox: boolean; groups: NavGroup[]; accountItems: NavItem[]; themeEntry: boolean }) {
     const { t } = useI18n();
+    const theme = useTheme();
     const pages = navItems(groups);
     const users = pages.find((item) => item.href.endsWith('/users-access'));
     const company = pages.find((item) => item.href === '/document-profile');
@@ -974,7 +934,7 @@ function ProfileMenu({ userName, userEmail, showSandbox, groups, accountItems }:
             hideLabel
             align="end"
             width="w-64"
-            buttonClassName="glass-pill flex cursor-pointer items-center rounded-full p-1 transition-soft hover:ring-2 hover:ring-accent/30"
+            buttonClassName="glass-pill flex min-h-11 min-w-11 cursor-pointer items-center justify-center rounded-full p-1 transition-soft hover:ring-2 hover:ring-accent/30 md:min-h-10 md:min-w-10"
         >
             <div className="px-3 py-2">
                 <p className="text-sm font-semibold text-ink">{userName}</p>
@@ -990,6 +950,14 @@ function ProfileMenu({ userName, userEmail, showSandbox, groups, accountItems }:
             {company && <MenuLink href={company.href}>{t('common.organizationSettings')}</MenuLink>}
             {showSandbox && <MenuLink href="/test-mode">{t('sandboxPage.title')}</MenuLink>}
             <div className="my-1 border-t border-line" />
+            {themeEntry && (
+                <button type="button" onClick={theme.toggle} className="flex min-h-11 w-full cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-start text-sm text-ink transition-soft hover:bg-sage">
+                    <span aria-hidden="true" className="text-ink-faint">
+                        {theme.dark ? <IconSun /> : <IconMoon />}
+                    </span>
+                    {theme.label}
+                </button>
+            )}
             <LocaleSwitcher />
             <div className="my-1 border-t border-line" />
             <button

@@ -452,7 +452,7 @@ export default function DocumentProfile({
                             )}
                         </Section>
 
-                        <div className="sticky bottom-4 z-10 flex justify-end rounded-card border border-line bg-surface/95 p-3 shadow-pop backdrop-blur">
+                        <div className="sticky bottom-[calc(var(--shell-bottom-h)+1rem)] z-10 flex justify-end rounded-card border border-line bg-surface/95 p-3 shadow-pop backdrop-blur">
                             <Button
                                 type="submit"
                                 loading={form.processing}

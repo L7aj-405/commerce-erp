@@ -40,7 +40,8 @@ export type NavItem = {
 };
 export type NavSection = { key: string; label: string; icon: ReactNode; items: NavItem[] };
 export type NavEntry = NavItem | NavSection;
-export type NavGroup = { key: string; label: string; icon: ReactNode; items: NavEntry[] };
+/** `shortLabel` is used where space is tight (the phone bottom bar). */
+export type NavGroup = { key: string; label: string; shortLabel?: string; icon: ReactNode; items: NavEntry[] };
 export type NavMatch = { groupKey: string; sectionKey: string | null; item: NavItem };
 
 type Tenant = SharedPageProps['tenant'];
@@ -62,6 +63,7 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
         {
             key: 'dashboard',
             label: t('nav.dashboard'),
+            shortLabel: t('nav.ia.home'),
             icon: <IconDashboard />,
             items: [
                 { href: '/platform', label: t('nav.dashboard'), icon: <IconHome /> },
@@ -138,6 +140,7 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
         {
             key: 'inventory',
             label: t('nav.ia.stockGroup'),
+            shortLabel: t('nav.ia.stockShort'),
             icon: <IconWarehouse />,
             items: [
                 { href: '/inventory/stock', testMode: true, label: t('nav.stockState'), permission: 'inventory.view', related: [INVENTORY_INTEGRITY], icon: <IconWarehouse /> },
@@ -182,6 +185,7 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
             // payments and vice versa. No `needsStore` on the reporting pages: they consolidate the whole organization.
             key: 'finance-clients',
             label: t('nav.section.financeClients'),
+            shortLabel: t('nav.ia.financeClientsShort'),
             icon: <IconWallet />,
             items: [
                 // Relocated pages (advances, instruments, credit, journal) stay reachable under their own URLs through the
@@ -200,6 +204,7 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
         {
             key: 'finance',
             label: t('nav.group.finance'),
+            shortLabel: t('nav.finance'),
             icon: <IconBank />,
             items: [
                 // /finance/personnel is a not-yet-built page: the route stays, it is no longer a menu destination.
@@ -366,26 +371,78 @@ export const entryItem = (entry: NavEntry): NavItem => (isNavSection(entry) ? en
 
 export const firstNavItem = (group: NavGroup): NavItem => entryItem(group.items[0]!);
 
-export type LocalNavModel = { label: string; tabs: NavItem[]; related: NavItem[] };
+/**
+ * The pages a header tab offers in its floating submenu: the section's permitted pages, contextual actions excluded.
+ * Empty when there is no choice to make, and the tab is then a direct link.
+ */
+export function submenuItems(entry: NavEntry): NavItem[] {
+    if (!isNavSection(entry)) return [];
+    const primary = entry.items.filter((item) => !item.contextual);
+    return primary.length > 1 ? primary : [];
+}
 
 /**
- * Level 3 for the current page: the sibling pages of the active section (only when there is a choice to make) and the
- * shortcuts the active page declares. Both come from the already permission-filtered groups. Shortcuts appear on the
- * page itself, not on its record / form pages.
+ * Shortcuts the active page declares to pages listed elsewhere, already permission-filtered. They appear on the page
+ * itself, not on its record or form pages. (Sibling pages of a section live in the header submenu, never twice.)
  */
-export function buildLocalNav(groups: NavGroup[], match: NavMatch | undefined, currentPath: string): LocalNavModel | null {
-    if (!match) return null;
-    const section = groups
-        .find((group) => group.key === match.groupKey)
-        ?.items.find((entry): entry is NavSection => isNavSection(entry) && entry.key === match.sectionKey);
-    const primary = section?.items.filter((item) => !item.contextual) ?? [];
-    const tabs = primary.length > 1 ? primary : [];
+export function relatedShortcuts(groups: NavGroup[], match: NavMatch | undefined, currentPath: string): NavItem[] {
+    if (!match || currentPath !== hrefPath(match.item.href)) return [];
     const all = navItems(groups);
-    const related =
-        currentPath === hrefPath(match.item.href)
-            ? (match.item.related ?? []).flatMap((href) => all.filter((item) => item.href === href))
-            : [];
-    return tabs.length === 0 && related.length === 0 ? null : { label: section?.label ?? match.item.label, tabs, related };
+    return (match.item.related ?? []).flatMap((href) => all.filter((item) => item.href === href));
+}
+
+export type MobileSlot = {
+    key: string;
+    label: string;
+    icon: ReactNode;
+    entries: NavEntry[];
+    /** Set when the slot leads to exactly one page; otherwise it opens a sheet listing the entries. */
+    href?: string;
+    active: boolean;
+};
+export type MobileNav = { slots: MobileSlot[]; more: NavGroup[]; moreActive: boolean };
+
+/** Bottom bar of the phone layout: at most this many destinations, "Plus" included. */
+export const MOBILE_SLOTS = 5;
+const DOCUMENTS = 'sales-documents';
+// The rest of the dashboard group (Mon travail, Alertes…) is never a slot of its own: it sits behind "Plus".
+const MOBILE_PRIORITY = ['sales', 'inventory', 'purchasing', 'contacts', 'catalog', 'finance-clients', 'finance', 'settings', 'administration'];
+
+/**
+ * Derived only from the permission-filtered groups: Accueil, then Documents, Ventes and Stock when the member has them,
+ * otherwise the next groups they do have. Everything else is behind "Plus".
+ */
+export function buildMobileNav(groups: NavGroup[], match: NavMatch | undefined, labels: { home: string; documents: string }): MobileNav {
+    const slot = (key: string, label: string, icon: ReactNode, entries: NavEntry[], active: boolean): MobileSlot => {
+        const pages = entries.flatMap((entry) => (isNavSection(entry) ? entry.items.filter((item, _, all) => !item.contextual || all.length === 1) : [entry]));
+        return { key, label, icon, entries, href: pages.length === 1 ? pages[0]!.href : undefined, active };
+    };
+    const slots: MobileSlot[] = [];
+    const dashboard = groups.find((group) => group.key === 'dashboard');
+    const home = dashboard?.items.find((entry): entry is NavItem => !isNavSection(entry) && entry.href === '/platform');
+    if (home) slots.push(slot('home', labels.home, home.icon, [home], match?.item.href === home.href));
+
+    const documents = groups.find((group) => group.key === 'sales')?.items.find((entry): entry is NavSection => isNavSection(entry) && entry.key === DOCUMENTS);
+    if (documents) slots.push(slot('documents', labels.documents, documents.icon, [documents], match?.sectionKey === DOCUMENTS));
+
+    // The dashboard group without its home page: reachable from "Plus" when it still holds something.
+    const remaining = groups.map((group) => (group.key === 'dashboard' ? { ...group, items: group.items.filter((entry) => entry !== home) } : group)).filter((group) => group.items.length > 0);
+    const used = new Set<string>();
+    for (const key of MOBILE_PRIORITY) {
+        if (slots.length >= MOBILE_SLOTS - 1) break;
+        const group = remaining.find((candidate) => candidate.key === key);
+        if (!group) continue;
+        // A sales access made of documents only is already the Documents destination.
+        if (documents && group.key === 'sales' && group.items.length === 1) {
+            used.add(group.key);
+            continue;
+        }
+        used.add(group.key);
+        const active = match?.groupKey === group.key && !(documents && match.sectionKey === DOCUMENTS) && match.item.href !== home?.href;
+        slots.push(slot(group.key, group.shortLabel ?? group.label, group.icon, group.items, active));
+    }
+    const more = remaining.filter((group) => !used.has(group.key));
+    return { slots, more, moreActive: Boolean(match) && !slots.some((item) => item.active) };
 }
 
 /**
