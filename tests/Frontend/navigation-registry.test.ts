@@ -569,3 +569,10 @@ test('finance page tabs never offer a page the member may not open', () => {
     assert.deepEqual(keys('collections', ['finance.view', 'payments.view']), ['settlements', 'advances', 'refunds', 'instruments']);
     assert.deepEqual(keys('reports', ['finance.receivables.view']), []);
 });
+
+test('the payments list stays discoverable for finance users: from Encaissements, and in the menu under Test Mode', () => {
+    const both = ['payments.view', 'finance.view'];
+    assert.ok(!hrefs(visible(both)).includes('/payments'));
+    assert.ok(hrefs(visible(both, { restricted: true, sandbox: true })).includes('/payments'));
+    assert.match(readFileSync(path.join(root, 'resources/js/pages/Finance/Encaissements.tsx'), 'utf8'), /canListPayments && <ButtonLink href="\/payments"/);
+});

@@ -337,7 +337,8 @@ export function visibleNavGroups(groups: NavGroup[], tenant: Tenant, restricted 
     const allowed = (item: NavItem) =>
         hasPermission(tenant, item.permission) &&
         [item.alsoRequires ?? []].flat().every(holds) &&
-        (!item.hideWith || !holds(item.hideWith)) &&
+        // The richer entry supersedes it only where that entry is served: Test Mode closes Finance reporting.
+        (!item.hideWith || restricted || !holds(item.hideWith)) &&
         (!item.needsStore || tenant.store !== null) &&
         (!item.organizationAdmin || Boolean(tenant.administers_mcp)) &&
         (!restricted || Boolean(item.testMode));
