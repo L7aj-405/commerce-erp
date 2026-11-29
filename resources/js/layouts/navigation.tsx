@@ -234,7 +234,7 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
         {
             key: 'settings',
             label: t('nav.settings'),
-            icon: <IconSettings />,
+            icon: <IconSliders />,
             items: [
                 {
                     key: 'settings-organization',
@@ -244,7 +244,7 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
                         ...(tenant.organization
                             ? [{ href: '/document-profile', label: t('nav.ia.company'), permission: SETTINGS_PERMISSIONS, icon: <IconBuilding /> }]
                             : []),
-                        { href: '/settings/stores', label: t('nav.stores'), permission: 'stores.view', aliases: ['/stores'], icon: <IconPin /> },
+                        { href: '/settings/stores', label: t('nav.stores'), permission: 'stores.view', icon: <IconPin /> },
                         { href: '/contacts/settings', label: t('nav.ia.contactSettings'), permission: 'contacts.view', icon: <IconContact /> },
                     ],
                 },
@@ -550,6 +550,7 @@ export function IconSync() { return <svg {...s}><path d="M4 12a8 8 0 0 1 13.7-5.
 export function IconShield() { return <svg {...s}><path d="M12 3 5 6v5c0 4.5 2.8 8 7 10 4.2-2 7-5.5 7-10V6l-7-3Z" /></svg>; }
 export function IconChecklist() { return <svg {...s}><path d="M9 6h11M9 12h11M9 18h11" /><path d="m3.5 6 1.5 1.5L7.5 5M3.5 12l1.5 1.5L7.5 11M3.5 18l1.5 1.5L7.5 17" /></svg>; }
 export function IconSettings() { return <svg {...s}><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z" /><path d="M3 12h2M19 12h2M12 3v2M12 19v2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4" /></svg>; }
+export function IconSliders() { return <svg {...s}><path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="17" r="2" /></svg>; }
 export function IconTrash() { return <svg {...s}><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5" /></svg>; }
 export function IconFolder() { return <svg {...s}><path d="M3 6h7l2 3h9v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z" /></svg>; }
 export function IconPercent() { return <svg {...s}><path d="M19 5 5 19" /><circle cx="7" cy="7" r="2" /><circle cx="17" cy="17" r="2" /></svg>; }

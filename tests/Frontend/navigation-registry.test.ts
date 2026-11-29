@@ -395,7 +395,6 @@ test('record, form, filtered and legacy URLs highlight the right page', () => {
         '/finance/commissions/salespeople/2': 'finance /finance/commissions',
         '/financial-accounts/5/movements': 'finance /financial-accounts',
         '/document-profile/studio': 'settings /document-profile/studio',
-        '/stores/4': 'settings /settings/stores',
         '/integrations/woocommerce/stock-tasks': 'settings /integrations/woocommerce/stock-tasks',
         '/work/team/3': 'dashboard /work/team',
         '/my-commissions': 'dashboard /my-commissions',
