@@ -1,19 +1,24 @@
 // Run: npm run test:frontend  (this file alone: node --experimental-strip-types --test tests/Frontend/navigation-registry.test.ts)
 //
-// Guards the single permission-aware navigation registry (resources/js/layouts/navigation.tsx):
-// the seven-group architecture, deep-link preservation, permission / store / feature-flag / Test Mode
-// filtering and FR/AR label coverage. Pure data checks: no browser, no request, no database.
+// Guards the single permission-aware navigation registry (resources/js/layouts/navigation.tsx): the ten-group
+// architecture, effective access compared with the previous navigation, permission / store / feature-flag / Test Mode
+// filtering, active state, breadcrumbs, local navigation, header overflow and FR/AR labels.
+// Pure data checks: no browser, no request, no database.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { createServer, type ViteDevServer } from 'vite';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-type Item = { href: string; label: string };
+type Item = { href: string; label: string; permission?: string | string[]; alsoRequires?: string; hideWith?: string; needsStore?: boolean; aliases?: string[]; related?: string[]; contextual?: boolean };
 type Entry = Item & { key?: string; items?: Item[] };
 type Group = { key: string; label: string; items: Entry[] };
+type Baseline = { commit: string; items: (Item & { group: string; labelKey: string })[] };
 
 const root = path.resolve(import.meta.dirname, '../..');
+// The navigation as it was before the ten-group reorganisation (generated from that commit's registry).
+const baseline = JSON.parse(readFileSync(path.join(import.meta.dirname, 'support/navigation-baseline.json'), 'utf8')) as Baseline;
 let server: ViteDevServer;
 let nav: any;
 let i18n: { fr: Record<string, string>; ar: Record<string, string> };
@@ -36,337 +41,442 @@ after(async () => {
     await server?.close();
 });
 
-const GROUP_ORDER = ['dashboard', 'sales', 'contacts', 'purchasing', 'finance', 'inventory', 'catalog', 'administration'];
+type Options = { store?: boolean; organization?: number | null; sandbox?: boolean; supplierInvoices?: boolean; locale?: 'fr' | 'ar' };
 
-/** Every destination of the previous navigation: none may disappear (deep links, authorization unchanged). */
-const LEGACY_HREFS = [
-    '/platform', '/work', '/pos', '/sales/orders', '/quotations', '/invoices', '/delivery-notes', '/sales/returns', '/my-commissions',
-    '/catalog/products', '/catalog/categories', '/catalog/brands', '/catalog/products/import', '/catalog/purchase-prices', '/catalog/non-stock-items',
-    '/inventory/stock', '/inventory/movements', '/inventory/transfers', '/inventory/transfer-requests', '/inventory/warehouses',
-    '/procurement', '/procurement/purchase-orders', '/procurement/supplier-requests', '/procurement/out-of-stock-articles', '/procurement/suppliers',
-    '/finance', '/finance/ventes', '/finance/ca-encaisse', '/finance/creances', '/finance/situation-fin-de-mois',
-    '/finance/commissions', '/finance/commissions/ledger', '/finance/commissions/rules', '/finance/facturation', '/finance/factures-fournisseurs',
-    '/finance/encaissements', '/payments', '/financial-accounts', '/finance/journal',
-    '/sales/customers', '/contacts', '/integrations/woocommerce', '/integrations/woocommerce/stock-tasks',
-    '/activity', '/system-health', '/organizations/9/users-access', '/document-profile', '/document-profile/studio', '/settings/stores',
-    '/quotation-settings', '/customer-credit-settings', '/document-stamp', '/return-policy', '/email-settings', '/organization-backups', '/settings/data-reset',
-    '/settings/ai-mcp', '/account/notifications', '/catalog/tax-rates',
-];
-
-const tenant = (permissions: string[], opts: { store?: boolean; organization?: boolean } = {}) =>
-    ({ permissions, store: opts.store === false ? null : { id: 1 }, organization: opts.organization === false ? null : { id: 9 } }) as any;
-
-// Superset of every permission string used by the registry, derived from the registry itself.
-const everyPermission = (groups: Group[]) => {
-    const found = new Set<string>();
-    const walk = (value: any) => {
-        if (Array.isArray(value)) value.forEach(walk);
-        else if (value && typeof value === 'object') {
-            if (value.permission) [value.permission].flat().forEach((p: string) => found.add(p));
-            if (value.alsoRequires) found.add(value.alsoRequires);
-            if (value.items) walk(value.items);
-        }
-    };
-    walk(groups);
-    return [...found];
-};
-
+const tenant = (permissions: string[], opts: Options = {}) =>
+    ({
+        permissions,
+        store: opts.store === false ? null : { id: 1 },
+        organization: opts.organization === null ? null : { id: opts.organization ?? 9 },
+    }) as any;
 const tFor = (locale: 'fr' | 'ar') => (key: string) => i18n[locale][key] ?? `MISSING:${key}`;
+const registry = (permissions: string[], opts: Options = {}) =>
+    nav.buildNavGroups(tFor(opts.locale ?? 'fr'), tenant(permissions, opts), opts.sandbox ?? false, opts.supplierInvoices ?? true) as Group[];
+const visible = (permissions: string[], opts: Options = {}) => nav.visibleNavGroups(registry(permissions, opts), tenant(permissions, opts)) as Group[];
 const flat = (groups: Group[]): Item[] => groups.flatMap((g) => g.items.flatMap((e) => (e.items ? e.items : [e])));
-const build = (locale: 'fr' | 'ar', t: any, sandbox = false, supplierInvoices = true) => nav.buildNavGroups(tFor(locale), t, sandbox, supplierInvoices) as Group[];
-const full = (locale: 'fr' | 'ar' = 'fr', sandbox = false, supplierInvoices = true) => {
-    const permissions = everyPermission(build(locale, tenant([]), sandbox, supplierInvoices));
-    const t = tenant(permissions);
-    return nav.visibleNavGroups(build(locale, t, sandbox, supplierInvoices), t) as Group[];
-};
+const hrefs = (groups: Group[]) => flat(groups).map((i) => i.href);
+const everyPermission = () => [
+    ...new Set([...flat(registry([])), ...baseline.items].flatMap((i) => [...[i.permission ?? []].flat(), ...(i.alsoRequires ? [i.alsoRequires] : []), ...(i.hideWith ? [i.hideWith] : [])])),
+];
+const full = (opts: Options = {}) => visible(everyPermission(), opts);
+const group = (groups: Group[], key: string) => groups.find((g) => g.key === key)!;
+/** [tab label, [page hrefs]] for one group. */
+const shape = (groups: Group[], key: string) => group(groups, key).items.map((e) => [e.label, (e.items ?? [e]).map((i) => i.href)]);
 
-test('exposes exactly the eight target groups in order (Contacts is a standalone module)', () => {
-    assert.deepEqual(full().map((g) => g.key), GROUP_ORDER);
-    assert.deepEqual(full().map((g) => g.label), [
-        'Vue d’ensemble', 'Ventes', 'Contacts', 'Achats & Fournisseurs', 'Finance & Trésorerie', 'Stock & Entrepôts', 'Catalogue', 'Administration',
-    ]);
-});
+// ---------------------------------------------------------------- Architecture
 
-test('keeps every legacy destination reachable and lists none twice', () => {
-    const groups = full();
-    const hrefs = flat(groups).map((i) => i.href);
-    for (const href of LEGACY_HREFS) {
-        // Reachable = listed in the navigation, or an explicit alias of a listed entry (Finance clients keeps legacy URLs alive).
-        const alias = (nav.matchActiveNav(groups, href)?.item.aliases ?? []).includes(href);
-        assert.ok(hrefs.includes(href) || alias, `legacy destination missing from navigation: ${href}`);
-    }
-    assert.equal(new Set(hrefs).size, hrefs.length, 'a destination is listed twice');
-});
-
-test('hides entries the user may not open and never leaks group names', () => {
-    const t = tenant(['products.view']);
-    const groups = nav.visibleNavGroups(build('fr', t), t) as Group[];
-    // Administration remains only for the two entries that carry no permission today (per-user notifications and the
-    // member-visible AI/MCP page, as before this redesign); nothing permission-gated leaks.
-    assert.deepEqual(groups.map((g) => g.key), ['dashboard', 'catalog', 'administration']);
-    assert.deepEqual(flat(groups).map((i) => i.href), ['/platform', '/catalog/products', '/account/notifications', '/settings/ai-mcp']);
-
-    const none = nav.visibleNavGroups(build('fr', tenant([])), tenant([])) as Group[];
-    assert.deepEqual(none.map((g) => g.key), ['dashboard', 'administration']);
-    assert.deepEqual(flat(none).map((i) => i.href), ['/platform', '/account/notifications', '/settings/ai-mcp']);
-});
-
-test('the inventory integrity center needs its own view permission', () => {
-    const listed = (permissions: string[]) => {
-        const t = tenant(permissions);
-        return flat(nav.visibleNavGroups(build('fr', t), t)).some((item) => item.href === '/settings/maintenance/inventory-integrity');
-    };
-    assert.equal(listed(['inventory.integrity.view']), true);
-    assert.equal(listed(['inventory.view', 'inventory.adjust', 'system.data_reset']), false);
-});
-
-test('store-bound entries disappear without an active store', () => {
-    const permissions = everyPermission(build('fr', tenant([])));
-    const t = tenant(permissions, { store: false });
-    const hrefs = flat(nav.visibleNavGroups(build('fr', t), t)).map((i) => i.href);
-    for (const href of ['/pos', '/sales/orders', '/quotations', '/invoices', '/delivery-notes', '/sales/returns', '/procurement/supplier-requests', '/payments']) {
-        assert.ok(!hrefs.includes(href), `${href} must need an active store`);
-    }
-    assert.ok(hrefs.includes('/finance/clients/encaissements'), 'organization-wide Finance reporting stays reachable');
-});
-
-test('supplier invoices stay behind the kill switch and Test Mode', () => {
-    const has = (groups: Group[]) => flat(groups).some((i) => i.href.startsWith('/finance/factures-fournisseurs'));
-    assert.equal(has(full('fr', false, true)), true);
-    assert.equal(has(full('fr', false, false)), false, 'feature flag off');
-    assert.equal(has(full('fr', true, true)), false, 'Test Mode');
-});
-
-test('supplier invoices live under Achats & Fournisseurs, not Finance, with the same route and permission', () => {
-    const groups = full();
-    const where = (href: string) => groups.find((g) => g.items.some((e) => e.href === href || e.items?.some((i) => i.href === href)))?.key;
-    assert.equal(where('/finance/factures-fournisseurs'), 'purchasing');
-    const all = build('fr', tenant([])).flatMap((g) => g.items.flatMap((e: any) => e.items ?? [e])) as any[];
-    assert.equal(all.find((i) => i.href === '/finance/factures-fournisseurs').permission, 'supplier_invoices.view');
-    // Purchase orders, requirements and suppliers stay clearly reachable.
-    for (const href of ['/procurement/purchase-orders', '/procurement']) assert.equal(where(href), 'purchasing');
-    // The supplier directory moved to Contacts; its URL stays an alias of the Fournisseurs view.
-    assert.equal(nav.matchActiveNav(groups, '/procurement/suppliers/3')?.groupKey, 'contacts');
-});
-
-const FINANCE_CLIENTS = [
-    ['/finance/clients', 'Vue financière clients'],
-    ['/finance/clients/comptes', 'Comptes clients'],
-    ['/finance/clients/facturation', 'Factures & avoirs'],
-    ['/finance/clients/encaissements', 'Encaissements & instruments'],
-    ['/finance/clients/creances', 'Recouvrement & crédit'],
-    ['/finance/clients/rapports', 'Rapports & journal'],
+const ARCHITECTURE: [string, string, [string, string[]][]][] = [
+    ['dashboard', 'Tableau de bord', [
+        ['Tableau de bord', ['/platform']],
+        ['Mon travail', ['/work', '/work/recurring', '/work/templates', '/my-commissions']],
+        ['Équipe', ['/work/team']],
+        ['Alertes', ['/work/attention']],
+    ]],
+    ['sales', 'Ventes', [
+        ['POS', ['/pos']],
+        ['Devis', ['/quotations']],
+        ['Commandes', ['/sales/orders']],
+        ['Documents', ['/invoices', '/delivery-notes']],
+        ['Retours', ['/sales/returns']],
+    ]],
+    ['contacts', 'Contacts', [
+        ['Répertoire', ['/contacts', '/contacts?role=internal', '/contacts?scope=external']],
+        ['Clients', ['/contacts?role=client']],
+        ['Fournisseurs', ['/contacts?role=supplier']],
+        ['Partenaires', ['/contacts?group=partners']],
+    ]],
+    ['purchasing', 'Achats', [
+        ['Approvisionnements', ['/procurement']],
+        ['Commandes fournisseurs', ['/procurement/purchase-orders']],
+        ['Consultations', ['/procurement/supplier-requests']],
+        ['Articles à traiter', ['/procurement/out-of-stock-articles']],
+    ]],
+    ['inventory', 'Stock & Logistique', [
+        ['État du stock', ['/inventory/stock']],
+        ['Mouvements', ['/inventory/movements']],
+        ['Transferts', ['/inventory/transfers']],
+        ['Demandes de transfert', ['/inventory/transfer-requests']],
+        ['Entrepôts', ['/inventory/warehouses']],
+    ]],
+    ['catalog', 'Catalogue', [
+        ['Produits', ['/catalog/products', '/catalog/products/import']],
+        ['Articles hors stock', ['/catalog/non-stock-items']],
+        ['Prix d’achat', ['/catalog/purchase-prices']],
+        ['Référentiels', ['/catalog/categories', '/catalog/brands', '/catalog/units', '/catalog/tax-rates']],
+    ]],
+    ['finance-clients', 'Finance clients', [
+        ['Synthèse', ['/finance/clients']],
+        ['Comptes', ['/finance/clients/comptes']],
+        ['Facturation', ['/finance/clients/facturation']],
+        ['Encaissements', ['/finance/clients/encaissements']],
+        ['Recouvrement', ['/finance/clients/creances']],
+        ['Rapports', ['/finance/clients/rapports']],
+    ]],
+    ['finance', 'Finance & Trésorerie', [
+        ['Synthèse', ['/finance']],
+        ['Trésorerie', ['/financial-accounts']],
+        ['Fournisseurs', ['/finance/factures-fournisseurs', '/finance/situation-fin-de-mois/echeanciers-fournisseurs']],
+        ['Clôture', ['/finance/situation-fin-de-mois', '/finance/situation-fin-de-mois/charges-recurrentes']],
+        ['Commissions', ['/finance/commissions', '/finance/commissions/ledger', '/finance/commissions/rules']],
+    ]],
+    ['settings', 'Paramètres', [
+        ['Organisation', ['/document-profile', '/settings/stores', '/contacts/settings']],
+        ['Documents', ['/document-profile/studio', '/document-stamp']],
+        ['Règles commerciales', ['/quotation-settings', '/return-policy', '/customer-credit-settings']],
+        ['Intégrations', ['/email-settings', '/integrations/woocommerce', '/integrations/woocommerce/stock-tasks', '/settings/ai-mcp']],
+    ]],
+    ['administration', 'Administration', [
+        ['Utilisateurs & accès', ['/organizations/9/users-access']],
+        ['Activité', ['/activity']],
+        ['Maintenance', ['/system-health', '/settings/maintenance/inventory-integrity']],
+        ['Données', ['/organization-backups', '/settings/data-reset']],
+    ]],
 ];
 
-test('Finance & Trésorerie has the approved six areas and Finance clients lists exactly six entries in order', () => {
-    const finance = full().find((g) => g.key === 'finance')!;
-    assert.deepEqual(finance.items.map((e) => e.href ?? e.key), [
-        '/finance', 'finance-clients', 'finance-suppliers', 'finance-staff', 'finance-treasury', 'finance-steering',
-    ]);
-    assert.deepEqual(finance.items.map((e) => e.label), [
-        'Vue d’ensemble', 'Finance clients', 'Finance fournisseurs', 'Finance du personnel', 'Trésorerie générale', 'Pilotage financier',
-    ]);
-    const clients = finance.items.find((e: any) => e.key === 'finance-clients') as any;
-    // The tenth item (/payments) exists only for users WITHOUT finance.view; with it, exactly the six approved entries remain.
-    assert.deepEqual(clients.items.map((i: Item) => [i.href, i.label]), FINANCE_CLIENTS);
+test('exposes exactly the ten approved groups, in order, with their tabs and pages', () => {
+    const groups = full();
+    assert.deepEqual(groups.map((g) => [g.key, g.label]), ARCHITECTURE.map(([key, label]) => [key, label]));
+    for (const [key, , tabs] of ARCHITECTURE) assert.deepEqual(shape(groups, key), tabs, key);
 });
 
-test('other Finance areas keep their existing destinations and the supplier-invoices entry stays under Achats', () => {
-    const finance = full().find((g) => g.key === 'finance')!;
-    const hrefs = (key: string) => (finance.items.find((e: any) => e.key === key) as any).items.map((i: Item) => i.href);
-    assert.deepEqual(hrefs('finance-suppliers'), ['/finance/situation-fin-de-mois/echeanciers-fournisseurs']);
-    assert.deepEqual(hrefs('finance-staff'), ['/finance/commissions', '/finance/commissions/ledger', '/finance/commissions/rules', '/finance/personnel']);
-    assert.deepEqual(hrefs('finance-treasury'), ['/financial-accounts']);
-    assert.deepEqual(hrefs('finance-steering'), ['/finance/situation-fin-de-mois', '/finance/situation-fin-de-mois/charges-recurrentes']);
-    // The single outgoing-payment entry point keeps its honest label.
-    const monthEnd = (finance.items.find((e: any) => e.key === 'finance-steering') as any).items[0];
-    assert.match(monthEnd.label, /fournisseurs/i);
-    assert.match(monthEnd.label, /fin de mois/i);
-    // Customer money never sits in a supplier / staff / treasury / steering area.
-    for (const key of ['finance-suppliers', 'finance-staff', 'finance-treasury', 'finance-steering']) {
-        assert.ok(!hrefs(key).some((h: string) => h.startsWith('/finance/clients') || h === '/payments' || h === '/finance/encaissements'), key);
+test('no header ever carries more than six tabs, whatever the permissions, and no page is listed twice', () => {
+    const all = everyPermission();
+    for (const permissions of [all, ...all.map((p) => all.filter((other) => other !== p)), [], ['payments.view']]) {
+        for (const g of visible(permissions)) assert.ok(g.items.length <= nav.MAX_PRIMARY_ENTRIES, `${g.key}: ${g.items.length} tabs`);
+        const list = hrefs(visible(permissions));
+        assert.equal(new Set(list).size, list.length, 'a destination is listed twice');
     }
 });
 
-test('Finance clients entries keep the permissions of the pages they front, and Comptes clients needs both permissions', () => {
-    const items = build('fr', tenant([])).find((g) => g.key === 'finance')!.items.find((e: any) => e.key === 'finance-clients') as any;
-    for (const item of items.items.filter((i: any) => i.href.startsWith('/finance/clients'))) assert.equal(item.permission, 'finance.view', item.href);
-    assert.equal(items.items.find((i: any) => i.href === '/finance/clients/comptes').alsoRequires, 'customers.view');
-    const onlyFinance = tenant(['finance.view']);
-    const hrefs = flat(nav.visibleNavGroups(build('fr', onlyFinance), onlyFinance)).map((i) => i.href);
-    assert.ok(!hrefs.includes('/finance/clients/comptes'), 'finance.view alone must not expose customer accounts');
-    assert.ok(hrefs.includes('/finance/clients/rapports'));
-    const both = tenant(['finance.view', 'customers.view']);
-    assert.ok(flat(nav.visibleNavGroups(build('fr', both), both)).some((i) => i.href === '/finance/clients/comptes'));
-});
+// ---------------------------------------------------------------- Effective access, before and after
 
-test('a payments-only user keeps their direct (store-bound) entry; Finance users reach /payments from Encaissements clients', () => {
-    const hrefsFor = (permissions: string[], store = true) => {
-        const t = tenant(permissions, { store });
-        return flat(nav.visibleNavGroups(build('fr', t), t)).map((i) => i.href);
-    };
-    assert.ok(hrefsFor(['payments.view']).includes('/payments'));
-    assert.ok(!hrefsFor(['payments.view'], false).includes('/payments'), 'needs an active store');
-    assert.ok(!hrefsFor(['payments.view', 'finance.view']).includes('/payments'));
-    const groups = full();
-    assert.equal(nav.matchActiveNav(groups, '/payments/12')?.item.href, '/finance/clients/encaissements');
-});
+/** Not menu destinations any more, but still reachable: the account menu, and an unbuilt page whose route is kept. */
+const RELOCATED = ['/account/notifications', '/finance/personnel'];
+/** Pages that existed behind the old Work page tabs and are now listed by the registry, with the server's rule. */
+const SURFACED: Record<string, string[]> = {
+    '/work/team': ['follow_ups.manage_all'],
+    '/work/attention': ['quotations.view', 'invoices.view', 'sales_orders.view'],
+    '/work/recurring': ['follow_ups.view'],
+    '/work/templates': ['follow_ups.manage_all'],
+};
 
-test('moved entries keep their permission', () => {
-    const items = flat(full());
-    const permissionOf = (href: string) => (build('fr', tenant([])).flatMap((g) => g.items.flatMap((e: any) => e.items ?? [e])) as any[]).find((i) => i.href === href)?.permission;
-    assert.ok(items.some((i) => i.href === '/catalog/tax-rates'));
-    assert.equal(permissionOf('/catalog/tax-rates'), 'tax_rates.view');
-    assert.equal(permissionOf('/catalog/units'), 'units.view');
-    // The customer directory is the Clients view of Contacts: still reachable with customers.view alone.
-    assert.deepEqual(permissionOf('/contacts?role=client'), ['contacts.view', 'customers.view']);
-    assert.deepEqual(permissionOf('/contacts?role=supplier'), ['contacts.view', 'suppliers.view']);
-});
+/** The previous visibility rules, applied to the frozen previous registry. */
+function before_(permissions: string[], opts: Options) {
+    const has = (p: string) => permissions.includes(p);
+    return baseline.items
+        .filter(
+            (i) =>
+                (!i.permission || [i.permission].flat().some(has)) &&
+                (!i.alsoRequires || has(i.alsoRequires)) &&
+                (!i.hideWith || !has(i.hideWith)) &&
+                (!i.needsStore || opts.store !== false) &&
+                (opts.organization !== null || !(i.href.startsWith('/organizations/') || i.href.startsWith('/document-profile'))) &&
+                (((opts.supplierInvoices ?? true) && !opts.sandbox) || !i.href.startsWith('/finance/factures-fournisseurs')),
+        )
+        .map((i) => i.href);
+}
 
-test('deep links highlight the right group (longest prefix wins)', () => {
-    const groups = full();
-    const m = (p: string) => nav.matchActiveNav(groups, p);
-    assert.equal(m('/sales/orders/42')?.groupKey, 'sales');
-    assert.equal(m('/sales/customers/7/edit')?.groupKey, 'contacts');
-    assert.equal(m('/procurement/purchase-orders/5')?.item.href, '/procurement/purchase-orders');
-    assert.equal(m('/procurement/suppliers/3')?.groupKey, 'contacts');
-    assert.equal(m('/catalog/tax-rates')?.groupKey, 'catalog');
-    assert.equal(m('/integrations/woocommerce/stock-tasks')?.groupKey, 'administration');
-    assert.equal(m('/finance/commissions/ledger/12')?.groupKey, 'finance');
-    // Legacy URLs highlight their Finance clients entry; deeper URLs keep the longest match.
-    assert.equal(m('/finance/facturation')?.item.href, '/finance/clients/facturation');
-    assert.equal(m('/finance/encaissements')?.item.href, '/finance/clients/encaissements');
-    assert.equal(m('/finance/creances')?.item.href, '/finance/clients/creances');
-    assert.equal(m('/finance/journal')?.item.href, '/finance/clients/rapports');
-    assert.equal(m('/finance/ventes')?.item.href, '/finance/clients/rapports');
-    assert.equal(m('/finance/ca-encaisse')?.item.href, '/finance/clients/rapports');
-    assert.equal(m('/finance/clients/comptes/42')?.item.href, '/finance/clients/comptes');
-    assert.equal(m('/finance/situation-fin-de-mois/echeanciers-fournisseurs/3')?.item.href, '/finance/situation-fin-de-mois/echeanciers-fournisseurs');
-    assert.equal(m('/finance/situation-fin-de-mois')?.item.href, '/finance/situation-fin-de-mois');
-    assert.equal(m('/financial-accounts/5/movements')?.item.href, '/financial-accounts');
-});
+function accessCases() {
+    const all = everyPermission();
+    const cases: string[][] = [[], all];
+    for (let a = 0; a < all.length; a++) {
+        cases.push([all[a]!], all.filter((_, index) => index !== a));
+        for (let b = a + 1; b < all.length; b++) cases.push([all[a]!, all[b]!]);
+    }
+    // Deterministic pseudo-random custom roles.
+    let seed = 20261129;
+    const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+    for (let n = 0; n < 1500; n++) {
+        const density = random();
+        cases.push(all.filter(() => random() < density));
+    }
+    return cases;
+}
 
-test('every label resolves in French and Arabic (no raw key, Arabic differs from French)', () => {
-    for (const locale of ['fr', 'ar'] as const) {
-        const groups = build(locale, tenant(everyPermission(build('fr', tenant([])))));
-        const labels = groups.flatMap((g) => [g.label, ...g.items.flatMap((e: any) => [e.label, ...(e.items ?? []).map((i: Item) => i.label)])]);
-        for (const label of labels) {
-            assert.ok(label && !label.startsWith('MISSING:'), `${locale}: unresolved label ${label}`);
+test('no authorized destination disappears and nothing new opens up, for isolated, paired and random custom roles', () => {
+    const contexts: Options[] = [{}, { store: false }, { sandbox: true }, { supplierInvoices: false }, { organization: null }];
+    for (const opts of contexts) {
+        for (const permissions of accessCases()) {
+            const old = new Set(before_(permissions, opts));
+            const now = new Set(hrefs(visible(permissions, opts)));
+            for (const href of old) {
+                if (!RELOCATED.includes(href)) assert.ok(now.has(href), `lost ${href} for [${permissions}] ${JSON.stringify(opts)}`);
+            }
+            for (const href of now) {
+                if (old.has(href)) continue;
+                assert.ok(href in SURFACED, `newly exposed ${href} for [${permissions}] ${JSON.stringify(opts)}`);
+                assert.ok(SURFACED[href]!.some((p) => permissions.includes(p)), `${href} shown without its permission`);
+            }
         }
     }
-    for (const key of Object.keys(i18n.fr).filter((k) => k.startsWith('nav.group.') || k.startsWith('nav.section.'))) {
-        assert.ok(i18n.ar[key], `Arabic translation missing for ${key}`);
-        assert.notEqual(i18n.ar[key], i18n.fr[key], `${key} is not translated to Arabic`);
+});
+
+test('every retained destination keeps its permission, AND / hide / store conditions and legacy aliases', () => {
+    const current = new Map(flat(registry([])).map((i) => [i.href, i]));
+    for (const old of baseline.items.filter((i) => !RELOCATED.includes(i.href))) {
+        const item = current.get(old.href);
+        assert.ok(item, `${old.href} is gone`);
+        for (const field of ['permission', 'alsoRequires', 'hideWith', 'needsStore'] as const) assert.deepEqual(item![field], old[field], `${old.href} ${field}`);
+        for (const alias of old.aliases ?? []) assert.ok(item!.aliases?.includes(alias), `${old.href} lost alias ${alias}`);
     }
 });
 
-test('breadcrumbs follow the registry, add a terminal crumb on deeper URLs and stay empty off-registry', () => {
+test('every previous URL still resolves to a highlighted entry or is a personal account page', () => {
     const groups = full();
-    const t = tFor('fr');
-    const crumbs = (p: string) => nav.buildBreadcrumbs(groups, p, t) as { label: string; href?: string }[];
-    assert.deepEqual(crumbs('/platform'), []);
-    assert.deepEqual(crumbs('/unknown/page'), []);
-    assert.deepEqual(crumbs('/procurement/purchase-orders'), [
-        { label: 'Achats & Fournisseurs', href: '/procurement/purchase-orders' },
-        { label: 'Commandes fournisseur' },
-    ]);
-    const detail = crumbs('/procurement/purchase-orders/5');
-    assert.deepEqual(detail.map((c) => c.label), ['Achats & Fournisseurs', 'Commandes fournisseur', 'Détail']);
+    const account = (nav.buildAccountItems(tFor('fr')) as Item[]).map((i) => i.href);
+    for (const old of baseline.items) {
+        for (const url of [old.href, ...(old.aliases ?? [])]) {
+            // A cashier-only entry is replaced by its Finance entry for finance users.
+            const [p, search] = url.split('?');
+            assert.ok(account.includes(url) || nav.matchActiveNav(groups, p, search ?? ''), `no destination for ${url}`);
+        }
+    }
+});
+
+test('a single child permission reaches that page and shows nothing else that is permission-gated', () => {
+    const open = hrefs(visible([]));
+    assert.deepEqual(open, ['/platform', '/settings/ai-mcp'], 'member-level pages only');
+    for (const item of flat(registry([]))) {
+        if (!item.permission) continue;
+        const permissions = [[item.permission].flat()[0]!, ...(item.alsoRequires ? [item.alsoRequires] : [])];
+        const groups = visible(permissions);
+        const list = hrefs(groups);
+        assert.ok(list.includes(item.href), `${item.href} unreachable with ${permissions}`);
+        for (const other of flat(groups)) assert.ok(!other.permission || [other.permission].flat().some((p) => permissions.includes(p)), `${other.href} leaked`);
+        for (const g of groups) assert.ok(g.items.length > 0 && g.items.every((e) => !e.items || e.items.length > 0), 'empty group or section kept');
+    }
+});
+
+test('the default destination of a group is the first page the user may open', () => {
+    const first = (permissions: string[], key: string, opts: Options = {}) => nav.firstNavItem(group(visible(permissions, opts), key)).href;
+    assert.equal(first(everyPermission(), 'sales'), '/pos');
+    assert.equal(first(['delivery_notes.view'], 'sales'), '/delivery-notes');
+    assert.equal(first(['products.import'], 'catalog'), '/catalog/products/import');
+    assert.equal(first(['tax_rates.view'], 'catalog'), '/catalog/tax-rates');
+    assert.equal(first(['commissions.own.view'], 'dashboard'), '/platform');
+    assert.equal(first(['payments.view'], 'finance-clients'), '/payments');
+    assert.equal(first(['commissions.rules.view'], 'finance'), '/finance/commissions/rules');
+    assert.equal(first(['inventory.integrity.view'], 'administration'), '/settings/maintenance/inventory-integrity');
+    assert.equal(first(['contacts.view'], 'settings'), '/contacts/settings');
+});
+
+test('isolated profiles: import, own commissions, payments, finance, inventory and maintenance only', () => {
+    const keys = (permissions: string[]) => visible(permissions).map((g) => g.key);
+    assert.deepEqual(keys(['products.import']), ['dashboard', 'catalog', 'settings']);
+
+    const commissions = visible(['commissions.own.view']);
+    assert.deepEqual(shape(commissions, 'dashboard'), [['Tableau de bord', ['/platform']], ['Mon travail', ['/my-commissions']]]);
+    assert.ok(!keys(['commissions.own.view']).includes('sales'));
+
+    const cashier = visible(['payments.view']);
+    assert.deepEqual(shape(cashier, 'finance-clients'), [['Paiements clients', ['/payments']]]);
+    assert.ok(!cashier.some((g) => g.key === 'finance'), 'no organization-wide reporting for a cashier');
+    assert.ok(!hrefs(visible(['payments.view'], { store: false })).includes('/payments'), 'needs an active store');
+    assert.ok(!hrefs(visible(['payments.view', 'finance.view'])).includes('/payments'));
+
+    const finance = visible(['finance.view']);
+    assert.deepEqual(group(finance, 'finance-clients').items.map((e) => e.label), ['Synthèse', 'Facturation', 'Encaissements', 'Recouvrement', 'Rapports']);
+    assert.deepEqual(shape(finance, 'finance'), [['Synthèse', ['/finance']]]);
+
+    assert.deepEqual(keys(['inventory.view']), ['dashboard', 'inventory', 'settings']);
+    assert.deepEqual(keys(['system.health.view', 'inventory.integrity.view']), ['dashboard', 'settings', 'administration']);
+    assert.ok(!hrefs(visible(['inventory.view', 'inventory.adjust', 'system.data_reset'])).includes('/settings/maintenance/inventory-integrity'));
+});
+
+test('store-bound pages disappear without an active store; consolidated finance reporting stays', () => {
+    const list = hrefs(full({ store: false }));
+    for (const href of ['/pos', '/sales/orders', '/quotations', '/invoices', '/delivery-notes', '/sales/returns', '/procurement/supplier-requests', '/payments']) {
+        assert.ok(!list.includes(href), `${href} must need an active store`);
+    }
+    assert.ok(list.includes('/finance/clients/encaissements'));
+    assert.ok(!full({ store: false }).some((g) => g.key === 'sales'), 'an empty group is removed');
+});
+
+test('switching organization re-targets organization URLs and requires one for company pages', () => {
+    assert.ok(hrefs(full({ organization: 41 })).includes('/organizations/41/users-access'));
+    assert.ok(!hrefs(full({ organization: 41 })).includes('/organizations/9/users-access'));
+    const none = hrefs(full({ organization: null }));
+    assert.ok(!none.some((h) => h.startsWith('/organizations/') || h.startsWith('/document-profile')));
+});
+
+test('supplier invoices stay behind the kill switch and Test Mode, shortcuts included', () => {
+    for (const [opts, expected] of [[{}, true], [{ supplierInvoices: false }, false], [{ sandbox: true }, false]] as [Options, boolean][]) {
+        const groups = full(opts);
+        assert.equal(hrefs(groups).includes('/finance/factures-fournisseurs'), expected, JSON.stringify(opts));
+        const model = nav.buildLocalNav(groups, nav.matchActiveNav(groups, '/procurement'), '/procurement');
+        assert.equal((model?.related ?? []).length === 1, expected, 'purchasing shortcut');
+    }
+});
+
+// ---------------------------------------------------------------- Local navigation
+
+const local = (permissions: string[], url: string) => {
+    const [p, search] = url.split('?');
+    const groups = visible(permissions);
+    const model = nav.buildLocalNav(groups, nav.matchActiveNav(groups, p, search ?? ''), p);
+    return model && { tabs: model.tabs.map((i: Item) => i.href), related: model.related.map((i: Item) => i.href) };
+};
+
+test('local navigation lists the permitted pages of the active section and only offers a real choice', () => {
+    const all = everyPermission();
+    assert.deepEqual(local(all, '/work')?.tabs, ['/work', '/work/recurring', '/work/templates', '/my-commissions']);
+    assert.deepEqual(local(all, '/finance/commissions/ledger/4')?.tabs, ['/finance/commissions', '/finance/commissions/ledger', '/finance/commissions/rules']);
+    assert.deepEqual(local(all, '/document-stamp')?.tabs, ['/document-profile/studio', '/document-stamp']);
+    assert.equal(local(['delivery_notes.view'], '/delivery-notes'), null, 'a single page needs no local tabs');
+    assert.equal(local(all, '/quotations'), null);
+    assert.equal(local(all, '/finance/clients/comptes'), null, 'finance client pages keep their own page tabs');
+});
+
+test('product import is a contextual action: never a tab beside the directory, still the entry for import-only users', () => {
+    assert.equal(local(['products.view', 'products.import'], '/catalog/products'), null);
+    assert.equal(local(['products.import'], '/catalog/products/import'), null);
+    const groups = visible(['products.import']);
+    assert.equal(nav.firstNavItem(group(groups, 'catalog')).href, '/catalog/products/import');
+    assert.match(readFileSync(path.join(root, 'resources/js/pages/Catalog/Products/Index.tsx'), 'utf8'), /href="\/catalog\/products\/import"/);
+});
+
+test('shortcuts to Inventory Integrity and supplier invoices follow their own permissions', () => {
+    assert.deepEqual(local(['inventory.view', 'inventory.integrity.view'], '/inventory/stock')?.related, ['/settings/maintenance/inventory-integrity']);
+    assert.equal(local(['inventory.view'], '/inventory/stock'), null);
+    assert.deepEqual(local(['procurement.view', 'supplier_invoices.view'], '/procurement/purchase-orders')?.related, ['/finance/factures-fournisseurs']);
+    assert.equal(local(['procurement.view'], '/procurement/purchase-orders'), null);
+    assert.equal(local(['procurement.view', 'supplier_invoices.view'], '/procurement/purchase-orders/5'), null, 'not on record pages');
+});
+
+// ---------------------------------------------------------------- Active state and breadcrumbs
+
+test('record, form, filtered and legacy URLs highlight the right page', () => {
+    const groups = full();
+    const at = (url: string) => {
+        const [p, search] = url.split('?');
+        const match = nav.matchActiveNav(groups, p, search ?? '');
+        return match && `${match.groupKey} ${match.item.href}`;
+    };
+    const cases: Record<string, string> = {
+        '/sales/orders/42': 'sales /sales/orders',
+        '/sales/orders/42/edit': 'sales /sales/orders',
+        '/sales/orders/42/returns/create': 'sales /sales/orders',
+        '/sales/returns/3': 'sales /sales/returns',
+        '/sales/exchanges/8': 'sales /sales/returns',
+        '/credit-notes/2': 'sales /invoices',
+        '/delivery-notes/5': 'sales /delivery-notes',
+        '/quotations/create': 'sales /quotations',
+        '/catalog/products/12': 'catalog /catalog/products',
+        '/catalog/products/12/edit': 'catalog /catalog/products',
+        '/catalog/products/import/4': 'catalog /catalog/products/import',
+        '/inventory/transfers/operations/abc': 'inventory /inventory/transfers',
+        '/inventory/transfer-requests/7/edit': 'inventory /inventory/transfer-requests',
+        '/contacts/parties/12': 'contacts /contacts',
+        '/contacts?search=acme': 'contacts /contacts',
+        '/contacts?role=client&search=ac': 'contacts /contacts?role=client',
+        '/contacts?role=internal': 'contacts /contacts?role=internal',
+        '/contacts?scope=external': 'contacts /contacts?scope=external',
+        '/contacts?group=partners': 'contacts /contacts?group=partners',
+        '/contacts/create?role%5B%5D=client': 'contacts /contacts?role=client',
+        '/contacts/settings': 'settings /contacts/settings',
+        '/sales/customers/7/edit': 'contacts /contacts?role=client',
+        '/procurement/suppliers/3': 'contacts /contacts?role=supplier',
+        '/procurement/purchase-orders/5': 'purchasing /procurement/purchase-orders',
+        '/payments/12': 'finance-clients /finance/clients/encaissements',
+        '/finance/clients/avances': 'finance-clients /finance/clients/encaissements',
+        '/finance/clients/instruments': 'finance-clients /finance/clients/encaissements',
+        '/finance/clients/credit': 'finance-clients /finance/clients/creances',
+        '/finance/clients/journal': 'finance-clients /finance/clients/rapports',
+        '/finance/clients/comptes/42': 'finance-clients /finance/clients/comptes',
+        '/finance/facturation': 'finance-clients /finance/clients/facturation',
+        '/finance/encaissements': 'finance-clients /finance/clients/encaissements',
+        '/finance/creances': 'finance-clients /finance/clients/creances',
+        '/finance/ventes': 'finance-clients /finance/clients/rapports',
+        '/finance/ca-encaisse': 'finance-clients /finance/clients/rapports',
+        '/finance/journal': 'finance-clients /finance/clients/rapports',
+        '/finance/personnel': 'finance /finance',
+        '/finance/factures-fournisseurs/3/modifier': 'finance /finance/factures-fournisseurs',
+        '/finance/situation-fin-de-mois/echeanciers-fournisseurs/3': 'finance /finance/situation-fin-de-mois/echeanciers-fournisseurs',
+        '/finance/commissions/salespeople/2': 'finance /finance/commissions',
+        '/financial-accounts/5/movements': 'finance /financial-accounts',
+        '/document-profile/studio': 'settings /document-profile/studio',
+        '/stores/4': 'settings /settings/stores',
+        '/integrations/woocommerce/stock-tasks': 'settings /integrations/woocommerce/stock-tasks',
+        '/work/team/3': 'dashboard /work/team',
+        '/my-commissions': 'dashboard /my-commissions',
+    };
+    for (const [url, expected] of Object.entries(cases)) assert.equal(at(url), expected, url);
+});
+
+test('a cashier sees their payments entry highlighted', () => {
+    assert.equal(nav.matchActiveNav(visible(['payments.view']), '/payments/7')?.item.href, '/payments');
+});
+
+test('breadcrumbs name group, section and page without repeating a label', () => {
+    const groups = full();
+    const labels = (url: string) => {
+        const [p, search] = url.split('?');
+        return (nav.buildBreadcrumbs(groups, p, tFor('fr'), search ?? '') as { label: string }[]).map((c) => c.label);
+    };
+    assert.deepEqual(labels('/platform'), []);
+    assert.deepEqual(labels('/unknown/page'), []);
+    assert.deepEqual(labels('/work'), ['Tableau de bord', 'Mon travail']);
+    assert.deepEqual(labels('/contacts?role=client'), ['Contacts', 'Clients']);
+    assert.deepEqual(labels('/contacts/parties/5'), ['Contacts', 'Répertoire', 'Tous les contacts', 'Détail']);
+    assert.deepEqual(labels('/sales/customers/7/edit'), ['Contacts', 'Clients', 'Modification']);
+    assert.deepEqual(labels('/catalog/products/create'), ['Catalogue', 'Produits', 'Création']);
+    assert.deepEqual(labels('/payments/7'), ['Finance clients', 'Encaissements', 'Détail']);
+    assert.deepEqual(labels('/finance/factures-fournisseurs/nouvelle'), ['Finance & Trésorerie', 'Fournisseurs', 'Factures fournisseurs', 'Création']);
+    assert.deepEqual(labels('/finance/encaissements'), ['Finance clients', 'Encaissements']);
+    assert.deepEqual(labels('/return-policy'), ['Paramètres', 'Règles commerciales', 'Politique de retour']);
+    const detail = nav.buildBreadcrumbs(groups, '/procurement/purchase-orders/5', tFor('fr')) as { href?: string }[];
     assert.equal(detail[1]!.href, '/procurement/purchase-orders');
     assert.equal(detail[2]!.href, undefined);
-    assert.deepEqual(crumbs('/finance/factures-fournisseurs/nouvelle').map((c) => c.label), ['Achats & Fournisseurs', 'Factures fournisseurs', 'Création']);
-    assert.deepEqual(crumbs('/sales/customers/7/edit').map((c) => c.label), ['Contacts', 'Clients', 'Modification']);
-    assert.deepEqual(crumbs('/finance/encaissements').map((c) => c.label), ['Finance & Trésorerie', 'Finance clients', 'Encaissements & instruments']);
-    assert.deepEqual(crumbs('/finance/clients/encaissements').map((c) => c.label), ['Finance & Trésorerie', 'Finance clients', 'Encaissements & instruments']);
-    assert.deepEqual(crumbs('/payments/7').map((c) => c.label), ['Finance & Trésorerie', 'Finance clients', 'Encaissements & instruments', 'Détail']);
-    assert.deepEqual(crumbs('/finance/clients/comptes/42').map((c) => c.label), ['Finance & Trésorerie', 'Finance clients', 'Comptes clients', 'Détail']);
 });
 
 test('breadcrumbs never reveal a page the user may not open', () => {
-    const t = tenant(['products.view']);
-    const groups = nav.visibleNavGroups(build('fr', t), t) as Group[];
-    assert.deepEqual(nav.buildBreadcrumbs(groups, '/finance/encaissements', tFor('fr')), []);
+    assert.deepEqual(nav.buildBreadcrumbs(visible(['products.view']), '/finance/encaissements', tFor('fr')), []);
+});
+
+// ---------------------------------------------------------------- Header overflow
+
+test('overflow keeps the active tab visible, keeps registry order and uses More only when needed', () => {
+    const widths = [100, 100, 100, 100, 100, 100];
+    assert.deepEqual(nav.fitTabs(widths, 80, 600, 5), [0, 1, 2, 3, 4, 5]);
+    assert.deepEqual(nav.fitTabs(widths, 80, 400, 0), [0, 1, 2]);
+    assert.deepEqual(nav.fitTabs(widths, 80, 400, 5), [0, 1, 5]);
+    assert.deepEqual(nav.fitTabs(widths, 80, 120, 3), [3], 'phone width: the current page and More');
+    assert.deepEqual(nav.fitTabs(widths, 80, 120, -1), []);
+});
+
+// ---------------------------------------------------------------- Account, quick actions, labels
+
+test('personal account pages belong to the user menu, not to any business group', () => {
+    const account = (nav.buildAccountItems(tFor('fr')) as Item[]).map((i) => [i.href, i.label]);
+    assert.deepEqual(account, [
+        ['/account/profile', 'Mon profil'],
+        ['/security', 'Sécurité'],
+        ['/security/sessions', 'Sessions actives'],
+        ['/account/notifications', 'Préférences de notification'],
+    ]);
+    const listed = hrefs(full());
+    for (const [href] of account) assert.ok(!listed.includes(href!), href);
 });
 
 test('quick actions point at genuine creation workflows and respect permission, flag and Test Mode', () => {
-    const t = (permissions: string[]) => tenant(permissions);
     const all = ['pos.access', 'supplier_invoices.manage', 'products.create', 'contacts.create', 'procurement.manage'];
-    const hrefs = (permissions: string[], options?: object) => (nav.buildQuickActions(tFor('fr'), t(permissions), options) as Item[]).map((a) => a.href);
+    const actions = (permissions: string[], options?: object) => (nav.buildQuickActions(tFor('fr'), tenant(permissions), options) as Item[]).map((a) => a.href);
     const on = { supplierInvoicesEnabled: true, sandboxActive: false };
-    assert.deepEqual(hrefs(all, on), ['/pos', '/finance/factures-fournisseurs/nouvelle', '/catalog/products/create', '/contacts/create']);
-    // "New purchase" must not point at the procurement list any more, and no standalone PO creation is invented.
-    assert.ok(!hrefs(all, on).includes('/procurement'));
-    assert.ok(!hrefs(all, { ...on, supplierInvoicesEnabled: false }).includes('/finance/factures-fournisseurs/nouvelle'), 'flag off');
-    assert.ok(!hrefs(all, { ...on, sandboxActive: true }).includes('/finance/factures-fournisseurs/nouvelle'), 'Test Mode');
-    assert.ok(!hrefs(['pos.access'], on).includes('/finance/factures-fournisseurs/nouvelle'), 'permission');
-    assert.deepEqual(hrefs([], on), []);
+    assert.deepEqual(actions(all, on), ['/pos', '/finance/factures-fournisseurs/nouvelle', '/catalog/products/create', '/contacts/create']);
+    assert.ok(!actions(all, { ...on, supplierInvoicesEnabled: false }).includes('/finance/factures-fournisseurs/nouvelle'), 'flag off');
+    assert.ok(!actions(all, { ...on, sandboxActive: true }).includes('/finance/factures-fournisseurs/nouvelle'), 'Test Mode');
+    assert.deepEqual(actions([], on), []);
 });
 
-// ---------------------------------------------------------------- Unified Contacts (Phase 2)
-
-const CONTACT_VIEWS = [
-    ['/contacts', 'Tous les contacts'],
-    ['/contacts?role=client', 'Clients'],
-    ['/contacts?role=supplier', 'Fournisseurs'],
-    ['/contacts?role=internal', 'Contacts internes'],
-    ['/contacts?scope=external', 'Contacts externes'],
-    ['/contacts?group=partners', 'Partenaires & prestataires'],
-    ['/contacts/settings', 'Paramètres'],
-];
-
-test('Contacts is a standalone module with the approved seven entries; Ventes no longer lists customers; Achats no longer lists suppliers', () => {
-    const groups = full();
-    const contacts = groups.find((g) => g.key === 'contacts')!;
-    assert.deepEqual(contacts.items.map((i) => [i.href, i.label]), CONTACT_VIEWS);
-    const sales = groups.find((g) => g.key === 'sales')!;
-    assert.equal(sales.label, 'Ventes');
-    assert.ok(!flat([sales]).some((i) => i.href === '/sales/customers' || i.href === '/contacts'), 'no customer or contact directory under Ventes');
-    assert.ok(!flat([groups.find((g) => g.key === 'purchasing')!]).some((i) => i.href === '/procurement/suppliers'), 'no supplier directory under Achats');
-    // The other sales and purchasing entries are untouched.
-    for (const href of ['/pos', '/sales/orders', '/quotations', '/invoices', '/delivery-notes', '/sales/returns']) assert.ok(flat([sales]).some((i) => i.href === href), href);
-});
-
-test('a query-string entry highlights its own view; the plain directory and detail pages highlight "Tous les contacts"', () => {
-    const groups = full();
-    const at = (p: string, search = '') => nav.matchActiveNav(groups, p, search)?.item.href;
-    assert.equal(at('/contacts'), '/contacts');
-    assert.equal(at('/contacts', 'role=client'), '/contacts?role=client');
-    assert.equal(at('/contacts', 'role=client&search=ac'), '/contacts?role=client');
-    assert.equal(at('/contacts', 'role=supplier'), '/contacts?role=supplier');
-    assert.equal(at('/contacts', 'role=internal'), '/contacts?role=internal');
-    assert.equal(at('/contacts', 'scope=external'), '/contacts?scope=external');
-    assert.equal(at('/contacts', 'group=partners'), '/contacts?group=partners');
-    assert.equal(at('/contacts', 'search=acme'), '/contacts', 'an unrelated filter keeps the general directory active');
-    assert.equal(at('/contacts/parties/12'), '/contacts');
-    assert.equal(at('/contacts/create'), '/contacts');
-    assert.equal(at('/contacts/create', 'role%5B%5D=client'), '/contacts?role=client', 'Nouveau client highlights Clients');
-    assert.equal(at('/contacts/settings'), '/contacts/settings');
-    // Legacy URLs highlight the matching view (bookmarks and internal links keep working).
-    assert.equal(at('/sales/customers/25'), '/contacts?role=client');
-    assert.equal(at('/procurement/suppliers/4'), '/contacts?role=supplier');
-});
-
-test('Contacts entries respect permissions: contacts.view sees all, customers.view / suppliers.view keep only their own view', () => {
-    const hrefsFor = (permissions: string[]) => {
-        const t = tenant(permissions);
-        return flat(nav.visibleNavGroups(build('fr', t), t).filter((g: Group) => g.key === 'contacts')).map((i) => i.href);
-    };
-    assert.deepEqual(hrefsFor(['contacts.view']), CONTACT_VIEWS.map(([href]) => href));
-    assert.deepEqual(hrefsFor(['customers.view']), ['/contacts?role=client']);
-    assert.deepEqual(hrefsFor(['suppliers.view']), ['/contacts?role=supplier']);
-    assert.deepEqual(hrefsFor(['sales_orders.view']), [], 'the module is hidden entirely without any contact permission');
-});
-
-test('Contacts labels exist in French and Arabic and breadcrumbs name the module and the view', () => {
-    for (const locale of ['fr', 'ar'] as const) {
-        const contacts = build(locale, tenant(everyPermission(build('fr', tenant([]))))).find((g) => g.key === 'contacts')!;
-        for (const label of [contacts.label, ...contacts.items.map((i) => i.label)]) assert.ok(label && !label.startsWith('MISSING:'), `${locale}: ${label}`);
-    }
-    assert.notEqual(i18n.ar['nav.group.contacts'], i18n.fr['nav.group.contacts']);
-    const groups = full();
-    const t = tFor('fr');
-    assert.deepEqual(nav.buildBreadcrumbs(groups, '/contacts', t, 'role=client').map((c: any) => c.label), ['Contacts', 'Clients']);
-    assert.deepEqual(nav.buildBreadcrumbs(groups, '/contacts', t).map((c: any) => c.label), ['Contacts', 'Tous les contacts']);
-    assert.deepEqual(nav.buildBreadcrumbs(groups, '/contacts/parties/5', t).map((c: any) => c.label), ['Contacts', 'Tous les contacts', 'Détail']);
-    assert.deepEqual(nav.buildBreadcrumbs(groups, '/contacts/create', t).map((c: any) => c.label), ['Contacts', 'Tous les contacts', 'Création']);
+test('every label resolves in French and Arabic, and Arabic is translated', () => {
+    const labels = (locale: 'fr' | 'ar') => [
+        ...registry(everyPermission(), { locale }).flatMap((g) => [g.label, ...g.items.flatMap((e) => [e.label, ...(e.items ?? []).map((i) => i.label)])]),
+        ...(nav.buildAccountItems(tFor(locale)) as Item[]).map((i) => i.label),
+    ];
+    for (const locale of ['fr', 'ar'] as const) for (const label of labels(locale)) assert.ok(label && !label.startsWith('MISSING:'), `${locale}: ${label}`);
+    const french = labels('fr');
+    labels('ar').forEach((label, index) => {
+        if (label !== 'WooCommerce') assert.notEqual(label, french[index], `${french[index]} is not translated`);
+    });
+    for (const key of Object.keys(i18n.fr).filter((k) => k.startsWith('nav.ia.'))) assert.ok(i18n.ar[key], `Arabic missing for ${key}`);
 });

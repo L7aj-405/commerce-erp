@@ -1,0 +1,537 @@
+{
+ "commit": "5df2cb02fc190b71061a59c179884c9dc7a2e1e0",
+ "items": [
+  {
+   "group": "dashboard",
+   "section": null,
+   "labelKey": "nav.dashboard",
+   "href": "/platform"
+  },
+  {
+   "group": "dashboard",
+   "section": null,
+   "labelKey": "nav.myWork",
+   "href": "/work",
+   "permission": "follow_ups.view"
+  },
+  {
+   "group": "sales",
+   "section": null,
+   "labelKey": "nav.pos",
+   "href": "/pos",
+   "permission": "pos.access",
+   "needsStore": true
+  },
+  {
+   "group": "sales",
+   "section": null,
+   "labelKey": "nav.orders",
+   "href": "/sales/orders",
+   "permission": "sales_orders.view",
+   "needsStore": true
+  },
+  {
+   "group": "sales",
+   "section": null,
+   "labelKey": "nav.quotations",
+   "href": "/quotations",
+   "permission": "quotations.view",
+   "needsStore": true
+  },
+  {
+   "group": "sales",
+   "section": null,
+   "labelKey": "nav.customerInvoices",
+   "href": "/invoices",
+   "permission": "invoices.view",
+   "needsStore": true
+  },
+  {
+   "group": "sales",
+   "section": null,
+   "labelKey": "nav.deliveryNotes",
+   "href": "/delivery-notes",
+   "permission": "delivery_notes.view",
+   "needsStore": true
+  },
+  {
+   "group": "sales",
+   "section": null,
+   "labelKey": "nav.returns",
+   "href": "/sales/returns",
+   "permission": "sales_returns.view",
+   "needsStore": true
+  },
+  {
+   "group": "sales",
+   "section": null,
+   "labelKey": "nav.myCommissions",
+   "href": "/my-commissions",
+   "permission": "commissions.own.view"
+  },
+  {
+   "group": "contacts",
+   "section": null,
+   "labelKey": "nav.contacts.all",
+   "href": "/contacts",
+   "permission": "contacts.view"
+  },
+  {
+   "group": "contacts",
+   "section": null,
+   "labelKey": "nav.contacts.clients",
+   "href": "/contacts?role=client",
+   "permission": [
+    "contacts.view",
+    "customers.view"
+   ],
+   "aliases": [
+    "/sales/customers"
+   ]
+  },
+  {
+   "group": "contacts",
+   "section": null,
+   "labelKey": "nav.contacts.suppliers",
+   "href": "/contacts?role=supplier",
+   "permission": [
+    "contacts.view",
+    "suppliers.view"
+   ],
+   "aliases": [
+    "/procurement/suppliers"
+   ]
+  },
+  {
+   "group": "contacts",
+   "section": null,
+   "labelKey": "nav.contacts.internal",
+   "href": "/contacts?role=internal",
+   "permission": "contacts.view"
+  },
+  {
+   "group": "contacts",
+   "section": null,
+   "labelKey": "nav.contacts.external",
+   "href": "/contacts?scope=external",
+   "permission": "contacts.view"
+  },
+  {
+   "group": "contacts",
+   "section": null,
+   "labelKey": "nav.contacts.partners",
+   "href": "/contacts?group=partners",
+   "permission": "contacts.view"
+  },
+  {
+   "group": "contacts",
+   "section": null,
+   "labelKey": "nav.contacts.settings",
+   "href": "/contacts/settings",
+   "permission": "contacts.view"
+  },
+  {
+   "group": "purchasing",
+   "section": null,
+   "labelKey": "nav.purchaseOrders",
+   "href": "/procurement/purchase-orders",
+   "permission": "procurement.view"
+  },
+  {
+   "group": "purchasing",
+   "section": null,
+   "labelKey": "nav.procurement",
+   "href": "/procurement",
+   "permission": "procurement.view"
+  },
+  {
+   "group": "purchasing",
+   "section": null,
+   "labelKey": "nav.supplierInvoices",
+   "href": "/finance/factures-fournisseurs",
+   "permission": "supplier_invoices.view"
+  },
+  {
+   "group": "purchasing",
+   "section": "purchasing-followup",
+   "labelKey": "nav.supplierRequests",
+   "href": "/procurement/supplier-requests",
+   "permission": "procurement.view",
+   "needsStore": true
+  },
+  {
+   "group": "purchasing",
+   "section": "purchasing-followup",
+   "labelKey": "nav.catalogTasks",
+   "href": "/procurement/out-of-stock-articles",
+   "permission": "procurement.view"
+  },
+  {
+   "group": "finance",
+   "section": null,
+   "labelKey": "nav.financeOverview",
+   "href": "/finance",
+   "permission": "finance.view"
+  },
+  {
+   "group": "finance",
+   "section": "finance-clients",
+   "labelKey": "nav.fc.overview",
+   "href": "/finance/clients",
+   "permission": "finance.view"
+  },
+  {
+   "group": "finance",
+   "section": "finance-clients",
+   "labelKey": "nav.fc.accounts",
+   "href": "/finance/clients/comptes",
+   "permission": "finance.view",
+   "alsoRequires": "customers.view"
+  },
+  {
+   "group": "finance",
+   "section": "finance-clients",
+   "labelKey": "nav.fc.invoicing",
+   "href": "/finance/clients/facturation",
+   "permission": "finance.view",
+   "aliases": [
+    "/finance/facturation"
+   ]
+  },
+  {
+   "group": "finance",
+   "section": "finance-clients",
+   "labelKey": "nav.fc.collections",
+   "href": "/finance/clients/encaissements",
+   "permission": "finance.view",
+   "aliases": [
+    "/finance/encaissements",
+    "/payments",
+    "/finance/clients/avances",
+    "/finance/clients/instruments"
+   ]
+  },
+  {
+   "group": "finance",
+   "section": "finance-clients",
+   "labelKey": "nav.fc.receivables",
+   "href": "/finance/clients/creances",
+   "permission": "finance.view",
+   "aliases": [
+    "/finance/creances",
+    "/finance/clients/credit"
+   ]
+  },
+  {
+   "group": "finance",
+   "section": "finance-clients",
+   "labelKey": "nav.fc.reports",
+   "href": "/finance/clients/rapports",
+   "permission": "finance.view",
+   "aliases": [
+    "/finance/ventes",
+    "/finance/ca-encaisse",
+    "/finance/clients/journal",
+    "/finance/journal"
+   ]
+  },
+  {
+   "group": "finance",
+   "section": "finance-clients",
+   "labelKey": "nav.customerPayments",
+   "href": "/payments",
+   "permission": "payments.view",
+   "hideWith": "finance.view",
+   "needsStore": true
+  },
+  {
+   "group": "finance",
+   "section": "finance-suppliers",
+   "labelKey": "nav.supplierInstallments",
+   "href": "/finance/situation-fin-de-mois/echeanciers-fournisseurs",
+   "permission": "finance.monthly_situation.view"
+  },
+  {
+   "group": "finance",
+   "section": "finance-staff",
+   "labelKey": "nav.commissionDashboard",
+   "href": "/finance/commissions",
+   "permission": "commissions.ledger.view"
+  },
+  {
+   "group": "finance",
+   "section": "finance-staff",
+   "labelKey": "nav.ledger",
+   "href": "/finance/commissions/ledger",
+   "permission": "commissions.ledger.view"
+  },
+  {
+   "group": "finance",
+   "section": "finance-staff",
+   "labelKey": "nav.rules",
+   "href": "/finance/commissions/rules",
+   "permission": "commissions.rules.view"
+  },
+  {
+   "group": "finance",
+   "section": "finance-staff",
+   "labelKey": "nav.staffFuture",
+   "href": "/finance/personnel",
+   "permission": "finance.view"
+  },
+  {
+   "group": "finance",
+   "section": "finance-treasury",
+   "labelKey": "nav.financialAccounts",
+   "href": "/financial-accounts",
+   "permission": "financial_accounts.view"
+  },
+  {
+   "group": "finance",
+   "section": "finance-steering",
+   "labelKey": "nav.supplierPaymentsMonthEnd",
+   "href": "/finance/situation-fin-de-mois",
+   "permission": "finance.monthly_situation.view"
+  },
+  {
+   "group": "finance",
+   "section": "finance-steering",
+   "labelKey": "nav.recurringCharges",
+   "href": "/finance/situation-fin-de-mois/charges-recurrentes",
+   "permission": "finance.monthly_situation.view"
+  },
+  {
+   "group": "inventory",
+   "section": null,
+   "labelKey": "nav.stockState",
+   "href": "/inventory/stock",
+   "permission": "inventory.view"
+  },
+  {
+   "group": "inventory",
+   "section": null,
+   "labelKey": "nav.stockMovements",
+   "href": "/inventory/movements",
+   "permission": "inventory.view"
+  },
+  {
+   "group": "inventory",
+   "section": null,
+   "labelKey": "nav.transfers",
+   "href": "/inventory/transfers",
+   "permission": "inventory.view"
+  },
+  {
+   "group": "inventory",
+   "section": null,
+   "labelKey": "nav.transferRequests",
+   "href": "/inventory/transfer-requests",
+   "permission": "inventory.transfer_requests.view"
+  },
+  {
+   "group": "inventory",
+   "section": null,
+   "labelKey": "nav.warehouses",
+   "href": "/inventory/warehouses",
+   "permission": "warehouses.view"
+  },
+  {
+   "group": "catalog",
+   "section": null,
+   "labelKey": "nav.products",
+   "href": "/catalog/products",
+   "permission": "products.view"
+  },
+  {
+   "group": "catalog",
+   "section": null,
+   "labelKey": "nav.categories",
+   "href": "/catalog/categories",
+   "permission": "categories.manage"
+  },
+  {
+   "group": "catalog",
+   "section": null,
+   "labelKey": "nav.brands",
+   "href": "/catalog/brands",
+   "permission": "brands.manage"
+  },
+  {
+   "group": "catalog",
+   "section": null,
+   "labelKey": "nav.productImport",
+   "href": "/catalog/products/import",
+   "permission": "products.import"
+  },
+  {
+   "group": "catalog",
+   "section": null,
+   "labelKey": "nav.purchasePrices",
+   "href": "/catalog/purchase-prices",
+   "permission": "product_cost.view"
+  },
+  {
+   "group": "catalog",
+   "section": null,
+   "labelKey": "nav.nonStockItems",
+   "href": "/catalog/non-stock-items",
+   "permission": "quotations.view"
+  },
+  {
+   "group": "catalog",
+   "section": "catalog-reference",
+   "labelKey": "nav.units",
+   "href": "/catalog/units",
+   "permission": "units.view"
+  },
+  {
+   "group": "catalog",
+   "section": "catalog-reference",
+   "labelKey": "nav.taxes",
+   "href": "/catalog/tax-rates",
+   "permission": "tax_rates.view"
+  },
+  {
+   "group": "administration",
+   "section": null,
+   "labelKey": "common.usersAccess",
+   "href": "/organizations/9/users-access",
+   "permission": "members.view"
+  },
+  {
+   "group": "administration",
+   "section": null,
+   "labelKey": "nav.activity",
+   "href": "/activity",
+   "permission": "audit.view"
+  },
+  {
+   "group": "administration",
+   "section": null,
+   "labelKey": "nav.systemOperations",
+   "href": "/system-health",
+   "permission": "system.health.view"
+  },
+  {
+   "group": "administration",
+   "section": "admin-settings",
+   "labelKey": "nav.company",
+   "href": "/document-profile",
+   "permission": [
+    "settings.view",
+    "settings.update"
+   ]
+  },
+  {
+   "group": "administration",
+   "section": "admin-settings",
+   "labelKey": "nav.pdfStudio",
+   "href": "/document-profile/studio",
+   "permission": [
+    "settings.view",
+    "settings.update"
+   ]
+  },
+  {
+   "group": "administration",
+   "section": "admin-settings",
+   "labelKey": "nav.stores",
+   "href": "/settings/stores",
+   "permission": "stores.view"
+  },
+  {
+   "group": "administration",
+   "section": "admin-settings",
+   "labelKey": "nav.quotationSettings",
+   "href": "/quotation-settings",
+   "permission": [
+    "settings.view",
+    "settings.update"
+   ]
+  },
+  {
+   "group": "administration",
+   "section": "admin-settings",
+   "labelKey": "nav.companyStamp",
+   "href": "/document-stamp",
+   "permission": [
+    "settings.view",
+    "settings.update"
+   ]
+  },
+  {
+   "group": "administration",
+   "section": "admin-settings",
+   "labelKey": "nav.customerCreditPolicy",
+   "href": "/customer-credit-settings",
+   "permission": "finance.customers.terms.manage"
+  },
+  {
+   "group": "administration",
+   "section": "admin-settings",
+   "labelKey": "nav.returnPolicy",
+   "href": "/return-policy",
+   "permission": [
+    "settings.view",
+    "settings.update"
+   ]
+  },
+  {
+   "group": "administration",
+   "section": "admin-settings",
+   "labelKey": "nav.email",
+   "href": "/email-settings",
+   "permission": [
+    "settings.view",
+    "settings.update"
+   ]
+  },
+  {
+   "group": "administration",
+   "section": "admin-settings",
+   "labelKey": "common.notifications",
+   "href": "/account/notifications"
+  },
+  {
+   "group": "administration",
+   "section": "admin-data",
+   "labelKey": "nav.backups",
+   "href": "/organization-backups",
+   "permission": "organization_backups.view"
+  },
+  {
+   "group": "administration",
+   "section": "admin-data",
+   "labelKey": "nav.dataReset",
+   "href": "/settings/data-reset",
+   "permission": "system.data_reset"
+  },
+  {
+   "group": "administration",
+   "section": "admin-data",
+   "labelKey": "nav.aiMcp",
+   "href": "/settings/ai-mcp"
+  },
+  {
+   "group": "administration",
+   "section": "admin-maintenance",
+   "labelKey": "nav.inventoryIntegrity",
+   "href": "/settings/maintenance/inventory-integrity",
+   "permission": "inventory.integrity.view"
+  },
+  {
+   "group": "administration",
+   "section": "admin-integrations",
+   "labelKey": "WooCommerce",
+   "href": "/integrations/woocommerce",
+   "permission": "integrations.view"
+  },
+  {
+   "group": "administration",
+   "section": "admin-integrations",
+   "labelKey": "nav.wooStock",
+   "href": "/integrations/woocommerce/stock-tasks",
+   "permission": "integrations.woocommerce.stock_tasks.view"
+  }
+ ]
+}
