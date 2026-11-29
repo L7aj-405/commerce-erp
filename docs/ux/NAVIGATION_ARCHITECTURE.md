@@ -8,14 +8,17 @@ One registry, `resources/js/layouts/navigation.tsx`, drives the icon rail, drawe
 |---|---|---|
 | 1 | Icon rail and drawer | Up to ten groups; a group appears only if it holds an authorized page |
 | 2 | Header | One tab per entry, at most six. A tab opens the page, or the first authorized page of its section. No dropdowns |
-| 3 | Under the header | The authorized pages of the active section (only when there are at least two), plus the page's declared shortcuts. Finance clients pages keep their own page tabs (avances, instruments, crédit, journal) |
+| 3 | Under the header | The authorized pages of the active section (only when there are at least two), plus the page's declared shortcuts. Finance clients pages keep their own page tabs (avances, instruments, crédit, journal), filtered by permission |
 
 - **Default destination:** the first authorized page, in registry order.
 - **Contextual action:** product import is a button on the product directory; it becomes the Produits destination when the user has no directory permission.
 - **Shortcuts:** Intégrité du stock from État du stock and Mouvements; Factures fournisseurs from Approvisionnements and Commandes fournisseurs. Shown only on those pages and only when authorized.
 - **Plus:** responsive fallback. It lists only the tabs that do not fit, one link each, and the active tab always stays in the bar. Keyboard behaviour is the shared menu component (arrows, Home / End, Escape returns focus).
 - **Header room:** below 1536 px the search and store controls are icon buttons; tabs are centred only while they all fit between equal side tracks.
-- **Account:** Mon profil, Sécurité, Sessions actives, Préférences de notification and Déconnexion live in the user menu. General notifications stay under the bell.
+- **Account:** Mon profil, Sécurité, Sessions actives, Préférences de notification, Mes connexions IA & MCP and Déconnexion live in the user menu. General notifications stay under the bell.
+- **AI/MCP:** one page and URL. Paramètres lists it only for AI/MCP administrators (`tenant.administers_mcp`, the controller's own rule, shared by the server); the page still limits ordinary members to their own connections.
+- **Test Mode:** while the session is restricted, only entries marked `testMode` are listed (menus, search, shortcuts, quick actions) and the brand link opens `/test-mode`.
+- **Payments list:** superseded by Encaissements for finance users (button on that page); listed in the menu for cashiers, and for everyone allowed while Test Mode closes Finance reporting.
 
 ## Groups
 
@@ -194,4 +197,4 @@ One registry, `resources/js/layouts/navigation.tsx`, drives the icon rail, drawe
 
 ## Adding a page
 
-Add one item to `buildNavGroups()` with the permission the server enforces, add French and Arabic labels, and extend the architecture list in the frontend test and the destination list in the PHP authorization test. A group takes at most six tabs; put related pages in a section.
+Add one item to `buildNavGroups()` with the permission the server enforces, add French and Arabic labels, and set `testMode` if Test Mode serves it, extend the architecture list in the frontend test and regenerate the manifest (`UPDATE_NAV_MANIFEST=1 npm run test:frontend`); the PHP contract test then checks the server. A group takes at most six tabs; put related pages in a section.
