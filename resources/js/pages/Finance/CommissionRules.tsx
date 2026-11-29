@@ -1,4 +1,3 @@
-import CommissionTabs from "@/components/finance/CommissionTabs";
 import DatePicker from "@/components/ui/DatePicker";
 import { useFreshAuth } from "@/components/auth/FreshAuthProvider";
 import { Button } from "@/components/ui/Button";
@@ -157,7 +156,6 @@ export default function CommissionRules({
                 title={t("commissions.rules.title")}
                 description={`${organization.name} · ${t("commissions.rules.description")}`}
             />
-            <CommissionTabs active="rules" />
 
             <div className="grid gap-6 xl:grid-cols-[1.15fr_.85fr] [&>*]:min-w-0">
                 <section className="surface-card p-5">

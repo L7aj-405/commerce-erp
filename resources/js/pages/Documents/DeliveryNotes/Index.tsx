@@ -5,6 +5,7 @@ import { Button, ButtonLink } from '@/components/ui/Button';
 import DocBadge from '@/components/ui/DocBadge';
 import EmptyState from '@/components/ui/EmptyState';
 import PageHeader from '@/components/ui/PageHeader';
+import RecordCard from '@/components/ui/RecordCard';
 import { rowLink, TablePager, TableShell } from '@/components/ui/TableShell';
 import { useQueryFilters } from '@/hooks/useQueryFilters';
 import { useI18n } from '@/i18n';
@@ -96,14 +97,14 @@ export default function DeliveryNoteIndex({ deliveryNotes, filters }: Props) {
                 emptyTitle={emptyTitle}
                 emptyDescription={emptyDescription}
                 emptyAction={resetAction}
-                className="hidden xl:block"
+                className="hidden md:block"
                 footer={
                     deliveryNotes.data.length === 0 ? undefined : (
                         <TablePager links={deliveryNotes.links} from={deliveryNotes.from} to={deliveryNotes.to} total={deliveryNotes.total} />
                     )
                 }
             >
-                <table className="erp-table min-w-[820px] text-sm">
+                <table className="erp-table min-w-[680px] text-sm max-xl:[&_td]:px-2.5 max-xl:[&_th]:px-2.5">
                     <thead>
                         <tr>
                             <th className="px-4 py-2.5">{t('deliveryNotes.number')}</th>
@@ -150,33 +151,31 @@ export default function DeliveryNoteIndex({ deliveryNotes, filters }: Props) {
                 </table>
             </TableShell>
 
-            {/* Below xl: cards (the filter bar above is shared) */}
-            <div className="xl:hidden" aria-busy={f.loading || undefined}>
+            {/* Phones: stacked cards (the filter bar above is shared) */}
+            <div className="md:hidden" aria-busy={f.loading || undefined}>
                 {deliveryNotes.data.length === 0 ? (
                     <EmptyState compact title={emptyTitle} description={emptyDescription} actions={resetAction} />
                 ) : (
-                    <ul className={`grid gap-3 transition-opacity sm:grid-cols-2 lg:grid-cols-3 ${f.loading ? 'opacity-55' : ''}`}>
+                    <ul className={`space-y-2.5 transition-opacity ${f.loading ? 'opacity-55' : ''}`}>
                         {deliveryNotes.data.map((note) => (
-                            <li key={note.id} className="surface-card flex flex-col p-4">
-                                <div className="flex items-start justify-between gap-3">
-                                    <div className="min-w-0">
-                                        <Link href={`/delivery-notes/${note.id}`} className="block truncate text-base font-semibold text-ink hover:underline">
-                                            <bdi>{number(note)}</bdi>
-                                        </Link>
-                                        <p className="text-[13px] text-ink-muted tabular-nums">{formatDate(note.delivery_date)}</p>
-                                    </div>
-                                    <DocBadge tone={deliveryNoteStatusTone(note.status)}>{statusLabel(note.status)}</DocBadge>
-                                </div>
-                                <p className="mt-2 truncate text-sm font-medium text-ink">{recipient(note)}</p>
-                                <p className="mt-1 text-[13px] text-ink-muted">
-                                    {t('deliveryNotes.order')} : {orderRef(note)} · {note.store.name}
-                                </p>
-                                <SandboxDocumentBadge kind="delivery" sandboxId={note.sandbox_id} />
-                                <ButtonLink href={`/delivery-notes/${note.id}`} size="sm" variant="outline" className="mt-3 w-full">
-                                    {t('common.open')}
-                                    <span className="sr-only"> {number(note)}</span>
-                                </ButtonLink>
-                            </li>
+                            <RecordCard
+                                key={note.id}
+                                href={`/delivery-notes/${note.id}`}
+                                title={<bdi>{number(note)}</bdi>}
+                                meta={formatDate(note.delivery_date)}
+                                status={
+                                    <>
+                                        <DocBadge tone={deliveryNoteStatusTone(note.status)}>{statusLabel(note.status)}</DocBadge>
+                                        <SandboxDocumentBadge kind="delivery" sandboxId={note.sandbox_id} />
+                                    </>
+                                }
+                                party={recipient(note)}
+                                details={
+                                    <p>
+                                        {t('deliveryNotes.order')} : {orderRef(note)} · {note.store.name}
+                                    </p>
+                                }
+                            />
                         ))}
                     </ul>
                 )}

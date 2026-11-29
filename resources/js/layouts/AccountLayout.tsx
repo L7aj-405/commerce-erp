@@ -1,24 +1,22 @@
 import ApplicationShell from "@/layouts/ApplicationShell";
+import { buildAccountItems } from "@/layouts/navigation";
+import type { SharedPageProps } from "@/types/app";
 import { useI18n } from "@/i18n";
 import { Link, usePage } from "@inertiajs/react";
 import type { PropsWithChildren } from "react";
-
-const TABS = [
-    { href: "/account/profile", key: "common.profile" },
-    { href: "/security", key: "common.security" },
-    { href: "/security/sessions", key: "sessions.title" },
-];
 
 /**
  * Personal "Account Settings" area — the authenticated user's OWN profile
  * and security, distinct from organization administration ("Utilisateurs &
  * accès" stays under `/organizations/{organization}/users-access`). A
- * two-tab sub-nav ties `/account/profile` and `/security` together so they
- * read as one section instead of two unrelated pages.
+ * sub-nav (the registry's account items) ties these pages together so they
+ * read as one section instead of unrelated pages.
  */
 export default function AccountLayout({ children }: PropsWithChildren) {
     const { t } = useI18n();
-    const currentPath = usePage().url.split("?")[0];
+    const page = usePage<SharedPageProps & { sandbox?: { restricted?: boolean } }>();
+    const currentPath = page.url.split("?")[0];
+    const tabs = buildAccountItems(t, page.props.tenant, Boolean(page.props.sandbox?.restricted)).filter((item) => !item.menuOnly);
 
     return (
         <ApplicationShell width="reading">
@@ -27,7 +25,7 @@ export default function AccountLayout({ children }: PropsWithChildren) {
                     aria-label={t("account.navigation")}
                     className="mb-6 flex gap-1 overflow-x-auto border-b border-line"
                 >
-                    {TABS.map((tab) => {
+                    {tabs.map((tab) => {
                         const active = currentPath === tab.href;
                         return (
                             <Link
@@ -40,7 +38,7 @@ export default function AccountLayout({ children }: PropsWithChildren) {
                                         : "border-transparent text-ink-muted hover:text-ink"
                                 }`}
                             >
-                                {t(tab.key as Parameters<typeof t>[0])}
+                                {tab.label}
                             </Link>
                         );
                     })}

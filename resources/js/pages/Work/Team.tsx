@@ -1,5 +1,4 @@
 import { TeamCounts, type TeamRow } from '@/components/team/TeamCounts';
-import WorkNav from '@/components/followups/WorkNav';
 import DocBadge from '@/components/ui/DocBadge';
 import { AdvancedFilterBar, ChoiceFilter, FilterSearch } from '@/components/ui/AdvancedFilterBar';
 import type { FilterChip } from '@/components/ui/AdvancedFilterBar';
@@ -82,7 +81,6 @@ export default function WorkTeam({ filters, summary, unassigned, members, stores
         <ApplicationShell>
             <Head title={t('team.title')} />
             <PageHeader title={t('team.title')} description={t('team.description')} />
-            <WorkNav current="team" canManageAll />
 
             <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
                 <MetricCard level="secondary" href={signalHref('overdue')} tone={summary.overdue > 0 ? 'warning' : 'neutral'} label={t('team.summaryOverdue')} value={summary.overdue} />

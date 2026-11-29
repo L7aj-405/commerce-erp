@@ -2,7 +2,8 @@ import { Button } from "@/components/ui/Button";
 import PageHeader from "@/components/ui/PageHeader";
 import { useI18n } from "@/i18n";
 import CatalogLayout from "@/layouts/CatalogLayout";
-import { Head, router, useForm } from "@inertiajs/react";
+import type { SharedPageProps } from "@/types/app";
+import { Head, router, useForm, usePage } from "@inertiajs/react";
 import { FormEvent, useState } from "react";
 
 type RecordItem = {
@@ -52,6 +53,10 @@ export default function ReferenceData({
     );
     const [editing, setEditing] = useState<number | null>(null);
     const isTaxRates = kind === "tax-rates";
+    // Same permission the server requires to create or update this kind (categories, brands, units, tax_rates).
+    const canManage = usePage<SharedPageProps>().props.tenant.permissions.includes(
+        `${kind.replace("-", "_")}.manage`,
+    );
     const form = useForm({
         name: "",
         slug: "",
@@ -106,7 +111,7 @@ export default function ReferenceData({
                 }
             />
 
-            <div className="grid gap-6 lg:grid-cols-[1fr_22rem]">
+            <div className={`grid gap-6 ${canManage ? "lg:grid-cols-[1fr_22rem]" : ""}`}>
                 <section className="overflow-x-auto surface-card">
                     <table className="erp-table w-full min-w-[520px] text-start text-sm">
                         <thead className="bg-raised text-[13px] text-ink-muted font-medium">
@@ -190,13 +195,15 @@ export default function ReferenceData({
                                         </span>
                                     </td>
                                     <td className="px-4 py-3 text-end">
-                                        <button
-                                            type="button"
-                                            onClick={() => select(record)}
-                                            className="text-[13px] font-medium text-ink-muted underline transition-soft hover:text-ink"
-                                        >
-                                            {t("common.edit")}
-                                        </button>
+                                        {canManage && (
+                                            <button
+                                                type="button"
+                                                onClick={() => select(record)}
+                                                className="text-[13px] font-medium text-ink-muted underline transition-soft hover:text-ink"
+                                            >
+                                                {t("common.edit")}
+                                            </button>
+                                        )}
                                     </td>
                                 </tr>
                             ))}
@@ -214,6 +221,7 @@ export default function ReferenceData({
                     </table>
                 </section>
 
+                {canManage && (
                 <form
                     onSubmit={submit}
                     className="h-fit space-y-3.5 surface-card p-5"
@@ -372,6 +380,7 @@ export default function ReferenceData({
                         )}
                     </div>
                 </form>
+                )}
             </div>
 
             {isTaxRates && stores.length > 0 && (

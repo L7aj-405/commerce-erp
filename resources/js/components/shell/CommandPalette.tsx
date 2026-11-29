@@ -1,5 +1,5 @@
 import { useI18n } from '@/i18n';
-import { buildQuickActions, isNavSection, IconSearch, IconUsers, SEARCHABLE_INDEX_HREFS } from '@/layouts/navigation';
+import { buildAccountItems, buildQuickActions, isNavSection, navItems, IconSearch, IconUsers, SEARCHABLE_INDEX_HREFS } from '@/layouts/navigation';
 import type { NavGroup } from '@/layouts/navigation';
 import type { SharedPageProps } from '@/types/app';
 import { router, usePage } from '@inertiajs/react';
@@ -45,10 +45,11 @@ export default function CommandPalette({ open, onClose, groups }: { open: boolea
 
 function Palette({ onClose, groups }: { onClose: () => void; groups: NavGroup[] }) {
     const { t, direction } = useI18n();
-    const page = usePage<SharedPageProps & { sandbox?: { active: boolean } }>();
+    const page = usePage<SharedPageProps & { sandbox?: { active: boolean; restricted?: boolean } }>();
     const { tenant } = page.props;
     const supplierInvoicesEnabled = Boolean(page.props.features?.supplier_invoices);
     const sandboxActive = Boolean(page.props.sandbox?.active);
+    const restricted = Boolean(page.props.sandbox?.restricted);
     const baseId = useId();
     const listId = `${baseId}-list`;
     const inputRef = useRef<HTMLInputElement | null>(null);
@@ -71,7 +72,7 @@ function Palette({ onClose, groups }: { onClose: () => void; groups: NavGroup[] 
     }, []);
 
     /* Live customers (real endpoint, permission-gated) -------------------- */
-    const canSearchCustomers = tenant.permissions.includes('quotations.create') && tenant.permissions.includes('customers.view');
+    const canSearchCustomers = !restricted && tenant.permissions.includes('quotations.create') && tenant.permissions.includes('customers.view');
     const [customers, setCustomers] = useState<{ status: 'idle' | 'loading' | 'error' | 'done'; items: CustomerHit[] }>({ status: 'idle', items: [] });
     useEffect(() => {
         const term = query.trim();
@@ -104,26 +105,30 @@ function Palette({ onClose, groups }: { onClose: () => void; groups: NavGroup[] 
     /* Result sections ------------------------------------------------------ */
     const sections = useMemo<Section[]>(() => {
         const pages: (Result & { rank: number })[] = [];
+        const addPage = (item: { href: string; label: string; icon: ReactNode }, context: string) => {
+            const rank = needle ? Math.max(score(item.label, needle) * 2, score(context, needle)) : 1;
+            if (rank > 0) pages.push({ id: `page:${item.href}`, href: item.href, label: item.label, meta: context === item.label ? undefined : context, icon: item.icon, rank });
+        };
         groups.forEach((group) =>
             group.items.forEach((entry) => {
                 const items = isNavSection(entry) ? entry.items : [entry];
-                const context = isNavSection(entry) ? `${group.label} · ${entry.label}` : group.label;
-                items.forEach((item) => {
-                    const rank = needle ? Math.max(score(item.label, needle) * 2, score(context, needle)) : 1;
-                    if (rank > 0) pages.push({ id: `page:${item.href}`, href: item.href, label: item.label, meta: context === item.label ? undefined : context, icon: item.icon, rank });
-                });
+                // A section named like its group or its page adds nothing to the context line.
+                items.forEach((item) =>
+                    addPage(item, isNavSection(entry) && entry.label !== item.label && entry.label !== group.label ? `${group.label} · ${entry.label}` : group.label),
+                );
             }),
         );
+        const listed = new Set(navItems(groups).map((item) => item.href));
+        buildAccountItems(t, tenant, restricted)
+            .filter((item) => !listed.has(item.href))
+            .forEach((item) => addPage(item, t('nav.ia.account')));
         pages.sort((a, b) => b.rank - a.rank);
 
-        const actions = buildQuickActions(t, tenant, { supplierInvoicesEnabled: supplierInvoicesEnabled, sandboxActive: sandboxActive })
+        const actions = buildQuickActions(t, tenant, { supplierInvoicesEnabled, sandboxActive, restricted })
             .filter((action) => !needle || score(action.label, needle) > 0)
             .map((action) => ({ id: `action:${action.href}`, href: action.href, label: action.label, icon: action.icon }));
 
-        const visibleHrefs = new Map<string, { label: string; icon: ReactNode }>();
-        groups.forEach((group) =>
-            group.items.forEach((entry) => (isNavSection(entry) ? entry.items : [entry]).forEach((item) => visibleHrefs.set(item.href, item))),
-        );
+        const visibleHrefs = new Map<string, { label: string; icon: ReactNode }>(navItems(groups).map((item) => [item.href, item]));
         const term = query.trim();
         const searchIn: Result[] =
             term.length >= 2
@@ -152,7 +157,7 @@ function Palette({ onClose, groups }: { onClose: () => void; groups: NavGroup[] 
             { key: 'pages', title: t('palette.pages'), results: needle ? pages.slice(0, 12) : pages },
             { key: 'search', title: t('palette.searchIn'), results: searchIn },
         ].filter((section) => section.results.length > 0);
-    }, [groups, needle, query, customers.items, t, tenant, supplierInvoicesEnabled, sandboxActive]);
+    }, [groups, needle, query, customers.items, t, tenant, supplierInvoicesEnabled, sandboxActive, restricted]);
 
     const flat = useMemo(() => sections.flatMap((section) => section.results), [sections]);
 
