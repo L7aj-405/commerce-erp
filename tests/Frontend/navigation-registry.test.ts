@@ -5,13 +5,13 @@
 // filtering, active state, breadcrumbs, local navigation, header overflow and FR/AR labels.
 // Pure data checks: no browser, no request, no database.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { createServer, type ViteDevServer } from 'vite';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-type Item = { href: string; label: string; permission?: string | string[]; alsoRequires?: string; hideWith?: string; needsStore?: boolean; aliases?: string[]; related?: string[]; contextual?: boolean };
+type Item = { href: string; label: string; permission?: string | string[]; alsoRequires?: string | string[]; hideWith?: string; testMode?: boolean; organizationAdmin?: boolean; menuOnly?: boolean; needsStore?: boolean; aliases?: string[]; related?: string[]; contextual?: boolean };
 type Entry = Item & { key?: string; items?: Item[] };
 type Group = { key: string; label: string; items: Entry[] };
 type Baseline = { commit: string; items: (Item & { group: string; labelKey: string })[] };
@@ -21,6 +21,7 @@ const root = path.resolve(import.meta.dirname, '../..');
 const baseline = JSON.parse(readFileSync(path.join(import.meta.dirname, 'support/navigation-baseline.json'), 'utf8')) as Baseline;
 let server: ViteDevServer;
 let nav: any;
+let kit: any;
 let i18n: { fr: Record<string, string>; ar: Record<string, string> };
 
 before(async () => {
@@ -34,6 +35,7 @@ before(async () => {
         resolve: { alias: { '@': path.join(root, 'resources/js') } },
     });
     nav = await server.ssrLoadModule('/resources/js/layouts/navigation.tsx');
+    kit = await server.ssrLoadModule('/resources/js/components/finance/FinanceClientsKit.tsx');
     i18n = (await server.ssrLoadModule('/resources/js/i18n/translations.ts')) as any;
 });
 
@@ -41,24 +43,25 @@ after(async () => {
     await server?.close();
 });
 
-type Options = { store?: boolean; organization?: number | null; sandbox?: boolean; supplierInvoices?: boolean; locale?: 'fr' | 'ar' };
+type Options = { store?: boolean; organization?: number | null; sandbox?: boolean; restricted?: boolean; admin?: boolean; supplierInvoices?: boolean; locale?: 'fr' | 'ar' };
 
 const tenant = (permissions: string[], opts: Options = {}) =>
     ({
         permissions,
         store: opts.store === false ? null : { id: 1 },
         organization: opts.organization === null ? null : { id: opts.organization ?? 9 },
+        administers_mcp: opts.admin ?? false,
     }) as any;
 const tFor = (locale: 'fr' | 'ar') => (key: string) => i18n[locale][key] ?? `MISSING:${key}`;
 const registry = (permissions: string[], opts: Options = {}) =>
     nav.buildNavGroups(tFor(opts.locale ?? 'fr'), tenant(permissions, opts), opts.sandbox ?? false, opts.supplierInvoices ?? true) as Group[];
-const visible = (permissions: string[], opts: Options = {}) => nav.visibleNavGroups(registry(permissions, opts), tenant(permissions, opts)) as Group[];
+const visible = (permissions: string[], opts: Options = {}) => nav.visibleNavGroups(registry(permissions, opts), tenant(permissions, opts), opts.restricted ?? false) as Group[];
 const flat = (groups: Group[]): Item[] => groups.flatMap((g) => g.items.flatMap((e) => (e.items ? e.items : [e])));
 const hrefs = (groups: Group[]) => flat(groups).map((i) => i.href);
 const everyPermission = () => [
-    ...new Set([...flat(registry([])), ...baseline.items].flatMap((i) => [...[i.permission ?? []].flat(), ...(i.alsoRequires ? [i.alsoRequires] : []), ...(i.hideWith ? [i.hideWith] : [])])),
+    ...new Set([...flat(registry([])), ...baseline.items].flatMap((i) => [...[i.permission ?? []].flat(), ...[i.alsoRequires ?? []].flat(), ...(i.hideWith ? [i.hideWith] : [])])),
 ];
-const full = (opts: Options = {}) => visible(everyPermission(), opts);
+const full = (opts: Options = {}) => visible(everyPermission(), { admin: true, ...opts });
 const group = (groups: Group[], key: string) => groups.find((g) => g.key === key)!;
 /** [tab label, [page hrefs]] for one group. */
 const shape = (groups: Group[], key: string) => group(groups, key).items.map((e) => [e.label, (e.items ?? [e]).map((i) => i.href)]);
@@ -142,8 +145,8 @@ test('exposes exactly the ten approved groups, in order, with their tabs and pag
 test('no header ever carries more than six tabs, whatever the permissions, and no page is listed twice', () => {
     const all = everyPermission();
     for (const permissions of [all, ...all.map((p) => all.filter((other) => other !== p)), [], ['payments.view']]) {
-        for (const g of visible(permissions)) assert.ok(g.items.length <= nav.MAX_PRIMARY_ENTRIES, `${g.key}: ${g.items.length} tabs`);
-        const list = hrefs(visible(permissions));
+        for (const g of visible(permissions, { admin: true })) assert.ok(g.items.length <= nav.MAX_PRIMARY_ENTRIES, `${g.key}: ${g.items.length} tabs`);
+        const list = hrefs(visible(permissions, { admin: true }));
         assert.equal(new Set(list).size, list.length, 'a destination is listed twice');
     }
 });
@@ -159,6 +162,16 @@ const SURFACED: Record<string, string[]> = {
     '/work/recurring': ['follow_ups.view'],
     '/work/templates': ['follow_ups.manage_all'],
 };
+
+/** Approved alignments with the server: the page now follows exactly these permissions (all of one inner list). */
+const REALIGNED: Record<string, string[][]> = {
+    '/procurement/supplier-requests': [['procurement.view', 'suppliers.view', 'quotations.view']],
+    '/catalog/categories': [['categories.view']],
+    '/catalog/brands': [['brands.view']],
+    '/finance/clients/creances': [['finance.view'], ['finance.receivables.view']],
+};
+/** Organization-wide AI/MCP moved behind the administrator rule; every member keeps the account-menu entry. */
+const AI_MCP = '/settings/ai-mcp';
 
 /** The previous visibility rules, applied to the frozen previous registry. */
 function before_(permissions: string[], opts: Options) {
@@ -194,16 +207,21 @@ function accessCases() {
 }
 
 test('no authorized destination disappears and nothing new opens up, for isolated, paired and random custom roles', () => {
-    const contexts: Options[] = [{}, { store: false }, { sandbox: true }, { supplierInvoices: false }, { organization: null }];
+    const contexts: Options[] = [{}, { admin: true }, { store: false }, { sandbox: true }, { supplierInvoices: false }, { organization: null }];
     for (const opts of contexts) {
         for (const permissions of accessCases()) {
             const old = new Set(before_(permissions, opts));
             const now = new Set(hrefs(visible(permissions, opts)));
             for (const href of old) {
-                if (!RELOCATED.includes(href)) assert.ok(now.has(href), `lost ${href} for [${permissions}] ${JSON.stringify(opts)}`);
+                if (RELOCATED.includes(href) || href in REALIGNED || (href === AI_MCP && !opts.admin)) continue;
+                assert.ok(now.has(href), `lost ${href} for [${permissions}] ${JSON.stringify(opts)}`);
+            }
+            for (const [href, sets] of Object.entries(REALIGNED)) {
+                const expected = sets.some((set) => set.every((p) => permissions.includes(p))) && (opts.store !== false || href !== '/procurement/supplier-requests');
+                assert.equal(now.has(href), expected, `${href} for [${permissions}] ${JSON.stringify(opts)}`);
             }
             for (const href of now) {
-                if (old.has(href)) continue;
+                if (old.has(href) || href in REALIGNED) continue;
                 assert.ok(href in SURFACED, `newly exposed ${href} for [${permissions}] ${JSON.stringify(opts)}`);
                 assert.ok(SURFACED[href]!.some((p) => permissions.includes(p)), `${href} shown without its permission`);
             }
@@ -213,17 +231,18 @@ test('no authorized destination disappears and nothing new opens up, for isolate
 
 test('every retained destination keeps its permission, AND / hide / store conditions and legacy aliases', () => {
     const current = new Map(flat(registry([])).map((i) => [i.href, i]));
-    for (const old of baseline.items.filter((i) => !RELOCATED.includes(i.href))) {
+    for (const old of baseline.items.filter((i) => !RELOCATED.includes(i.href) && i.href !== AI_MCP)) {
         const item = current.get(old.href);
         assert.ok(item, `${old.href} is gone`);
-        for (const field of ['permission', 'alsoRequires', 'hideWith', 'needsStore'] as const) assert.deepEqual(item![field], old[field], `${old.href} ${field}`);
+        const fields = old.href in REALIGNED ? (['hideWith', 'needsStore'] as const) : (['permission', 'alsoRequires', 'hideWith', 'needsStore'] as const);
+        for (const field of fields) assert.deepEqual(item![field], old[field], `${old.href} ${field}`);
         for (const alias of old.aliases ?? []) assert.ok(item!.aliases?.includes(alias), `${old.href} lost alias ${alias}`);
     }
 });
 
 test('every previous URL still resolves to a highlighted entry or is a personal account page', () => {
     const groups = full();
-    const account = (nav.buildAccountItems(tFor('fr')) as Item[]).map((i) => i.href);
+    const account = (nav.buildAccountItems(tFor('fr'), tenant([])) as Item[]).map((i) => i.href);
     for (const old of baseline.items) {
         for (const url of [old.href, ...(old.aliases ?? [])]) {
             // A cashier-only entry is replaced by its Finance entry for finance users.
@@ -235,10 +254,10 @@ test('every previous URL still resolves to a highlighted entry or is a personal 
 
 test('a single child permission reaches that page and shows nothing else that is permission-gated', () => {
     const open = hrefs(visible([]));
-    assert.deepEqual(open, ['/platform', '/settings/ai-mcp'], 'member-level pages only');
+    assert.deepEqual(open, ['/platform'], 'member-level pages only: no Paramètres for an ordinary member');
     for (const item of flat(registry([]))) {
         if (!item.permission) continue;
-        const permissions = [[item.permission].flat()[0]!, ...(item.alsoRequires ? [item.alsoRequires] : [])];
+        const permissions = [[item.permission].flat()[0]!, ...[item.alsoRequires ?? []].flat()];
         const groups = visible(permissions);
         const list = hrefs(groups);
         assert.ok(list.includes(item.href), `${item.href} unreachable with ${permissions}`);
@@ -262,7 +281,7 @@ test('the default destination of a group is the first page the user may open', (
 
 test('isolated profiles: import, own commissions, payments, finance, inventory and maintenance only', () => {
     const keys = (permissions: string[]) => visible(permissions).map((g) => g.key);
-    assert.deepEqual(keys(['products.import']), ['dashboard', 'catalog', 'settings']);
+    assert.deepEqual(keys(['products.import']), ['dashboard', 'catalog']);
 
     const commissions = visible(['commissions.own.view']);
     assert.deepEqual(shape(commissions, 'dashboard'), [['Tableau de bord', ['/platform']], ['Mon travail', ['/my-commissions']]]);
@@ -278,8 +297,8 @@ test('isolated profiles: import, own commissions, payments, finance, inventory a
     assert.deepEqual(group(finance, 'finance-clients').items.map((e) => e.label), ['Synthèse', 'Facturation', 'Encaissements', 'Recouvrement', 'Rapports']);
     assert.deepEqual(shape(finance, 'finance'), [['Synthèse', ['/finance']]]);
 
-    assert.deepEqual(keys(['inventory.view']), ['dashboard', 'inventory', 'settings']);
-    assert.deepEqual(keys(['system.health.view', 'inventory.integrity.view']), ['dashboard', 'settings', 'administration']);
+    assert.deepEqual(keys(['inventory.view']), ['dashboard', 'inventory']);
+    assert.deepEqual(keys(['system.health.view', 'inventory.integrity.view']), ['dashboard', 'administration']);
     assert.ok(!hrefs(visible(['inventory.view', 'inventory.adjust', 'system.data_reset'])).includes('/settings/maintenance/inventory-integrity'));
 });
 
@@ -446,15 +465,18 @@ test('overflow keeps the active tab visible, keeps registry order and uses More 
 // ---------------------------------------------------------------- Account, quick actions, labels
 
 test('personal account pages belong to the user menu, not to any business group', () => {
-    const account = (nav.buildAccountItems(tFor('fr')) as Item[]).map((i) => [i.href, i.label]);
+    const account = (nav.buildAccountItems(tFor('fr'), tenant([])) as Item[]).map((i) => [i.href, i.label]);
     assert.deepEqual(account, [
         ['/account/profile', 'Mon profil'],
         ['/security', 'Sécurité'],
         ['/security/sessions', 'Sessions actives'],
         ['/account/notifications', 'Préférences de notification'],
+        ['/settings/ai-mcp', 'Mes connexions IA & MCP'],
     ]);
     const listed = hrefs(full());
-    for (const [href] of account) assert.ok(!listed.includes(href!), href);
+    for (const [href] of account) assert.equal(listed.includes(href!), href === AI_MCP, href);
+    assert.ok(!hrefs(full({ admin: false })).includes(AI_MCP));
+    assert.ok(!(nav.buildAccountItems(tFor('fr'), tenant([], { organization: null })) as Item[]).some((i) => i.href === AI_MCP), 'needs an organization');
 });
 
 test('quick actions point at genuine creation workflows and respect permission, flag and Test Mode', () => {
@@ -470,7 +492,7 @@ test('quick actions point at genuine creation workflows and respect permission, 
 test('every label resolves in French and Arabic, and Arabic is translated', () => {
     const labels = (locale: 'fr' | 'ar') => [
         ...registry(everyPermission(), { locale }).flatMap((g) => [g.label, ...g.items.flatMap((e) => [e.label, ...(e.items ?? []).map((i) => i.label)])]),
-        ...(nav.buildAccountItems(tFor(locale)) as Item[]).map((i) => i.label),
+        ...(nav.buildAccountItems(tFor(locale), tenant([])) as Item[]).map((i) => i.label),
     ];
     for (const locale of ['fr', 'ar'] as const) for (const label of labels(locale)) assert.ok(label && !label.startsWith('MISSING:'), `${locale}: ${label}`);
     const french = labels('fr');
@@ -478,4 +500,72 @@ test('every label resolves in French and Arabic, and Arabic is translated', () =
         if (label !== 'WooCommerce') assert.notEqual(label, french[index], `${french[index]} is not translated`);
     });
     for (const key of Object.keys(i18n.fr).filter((k) => k.startsWith('nav.ia.'))) assert.ok(i18n.ar[key], `Arabic missing for ${key}`);
+});
+
+// ---------------------------------------------------------------- AI / MCP, Test Mode, server contract
+
+test('Paramètres is not shown to an ordinary member because of AI/MCP; administrators keep the organization entry', () => {
+    assert.ok(!visible([]).some((g) => g.key === 'settings'));
+    const admin = visible([], { admin: true });
+    assert.deepEqual(shape(admin, 'settings'), [['Intégrations', [AI_MCP]]]);
+});
+
+test('supplier consultations need procurement, supplier and quotation access plus a store', () => {
+    const all = ['procurement.view', 'suppliers.view', 'quotations.view'];
+    const has = (permissions: string[], opts: Options = {}) => hrefs(visible(permissions, opts)).includes('/procurement/supplier-requests');
+    assert.ok(has(all));
+    assert.ok(!has(all, { store: false }));
+    for (const missing of all) assert.ok(!has(all.filter((p) => p !== missing)), missing);
+});
+
+test('categories and brands are listed by their view permission', () => {
+    for (const kind of ['categories', 'brands']) {
+        assert.ok(hrefs(visible([`${kind}.view`])).includes(`/catalog/${kind}`));
+        assert.ok(!hrefs(visible([`${kind}.manage`])).includes(`/catalog/${kind}`));
+    }
+});
+
+test('a Test Mode session lists only what Test Mode serves, in menus, shortcuts, account menu and quick actions', () => {
+    const groups = full({ restricted: true, sandbox: true });
+    assert.ok(flat(groups).length > 0);
+    for (const item of flat(groups)) assert.ok(item.testMode, item.href);
+    for (const hidden of ['/platform', '/finance', '/settings/ai-mcp', '/catalog/products']) assert.ok(!hrefs(groups).includes(hidden), hidden);
+    assert.deepEqual((nav.buildAccountItems(tFor('fr'), tenant([]), true) as Item[]).filter((i) => !i.testMode), []);
+    const actions = nav.buildQuickActions(tFor('fr'), tenant(everyPermission()), { supplierInvoicesEnabled: true, sandboxActive: true, restricted: true }) as Item[];
+    for (const action of actions) assert.ok(action.testMode, action.href);
+});
+
+// The manifest is what tests/Feature/Platform/NavigationDestinationAuthorizationTest.php checks against the server.
+// Regenerate after a registry change: UPDATE_NAV_MANIFEST=1 npm run test:frontend
+test('the server contract manifest matches the registry', () => {
+    const entry = (i: Item, kind: string) => ({
+        kind,
+        href: i.href.replace('/organizations/9/', '/organizations/{organization}/'),
+        anyOf: [i.permission ?? []].flat(),
+        allOf: [i.alsoRequires ?? []].flat(),
+        needsStore: Boolean(i.needsStore),
+        testMode: Boolean(i.testMode),
+        organizationAdmin: Boolean(i.organizationAdmin),
+    });
+    const options = { supplierInvoicesEnabled: true, sandboxActive: false };
+    const manifest = [
+        ...flat(registry([], { admin: true })).map((i) => entry(i, 'page')),
+        ...(nav.buildAccountItems(tFor('fr'), tenant([])) as Item[]).map((i) => entry(i, 'account')),
+        ...Object.values(kit.PARENT_TABS as Record<string, (Item & { path: string; section?: string })[]>)
+            .flat()
+            .map((tab) => entry({ ...tab, href: tab.section ? `${tab.path}?section=${tab.section}` : tab.path }, 'tab')),
+        ...(nav.buildQuickActions(tFor('fr'), tenant(everyPermission().concat('pos.access', 'supplier_invoices.manage', 'products.create', 'contacts.create')), options) as Item[]).map((i) => entry(i, 'action')),
+    ];
+    const file = path.join(root, 'tests/Fixtures/navigation-manifest.json');
+    const json = JSON.stringify(manifest, null, 2) + '\n';
+    if (process.env.UPDATE_NAV_MANIFEST) writeFileSync(file, json);
+    assert.equal(readFileSync(file, 'utf8').replace(/\r\n/g, '\n'), json);
+});
+
+test('finance page tabs never offer a page the member may not open', () => {
+    const keys = (group: string, permissions: string[]) => (kit.parentTabsFor(group, permissions) as { key: string }[]).map((tab) => tab.key);
+    assert.deepEqual(keys('receivables', ['finance.receivables.view']), ['receivables', 'dues', 'aging', 'reminders', 'forecasts']);
+    assert.deepEqual(keys('collections', ['finance.view']), ['settlements', 'refunds', 'instruments']);
+    assert.deepEqual(keys('collections', ['finance.view', 'payments.view']), ['settlements', 'advances', 'refunds', 'instruments']);
+    assert.deepEqual(keys('reports', ['finance.receivables.view']), []);
 });

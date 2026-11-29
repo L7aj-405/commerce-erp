@@ -45,10 +45,11 @@ export default function CommandPalette({ open, onClose, groups }: { open: boolea
 
 function Palette({ onClose, groups }: { onClose: () => void; groups: NavGroup[] }) {
     const { t, direction } = useI18n();
-    const page = usePage<SharedPageProps & { sandbox?: { active: boolean } }>();
+    const page = usePage<SharedPageProps & { sandbox?: { active: boolean; restricted?: boolean } }>();
     const { tenant } = page.props;
     const supplierInvoicesEnabled = Boolean(page.props.features?.supplier_invoices);
     const sandboxActive = Boolean(page.props.sandbox?.active);
+    const restricted = Boolean(page.props.sandbox?.restricted);
     const baseId = useId();
     const listId = `${baseId}-list`;
     const inputRef = useRef<HTMLInputElement | null>(null);
@@ -71,7 +72,7 @@ function Palette({ onClose, groups }: { onClose: () => void; groups: NavGroup[] 
     }, []);
 
     /* Live customers (real endpoint, permission-gated) -------------------- */
-    const canSearchCustomers = tenant.permissions.includes('quotations.create') && tenant.permissions.includes('customers.view');
+    const canSearchCustomers = !restricted && tenant.permissions.includes('quotations.create') && tenant.permissions.includes('customers.view');
     const [customers, setCustomers] = useState<{ status: 'idle' | 'loading' | 'error' | 'done'; items: CustomerHit[] }>({ status: 'idle', items: [] });
     useEffect(() => {
         const term = query.trim();
@@ -117,10 +118,13 @@ function Palette({ onClose, groups }: { onClose: () => void; groups: NavGroup[] 
                 );
             }),
         );
-        buildAccountItems(t).forEach((item) => addPage(item, t('nav.ia.account')));
+        const listed = new Set(navItems(groups).map((item) => item.href));
+        buildAccountItems(t, tenant, restricted)
+            .filter((item) => !listed.has(item.href))
+            .forEach((item) => addPage(item, t('nav.ia.account')));
         pages.sort((a, b) => b.rank - a.rank);
 
-        const actions = buildQuickActions(t, tenant, { supplierInvoicesEnabled: supplierInvoicesEnabled, sandboxActive: sandboxActive })
+        const actions = buildQuickActions(t, tenant, { supplierInvoicesEnabled, sandboxActive, restricted })
             .filter((action) => !needle || score(action.label, needle) > 0)
             .map((action) => ({ id: `action:${action.href}`, href: action.href, label: action.label, icon: action.icon }));
 
@@ -153,7 +157,7 @@ function Palette({ onClose, groups }: { onClose: () => void; groups: NavGroup[] 
             { key: 'pages', title: t('palette.pages'), results: needle ? pages.slice(0, 12) : pages },
             { key: 'search', title: t('palette.searchIn'), results: searchIn },
         ].filter((section) => section.results.length > 0);
-    }, [groups, needle, query, customers.items, t, tenant, supplierInvoicesEnabled, sandboxActive]);
+    }, [groups, needle, query, customers.items, t, tenant, supplierInvoicesEnabled, sandboxActive, restricted]);
 
     const flat = useMemo(() => sections.flatMap((section) => section.results), [sections]);
 

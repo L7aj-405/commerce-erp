@@ -1,5 +1,6 @@
 import ApplicationShell from "@/layouts/ApplicationShell";
 import { buildAccountItems } from "@/layouts/navigation";
+import type { SharedPageProps } from "@/types/app";
 import { useI18n } from "@/i18n";
 import { Link, usePage } from "@inertiajs/react";
 import type { PropsWithChildren } from "react";
@@ -13,7 +14,9 @@ import type { PropsWithChildren } from "react";
  */
 export default function AccountLayout({ children }: PropsWithChildren) {
     const { t } = useI18n();
-    const currentPath = usePage().url.split("?")[0];
+    const page = usePage<SharedPageProps & { sandbox?: { restricted?: boolean } }>();
+    const currentPath = page.url.split("?")[0];
+    const tabs = buildAccountItems(t, page.props.tenant, Boolean(page.props.sandbox?.restricted)).filter((item) => !item.menuOnly);
 
     return (
         <ApplicationShell width="reading">
@@ -22,7 +25,7 @@ export default function AccountLayout({ children }: PropsWithChildren) {
                     aria-label={t("account.navigation")}
                     className="mb-6 flex gap-1 overflow-x-auto border-b border-line"
                 >
-                    {buildAccountItems(t).map((tab) => {
+                    {tabs.map((tab) => {
                         const active = currentPath === tab.href;
                         return (
                             <Link

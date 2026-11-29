@@ -9,12 +9,22 @@ use Illuminate\Support\Str;
 use Tests\Support\PlatformTestCase;
 
 /**
- * Server side of the navigation permission matrix (docs/ux/NAVIGATION_PERMISSION_MATRIX.md): every destination the
- * registry (resources/js/layouts/navigation.tsx) shows for a permission is served to a member holding only that
- * permission, and refused to a member holding none. Menu visibility is never the authorization.
+ * The server side of the navigation contract. tests/Fixtures/navigation-manifest.json is generated from the registry
+ * (resources/js/layouts/navigation.tsx; the frontend test fails when they drift) and every rule in it is checked here
+ * in both directions: what the menu offers opens, and no other permission set, store context or Test Mode state opens
+ * it. Menu visibility is never the authorization.
  */
 class NavigationDestinationAuthorizationTest extends PlatformTestCase
 {
+    /**
+     * The contact directory is ONE page. The server also serves it to a customers-only or suppliers-only member, forced to
+     * that role; the menu offers them their own view and not the views the server would silently narrow.
+     */
+    private const DIRECTORY_PERMISSIONS = ['contacts.view', 'customers.view', 'suppliers.view'];
+
+    /** POS renders without a store only to ask for one, so the menu keeps it for members who have an active store. */
+    private const OPENS_ONLY_TO_ASK_FOR_A_STORE = ['/pos'];
+
     private User $owner;
 
     private Organization $organization;
@@ -31,118 +41,66 @@ class NavigationDestinationAuthorizationTest extends PlatformTestCase
         $this->store = $this->createStore($this->organization, $this->owner, 'Showroom');
     }
 
-    /** Destination => each inner list is one minimal permission set that opens it. @return array<string,list<list<string>>> */
+    /** @return list<array{kind:string,href:string,anyOf:list<string>,allOf:list<string>,needsStore:bool,testMode:bool,organizationAdmin:bool}> */
+    private function manifest(string $kind = 'page'): array
+    {
+        $entries = json_decode((string) file_get_contents(base_path('tests/Fixtures/navigation-manifest.json')), true, flags: JSON_THROW_ON_ERROR);
+
+        return array_values(array_filter($entries, fn (array $entry): bool => $entry['kind'] === $kind));
+    }
+
+    /** @return list<array<string,mixed>> menu destinations and the page tabs that link between Finance clients pages */
     private function destinations(): array
     {
-        $settings = [['settings.view'], ['settings.update']];
+        return [...$this->manifest('page'), ...$this->manifest('tab')];
+    }
 
-        return [
-            '/work' => [['follow_ups.view']],
-            '/work/recurring' => [['follow_ups.view']],
-            '/work/templates' => [['follow_ups.manage_all']],
-            '/my-commissions' => [['commissions.own.view']],
-            '/work/team' => [['follow_ups.manage_all']],
-            '/work/attention' => [['quotations.view'], ['invoices.view'], ['sales_orders.view']],
-            '/pos' => [['pos.access']],
-            '/quotations' => [['quotations.view']],
-            '/sales/orders' => [['sales_orders.view']],
-            '/invoices' => [['invoices.view']],
-            '/delivery-notes' => [['delivery_notes.view']],
-            '/sales/returns' => [['sales_returns.view']],
-            '/contacts' => [['contacts.view']],
-            '/contacts?role=internal' => [['contacts.view']],
-            '/contacts?scope=external' => [['contacts.view']],
-            '/contacts?role=client' => [['contacts.view'], ['customers.view']],
-            '/contacts?role=supplier' => [['contacts.view'], ['suppliers.view']],
-            '/contacts?group=partners' => [['contacts.view']],
-            '/procurement' => [['procurement.view']],
-            '/procurement/purchase-orders' => [['procurement.view']],
-            '/procurement/out-of-stock-articles' => [['procurement.view']],
-            '/inventory/stock' => [['inventory.view']],
-            '/inventory/movements' => [['inventory.view']],
-            '/inventory/transfers' => [['inventory.view']],
-            '/inventory/transfer-requests' => [['inventory.transfer_requests.view']],
-            '/inventory/warehouses' => [['warehouses.view']],
-            '/catalog/products' => [['products.view']],
-            '/catalog/products/import' => [['products.import']],
-            '/catalog/non-stock-items' => [['quotations.view']],
-            '/catalog/purchase-prices' => [['product_cost.view']],
-            '/catalog/categories' => [['categories.manage', 'categories.view']],
-            '/catalog/brands' => [['brands.manage', 'brands.view']],
-            '/catalog/units' => [['units.view']],
-            '/catalog/tax-rates' => [['tax_rates.view']],
-            '/finance/clients' => [['finance.view']],
-            '/finance/clients/comptes' => [['finance.view', 'customers.view']],
-            '/finance/clients/facturation' => [['finance.view']],
-            '/finance/clients/encaissements' => [['finance.view']],
-            '/payments' => [['payments.view']],
-            '/finance/clients/creances' => [['finance.view']],
-            '/finance/clients/rapports' => [['finance.view']],
-            '/finance' => [['finance.view']],
-            '/financial-accounts' => [['financial_accounts.view']],
-            '/finance/factures-fournisseurs' => [['supplier_invoices.view']],
-            '/finance/situation-fin-de-mois/echeanciers-fournisseurs' => [['finance.monthly_situation.view']],
-            '/finance/situation-fin-de-mois' => [['finance.monthly_situation.view']],
-            '/finance/situation-fin-de-mois/charges-recurrentes' => [['finance.monthly_situation.view']],
-            '/finance/commissions' => [['commissions.ledger.view']],
-            '/finance/commissions/ledger' => [['commissions.ledger.view']],
-            '/finance/commissions/rules' => [['commissions.rules.view']],
-            '/document-profile' => $settings,
-            '/settings/stores' => [['stores.view']],
-            '/contacts/settings' => [['contacts.view']],
-            '/document-profile/studio' => $settings,
-            '/document-stamp' => $settings,
-            '/quotation-settings' => $settings,
-            '/return-policy' => $settings,
-            '/customer-credit-settings' => [['finance.customers.terms.manage']],
-            '/email-settings' => $settings,
-            '/integrations/woocommerce' => [['integrations.view']],
-            '/integrations/woocommerce/stock-tasks' => [['integrations.woocommerce.stock_tasks.view']],
-            '/organizations/{organization}/users-access' => [['members.view']],
-            '/activity' => [['audit.view']],
-            '/system-health' => [['system.health.view']],
-            '/settings/maintenance/inventory-integrity' => [['inventory.integrity.view']],
-            '/organization-backups' => [['organization_backups.view']],
-            '/settings/data-reset' => [['system.data_reset']],
-        ];
+    /** @return list<string> every permission the application defines */
+    private function universe(): array
+    {
+        return array_keys(config('platform.permissions'));
     }
 
     /** @param list<string> $permissions */
-    private function member(array $permissions): User
+    private function member(array $permissions, bool $withStore = true): User
     {
         $user = User::factory()->create();
-        $this->addOrganizationMember($this->organization, $user, $permissions, 'active', 'R'.Str::random(6));
-        $this->addStoreMember($this->store, $user);
-        $this->activate($user, $this->organization, $this->store);
+        $this->addOrganizationMember($this->organization, $user, $permissions, 'active', 'R'.Str::random(8));
+        if ($withStore) {
+            $this->addStoreMember($this->store, $user);
+            $this->activate($user, $this->organization, $this->store);
+        } else {
+            $user->active_organization_id = $this->organization->getKey();
+            $user->active_store_id = null;
+            $user->save();
+        }
 
         return $user;
     }
 
-    private function statusFor(User $user, string $destination): int
+    private function url(string $href): string
     {
-        return $this->actingAs($user)->get(str_replace('{organization}', (string) $this->organization->getKey(), $destination))->getStatusCode();
+        return str_replace('{organization}', (string) $this->organization->getKey(), $href);
     }
 
-    public function test_every_permission_gated_destination_is_refused_to_a_member_without_permissions(): void
+    private function statusFor(User $user, string $href): int
     {
-        $nobody = $this->member([]);
-        $served = [];
-        foreach (array_keys($this->destinations()) as $destination) {
-            if (($status = $this->statusFor($nobody, $destination)) !== 403) {
-                $served[$destination] = $status;
-            }
-        }
-
-        $this->assertSame([], $served);
+        return $this->actingAs($user)->get($this->url($href))->getStatusCode();
     }
 
-    public function test_each_destination_opens_with_only_the_permission_the_menu_asks_for(): void
+    public function test_the_permissions_the_menu_asks_for_open_each_page(): void
     {
         $refused = [];
-        foreach ($this->destinations() as $destination => $alternatives) {
-            foreach ($alternatives as $permissions) {
-                if (($status = $this->statusFor($this->member($permissions), $destination)) !== 200) {
-                    $refused[$destination.' ['.implode('+', $permissions).']'] = $status;
+        $members = [];
+        foreach ($this->destinations() as $entry) {
+            if ($entry['organizationAdmin']) {
+                continue;
+            }
+            foreach ($entry['anyOf'] === [] ? [null] : $entry['anyOf'] as $permission) {
+                $set = array_values(array_unique(array_filter([$permission, ...$entry['allOf']])));
+                $user = $members[implode(',', $set)] ??= $this->member($set);
+                if (($status = $this->statusFor($user, $entry['href'])) !== 200) {
+                    $refused[$entry['href'].' ['.implode('+', $set).']'] = $status;
                 }
             }
         }
@@ -150,27 +108,124 @@ class NavigationDestinationAuthorizationTest extends PlatformTestCase
         $this->assertSame([], $refused);
     }
 
-    public function test_supplier_consultations_need_more_than_the_menu_permission(): void
+    public function test_no_other_permission_set_opens_a_page_the_menu_hides(): void
     {
-        // Pre-existing and unchanged: the menu asks for procurement.view; the page also requires supplier and quotation access.
-        $this->assertSame(403, $this->statusFor($this->member(['procurement.view']), '/procurement/supplier-requests'));
-        $this->assertSame(200, $this->statusFor($this->member(['procurement.view', 'suppliers.view', 'quotations.view']), '/procurement/supplier-requests'));
+        $served = [];
+        $members = [];
+        foreach ($this->destinations() as $entry) {
+            if ($entry['anyOf'] === []) {
+                continue; // member-level pages
+            }
+            $directory = $entry['href'] === '/contacts' || str_starts_with($entry['href'], '/contacts?');
+            // The largest permission sets the menu rejects: everything but one required group.
+            $withheld = [$directory ? self::DIRECTORY_PERMISSIONS : $entry['anyOf'], ...array_map(fn (string $p): array => [$p], $entry['allOf'])];
+            foreach ($withheld as $missing) {
+                $user = $members[implode(',', $missing)] ??= $this->member(array_values(array_diff($this->universe(), $missing)));
+                if (($status = $this->statusFor($user, $entry['href'])) !== 403) {
+                    $served[$entry['href'].' without '.implode('+', $missing)] = $status;
+                }
+            }
+        }
+
+        $this->assertSame([], $served);
     }
 
-    public function test_category_and_brand_pages_need_the_view_permission_besides_the_menu_one(): void
+    public function test_the_store_requirement_matches_the_server(): void
     {
-        // Pre-existing and unchanged: the menu asks for *.manage while the server authorizes *.view.
-        foreach (['categories' => '/catalog/categories', 'brands' => '/catalog/brands'] as $resource => $destination) {
-            $this->assertSame(403, $this->statusFor($this->member([$resource.'.manage']), $destination), $destination);
-            $this->assertSame(200, $this->statusFor($this->member([$resource.'.view']), $destination), $destination);
+        $everything = $this->member($this->universe(), withStore: false);
+        $wrong = [];
+        foreach ($this->destinations() as $entry) {
+            $status = $this->statusFor($everything, $entry['href']);
+            if (in_array($entry['href'], self::OPENS_ONLY_TO_ASK_FOR_A_STORE, true)) {
+                $this->assertSame(200, $status);
+                $this->assertTrue($entry['needsStore']);
+
+                continue;
+            }
+            if ($entry['needsStore'] === ($status === 200)) {
+                $wrong[$entry['href']] = ['needsStore' => $entry['needsStore'], 'status without a store' => $status];
+            }
+        }
+
+        $this->assertSame([], $wrong);
+    }
+
+    public function test_test_mode_serves_exactly_what_the_menu_keeps(): void
+    {
+        $this->activate($this->owner, $this->organization, $this->store);
+        $this->actingAs($this->owner);
+        $this->post('/test-mode/policy', ['enabled' => true])->assertRedirect();
+        $this->post('/test-mode/enter')->assertRedirect();
+
+        $wrong = [];
+        foreach (['page', 'tab', 'account', 'action'] as $kind) {
+            foreach ($this->manifest($kind) as $entry) {
+                $status = $this->get($this->url($entry['href']))->getStatusCode();
+                if ($entry['testMode'] !== ($status === 200)) {
+                    $wrong[$kind.' '.$entry['href']] = ['testMode' => $entry['testMode'], 'status' => $status];
+                }
+            }
+        }
+
+        $this->assertSame([], $wrong);
+    }
+
+    public function test_the_supplier_invoice_flag_closes_the_routes_the_menu_hides(): void
+    {
+        $user = $this->member($this->universe());
+        $this->assertSame(200, $this->statusFor($user, '/finance/factures-fournisseurs'));
+
+        config(['supplier_invoices.enabled' => false]);
+        foreach (['/finance/factures-fournisseurs', '/finance/factures-fournisseurs/nouvelle'] as $href) {
+            $this->assertSame(404, $this->statusFor($user, $href), $href);
         }
     }
 
-    public function test_member_level_pages_stay_open_to_every_member(): void
+    public function test_account_pages_stay_open_to_every_member(): void
     {
         $nobody = $this->member([]);
-        foreach (['/platform', '/settings/ai-mcp', '/account/profile', '/account/notifications', '/security', '/security/sessions'] as $destination) {
-            $this->assertSame(200, $this->statusFor($nobody, $destination), $destination);
+        foreach ($this->manifest('account') as $entry) {
+            $this->assertSame(200, $this->statusFor($nobody, $entry['href']), $entry['href']);
+        }
+    }
+
+    public function test_each_quick_create_action_opens_with_only_its_menu_permission(): void
+    {
+        // The permission buildQuickActions() asks for before offering each action.
+        $permissions = [
+            '/pos' => 'pos.access',
+            '/finance/factures-fournisseurs/nouvelle' => 'supplier_invoices.manage',
+            '/catalog/products/create' => 'products.create',
+            '/contacts/create' => 'contacts.create',
+        ];
+        $this->assertSame(array_keys($permissions), array_column($this->manifest('action'), 'href'));
+
+        $wrong = [];
+        foreach ($permissions as $href => $permission) {
+            $allowed = $this->statusFor($this->member([$permission]), $href);
+            $denied = $this->statusFor($this->member([]), $href);
+            if ([$allowed, $denied] !== [200, 403]) {
+                $wrong[$href] = ['with '.$permission => $allowed, 'without' => $denied];
+            }
+        }
+
+        $this->assertSame([], $wrong);
+    }
+
+    public function test_the_shared_mcp_administrator_fact_matches_the_ai_mcp_page(): void
+    {
+        $admin = $this->member([]);
+        $membership = $admin->organizationMemberships()->where('organization_id', $this->organization->getKey())->firstOrFail();
+        $membership->role_id = $this->organization->roles()->where('slug', 'admin')->firstOrFail()->getKey();
+        $membership->save();
+        $this->activate($this->owner, $this->organization, $this->store);
+
+        // Settings permissions alone do not make an AI/MCP administrator.
+        $cases = [[$this->owner, true], [$admin, true], [$this->member(['settings.view', 'settings.update']), false], [$this->member([]), false]];
+        foreach ($cases as [$user, $expected]) {
+            $props = $this->actingAs($user)->get('/settings/ai-mcp')->assertOk()->viewData('page')['props'];
+            $this->assertSame($expected, $props['tenant']['administers_mcp']);
+            $this->assertSame($expected, $props['canAdminister']);
         }
     }
 }

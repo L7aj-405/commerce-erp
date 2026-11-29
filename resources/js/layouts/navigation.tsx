@@ -19,13 +19,19 @@ export type NavItem = {
     href: string;
     label: string;
     permission?: string | string[];
-    /** Extra permission that must ALSO be held (the server enforces the same AND). */
-    alsoRequires?: string;
+    /** Extra permissions that must ALL be held too (the server enforces the same AND). */
+    alsoRequires?: string | string[];
     /** Hidden when the user holds this permission (a narrower entry superseded by a richer one). */
     hideWith?: string;
     /** Legacy / sibling URLs that belong to this entry: active-state, breadcrumbs and deep links only (never listed twice). */
     aliases?: string[];
     needsStore?: boolean;
+    /** Served while the session is restricted to Test Mode; every other page redirects away there. */
+    testMode?: boolean;
+    /** Only for the organization's AI/MCP administrators (`tenant.administers_mcp`, computed by the server). */
+    organizationAdmin?: boolean;
+    /** Account menu and command palette only: not one of the account tabs. */
+    menuOnly?: boolean;
     /** Opened from an action on a sibling page: it gets a local tab only when no sibling is available to the user. */
     contextual?: boolean;
     /** Destinations listed elsewhere in the registry, offered as shortcuts on this page when the user may open them. */
@@ -81,19 +87,19 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
             label: t('nav.group.sales'),
             icon: <IconShoppingBag />,
             items: [
-                { href: '/pos', label: t('nav.ia.pos'), permission: 'pos.access', needsStore: true, icon: <IconRegister /> },
-                { href: '/quotations', label: t('nav.quotations'), permission: 'quotations.view', needsStore: true, icon: <IconFileText /> },
-                { href: '/sales/orders', label: t('nav.orders'), permission: 'sales_orders.view', needsStore: true, icon: <IconClipboard /> },
+                { href: '/pos', testMode: true, label: t('nav.ia.pos'), permission: 'pos.access', needsStore: true, icon: <IconRegister /> },
+                { href: '/quotations', testMode: true, label: t('nav.quotations'), permission: 'quotations.view', needsStore: true, icon: <IconFileText /> },
+                { href: '/sales/orders', testMode: true, label: t('nav.orders'), permission: 'sales_orders.view', needsStore: true, icon: <IconClipboard /> },
                 {
                     key: 'sales-documents',
                     label: t('nav.ia.documents'),
                     icon: <IconInvoice />,
                     items: [
-                        { href: '/invoices', label: t('nav.customerInvoices'), permission: 'invoices.view', needsStore: true, aliases: ['/credit-notes'], icon: <IconInvoice /> },
-                        { href: '/delivery-notes', label: t('nav.deliveryNotes'), permission: 'delivery_notes.view', needsStore: true, icon: <IconTruck /> },
+                        { href: '/invoices', testMode: true, label: t('nav.customerInvoices'), permission: 'invoices.view', needsStore: true, aliases: ['/credit-notes'], icon: <IconInvoice /> },
+                        { href: '/delivery-notes', testMode: true, label: t('nav.deliveryNotes'), permission: 'delivery_notes.view', needsStore: true, icon: <IconTruck /> },
                     ],
                 },
-                { href: '/sales/returns', label: t('nav.ia.returns'), permission: 'sales_returns.view', needsStore: true, aliases: ['/sales/exchanges'], icon: <IconRotateBack /> },
+                { href: '/sales/returns', testMode: true, label: t('nav.ia.returns'), permission: 'sales_returns.view', needsStore: true, aliases: ['/sales/exchanges'], icon: <IconRotateBack /> },
             ],
         },
         {
@@ -123,9 +129,9 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
             label: t('nav.purchasing'),
             icon: <IconCart />,
             items: [
-                { href: '/procurement', label: t('nav.ia.procurement'), permission: 'procurement.view', related: [SUPPLIER_INVOICES], icon: <IconCart /> },
-                { href: '/procurement/purchase-orders', label: t('nav.ia.purchaseOrders'), permission: 'procurement.view', related: [SUPPLIER_INVOICES], icon: <IconClipboard /> },
-                { href: '/procurement/supplier-requests', label: t('nav.ia.supplierRequests'), permission: 'procurement.view', needsStore: true, icon: <IconChecklist /> },
+                { href: '/procurement', testMode: true, label: t('nav.ia.procurement'), permission: 'procurement.view', related: [SUPPLIER_INVOICES], icon: <IconCart /> },
+                { href: '/procurement/purchase-orders', testMode: true, label: t('nav.ia.purchaseOrders'), permission: 'procurement.view', related: [SUPPLIER_INVOICES], icon: <IconClipboard /> },
+                { href: '/procurement/supplier-requests', testMode: true, label: t('nav.ia.supplierRequests'), permission: 'procurement.view', alsoRequires: ['suppliers.view', 'quotations.view'], needsStore: true, icon: <IconChecklist /> },
                 { href: '/procurement/out-of-stock-articles', label: t('nav.ia.articlesToProcess'), permission: 'procurement.view', icon: <IconAlertBox /> },
             ],
         },
@@ -134,9 +140,9 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
             label: t('nav.ia.stockGroup'),
             icon: <IconWarehouse />,
             items: [
-                { href: '/inventory/stock', label: t('nav.stockState'), permission: 'inventory.view', related: [INVENTORY_INTEGRITY], icon: <IconWarehouse /> },
-                { href: '/inventory/movements', label: t('nav.ia.movements'), permission: 'inventory.view', related: [INVENTORY_INTEGRITY], icon: <IconArrows /> },
-                { href: '/inventory/transfers', label: t('nav.ia.transfers'), permission: 'inventory.view', icon: <IconTransfer /> },
+                { href: '/inventory/stock', testMode: true, label: t('nav.stockState'), permission: 'inventory.view', related: [INVENTORY_INTEGRITY], icon: <IconWarehouse /> },
+                { href: '/inventory/movements', testMode: true, label: t('nav.ia.movements'), permission: 'inventory.view', related: [INVENTORY_INTEGRITY], icon: <IconArrows /> },
+                { href: '/inventory/transfers', testMode: true, label: t('nav.ia.transfers'), permission: 'inventory.view', icon: <IconTransfer /> },
                 { href: '/inventory/transfer-requests', label: t('nav.ia.transferRequests'), permission: 'inventory.transfer_requests.view', icon: <IconRoute /> },
                 { href: '/inventory/warehouses', label: t('nav.warehouses'), permission: 'warehouses.view', icon: <IconPin /> },
             ],
@@ -163,8 +169,8 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
                     label: t('nav.section.references'),
                     icon: <IconList />,
                     items: [
-                        { href: '/catalog/categories', label: t('nav.categories'), permission: 'categories.manage', icon: <IconFolder /> },
-                        { href: '/catalog/brands', label: t('nav.brands'), permission: 'brands.manage', icon: <IconTag /> },
+                        { href: '/catalog/categories', label: t('nav.categories'), permission: 'categories.view', icon: <IconFolder /> },
+                        { href: '/catalog/brands', label: t('nav.brands'), permission: 'brands.view', icon: <IconTag /> },
                         { href: '/catalog/units', label: t('nav.units'), permission: 'units.view', icon: <IconBoxes /> },
                         { href: '/catalog/tax-rates', label: t('nav.taxes'), permission: 'tax_rates.view', icon: <IconPercent /> },
                     ],
@@ -186,8 +192,8 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
                 { href: '/finance/clients/encaissements', aliases: ['/finance/encaissements', '/payments', '/finance/clients/avances', '/finance/clients/instruments'], label: t('nav.collections'), permission: 'finance.view', icon: <IconCoinsIn /> },
                 // A cashier-level user (payments.view, no finance.view) keeps their direct entry to the
                 // store-scoped payments list; Finance users reach it from "Encaissements".
-                { href: '/payments', label: t('nav.customerPayments'), permission: 'payments.view', hideWith: 'finance.view', needsStore: true, icon: <IconWallet /> },
-                { href: '/finance/clients/creances', aliases: ['/finance/creances', '/finance/clients/credit'], label: t('nav.ia.receivables'), permission: 'finance.view', icon: <IconClockCoins /> },
+                { href: '/payments', testMode: true, label: t('nav.customerPayments'), permission: 'payments.view', hideWith: 'finance.view', needsStore: true, icon: <IconWallet /> },
+                { href: '/finance/clients/creances', aliases: ['/finance/creances', '/finance/clients/credit'], label: t('nav.ia.receivables'), permission: ['finance.view', 'finance.receivables.view'], icon: <IconClockCoins /> },
                 { href: '/finance/clients/rapports', aliases: ['/finance/ventes', '/finance/ca-encaisse', '/finance/clients/journal', '/finance/journal'], label: t('nav.ia.reports'), permission: 'finance.view', icon: <IconTrending /> },
             ],
         },
@@ -277,7 +283,8 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
                         { href: '/email-settings', label: t('nav.email'), permission: SETTINGS_PERMISSIONS, icon: <IconMail /> },
                         { href: '/integrations/woocommerce', label: 'WooCommerce', permission: 'integrations.view', icon: <IconPlug /> },
                         { href: '/integrations/woocommerce/stock-tasks', label: t('nav.wooStock'), permission: 'integrations.woocommerce.stock_tasks.view', icon: <IconSync /> },
-                        { href: '/settings/ai-mcp', label: t('nav.aiMcp'), icon: <IconPlug /> },
+                        // Organization-wide connections and policy. Everyone reaches their own connections from the account menu.
+                        { href: '/settings/ai-mcp', label: t('nav.aiMcp'), organizationAdmin: true, icon: <IconPlug /> },
                     ],
                 },
             ],
@@ -321,13 +328,19 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
     return groups.map((group) => ({ ...group, items: group.items.flatMap(hide) }));
 }
 
-/** Filters by permission + store context and drops empty sections/groups. */
-export function visibleNavGroups(groups: NavGroup[], tenant: Tenant): NavGroup[] {
+/**
+ * Filters by permission, store context and (while the session is restricted to Test Mode) what Test Mode serves,
+ * then drops empty sections and groups.
+ */
+export function visibleNavGroups(groups: NavGroup[], tenant: Tenant, restricted = false): NavGroup[] {
+    const holds = (permission: string) => tenant.permissions.includes(permission);
     const allowed = (item: NavItem) =>
         hasPermission(tenant, item.permission) &&
-        (!item.alsoRequires || tenant.permissions.includes(item.alsoRequires)) &&
-        (!item.hideWith || !tenant.permissions.includes(item.hideWith)) &&
-        (!item.needsStore || tenant.store !== null);
+        [item.alsoRequires ?? []].flat().every(holds) &&
+        (!item.hideWith || !holds(item.hideWith)) &&
+        (!item.needsStore || tenant.store !== null) &&
+        (!item.organizationAdmin || Boolean(tenant.administers_mcp)) &&
+        (!restricted || Boolean(item.testMode));
     return groups
         .map((group): NavGroup => {
             const items: NavEntry[] = [];
@@ -397,13 +410,16 @@ export function fitTabs(widths: number[], moreWidth: number, available: number, 
 }
 
 /** Personal account pages: the user menu, the account tabs and the command palette list exactly these. */
-export function buildAccountItems(t: (key: TranslationKey) => string): NavItem[] {
-    return [
+export function buildAccountItems(t: (key: TranslationKey) => string, tenant: Tenant, restricted = false): NavItem[] {
+    const items: NavItem[] = [
         { href: '/account/profile', label: t('common.profile'), icon: <IconContact /> },
         { href: '/security', label: t('common.security'), icon: <IconShield /> },
         { href: '/security/sessions', label: t('sessions.title'), icon: <IconRegister /> },
         { href: '/account/notifications', label: t('nav.ia.notificationPreferences'), icon: <IconBell /> },
+        // The member's own AI/MCP connections (same page, scoped by the server to what they own).
+        ...(tenant.organization ? [{ href: '/settings/ai-mcp', label: t('nav.ia.myAiConnections'), menuOnly: true, icon: <IconPlug /> }] : []),
     ];
+    return items.filter((item) => !restricted || item.testMode);
 }
 
 /** Path part of a registry href (an href may carry a query string that selects a filtered view of the same page). */
@@ -474,7 +490,8 @@ export function buildBreadcrumbs(groups: NavGroup[], currentPath: string, t: (ke
     return crumbs;
 }
 
-export type QuickAction ={ href: string; label: string; icon: ReactNode };
+/* The permission behind each action is checked against the server by NavigationDestinationAuthorizationTest. */
+export type QuickAction ={ href: string; label: string; icon: ReactNode; testMode?: boolean };
 
 /**
  * Create shortcuts shared by the header "Créer" menu and the command palette.
@@ -483,21 +500,21 @@ export type QuickAction ={ href: string; label: string; icon: ReactNode };
 export function buildQuickActions(
     t: (key: TranslationKey) => string,
     tenant: Tenant,
-    options: { supplierInvoicesEnabled?: boolean; sandboxActive?: boolean } = {},
+    options: { supplierInvoicesEnabled?: boolean; sandboxActive?: boolean; restricted?: boolean } = {},
 ): QuickAction[] {
     const can = (permission: string) => tenant.permissions.includes(permission);
     // Supplier invoices are Production-only and behind a kill switch (the route answers 404 otherwise).
     const canCreateSupplierInvoice = can('supplier_invoices.manage') && !!options.supplierInvoicesEnabled && !options.sandboxActive;
     return [
-        { href: '/pos', label: t('platform.newSale'), icon: <IconRegister />, show: can('pos.access') && !!tenant.store },
+        { href: '/pos', label: t('platform.newSale'), icon: <IconRegister />, show: can('pos.access') && !!tenant.store, testMode: true },
         // Standalone purchase-order creation does not exist yet (POs are created from a sales order), so the
         // purchasing shortcut is the supplier-invoice entry form, a genuine creation workflow.
-        { href: '/finance/factures-fournisseurs/nouvelle', label: t('shell.newSupplierInvoice'), icon: <IconInvoice />, show: canCreateSupplierInvoice },
-        { href: '/catalog/products/create', label: t('platform.addProduct'), icon: <IconPackage />, show: can('products.create') },
-        { href: '/contacts/create', label: t('shell.addContact'), icon: <IconContact />, show: can('contacts.create') },
+        { href: '/finance/factures-fournisseurs/nouvelle', label: t('shell.newSupplierInvoice'), icon: <IconInvoice />, show: canCreateSupplierInvoice, testMode: false },
+        { href: '/catalog/products/create', label: t('platform.addProduct'), icon: <IconPackage />, show: can('products.create'), testMode: false },
+        { href: '/contacts/create', label: t('shell.addContact'), icon: <IconContact />, show: can('contacts.create'), testMode: false },
     ]
-        .filter((action) => action.show)
-        .map(({ href, label, icon }) => ({ href, label, icon }));
+        .filter((action) => action.show && (!options.restricted || action.testMode))
+        .map(({ href, label, icon, testMode }) => ({ href, label, icon, testMode }));
 }
 
 /** Index routes whose controllers accept `?search=` (verified server-side). */

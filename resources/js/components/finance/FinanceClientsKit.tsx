@@ -1,3 +1,4 @@
+import type { SharedPageProps } from '@/types/app';
 import EmptyState from '@/components/ui/EmptyState';
 import { useI18n } from '@/i18n';
 import type { TranslationKey } from '@/i18n/translations';
@@ -77,32 +78,43 @@ export const UNAVAILABLE = '—';
  */
 export type ParentGroup = 'collections' | 'receivables' | 'reports';
 
-const PARENT_TABS: Record<ParentGroup, { key: string; label: TranslationKey; path: string; section?: string }[]> = {
+type ParentTab = { key: string; label: TranslationKey; path: string; section?: string; permission: string[]; alsoRequires?: string };
+
+const VIEW = ['finance.view'];
+const RECEIVABLES = ['finance.view', 'finance.receivables.view'];
+
+/** `permission`: any of these; `alsoRequires`: and this one. Mirrors what each page's controller authorizes. */
+export const PARENT_TABS: Record<ParentGroup, ParentTab[]> = {
     collections: [
-        { key: 'settlements', label: 'p3.tab.settlements', path: '/finance/clients/encaissements', section: 'settlements' },
-        { key: 'advances', label: 'p3.tab.advances', path: '/finance/clients/avances' },
-        { key: 'refunds', label: 'p3.tab.refunds', path: '/finance/clients/encaissements', section: 'refunds' },
-        { key: 'instruments', label: 'p3.tab.instruments', path: '/finance/clients/instruments' },
+        { key: 'settlements', label: 'p3.tab.settlements', path: '/finance/clients/encaissements', section: 'settlements', permission: VIEW },
+        { key: 'advances', label: 'p3.tab.advances', path: '/finance/clients/avances', permission: VIEW, alsoRequires: 'payments.view' },
+        { key: 'refunds', label: 'p3.tab.refunds', path: '/finance/clients/encaissements', section: 'refunds', permission: VIEW },
+        { key: 'instruments', label: 'p3.tab.instruments', path: '/finance/clients/instruments', permission: VIEW },
     ],
     receivables: [
-        { key: 'receivables', label: 'p3.tab.receivables', path: '/finance/clients/creances', section: 'receivables' },
-        { key: 'dues', label: 'p3.tab.schedules', path: '/finance/clients/creances', section: 'dues' },
-        { key: 'aging', label: 'p3.tab.aging', path: '/finance/clients/creances', section: 'aging' },
-        { key: 'reminders', label: 'p3.tab.reminders', path: '/finance/clients/creances', section: 'reminders' },
-        { key: 'forecasts', label: 'p3.tab.forecasts', path: '/finance/clients/creances', section: 'forecasts' },
-        { key: 'credit', label: 'p3.tab.credit', path: '/finance/clients/credit' },
+        { key: 'receivables', label: 'p3.tab.receivables', path: '/finance/clients/creances', section: 'receivables', permission: RECEIVABLES },
+        { key: 'dues', label: 'p3.tab.schedules', path: '/finance/clients/creances', section: 'dues', permission: RECEIVABLES },
+        { key: 'aging', label: 'p3.tab.aging', path: '/finance/clients/creances', section: 'aging', permission: RECEIVABLES },
+        { key: 'reminders', label: 'p3.tab.reminders', path: '/finance/clients/creances', section: 'reminders', permission: RECEIVABLES },
+        { key: 'forecasts', label: 'p3.tab.forecasts', path: '/finance/clients/creances', section: 'forecasts', permission: RECEIVABLES },
+        { key: 'credit', label: 'p3.tab.credit', path: '/finance/clients/credit', permission: VIEW },
     ],
     reports: [
-        { key: 'catalog', label: 'p3.tab.reports', path: '/finance/clients/rapports', section: 'catalog' },
-        { key: 'profitability', label: 'p3.tab.profitability', path: '/finance/clients/rapports', section: 'profitability' },
-        { key: 'journal', label: 'p3.tab.journal', path: '/finance/clients/journal' },
+        { key: 'catalog', label: 'p3.tab.reports', path: '/finance/clients/rapports', section: 'catalog', permission: VIEW },
+        { key: 'profitability', label: 'p3.tab.profitability', path: '/finance/clients/rapports', section: 'profitability', permission: VIEW },
+        { key: 'journal', label: 'p3.tab.journal', path: '/finance/clients/journal', permission: VIEW },
     ],
 };
+
+/** The tabs of a destination that this member may actually open. */
+export const parentTabsFor = (group: ParentGroup, permissions: string[]) =>
+    PARENT_TABS[group].filter((tab) => tab.permission.some((p) => permissions.includes(p)) && (!tab.alsoRequires || permissions.includes(tab.alsoRequires)));
 
 export function ParentTabs({ group, active }: { group: ParentGroup; active: string }) {
     const { t } = useI18n();
     const params = useQueryParams();
-    const sections: SectionDef[] = PARENT_TABS[group].map((tab) => {
+    const { tenant } = usePage<SharedPageProps>().props;
+    const sections: SectionDef[] = parentTabsFor(group, tenant.permissions).map((tab) => {
         const next = new URLSearchParams();
         for (const carried of ['month', 'store_id']) {
             const value = params.get(carried);

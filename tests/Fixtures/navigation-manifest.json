@@ -1,0 +1,1015 @@
+[
+  {
+    "kind": "page",
+    "href": "/platform",
+    "anyOf": [],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/work",
+    "anyOf": [
+      "follow_ups.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/work/recurring",
+    "anyOf": [
+      "follow_ups.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/work/templates",
+    "anyOf": [
+      "follow_ups.manage_all"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/my-commissions",
+    "anyOf": [
+      "commissions.own.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/work/team",
+    "anyOf": [
+      "follow_ups.manage_all"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/work/attention",
+    "anyOf": [
+      "quotations.view",
+      "invoices.view",
+      "sales_orders.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/pos",
+    "anyOf": [
+      "pos.access"
+    ],
+    "allOf": [],
+    "needsStore": true,
+    "testMode": true,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/quotations",
+    "anyOf": [
+      "quotations.view"
+    ],
+    "allOf": [],
+    "needsStore": true,
+    "testMode": true,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/sales/orders",
+    "anyOf": [
+      "sales_orders.view"
+    ],
+    "allOf": [],
+    "needsStore": true,
+    "testMode": true,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/invoices",
+    "anyOf": [
+      "invoices.view"
+    ],
+    "allOf": [],
+    "needsStore": true,
+    "testMode": true,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/delivery-notes",
+    "anyOf": [
+      "delivery_notes.view"
+    ],
+    "allOf": [],
+    "needsStore": true,
+    "testMode": true,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/sales/returns",
+    "anyOf": [
+      "sales_returns.view"
+    ],
+    "allOf": [],
+    "needsStore": true,
+    "testMode": true,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/contacts",
+    "anyOf": [
+      "contacts.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/contacts?role=internal",
+    "anyOf": [
+      "contacts.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/contacts?scope=external",
+    "anyOf": [
+      "contacts.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/contacts?role=client",
+    "anyOf": [
+      "contacts.view",
+      "customers.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/contacts?role=supplier",
+    "anyOf": [
+      "contacts.view",
+      "suppliers.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/contacts?group=partners",
+    "anyOf": [
+      "contacts.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/procurement",
+    "anyOf": [
+      "procurement.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": true,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/procurement/purchase-orders",
+    "anyOf": [
+      "procurement.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": true,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/procurement/supplier-requests",
+    "anyOf": [
+      "procurement.view"
+    ],
+    "allOf": [
+      "suppliers.view",
+      "quotations.view"
+    ],
+    "needsStore": true,
+    "testMode": true,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/procurement/out-of-stock-articles",
+    "anyOf": [
+      "procurement.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/inventory/stock",
+    "anyOf": [
+      "inventory.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": true,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/inventory/movements",
+    "anyOf": [
+      "inventory.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": true,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/inventory/transfers",
+    "anyOf": [
+      "inventory.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": true,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/inventory/transfer-requests",
+    "anyOf": [
+      "inventory.transfer_requests.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/inventory/warehouses",
+    "anyOf": [
+      "warehouses.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/catalog/products",
+    "anyOf": [
+      "products.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/catalog/products/import",
+    "anyOf": [
+      "products.import"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/catalog/non-stock-items",
+    "anyOf": [
+      "quotations.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/catalog/purchase-prices",
+    "anyOf": [
+      "product_cost.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/catalog/categories",
+    "anyOf": [
+      "categories.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/catalog/brands",
+    "anyOf": [
+      "brands.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/catalog/units",
+    "anyOf": [
+      "units.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/catalog/tax-rates",
+    "anyOf": [
+      "tax_rates.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/finance/clients",
+    "anyOf": [
+      "finance.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/finance/clients/comptes",
+    "anyOf": [
+      "finance.view"
+    ],
+    "allOf": [
+      "customers.view"
+    ],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/finance/clients/facturation",
+    "anyOf": [
+      "finance.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/finance/clients/encaissements",
+    "anyOf": [
+      "finance.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/payments",
+    "anyOf": [
+      "payments.view"
+    ],
+    "allOf": [],
+    "needsStore": true,
+    "testMode": true,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/finance/clients/creances",
+    "anyOf": [
+      "finance.view",
+      "finance.receivables.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/finance/clients/rapports",
+    "anyOf": [
+      "finance.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/finance",
+    "anyOf": [
+      "finance.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/financial-accounts",
+    "anyOf": [
+      "financial_accounts.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/finance/factures-fournisseurs",
+    "anyOf": [
+      "supplier_invoices.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/finance/situation-fin-de-mois/echeanciers-fournisseurs",
+    "anyOf": [
+      "finance.monthly_situation.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/finance/situation-fin-de-mois",
+    "anyOf": [
+      "finance.monthly_situation.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/finance/situation-fin-de-mois/charges-recurrentes",
+    "anyOf": [
+      "finance.monthly_situation.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/finance/commissions",
+    "anyOf": [
+      "commissions.ledger.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/finance/commissions/ledger",
+    "anyOf": [
+      "commissions.ledger.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/finance/commissions/rules",
+    "anyOf": [
+      "commissions.rules.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/document-profile",
+    "anyOf": [
+      "settings.view",
+      "settings.update"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/settings/stores",
+    "anyOf": [
+      "stores.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/contacts/settings",
+    "anyOf": [
+      "contacts.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/document-profile/studio",
+    "anyOf": [
+      "settings.view",
+      "settings.update"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/document-stamp",
+    "anyOf": [
+      "settings.view",
+      "settings.update"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/quotation-settings",
+    "anyOf": [
+      "settings.view",
+      "settings.update"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/return-policy",
+    "anyOf": [
+      "settings.view",
+      "settings.update"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/customer-credit-settings",
+    "anyOf": [
+      "finance.customers.terms.manage"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/email-settings",
+    "anyOf": [
+      "settings.view",
+      "settings.update"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/integrations/woocommerce",
+    "anyOf": [
+      "integrations.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/integrations/woocommerce/stock-tasks",
+    "anyOf": [
+      "integrations.woocommerce.stock_tasks.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/settings/ai-mcp",
+    "anyOf": [],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": true
+  },
+  {
+    "kind": "page",
+    "href": "/organizations/{organization}/users-access",
+    "anyOf": [
+      "members.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/activity",
+    "anyOf": [
+      "audit.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/system-health",
+    "anyOf": [
+      "system.health.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/settings/maintenance/inventory-integrity",
+    "anyOf": [
+      "inventory.integrity.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/organization-backups",
+    "anyOf": [
+      "organization_backups.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/settings/data-reset",
+    "anyOf": [
+      "system.data_reset"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "account",
+    "href": "/account/profile",
+    "anyOf": [],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "account",
+    "href": "/security",
+    "anyOf": [],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "account",
+    "href": "/security/sessions",
+    "anyOf": [],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "account",
+    "href": "/account/notifications",
+    "anyOf": [],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "account",
+    "href": "/settings/ai-mcp",
+    "anyOf": [],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "tab",
+    "href": "/finance/clients/encaissements?section=settlements",
+    "anyOf": [
+      "finance.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "tab",
+    "href": "/finance/clients/avances",
+    "anyOf": [
+      "finance.view"
+    ],
+    "allOf": [
+      "payments.view"
+    ],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "tab",
+    "href": "/finance/clients/encaissements?section=refunds",
+    "anyOf": [
+      "finance.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "tab",
+    "href": "/finance/clients/instruments",
+    "anyOf": [
+      "finance.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "tab",
+    "href": "/finance/clients/creances?section=receivables",
+    "anyOf": [
+      "finance.view",
+      "finance.receivables.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "tab",
+    "href": "/finance/clients/creances?section=dues",
+    "anyOf": [
+      "finance.view",
+      "finance.receivables.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "tab",
+    "href": "/finance/clients/creances?section=aging",
+    "anyOf": [
+      "finance.view",
+      "finance.receivables.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "tab",
+    "href": "/finance/clients/creances?section=reminders",
+    "anyOf": [
+      "finance.view",
+      "finance.receivables.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "tab",
+    "href": "/finance/clients/creances?section=forecasts",
+    "anyOf": [
+      "finance.view",
+      "finance.receivables.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "tab",
+    "href": "/finance/clients/credit",
+    "anyOf": [
+      "finance.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "tab",
+    "href": "/finance/clients/rapports?section=catalog",
+    "anyOf": [
+      "finance.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "tab",
+    "href": "/finance/clients/rapports?section=profitability",
+    "anyOf": [
+      "finance.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "tab",
+    "href": "/finance/clients/journal",
+    "anyOf": [
+      "finance.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "action",
+    "href": "/pos",
+    "anyOf": [],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": true,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "action",
+    "href": "/finance/factures-fournisseurs/nouvelle",
+    "anyOf": [],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "action",
+    "href": "/catalog/products/create",
+    "anyOf": [],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "action",
+    "href": "/contacts/create",
+    "anyOf": [],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  }
+]

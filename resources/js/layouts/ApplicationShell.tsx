@@ -100,7 +100,7 @@ export default function ApplicationShell({
         void document.fonts?.ready.then(measure);
         return () => observer.disconnect();
     }, []);
-    const page = usePage<SharedPageProps & { sandbox?: { active: boolean } }>();
+    const page = usePage<SharedPageProps & { sandbox?: { active: boolean; restricted?: boolean } }>();
     const { auth, tenant, flash } = page.props;
     // `notifications` is a shared summary prop, but /notifications passes its own paginated
     // list under the same key (Inertia page props win). Only hand the bell a real summary;
@@ -126,7 +126,12 @@ export default function ApplicationShell({
     const can = (permission?: string | string[]) => tenantHasPermission(tenant, permission);
     const sandboxActive = Boolean(page.props.sandbox?.active);
     const supplierInvoicesEnabled = Boolean(page.props.features?.supplier_invoices);
-    const groups = useMemo(() => visibleNavGroups(buildNavGroups(t, tenant, sandboxActive, supplierInvoicesEnabled), tenant), [t, tenant, sandboxActive, supplierInvoicesEnabled]);
+    const restricted = Boolean(page.props.sandbox?.restricted);
+    const homeHref = restricted ? '/test-mode' : '/platform';
+    const groups = useMemo(
+        () => visibleNavGroups(buildNavGroups(t, tenant, sandboxActive, supplierInvoicesEnabled), tenant, restricted),
+        [t, tenant, sandboxActive, supplierInvoicesEnabled, restricted],
+    );
     const activeMatch = matchActiveNav(groups, currentPath, currentSearch);
     const activeGroup = groups.find((group) => group.key === activeMatch?.groupKey);
     const breadcrumbs = useMemo(() => buildBreadcrumbs(groups, currentPath, t, currentSearch), [groups, currentPath, currentSearch, t]);
@@ -307,6 +312,7 @@ export default function ApplicationShell({
                     setDrawer('pinned');
                 }}
                 contextSwitcher={<ContextSelects />}
+                homeHref={homeHref}
             />
 
             <div className={`lg:ps-[5.625rem] ${flush ? 'flex h-dvh flex-col' : ''}`}>
@@ -332,7 +338,7 @@ export default function ApplicationShell({
                                 >
                                     <IconMenu />
                                 </button>
-                                <Link href="/platform" aria-label={`${PRODUCT_NAME} — ${t('nav.dashboard')}`} className="rounded-lg focus-visible:outline-offset-4">
+                                <Link href={homeHref} aria-label={`${PRODUCT_NAME} — ${t('nav.dashboard')}`} className="rounded-lg focus-visible:outline-offset-4">
                                     <BrandLockup size={34} className="[&>span:last-child]:hidden sm:[&>span:last-child]:block" />
                                 </Link>
                             </div>
@@ -368,7 +374,7 @@ export default function ApplicationShell({
                                         }
                                     }
                                 />
-                                <ProfileMenu userName={auth.user?.name} userEmail={auth.user?.email} showSandbox={can('sandbox.access')} groups={groups} />
+                                <ProfileMenu userName={auth.user?.name} userEmail={auth.user?.email} showSandbox={can('sandbox.access')} groups={groups} accountItems={buildAccountItems(t, tenant, restricted)} />
                             </div>
                         </div>
                     </div>
@@ -456,6 +462,7 @@ function NavDrawer({
     panelRef: externalPanelRef,
     onPin,
     contextSwitcher,
+    homeHref,
 }: {
     open: boolean;
     mode: 'closed' | 'hover' | 'pinned';
@@ -468,6 +475,7 @@ function NavDrawer({
     panelRef: MutableRefObject<HTMLDivElement | null>;
     onPin: () => void;
     contextSwitcher: ReactNode;
+    homeHref: string;
 }) {
     const { t } = useI18n();
     const panelRef = useRef<HTMLDivElement | null>(null);
@@ -594,7 +602,7 @@ function NavDrawer({
                     >
                         <IconClose />
                     </button>
-                    <Link href="/platform" className="rounded-lg">
+                    <Link href={homeHref} className="rounded-lg">
                         <BrandLockup />
                     </Link>
                 </div>
@@ -897,9 +905,13 @@ function ContextMenu() {
 /** Quick create — only real, permitted workflows. */
 function QuickCreateMenu() {
     const { t } = useI18n();
-    const page = usePage<SharedPageProps & { sandbox?: { active: boolean } }>();
+    const page = usePage<SharedPageProps & { sandbox?: { active: boolean; restricted?: boolean } }>();
     const { tenant } = page.props;
-    const actions = buildQuickActions(t, tenant, { supplierInvoicesEnabled: Boolean(page.props.features?.supplier_invoices), sandboxActive: Boolean(page.props.sandbox?.active) });
+    const actions = buildQuickActions(t, tenant, {
+        supplierInvoicesEnabled: Boolean(page.props.features?.supplier_invoices),
+        sandboxActive: Boolean(page.props.sandbox?.active),
+        restricted: Boolean(page.props.sandbox?.restricted),
+    });
 
     if (actions.length === 0) return null;
 
@@ -945,7 +957,7 @@ function ThemeToggle() {
     );
 }
 
-function ProfileMenu({ userName, userEmail, showSandbox, groups }: { userName?: string; userEmail?: string; showSandbox: boolean; groups: NavGroup[] }) {
+function ProfileMenu({ userName, userEmail, showSandbox, groups, accountItems }: { userName?: string; userEmail?: string; showSandbox: boolean; groups: NavGroup[]; accountItems: NavItem[] }) {
     const { t } = useI18n();
     const pages = navItems(groups);
     const users = pages.find((item) => item.href.endsWith('/users-access'));
@@ -968,7 +980,7 @@ function ProfileMenu({ userName, userEmail, showSandbox, groups }: { userName?: 
                 <p className="text-sm font-semibold text-ink">{userName}</p>
                 <p className="truncate text-[13px] text-ink-muted">{userEmail}</p>
             </div>
-            {buildAccountItems(t).map((item) => (
+            {accountItems.map((item) => (
                 <MenuLink key={item.href} href={item.href}>
                     {item.label}
                 </MenuLink>
