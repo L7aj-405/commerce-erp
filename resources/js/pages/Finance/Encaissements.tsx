@@ -6,10 +6,11 @@ import EmptyState from '@/components/ui/EmptyState';
 import { TablePager, TableShell } from '@/components/ui/TableShell';
 import { useI18n } from '@/i18n';
 import ApplicationShell from '@/layouts/ApplicationShell';
-import { Button } from '@/components/ui/Button';
+import { Button, ButtonLink } from '@/components/ui/Button';
 import { MetricCard } from '@/components/ui/MetricCard';
 import { formatBusinessDate, formatMoney } from '@/utils/format';
 import { label, paymentMethodLabel } from '@/utils/labels';
+import type { SharedPageProps } from '@/types/app';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
@@ -54,7 +55,10 @@ type Props = {
 export default function FinanceEncaissements({ organization, period, periodLabel, storeId, stores, payments, refunds, obligations, obligationsTotal, asOf, summary, settlementCustomers, can }: Props) {
     const { t } = useI18n();
     const path = useCurrentPath();
-    const current = usePage().url;
+    const page = usePage<SharedPageProps>();
+    const current = page.url;
+    // The store-scoped payments list is superseded here in the menu, so this page is its entry point.
+    const canListPayments = page.props.tenant.permissions.includes('payments.view') && page.props.tenant.store !== null;
     // One authoritative register: the legacy "monthly" section is the same register and is shown as "settlements".
     const section = useSection(['settlements', 'monthly', 'refunds'] as const, 'settlements') === 'refunds' ? 'refunds' : 'settlements';
     const refundView = useQueryParams().get('view') === 'obligations' ? 'obligations' : 'done';
@@ -63,7 +67,7 @@ export default function FinanceEncaissements({ organization, period, periodLabel
     return (
         <ApplicationShell wide>
             <Head title={`${t('finance.collections.title')} — Finance`} />
-            <PageHeader title={t('finance.collections.title')} description={`${organization.name} · ${periodLabel} · ${payments.total} ${t('finance.collections.paymentCount')}`} actions={can.newSettlement ? <Button size="sm" onClick={() => setPicking((v) => !v)} aria-expanded={picking}>{t('p3.col.newSettlement')}</Button> : undefined} />
+            <PageHeader title={t('finance.collections.title')} description={`${organization.name} · ${periodLabel} · ${payments.total} ${t('finance.collections.paymentCount')}`} actions={<>{canListPayments && <ButtonLink href="/payments" size="sm" variant="outline">{t('nav.customerPayments')}</ButtonLink>}{can.newSettlement && <Button size="sm" onClick={() => setPicking((v) => !v)} aria-expanded={picking}>{t('p3.col.newSettlement')}</Button>}</>} />
             <ParentTabs group="collections" active={section} />
             {picking && can.newSettlement && (
                 <form

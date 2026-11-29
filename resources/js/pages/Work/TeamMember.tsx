@@ -2,7 +2,6 @@ import DatePicker from '@/components/ui/DatePicker';
 import AttentionList from '@/components/attention/AttentionList';
 import type { AttentionItem, AttentionOwner } from '@/components/attention/types';
 import FollowUpList from '@/components/followups/FollowUpList';
-import WorkNav from '@/components/followups/WorkNav';
 import type { FollowUpContext, FollowUpItem } from '@/components/followups/types';
 import { TeamCounts, type TeamRow } from '@/components/team/TeamCounts';
 import DocBadge from '@/components/ui/DocBadge';
@@ -54,7 +53,6 @@ export default function WorkTeamMember({ member, tab, filters, followUps, attent
                 description={member.id === 0 ? t('team.unassignedHelp') : t('team.memberDescription')}
                 actions={<Link href={`/work/team${filters.store_id ? `?store_id=${filters.store_id}` : ''}`} className="inline-flex min-h-10 items-center rounded-field px-3 text-sm font-medium text-ink-muted transition-soft hover:bg-sage hover:text-ink">{t('team.backToTeam')}</Link>}
             />
-            <WorkNav current="team" canManageAll />
 
             <div className="mb-4 rounded-card border border-line bg-raised p-4">
                 <TeamCounts row={member} showAttention={attention !== null} />

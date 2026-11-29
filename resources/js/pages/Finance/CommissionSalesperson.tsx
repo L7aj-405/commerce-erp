@@ -1,7 +1,6 @@
 import CommissionFilters, { filterQuery, useCommissionLabels } from '@/components/finance/CommissionFilters';
 import type { CommissionFilterState } from '@/components/finance/CommissionFilters';
 import CommissionMetric from '@/components/finance/CommissionMetric';
-import CommissionTabs from '@/components/finance/CommissionTabs';
 import PageHeader from '@/components/ui/PageHeader';
 import Pagination from '@/components/ui/Pagination';
 import ApplicationShell from '@/layouts/ApplicationShell';
@@ -39,7 +38,6 @@ export default function CommissionSalesperson({ organization, salesperson, filte
                 description={`${organization.name} · ${t('commissions.details')}${salesperson.is_unattributed ? ` — ${t('commissions.unattributedSales')}` : ''}`}
                 actions={<Link className="text-sm font-medium text-primary" href={back}>{direction === 'rtl' ? '→' : '←'} {t('commissions.backDashboard')}</Link>}
             />
-            <CommissionTabs active="dashboard" />
             <CommissionFilters path={`/finance/commissions/salespeople/${salesperson.key}`} filters={filters} stores={stores} />
 
             <section className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

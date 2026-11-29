@@ -13,7 +13,7 @@ export function useFloatingPanel(
     open: boolean,
     triggerRef: RefObject<HTMLElement | null>,
     panelRef: RefObject<HTMLElement | null>,
-    { align = 'start', matchWidth = false }: { align?: 'start' | 'end'; matchWidth?: boolean } = {},
+    { align = 'start', matchWidth = false, gap = 6 }: { align?: 'start' | 'end'; matchWidth?: boolean; gap?: number } = {},
 ) {
     const [position, setPosition] = useState<{ top: number; left: number; maxHeight: number; minWidth?: number } | null>(null);
 
@@ -22,7 +22,6 @@ export function useFloatingPanel(
         const trigger = triggerRef.current;
         if (!panel || !trigger) return;
         const gutter = 8;
-        const gap = 6;
         const rect = trigger.getBoundingClientRect();
         const panelWidth = Math.max(panel.offsetWidth, matchWidth ? rect.width : 0);
         const rtl = getComputedStyle(trigger).direction === 'rtl';
@@ -42,7 +41,7 @@ export function useFloatingPanel(
         const maxHeight = Math.max(160, Math.min(window.innerHeight * 0.7, up ? above : below));
         const top = up ? Math.max(gutter, rect.top - gap - Math.min(needed, maxHeight)) : rect.bottom + gap;
         setPosition({ top, left, maxHeight, minWidth: matchWidth ? rect.width : undefined });
-    }, [align, matchWidth, panelRef, triggerRef]);
+    }, [align, gap, matchWidth, panelRef, triggerRef]);
 
     useLayoutEffect(() => {
         if (!open) {

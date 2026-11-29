@@ -184,7 +184,7 @@ export default function TransferLinePicker({
             {lines.length > 0 && (
                 <a
                     href={`#${SELECTED_ID}`}
-                    className="sticky bottom-3 z-20 flex items-center justify-between gap-3 rounded-full border border-primary/30 bg-surface px-4 py-2.5 text-sm shadow-soft lg:hidden"
+                    className="sticky bottom-[calc(var(--shell-bottom-h)+0.75rem)] z-20 flex items-center justify-between gap-3 rounded-full border border-primary/30 bg-surface px-4 py-2.5 text-sm shadow-soft lg:hidden"
                 >
                     <span className="font-medium text-ink">
                         {t('inventory.picker.summary').replace('{lines}', formatInteger(lines.length)).replace('{units}', formatQuantity(totalUnits))}
@@ -194,7 +194,7 @@ export default function TransferLinePicker({
             )}
 
             {/* ---------------- selected lines ---------------- */}
-            <section id={SELECTED_ID} className="flex min-w-0 scroll-mt-24 flex-col rounded-card border border-line bg-surface shadow-soft lg:sticky lg:top-20" aria-labelledby="picker-selected-title">
+            <section id={SELECTED_ID} className="flex min-w-0 scroll-mt-[calc(var(--shell-header-h)+1rem)] flex-col rounded-card border border-line bg-surface shadow-soft lg:sticky lg:top-[calc(var(--shell-header-h)+0.75rem)]" aria-labelledby="picker-selected-title">
                 <header className="flex items-center justify-between gap-3 border-b border-line px-4 py-3">
                     <h3 id="picker-selected-title" className="min-w-0 truncate text-sm font-semibold text-ink">{selectedTitle ?? t('inventory.transferCreate.lines')}</h3>
                     <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs">

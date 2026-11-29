@@ -1,5 +1,4 @@
 import RecurringFormDialog from '@/components/followups/RecurringFormDialog';
-import WorkNav from '@/components/followups/WorkNav';
 import { recurrenceSummary } from '@/components/followups/recurrence';
 import type { FollowUpContext, RecurringRule } from '@/components/followups/types';
 import { Button } from '@/components/ui/Button';
@@ -52,7 +51,6 @@ export default function WorkRecurring({ filters, rules, context }: Props) {
                 description={t('work.recDescription')}
                 actions={context.can_create ? <Button onClick={() => setCreating(true)}>+ {t('work.recNew')}</Button> : undefined}
             />
-            <WorkNav current="recurring" canManageAll={context.can_manage_all} />
 
             <div className="mb-4 flex flex-wrap gap-3 rounded-card border border-line bg-raised p-4">
                 <select value={filters.status ?? ''} onChange={(e) => visit({ status: e.target.value || undefined })} className={`${selectClass} flex-1 sm:flex-none`} aria-label={t('work.recFrequency')}>

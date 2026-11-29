@@ -3,44 +3,85 @@ import type { SharedPageProps } from '@/types/app';
 import type { ReactNode } from 'react';
 
 /**
- * Single permission-aware navigation registry. The icon rail, the full drawer
- * and the contextual header tabs are all derived from `buildNavGroups()`;
- * never maintain a second route list elsewhere.
+ * Single permission-aware navigation registry. The icon rail, the full drawer, the contextual header tabs, the local
+ * navigation, breadcrumbs, the command palette and the account menu are all derived from it; never maintain a second
+ * route list elsewhere. See docs/ux/NAVIGATION_ARCHITECTURE.md.
+ *
+ * Three levels:
+ *  1. group   — one icon in the rail;
+ *  2. entry   — one header tab: a single page (NavItem) or a section of related pages (NavSection, whose tab opens
+ *               the first page the user may open);
+ *  3. section pages — local navigation under the header.
+ *
+ * Visibility here is a convenience only: every destination is authorized again by its controller / policy.
  */
 export type NavItem = {
     href: string;
     label: string;
     permission?: string | string[];
-    /** Extra permission that must ALSO be held (the server enforces the same AND). */
-    alsoRequires?: string;
+    /** Extra permissions that must ALL be held too (the server enforces the same AND). */
+    alsoRequires?: string | string[];
     /** Hidden when the user holds this permission (a narrower entry superseded by a richer one). */
     hideWith?: string;
     /** Legacy / sibling URLs that belong to this entry: active-state, breadcrumbs and deep links only (never listed twice). */
     aliases?: string[];
     needsStore?: boolean;
+    /** Served while the session is restricted to Test Mode; every other page redirects away there. */
+    testMode?: boolean;
+    /** Only for the organization's AI/MCP administrators (`tenant.administers_mcp`, computed by the server). */
+    organizationAdmin?: boolean;
+    /** Account menu and command palette only: not one of the account tabs. */
+    menuOnly?: boolean;
+    /** Opened from an action on a sibling page: it gets a local tab only when no sibling is available to the user. */
+    contextual?: boolean;
+    /** Destinations listed elsewhere in the registry, offered as shortcuts on this page when the user may open them. */
+    related?: string[];
     icon: ReactNode;
 };
 export type NavSection = { key: string; label: string; icon: ReactNode; items: NavItem[] };
 export type NavEntry = NavItem | NavSection;
-export type NavGroup = { key: string; label: string; icon: ReactNode; items: NavEntry[] };
+/** `shortLabel` is used where space is tight (the phone bottom bar). */
+export type NavGroup = { key: string; label: string; shortLabel?: string; icon: ReactNode; items: NavEntry[] };
 export type NavMatch = { groupKey: string; sectionKey: string | null; item: NavItem };
 
 type Tenant = SharedPageProps['tenant'];
+
+/** The header never carries more primary tabs than this. */
+export const MAX_PRIMARY_ENTRIES = 6;
 
 export const isNavSection = (entry: NavEntry): entry is NavSection => 'items' in entry;
 
 export const hasPermission = (tenant: Tenant, permission?: string | string[]) =>
     !permission || (Array.isArray(permission) ? permission.some((p) => tenant.permissions.includes(p)) : tenant.permissions.includes(permission));
 
+const SETTINGS_PERMISSIONS = ['settings.view', 'settings.update'];
+const SUPPLIER_INVOICES = '/finance/factures-fournisseurs';
+const INVENTORY_INTEGRITY = '/settings/maintenance/inventory-integrity';
+
 export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenant, sandboxActive = false, supplierInvoicesEnabled = false): NavGroup[] {
     const groups: NavGroup[] = [
         {
             key: 'dashboard',
-            label: t('nav.group.overview'),
+            label: t('nav.dashboard'),
+            shortLabel: t('nav.ia.home'),
             icon: <IconDashboard />,
             items: [
                 { href: '/platform', label: t('nav.dashboard'), icon: <IconHome /> },
-                { href: '/work', label: t('nav.myWork'), permission: 'follow_ups.view', icon: <IconChecklist /> },
+                {
+                    key: 'my-work',
+                    label: t('nav.myWork'),
+                    icon: <IconChecklist />,
+                    items: [
+                        { href: '/work', label: t('nav.myWork'), permission: 'follow_ups.view', icon: <IconChecklist /> },
+                        { href: '/work/recurring', label: t('work.navRecurring'), permission: 'follow_ups.view', icon: <IconSync /> },
+                        { href: '/work/templates', label: t('work.navTemplates'), permission: 'follow_ups.manage_all', icon: <IconFileText /> },
+                        // Personal commissions stand on their own permission: no follow-up permission is needed.
+                        { href: '/my-commissions', label: t('nav.myCommissions'), permission: 'commissions.own.view', icon: <IconPercent /> },
+                    ],
+                },
+                { href: '/work/team', label: t('team.nav'), permission: 'follow_ups.manage_all', icon: <IconUsers /> },
+                // Same OR as the server: Attention is open to whoever may see one of the documents it watches.
+                { href: '/work/attention', label: t('nav.ia.alerts'), permission: ['quotations.view', 'invoices.view', 'sales_orders.view'], icon: <IconBell /> },
             ],
         },
         {
@@ -48,13 +89,19 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
             label: t('nav.group.sales'),
             icon: <IconShoppingBag />,
             items: [
-                { href: '/pos', label: t('nav.pos'), permission: 'pos.access', needsStore: true, icon: <IconRegister /> },
-                { href: '/sales/orders', label: t('nav.orders'), permission: 'sales_orders.view', needsStore: true, icon: <IconClipboard /> },
-                { href: '/quotations', label: t('nav.quotations'), permission: 'quotations.view', needsStore: true, icon: <IconFileText /> },
-                { href: '/invoices', label: t('nav.customerInvoices'), permission: 'invoices.view', needsStore: true, icon: <IconInvoice /> },
-                { href: '/delivery-notes', label: t('nav.deliveryNotes'), permission: 'delivery_notes.view', needsStore: true, icon: <IconTruck /> },
-                { href: '/sales/returns', label: t('nav.returns'), permission: 'sales_returns.view', needsStore: true, icon: <IconRotateBack /> },
-                { href: '/my-commissions', label: t('nav.myCommissions'), permission: 'commissions.own.view', icon: <IconPercent /> },
+                { href: '/pos', testMode: true, label: t('nav.ia.pos'), permission: 'pos.access', needsStore: true, icon: <IconRegister /> },
+                { href: '/quotations', testMode: true, label: t('nav.quotations'), permission: 'quotations.view', needsStore: true, icon: <IconFileText /> },
+                { href: '/sales/orders', testMode: true, label: t('nav.orders'), permission: 'sales_orders.view', needsStore: true, icon: <IconClipboard /> },
+                {
+                    key: 'sales-documents',
+                    label: t('nav.ia.documents'),
+                    icon: <IconInvoice />,
+                    items: [
+                        { href: '/invoices', testMode: true, label: t('nav.customerInvoices'), permission: 'invoices.view', needsStore: true, aliases: ['/credit-notes'], icon: <IconInvoice /> },
+                        { href: '/delivery-notes', testMode: true, label: t('nav.deliveryNotes'), permission: 'delivery_notes.view', needsStore: true, icon: <IconTruck /> },
+                    ],
+                },
+                { href: '/sales/returns', testMode: true, label: t('nav.ia.returns'), permission: 'sales_returns.view', needsStore: true, aliases: ['/sales/exchanges'], icon: <IconRotateBack /> },
             ],
         },
         {
@@ -64,109 +111,42 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
             label: t('nav.group.contacts'),
             icon: <IconContact />,
             items: [
-                { href: '/contacts', label: t('nav.contacts.all'), permission: 'contacts.view', icon: <IconContact /> },
+                {
+                    key: 'contacts-directory',
+                    label: t('nav.ia.directory'),
+                    icon: <IconContact />,
+                    items: [
+                        { href: '/contacts', label: t('nav.contacts.all'), permission: 'contacts.view', icon: <IconContact /> },
+                        { href: '/contacts?role=internal', label: t('nav.contacts.internal'), permission: 'contacts.view', icon: <IconShield /> },
+                        { href: '/contacts?scope=external', label: t('nav.contacts.external'), permission: 'contacts.view', icon: <IconRoute /> },
+                    ],
+                },
                 { href: '/contacts?role=client', label: t('nav.contacts.clients'), permission: ['contacts.view', 'customers.view'], aliases: ['/sales/customers'], icon: <IconUsers /> },
                 { href: '/contacts?role=supplier', label: t('nav.contacts.suppliers'), permission: ['contacts.view', 'suppliers.view'], aliases: ['/procurement/suppliers'], icon: <IconBuilding /> },
-                { href: '/contacts?role=internal', label: t('nav.contacts.internal'), permission: 'contacts.view', icon: <IconShield /> },
-                { href: '/contacts?scope=external', label: t('nav.contacts.external'), permission: 'contacts.view', icon: <IconUsers /> },
-                { href: '/contacts?group=partners', label: t('nav.contacts.partners'), permission: 'contacts.view', icon: <IconRoute /> },
-                { href: '/contacts/settings', label: t('nav.contacts.settings'), permission: 'contacts.view', icon: <IconSettings /> },
+                { href: '/contacts?group=partners', label: t('nav.ia.partners'), permission: 'contacts.view', icon: <IconRoute /> },
             ],
         },
         {
             key: 'purchasing',
-            label: t('nav.group.purchasing'),
+            label: t('nav.purchasing'),
             icon: <IconCart />,
             items: [
-                { href: '/procurement/purchase-orders', label: t('nav.purchaseOrders'), permission: 'procurement.view', icon: <IconClipboard /> },
-                { href: '/procurement', label: t('nav.procurement'), permission: 'procurement.view', icon: <IconCart /> },
-                { href: '/finance/factures-fournisseurs', label: t('nav.supplierInvoices'), permission: 'supplier_invoices.view', icon: <IconInvoice /> },
-                {
-                    key: 'purchasing-followup',
-                    label: t('nav.section.sourcingFollowUp'),
-                    icon: <IconChecklist />,
-                    items: [
-                        { href: '/procurement/supplier-requests', label: t('nav.supplierRequests'), permission: 'procurement.view', needsStore: true, icon: <IconChecklist /> },
-                        { href: '/procurement/out-of-stock-articles', label: t('nav.catalogTasks'), permission: 'procurement.view', icon: <IconAlertBox /> },
-                    ],
-                },
-            ],
-        },
-        {
-            key: 'finance',
-            label: t('nav.group.finance'),
-            icon: <IconChart />,
-            // Deliberately no `needsStore`: Finance reporting works across the
-            // whole organization without the viewer's active store switcher.
-            // Finance clients (incoming customer money) is kept apart from supplier money:
-            // customer payments never appear under supplier payments and vice versa.
-            items: [
-                { href: '/finance', label: t('nav.financeOverview'), permission: 'finance.view', icon: <IconChart /> },
-                {
-                    key: 'finance-clients',
-                    label: t('nav.section.financeClients'),
-                    icon: <IconUsers />,
-                    items: [
-                        // Phase 3: six destinations. Relocated pages (instruments, credit, journal) stay reachable under
-                        // their legacy URLs; they are aliases of their new parent so the active state and breadcrumbs follow.
-                        { href: '/finance/clients', label: t('nav.fc.overview'), permission: 'finance.view', icon: <IconChart /> },
-                        { href: '/finance/clients/comptes', label: t('nav.fc.accounts'), permission: 'finance.view', alsoRequires: 'customers.view', icon: <IconUsers /> },
-                        { href: '/finance/clients/facturation', aliases: ['/finance/facturation'], label: t('nav.fc.invoicing'), permission: 'finance.view', icon: <IconInvoice /> },
-                        { href: '/finance/clients/encaissements', aliases: ['/finance/encaissements', '/payments', '/finance/clients/avances', '/finance/clients/instruments'], label: t('nav.fc.collections'), permission: 'finance.view', icon: <IconCoinsIn /> },
-                        { href: '/finance/clients/creances', aliases: ['/finance/creances', '/finance/clients/credit'], label: t('nav.fc.receivables'), permission: 'finance.view', icon: <IconClockCoins /> },
-                        { href: '/finance/clients/rapports', aliases: ['/finance/ventes', '/finance/ca-encaisse', '/finance/clients/journal', '/finance/journal'], label: t('nav.fc.reports'), permission: 'finance.view', icon: <IconTrending /> },
-                        // A cashier-level user (payments.view, no finance.view) keeps their direct entry to the
-                        // store-scoped payments list; Finance users reach it from "Encaissements clients" instead.
-                        { href: '/payments', label: t('nav.customerPayments'), permission: 'payments.view', hideWith: 'finance.view', needsStore: true, icon: <IconWallet /> },
-                    ],
-                },
-                {
-                    key: 'finance-suppliers',
-                    label: t('nav.section.financeSuppliers'),
-                    icon: <IconBuilding />,
-                    items: [
-                        { href: '/finance/situation-fin-de-mois/echeanciers-fournisseurs', label: t('nav.supplierInstallments'), permission: 'finance.monthly_situation.view', icon: <IconList /> },
-                    ],
-                },
-                {
-                    key: 'finance-staff',
-                    label: t('nav.section.financeStaff'),
-                    icon: <IconPercent />,
-                    items: [
-                        { href: '/finance/commissions', label: t('nav.commissionDashboard'), permission: 'commissions.ledger.view', icon: <IconChart /> },
-                        { href: '/finance/commissions/ledger', label: t('nav.ledger'), permission: 'commissions.ledger.view', icon: <IconList /> },
-                        { href: '/finance/commissions/rules', label: t('nav.rules'), permission: 'commissions.rules.view', icon: <IconSettings /> },
-                        { href: '/finance/personnel', label: t('nav.staffFuture'), permission: 'finance.view', icon: <IconUsers /> },
-                    ],
-                },
-                {
-                    key: 'finance-treasury',
-                    label: t('nav.section.financeTreasury'),
-                    icon: <IconBank />,
-                    items: [{ href: '/financial-accounts', label: t('nav.financialAccounts'), permission: 'financial_accounts.view', icon: <IconBank /> }],
-                },
-                {
-                    key: 'finance-steering',
-                    label: t('nav.section.financeSteering'),
-                    icon: <IconCalendarChart />,
-                    items: [
-                        // The only existing entry point for outgoing supplier payments (and month closing): there is
-                        // no dedicated list of supplier payments, so the label names the page honestly.
-                        { href: '/finance/situation-fin-de-mois', label: t('nav.supplierPaymentsMonthEnd'), permission: 'finance.monthly_situation.view', icon: <IconCalendarChart /> },
-                        { href: '/finance/situation-fin-de-mois/charges-recurrentes', label: t('nav.recurringCharges'), permission: 'finance.monthly_situation.view', icon: <IconSync /> },
-                    ],
-                },
+                { href: '/procurement', testMode: true, label: t('nav.ia.procurement'), permission: 'procurement.view', related: [SUPPLIER_INVOICES], icon: <IconCart /> },
+                { href: '/procurement/purchase-orders', testMode: true, label: t('nav.ia.purchaseOrders'), permission: 'procurement.view', related: [SUPPLIER_INVOICES], icon: <IconClipboard /> },
+                { href: '/procurement/supplier-requests', testMode: true, label: t('nav.ia.supplierRequests'), permission: 'procurement.view', alsoRequires: ['suppliers.view', 'quotations.view'], needsStore: true, icon: <IconChecklist /> },
+                { href: '/procurement/out-of-stock-articles', label: t('nav.ia.articlesToProcess'), permission: 'procurement.view', icon: <IconAlertBox /> },
             ],
         },
         {
             key: 'inventory',
-            label: t('nav.group.stock'),
+            label: t('nav.ia.stockGroup'),
+            shortLabel: t('nav.ia.stockShort'),
             icon: <IconWarehouse />,
             items: [
-                { href: '/inventory/stock', label: t('nav.stockState'), permission: 'inventory.view', icon: <IconWarehouse /> },
-                { href: '/inventory/movements', label: t('nav.stockMovements'), permission: 'inventory.view', icon: <IconArrows /> },
-                { href: '/inventory/transfers', label: t('nav.transfers'), permission: 'inventory.view', icon: <IconTransfer /> },
-                { href: '/inventory/transfer-requests', label: t('nav.transferRequests'), permission: 'inventory.transfer_requests.view', icon: <IconRoute /> },
+                { href: '/inventory/stock', testMode: true, label: t('nav.stockState'), permission: 'inventory.view', related: [INVENTORY_INTEGRITY], icon: <IconWarehouse /> },
+                { href: '/inventory/movements', testMode: true, label: t('nav.ia.movements'), permission: 'inventory.view', related: [INVENTORY_INTEGRITY], icon: <IconArrows /> },
+                { href: '/inventory/transfers', testMode: true, label: t('nav.ia.transfers'), permission: 'inventory.view', icon: <IconTransfer /> },
+                { href: '/inventory/transfer-requests', label: t('nav.ia.transferRequests'), permission: 'inventory.transfer_requests.view', icon: <IconRoute /> },
                 { href: '/inventory/warehouses', label: t('nav.warehouses'), permission: 'warehouses.view', icon: <IconPin /> },
             ],
         },
@@ -175,19 +155,141 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
             label: t('nav.catalog'),
             icon: <IconPackage />,
             items: [
-                { href: '/catalog/products', label: t('nav.products'), permission: 'products.view', icon: <IconPackage /> },
-                { href: '/catalog/categories', label: t('nav.categories'), permission: 'categories.manage', icon: <IconFolder /> },
-                { href: '/catalog/brands', label: t('nav.brands'), permission: 'brands.manage', icon: <IconTag /> },
-                { href: '/catalog/products/import', label: t('nav.productImport'), permission: 'products.import', icon: <IconImport /> },
-                { href: '/catalog/purchase-prices', label: t('nav.purchasePrices'), permission: 'product_cost.view', icon: <IconBanknote /> },
+                {
+                    key: 'catalog-products',
+                    label: t('nav.products'),
+                    icon: <IconPackage />,
+                    items: [
+                        { href: '/catalog/products', label: t('nav.products'), permission: 'products.view', icon: <IconPackage /> },
+                        // The product directory carries the import button; an import-only user lands here directly.
+                        { href: '/catalog/products/import', label: t('nav.productImport'), permission: 'products.import', contextual: true, icon: <IconImport /> },
+                    ],
+                },
                 { href: '/catalog/non-stock-items', label: t('nav.nonStockItems'), permission: 'quotations.view', icon: <IconAlertBox /> },
+                { href: '/catalog/purchase-prices', label: t('nav.purchasePrices'), permission: 'product_cost.view', icon: <IconBanknote /> },
                 {
                     key: 'catalog-reference',
                     label: t('nav.section.references'),
                     icon: <IconList />,
                     items: [
+                        { href: '/catalog/categories', label: t('nav.categories'), permission: 'categories.view', icon: <IconFolder /> },
+                        { href: '/catalog/brands', label: t('nav.brands'), permission: 'brands.view', icon: <IconTag /> },
                         { href: '/catalog/units', label: t('nav.units'), permission: 'units.view', icon: <IconBoxes /> },
                         { href: '/catalog/tax-rates', label: t('nav.taxes'), permission: 'tax_rates.view', icon: <IconPercent /> },
+                    ],
+                },
+            ],
+        },
+        {
+            // Incoming customer money, kept apart from supplier money: customer payments never appear under supplier
+            // payments and vice versa. No `needsStore` on the reporting pages: they consolidate the whole organization.
+            key: 'finance-clients',
+            label: t('nav.section.financeClients'),
+            shortLabel: t('nav.ia.financeClientsShort'),
+            icon: <IconWallet />,
+            items: [
+                // Relocated pages (advances, instruments, credit, journal) stay reachable under their own URLs through the
+                // page tabs of their parent; they are aliases so the active state and breadcrumbs follow.
+                { href: '/finance/clients', label: t('nav.ia.summary'), permission: 'finance.view', icon: <IconChart /> },
+                { href: '/finance/clients/comptes', label: t('nav.ia.accounts'), permission: 'finance.view', alsoRequires: 'customers.view', icon: <IconUsers /> },
+                { href: '/finance/clients/facturation', aliases: ['/finance/facturation'], label: t('nav.ia.invoicing'), permission: 'finance.view', icon: <IconInvoice /> },
+                { href: '/finance/clients/encaissements', aliases: ['/finance/encaissements', '/payments', '/finance/clients/avances', '/finance/clients/instruments'], label: t('nav.collections'), permission: 'finance.view', icon: <IconCoinsIn /> },
+                // A cashier-level user (payments.view, no finance.view) keeps their direct entry to the
+                // store-scoped payments list; Finance users reach it from "Encaissements".
+                { href: '/payments', testMode: true, label: t('nav.customerPayments'), permission: 'payments.view', hideWith: 'finance.view', needsStore: true, icon: <IconWallet /> },
+                { href: '/finance/clients/creances', aliases: ['/finance/creances', '/finance/clients/credit'], label: t('nav.ia.receivables'), permission: ['finance.view', 'finance.receivables.view'], icon: <IconClockCoins /> },
+                { href: '/finance/clients/rapports', aliases: ['/finance/ventes', '/finance/ca-encaisse', '/finance/clients/journal', '/finance/journal'], label: t('nav.ia.reports'), permission: 'finance.view', icon: <IconTrending /> },
+            ],
+        },
+        {
+            key: 'finance',
+            label: t('nav.group.finance'),
+            shortLabel: t('nav.finance'),
+            icon: <IconBank />,
+            items: [
+                // /finance/personnel is a not-yet-built page: the route stays, it is no longer a menu destination.
+                { href: '/finance', label: t('nav.ia.summary'), permission: 'finance.view', aliases: ['/finance/personnel'], icon: <IconChart /> },
+                { href: '/financial-accounts', label: t('nav.treasury'), permission: 'financial_accounts.view', icon: <IconBank /> },
+                {
+                    key: 'finance-suppliers',
+                    label: t('nav.contacts.suppliers'),
+                    icon: <IconBuilding />,
+                    items: [
+                        { href: SUPPLIER_INVOICES, label: t('nav.supplierInvoices'), permission: 'supplier_invoices.view', icon: <IconInvoice /> },
+                        { href: '/finance/situation-fin-de-mois/echeanciers-fournisseurs', label: t('nav.supplierInstallments'), permission: 'finance.monthly_situation.view', icon: <IconList /> },
+                    ],
+                },
+                {
+                    key: 'finance-closing',
+                    label: t('nav.ia.closing'),
+                    icon: <IconCalendarChart />,
+                    items: [
+                        // The only existing entry point for outgoing supplier payments (and month closing): there is
+                        // no dedicated list of supplier payments, so the label names the page honestly.
+                        { href: '/finance/situation-fin-de-mois', label: t('nav.supplierPaymentsMonthEnd'), permission: 'finance.monthly_situation.view', icon: <IconCalendarChart /> },
+                        { href: '/finance/situation-fin-de-mois/charges-recurrentes', label: t('nav.recurringCharges'), permission: 'finance.monthly_situation.view', icon: <IconSync /> },
+                    ],
+                },
+                {
+                    key: 'finance-commissions',
+                    label: t('nav.commissions'),
+                    icon: <IconPercent />,
+                    items: [
+                        { href: '/finance/commissions', label: t('nav.commissionDashboard'), permission: 'commissions.ledger.view', icon: <IconChart /> },
+                        { href: '/finance/commissions/ledger', label: t('nav.ledger'), permission: 'commissions.ledger.view', icon: <IconList /> },
+                        { href: '/finance/commissions/rules', label: t('nav.rules'), permission: 'commissions.rules.view', icon: <IconSettings /> },
+                    ],
+                },
+            ],
+        },
+        {
+            key: 'settings',
+            label: t('nav.settings'),
+            icon: <IconSliders />,
+            items: [
+                {
+                    key: 'settings-organization',
+                    label: t('nav.ia.organization'),
+                    icon: <IconBuilding />,
+                    items: [
+                        ...(tenant.organization
+                            ? [{ href: '/document-profile', label: t('nav.ia.company'), permission: SETTINGS_PERMISSIONS, icon: <IconBuilding /> }]
+                            : []),
+                        { href: '/settings/stores', label: t('nav.stores'), permission: 'stores.view', icon: <IconPin /> },
+                        { href: '/contacts/settings', label: t('nav.ia.contactSettings'), permission: 'contacts.view', icon: <IconContact /> },
+                    ],
+                },
+                {
+                    key: 'settings-documents',
+                    label: t('nav.ia.documents'),
+                    icon: <IconFileText />,
+                    items: [
+                        ...(tenant.organization
+                            ? [{ href: '/document-profile/studio', label: t('nav.pdfStudio'), permission: SETTINGS_PERMISSIONS, icon: <IconFileText /> }]
+                            : []),
+                        { href: '/document-stamp', label: t('nav.companyStamp'), permission: SETTINGS_PERMISSIONS, icon: <IconStamp /> },
+                    ],
+                },
+                {
+                    key: 'settings-rules',
+                    label: t('nav.ia.businessRules'),
+                    icon: <IconChecklist />,
+                    items: [
+                        { href: '/quotation-settings', label: t('nav.ia.quotationSettings'), permission: SETTINGS_PERMISSIONS, icon: <IconFileText /> },
+                        { href: '/return-policy', label: t('nav.returnPolicy'), permission: SETTINGS_PERMISSIONS, icon: <IconRotateBack /> },
+                        { href: '/customer-credit-settings', label: t('nav.customerCreditPolicy'), permission: 'finance.customers.terms.manage', icon: <IconShield /> },
+                    ],
+                },
+                {
+                    key: 'settings-integrations',
+                    label: t('nav.integrations'),
+                    icon: <IconPlug />,
+                    items: [
+                        { href: '/email-settings', label: t('nav.email'), permission: SETTINGS_PERMISSIONS, icon: <IconMail /> },
+                        { href: '/integrations/woocommerce', label: 'WooCommerce', permission: 'integrations.view', icon: <IconPlug /> },
+                        { href: '/integrations/woocommerce/stock-tasks', label: t('nav.wooStock'), permission: 'integrations.woocommerce.stock_tasks.view', icon: <IconSync /> },
+                        // Organization-wide connections and policy. Everyone reaches their own connections from the account menu.
+                        { href: '/settings/ai-mcp', label: t('nav.aiMcp'), organizationAdmin: true, icon: <IconPlug /> },
                     ],
                 },
             ],
@@ -198,77 +300,25 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
             icon: <IconShield />,
             items: [
                 ...(tenant.organization
-                    ? [
-                          {
-                              href: `/organizations/${tenant.organization.id}/users-access`,
-                              label: t('common.usersAccess'),
-                              permission: 'members.view',
-                              icon: <IconUsers />,
-                          },
-                      ]
+                    ? [{ href: `/organizations/${tenant.organization.id}/users-access`, label: t('common.usersAccess'), permission: 'members.view', icon: <IconUsers /> }]
                     : []),
                 { href: '/activity', label: t('nav.activity'), permission: 'audit.view', icon: <IconList /> },
-                { href: '/system-health', label: t('nav.systemOperations'), permission: 'system.health.view', icon: <IconShield /> },
                 {
-                    key: 'admin-settings',
-                    label: t('nav.settings'),
-                    icon: <IconSettings />,
+                    key: 'admin-maintenance',
+                    label: t('nav.section.maintenance'),
+                    icon: <IconChecklist />,
                     items: [
-                        ...(tenant.organization
-                            ? [
-                                  {
-                                      href: '/document-profile',
-                                      label: t('nav.company'),
-                                      permission: ['settings.view', 'settings.update'],
-                                      icon: <IconBuilding />,
-                                  },
-                                  {
-                                      href: '/document-profile/studio',
-                                      label: t('nav.pdfStudio'),
-                                      permission: ['settings.view', 'settings.update'],
-                                      icon: <IconFileText />,
-                                  },
-                              ]
-                            : []),
-                        { href: '/settings/stores', label: t('nav.stores'), permission: 'stores.view', icon: <IconPin /> },
-                        { href: '/quotation-settings', label: t('nav.quotationSettings'), permission: ['settings.view', 'settings.update'], icon: <IconFileText /> },
-                        { href: '/document-stamp', label: t('nav.companyStamp'), permission: ['settings.view', 'settings.update'], icon: <IconStamp /> },
-                        { href: '/customer-credit-settings', label: t('nav.customerCreditPolicy'), permission: 'finance.customers.terms.manage', icon: <IconShield /> },
-                        { href: '/return-policy', label: t('nav.returnPolicy'), permission: ['settings.view', 'settings.update'], icon: <IconRotateBack /> },
-                        { href: '/email-settings', label: t('nav.email'), permission: ['settings.view', 'settings.update'], icon: <IconMail /> },
-                        { href: '/account/notifications', label: t('common.notifications'), icon: <IconBell /> },
+                        { href: '/system-health', label: t('nav.systemOperations'), permission: 'system.health.view', icon: <IconShield /> },
+                        { href: INVENTORY_INTEGRITY, label: t('nav.inventoryIntegrity'), permission: 'inventory.integrity.view', icon: <IconChecklist /> },
                     ],
                 },
                 {
                     key: 'admin-data',
-                    label: t('nav.section.dataSecurity'),
-                    icon: <IconShield />,
+                    label: t('nav.ia.data'),
+                    icon: <IconFolder />,
                     items: [
                         { href: '/organization-backups', label: t('nav.backups'), permission: 'organization_backups.view', icon: <IconShield /> },
                         { href: '/settings/data-reset', label: t('nav.dataReset'), permission: 'system.data_reset', icon: <IconTrash /> },
-                        { href: '/settings/ai-mcp', label: t('nav.aiMcp'), icon: <IconPlug /> },
-                    ],
-                },
-                {
-                    key: 'admin-maintenance',
-                    label: t('nav.section.maintenance'),
-                    icon: <IconShield />,
-                    items: [
-                        { href: '/settings/maintenance/inventory-integrity', label: t('nav.inventoryIntegrity'), permission: 'inventory.integrity.view', icon: <IconChecklist /> },
-                    ],
-                },
-                {
-                    key: 'admin-integrations',
-                    label: t('nav.integrations'),
-                    icon: <IconPlug />,
-                    items: [
-                        { href: '/integrations/woocommerce', label: 'WooCommerce', permission: 'integrations.view', icon: <IconPlug /> },
-                        {
-                            href: '/integrations/woocommerce/stock-tasks',
-                            label: t('nav.wooStock'),
-                            permission: 'integrations.woocommerce.stock_tasks.view',
-                            icon: <IconSync />,
-                        },
                     ],
                 },
             ],
@@ -278,18 +328,25 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
     // Supplier invoices are behind a kill switch (off by default: the routes are 404) and are Production-only:
     // hide the entry unless the feature is enabled, and in Test Mode (routes are also denied server-side).
     if (supplierInvoicesEnabled && !sandboxActive) return groups;
-    const keep = (item: NavItem) => !item.href.startsWith('/finance/factures-fournisseurs');
+    const keep = (item: NavItem) => !item.href.startsWith(SUPPLIER_INVOICES);
     const hide = (entry: NavEntry): NavEntry[] => (isNavSection(entry) ? [{ ...entry, items: entry.items.filter(keep) }] : keep(entry) ? [entry] : []);
     return groups.map((group) => ({ ...group, items: group.items.flatMap(hide) }));
 }
 
-/** Filters by permission + store context and drops empty sections/groups. */
-export function visibleNavGroups(groups: NavGroup[], tenant: Tenant): NavGroup[] {
+/**
+ * Filters by permission, store context and (while the session is restricted to Test Mode) what Test Mode serves,
+ * then drops empty sections and groups.
+ */
+export function visibleNavGroups(groups: NavGroup[], tenant: Tenant, restricted = false): NavGroup[] {
+    const holds = (permission: string) => tenant.permissions.includes(permission);
     const allowed = (item: NavItem) =>
         hasPermission(tenant, item.permission) &&
-        (!item.alsoRequires || tenant.permissions.includes(item.alsoRequires)) &&
-        (!item.hideWith || !tenant.permissions.includes(item.hideWith)) &&
-        (!item.needsStore || tenant.store !== null);
+        [item.alsoRequires ?? []].flat().every(holds) &&
+        // The richer entry supersedes it only where that entry is served: Test Mode closes Finance reporting.
+        (!item.hideWith || restricted || !holds(item.hideWith)) &&
+        (!item.needsStore || tenant.store !== null) &&
+        (!item.organizationAdmin || Boolean(tenant.administers_mcp)) &&
+        (!restricted || Boolean(item.testMode));
     return groups
         .map((group): NavGroup => {
             const items: NavEntry[] = [];
@@ -306,10 +363,122 @@ export function visibleNavGroups(groups: NavGroup[], tenant: Tenant): NavGroup[]
         .filter((group) => group.items.length > 0);
 }
 
-export const firstNavItem = (group: NavGroup): NavItem => {
-    const entry = group.items[0]!;
-    return isNavSection(entry) ? entry.items[0]! : entry;
+/** Every page of a group (or of the whole registry), in registry order. */
+export const navItems = (groups: NavGroup[]): NavItem[] => groups.flatMap((group) => group.items.flatMap((entry) => (isNavSection(entry) ? entry.items : [entry])));
+
+/** The page a header tab opens: the page itself, or the first page of the section the user may open. */
+export const entryItem = (entry: NavEntry): NavItem => (isNavSection(entry) ? entry.items[0]! : entry);
+
+export const firstNavItem = (group: NavGroup): NavItem => entryItem(group.items[0]!);
+
+/**
+ * The pages a header tab offers in its floating submenu: the section's permitted pages, contextual actions excluded.
+ * Empty when there is no choice to make, and the tab is then a direct link.
+ */
+export function submenuItems(entry: NavEntry): NavItem[] {
+    if (!isNavSection(entry)) return [];
+    const primary = entry.items.filter((item) => !item.contextual);
+    return primary.length > 1 ? primary : [];
+}
+
+/**
+ * Shortcuts the active page declares to pages listed elsewhere, already permission-filtered. They appear on the page
+ * itself, not on its record or form pages. (Sibling pages of a section live in the header submenu, never twice.)
+ */
+export function relatedShortcuts(groups: NavGroup[], match: NavMatch | undefined, currentPath: string): NavItem[] {
+    if (!match || currentPath !== hrefPath(match.item.href)) return [];
+    const all = navItems(groups);
+    return (match.item.related ?? []).flatMap((href) => all.filter((item) => item.href === href));
+}
+
+export type MobileSlot = {
+    key: string;
+    label: string;
+    icon: ReactNode;
+    entries: NavEntry[];
+    /** Set when the slot leads to exactly one page; otherwise it opens a sheet listing the entries. */
+    href?: string;
+    active: boolean;
 };
+export type MobileNav = { slots: MobileSlot[]; more: NavGroup[]; moreActive: boolean };
+
+/** Bottom bar of the phone layout: at most this many destinations, "Plus" included. */
+export const MOBILE_SLOTS = 5;
+const DOCUMENTS = 'sales-documents';
+// The rest of the dashboard group (Mon travail, Alertes…) is never a slot of its own: it sits behind "Plus".
+const MOBILE_PRIORITY = ['sales', 'inventory', 'purchasing', 'contacts', 'catalog', 'finance-clients', 'finance', 'settings', 'administration'];
+
+/**
+ * Derived only from the permission-filtered groups: Accueil, then Documents, Ventes and Stock when the member has them,
+ * otherwise the next groups they do have. Everything else is behind "Plus".
+ */
+export function buildMobileNav(groups: NavGroup[], match: NavMatch | undefined, labels: { home: string; documents: string }): MobileNav {
+    const slot = (key: string, label: string, icon: ReactNode, entries: NavEntry[], active: boolean): MobileSlot => {
+        const pages = entries.flatMap((entry) => (isNavSection(entry) ? entry.items.filter((item, _, all) => !item.contextual || all.length === 1) : [entry]));
+        return { key, label, icon, entries, href: pages.length === 1 ? pages[0]!.href : undefined, active };
+    };
+    const slots: MobileSlot[] = [];
+    const dashboard = groups.find((group) => group.key === 'dashboard');
+    const home = dashboard?.items.find((entry): entry is NavItem => !isNavSection(entry) && entry.href === '/platform');
+    if (home) slots.push(slot('home', labels.home, home.icon, [home], match?.item.href === home.href));
+
+    const documents = groups.find((group) => group.key === 'sales')?.items.find((entry): entry is NavSection => isNavSection(entry) && entry.key === DOCUMENTS);
+    if (documents) slots.push(slot('documents', labels.documents, documents.icon, [documents], match?.sectionKey === DOCUMENTS));
+
+    // The dashboard group without its home page: reachable from "Plus" when it still holds something.
+    const remaining = groups.map((group) => (group.key === 'dashboard' ? { ...group, items: group.items.filter((entry) => entry !== home) } : group)).filter((group) => group.items.length > 0);
+    const used = new Set<string>();
+    for (const key of MOBILE_PRIORITY) {
+        if (slots.length >= MOBILE_SLOTS - 1) break;
+        const group = remaining.find((candidate) => candidate.key === key);
+        if (!group) continue;
+        // A sales access made of documents only is already the Documents destination.
+        if (documents && group.key === 'sales' && group.items.length === 1) {
+            used.add(group.key);
+            continue;
+        }
+        used.add(group.key);
+        const active = match?.groupKey === group.key && !(documents && match.sectionKey === DOCUMENTS) && match.item.href !== home?.href;
+        slots.push(slot(group.key, group.shortLabel ?? group.label, group.icon, group.items, active));
+    }
+    const more = remaining.filter((group) => !used.has(group.key));
+    return { slots, more, moreActive: Boolean(match) && !slots.some((item) => item.active) };
+}
+
+/**
+ * Responsive header: which tabs stay in the bar when they cannot all fit. The active tab is always kept (the current
+ * page never hides inside "More"); the others fill the remaining room in registry order.
+ */
+export function fitTabs(widths: number[], moreWidth: number, available: number, activeIndex: number): number[] {
+    const all = widths.map((_, index) => index);
+    if (widths.reduce((sum, width) => sum + width, 0) <= available) return all;
+    const kept = new Set<number>();
+    let used = moreWidth;
+    if (activeIndex >= 0 && activeIndex < widths.length) {
+        kept.add(activeIndex);
+        used += widths[activeIndex]!;
+    }
+    for (const index of all) {
+        if (kept.has(index)) continue;
+        if (used + widths[index]! > available) break;
+        used += widths[index]!;
+        kept.add(index);
+    }
+    return all.filter((index) => kept.has(index));
+}
+
+/** Personal account pages: the user menu, the account tabs and the command palette list exactly these. */
+export function buildAccountItems(t: (key: TranslationKey) => string, tenant: Tenant, restricted = false): NavItem[] {
+    const items: NavItem[] = [
+        { href: '/account/profile', label: t('common.profile'), icon: <IconContact /> },
+        { href: '/security', label: t('common.security'), icon: <IconShield /> },
+        { href: '/security/sessions', label: t('sessions.title'), icon: <IconRegister /> },
+        { href: '/account/notifications', label: t('nav.ia.notificationPreferences'), icon: <IconBell /> },
+        // The member's own AI/MCP connections (same page, scoped by the server to what they own).
+        ...(tenant.organization ? [{ href: '/settings/ai-mcp', label: t('nav.ia.myAiConnections'), menuOnly: true, icon: <IconPlug /> }] : []),
+    ];
+    return items.filter((item) => !restricted || item.testMode);
+}
 
 /** Path part of a registry href (an href may carry a query string that selects a filtered view of the same page). */
 export const hrefPath = (href: string) => href.split('?')[0]!;
@@ -353,6 +522,7 @@ export type Crumb = { label: string; href?: string };
 /**
  * Contextual breadcrumb derived from the registry (never a second route list):
  * Group › [Section] › Page, plus a terminal "Détail / Création / Modification" crumb on deeper URLs.
+ * A section named like its page is not repeated.
  * Empty on the dashboard root and on routes that are not in the (permission-filtered) navigation.
  */
 export function buildBreadcrumbs(groups: NavGroup[], currentPath: string, t: (key: TranslationKey) => string, currentSearch = ''): Crumb[] {
@@ -365,7 +535,10 @@ export function buildBreadcrumbs(groups: NavGroup[], currentPath: string, t: (ke
     const crumbs: Crumb[] = [{ label: group.label, href: firstNavItem(group).href }];
     if (match.sectionKey) {
         const section = group.items.find((entry): entry is NavSection => isNavSection(entry) && entry.key === match.sectionKey);
-        if (section) crumbs.push({ label: section.label });
+        if (section && section.label !== match.item.label) {
+            const target = entryItem(section).href;
+            crumbs.push(target === match.item.href ? { label: section.label } : { label: section.label, href: target });
+        }
     }
     crumbs.push(deeper ? { label: match.item.label, href: match.item.href } : { label: match.item.label });
     if (deeper) {
@@ -375,7 +548,8 @@ export function buildBreadcrumbs(groups: NavGroup[], currentPath: string, t: (ke
     return crumbs;
 }
 
-export type QuickAction ={ href: string; label: string; icon: ReactNode };
+/* The permission behind each action is checked against the server by NavigationDestinationAuthorizationTest. */
+export type QuickAction ={ href: string; label: string; icon: ReactNode; testMode?: boolean };
 
 /**
  * Create shortcuts shared by the header "Créer" menu and the command palette.
@@ -384,21 +558,21 @@ export type QuickAction ={ href: string; label: string; icon: ReactNode };
 export function buildQuickActions(
     t: (key: TranslationKey) => string,
     tenant: Tenant,
-    options: { supplierInvoicesEnabled?: boolean; sandboxActive?: boolean } = {},
+    options: { supplierInvoicesEnabled?: boolean; sandboxActive?: boolean; restricted?: boolean } = {},
 ): QuickAction[] {
     const can = (permission: string) => tenant.permissions.includes(permission);
     // Supplier invoices are Production-only and behind a kill switch (the route answers 404 otherwise).
     const canCreateSupplierInvoice = can('supplier_invoices.manage') && !!options.supplierInvoicesEnabled && !options.sandboxActive;
     return [
-        { href: '/pos', label: t('platform.newSale'), icon: <IconRegister />, show: can('pos.access') && !!tenant.store },
+        { href: '/pos', label: t('platform.newSale'), icon: <IconRegister />, show: can('pos.access') && !!tenant.store, testMode: true },
         // Standalone purchase-order creation does not exist yet (POs are created from a sales order), so the
         // purchasing shortcut is the supplier-invoice entry form, a genuine creation workflow.
-        { href: '/finance/factures-fournisseurs/nouvelle', label: t('shell.newSupplierInvoice'), icon: <IconInvoice />, show: canCreateSupplierInvoice },
-        { href: '/catalog/products/create', label: t('platform.addProduct'), icon: <IconPackage />, show: can('products.create') },
-        { href: '/contacts/create', label: t('shell.addContact'), icon: <IconContact />, show: can('contacts.create') },
+        { href: '/finance/factures-fournisseurs/nouvelle', label: t('shell.newSupplierInvoice'), icon: <IconInvoice />, show: canCreateSupplierInvoice, testMode: false },
+        { href: '/catalog/products/create', label: t('platform.addProduct'), icon: <IconPackage />, show: can('products.create'), testMode: false },
+        { href: '/contacts/create', label: t('shell.addContact'), icon: <IconContact />, show: can('contacts.create'), testMode: false },
     ]
-        .filter((action) => action.show)
-        .map(({ href, label, icon }) => ({ href, label, icon }));
+        .filter((action) => action.show && (!options.restricted || action.testMode))
+        .map(({ href, label, icon, testMode }) => ({ href, label, icon, testMode }));
 }
 
 /** Index routes whose controllers accept `?search=` (verified server-side). */
@@ -451,6 +625,7 @@ export function IconSync() { return <svg {...s}><path d="M4 12a8 8 0 0 1 13.7-5.
 export function IconShield() { return <svg {...s}><path d="M12 3 5 6v5c0 4.5 2.8 8 7 10 4.2-2 7-5.5 7-10V6l-7-3Z" /></svg>; }
 export function IconChecklist() { return <svg {...s}><path d="M9 6h11M9 12h11M9 18h11" /><path d="m3.5 6 1.5 1.5L7.5 5M3.5 12l1.5 1.5L7.5 11M3.5 18l1.5 1.5L7.5 17" /></svg>; }
 export function IconSettings() { return <svg {...s}><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z" /><path d="M3 12h2M19 12h2M12 3v2M12 19v2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4" /></svg>; }
+export function IconSliders() { return <svg {...s}><path d="M4 7h10M18 7h2M4 17h2M10 17h10" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="17" r="2" /></svg>; }
 export function IconTrash() { return <svg {...s}><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5" /></svg>; }
 export function IconFolder() { return <svg {...s}><path d="M3 6h7l2 3h9v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6Z" /></svg>; }
 export function IconPercent() { return <svg {...s}><path d="M19 5 5 19" /><circle cx="7" cy="7" r="2" /><circle cx="17" cy="17" r="2" /></svg>; }

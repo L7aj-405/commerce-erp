@@ -4,6 +4,7 @@ namespace App\Http\Middleware;
 
 use App\Models\Organization;
 use App\Services\ActiveTenantContext;
+use App\Services\Mcp\McpAdministration;
 use App\Services\Notifications\NotificationFeed;
 use App\Services\SupplierInvoices\SupplierInvoiceSettings;
 use App\Support\BusinessTime;
@@ -68,6 +69,8 @@ class HandleInertiaRequests extends Middleware
                 'permissions' => $request->user() && $organization
                     ? $request->user()->permissionKeysFor($organization)
                     : [],
+                // Server rule behind the organization-level AI/MCP menu entry (not a permission, so shared as a fact).
+                'administers_mcp' => $user && $organization && McpAdministration::isAdministrator($user, $organization),
             ],
             'notifications' => fn () => $user
                 ? app(NotificationFeed::class)->summary($user, $organization)

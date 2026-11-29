@@ -4,7 +4,6 @@ import CommissionFilters, {
 } from "@/components/finance/CommissionFilters";
 import type { CommissionFilterState } from "@/components/finance/CommissionFilters";
 import CommissionMetric from "@/components/finance/CommissionMetric";
-import CommissionTabs from "@/components/finance/CommissionTabs";
 import { useI18n } from "@/i18n";
 import { Button } from "@/components/ui/Button";
 import EmptyState from "@/components/ui/EmptyState";
@@ -172,7 +171,6 @@ export default function CommissionDashboard(props: Props) {
                     )
                 }
             />
-            <CommissionTabs active="dashboard" />
             <CommissionFilters
                 path="/finance/commissions"
                 filters={filters}
