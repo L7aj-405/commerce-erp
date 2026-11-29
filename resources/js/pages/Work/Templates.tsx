@@ -1,4 +1,3 @@
-import WorkNav from '@/components/followups/WorkNav';
 import type { FollowUpPriority, FollowUpTemplate } from '@/components/followups/types';
 import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
@@ -35,7 +34,6 @@ export default function WorkTemplates({ templates }: Props) {
         <ApplicationShell>
             <Head title={t('work.tplTitle')} />
             <PageHeader title={t('work.tplTitle')} description={t('work.tplDescription')} actions={<Button onClick={() => setCreating(true)}>+ {t('work.tplNew')}</Button>} />
-            <WorkNav current="templates" canManageAll />
 
             {templates.data.length === 0 ? (
                 <EmptyState title={t('work.tplEmpty')} description={t('work.tplDescription')} actions={<Button onClick={() => setCreating(true)}>+ {t('work.tplNew')}</Button>} />

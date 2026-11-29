@@ -1,6 +1,5 @@
 import AttentionList from '@/components/attention/AttentionList';
 import type { AttentionItem, AttentionOwner } from '@/components/attention/types';
-import WorkNav from '@/components/followups/WorkNav';
 import type { FollowUpContext } from '@/components/followups/types';
 import EmptyState from '@/components/ui/EmptyState';
 import PageHeader from '@/components/ui/PageHeader';
@@ -32,7 +31,6 @@ export default function WorkAttention({ filters, items, context, owners }: Props
         <ApplicationShell>
             <Head title={t('attention.title')} />
             <PageHeader title={t('attention.title')} description={t('attention.description')} />
-            <WorkNav current="attention" canManageAll={context.can_manage_all} />
 
             <nav className="mb-4 flex gap-1 overflow-x-auto border-b border-line" aria-label={t('attention.title')}>
                 {views.map(([key, label]) => (

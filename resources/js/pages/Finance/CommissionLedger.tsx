@@ -1,4 +1,3 @@
-import CommissionTabs from '@/components/finance/CommissionTabs';
 import DatePicker from '@/components/ui/DatePicker';
 import { useFreshAuth } from '@/components/auth/FreshAuthProvider';
 import { useCommissionLabels } from '@/components/finance/CommissionFilters';
@@ -56,7 +55,6 @@ export default function CommissionLedger({ organization, entries, filters, store
     return <ApplicationShell wide>
         <Head title={t('commissions.ledgerTitle')} />
         <PageHeader title={t('commissions.ledgerTitle')} description={`${organization.name} · ${t('commissions.ledgerHelp')}`} />
-        <CommissionTabs active="ledger" />
 
         <section className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
             <Metric label={t('commissions.grossEarned')} value={summary.gross_earned} /><Metric label={t('commissions.reversalShort')} value={summary.reversals} negative />

@@ -3,6 +3,7 @@ import NotificationBell from '@/components/notifications/NotificationBell';
 import SandboxBanner from '@/components/SandboxBanner';
 import Breadcrumbs from '@/components/shell/Breadcrumbs';
 import FinanceReturnLink from '@/components/shell/FinanceReturnLink';
+import LocalNav from '@/components/shell/LocalNav';
 import CommandPalette from '@/components/shell/CommandPalette';
 import { useToast } from '@/components/ui/toast';
 import { useMediaQuery } from '@/hooks/useMediaQuery';
@@ -13,11 +14,15 @@ import { Dropdown, MenuLink } from '@/components/ui/Menu';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { MutableRefObject, PropsWithChildren, ReactNode } from 'react';
 import {
+    buildAccountItems,
     buildBreadcrumbs,
+    buildLocalNav,
     buildNavGroups,
     buildQuickActions,
     DisclosureChevron,
+    entryItem,
     firstNavItem,
+    fitTabs,
     hasPermission as tenantHasPermission,
     IconChevronDown,
     IconClose,
@@ -34,6 +39,7 @@ import {
     IconSun,
     isNavSection,
     matchActiveNav,
+    navItems,
     visibleNavGroups,
 } from './navigation';
 import type { NavEntry, NavGroup, NavItem } from './navigation';
@@ -84,11 +90,14 @@ export default function ApplicationShell({
             const inner = row.clientWidth - parseFloat(styles.paddingLeft) - parseFloat(styles.paddingRight);
             const side = Math.ceil(Math.max(start, end));
             const gap = parseFloat(styles.columnGap) || 12;
-            setSideWidth(inner - side * 2 - gap * 2 >= 320 ? side : null);
+            // Centre only while every tab still fits between two equal side tracks; otherwise the tabs get all the free room.
+            const tabs = row.querySelector<HTMLElement>('[data-tab-measure]')?.offsetWidth ?? 0;
+            setSideWidth(inner - side * 2 - gap * 2 >= Math.max(320, tabs) ? side : null);
         };
         measure();
         const observer = new ResizeObserver(measure);
         [row, headerStartRef.current, headerEndRef.current].forEach((element) => element && observer.observe(element));
+        void document.fonts?.ready.then(measure);
         return () => observer.disconnect();
     }, []);
     const page = usePage<SharedPageProps & { sandbox?: { active: boolean } }>();
@@ -121,6 +130,7 @@ export default function ApplicationShell({
     const activeMatch = matchActiveNav(groups, currentPath, currentSearch);
     const activeGroup = groups.find((group) => group.key === activeMatch?.groupKey);
     const breadcrumbs = useMemo(() => buildBreadcrumbs(groups, currentPath, t, currentSearch), [groups, currentPath, currentSearch, t]);
+    const localNav = buildLocalNav(groups, activeMatch, currentPath);
 
     /* ---------------- Navigation drawer ---------------- */
     // `hover` = opened from the edge strip (closes when the pointer leaves);
@@ -358,14 +368,7 @@ export default function ApplicationShell({
                                         }
                                     }
                                 />
-                                <ProfileMenu
-                                    userName={auth.user?.name}
-                                    userEmail={auth.user?.email}
-                                    showSandbox={can('sandbox.access')}
-                                    showUsers={!!tenant.organization && can('members.view')}
-                                    showSettings={can(['settings.view', 'settings.update'])}
-                                    organizationId={tenant.organization?.id}
-                                />
+                                <ProfileMenu userName={auth.user?.name} userEmail={auth.user?.email} showSandbox={can('sandbox.access')} groups={groups} />
                             </div>
                         </div>
                     </div>
@@ -377,6 +380,7 @@ export default function ApplicationShell({
                     <main id="erp-main" tabIndex={-1} className={`mx-auto min-w-0 px-4 py-5 focus:outline-none sm:px-6 lg:px-7 lg:pt-[18px] lg:pb-12 min-[2000px]:pe-9 ${widthClass}`}>
                         <FinanceReturnLink />
                         <Breadcrumbs crumbs={breadcrumbs} />
+                        <LocalNav model={localNav} activeHref={activeMatch?.item.href} />
                         {children}
                     </main>
                 )}
@@ -653,6 +657,7 @@ function NavDrawer({
                                             <div id={`drawer-group-${group.key}`} className="mt-0.5 mb-1 ms-[1.3rem] space-y-0.5 border-s border-line ps-2">
                                                 {group.items.map((entry) => {
                                                     if (!isNavSection(entry)) return itemLink(entry);
+                                                    if (entry.items.length === 1) return itemLink(entry.items[0]!);
                                                     const sectionOpen = openSections[entry.key] ?? false;
                                                     return (
                                                         <div key={entry.key}>
@@ -700,29 +705,19 @@ function ModuleTabs({ group, activeHref, activeSectionKey }: { group: NavGroup; 
     const { t } = useI18n();
     const containerRef = useRef<HTMLDivElement | null>(null);
     const measureRef = useRef<HTMLDivElement | null>(null);
-    const [visibleCount, setVisibleCount] = useState(group.items.length);
+    const isActive = (entry: NavEntry) => (isNavSection(entry) ? entry.key === activeSectionKey : entry.href === activeHref);
+    const activeIndex = group.items.findIndex(isActive);
+    const [shown, setShown] = useState<number[]>(() => group.items.map((_, index) => index));
 
     const recompute = useCallback(() => {
         const container = containerRef.current;
         const measure = measureRef.current;
         if (!container || !measure) return;
-        const widths = Array.from(measure.children).map((child) => (child as HTMLElement).offsetWidth + 4);
+        const widths = Array.from(measure.children).map((child) => (child as HTMLElement).offsetWidth + 2);
         const moreWidth = widths.pop() ?? 96; // last measured child is the More button
-        const available = container.clientWidth;
-        const total = widths.reduce((sum, width) => sum + width, 0);
-        if (total <= available) {
-            setVisibleCount(widths.length);
-            return;
-        }
-        let used = moreWidth;
-        let count = 0;
-        for (const width of widths) {
-            if (used + width > available) break;
-            used += width;
-            count += 1;
-        }
-        setVisibleCount(count);
-    }, []);
+        const next = fitTabs(widths, moreWidth, container.clientWidth, activeIndex);
+        setShown((current) => (current.join() === next.join() ? current : next));
+    }, [activeIndex]);
 
     useLayoutEffect(() => {
         recompute();
@@ -732,23 +727,22 @@ function ModuleTabs({ group, activeHref, activeSectionKey }: { group: NavGroup; 
         return () => observer.disconnect();
     }, [recompute, group]);
 
-    const visible = group.items.slice(0, visibleCount);
-    const overflow = group.items.slice(visibleCount);
-    const overflowActive = overflow.some((entry) => entryContains(entry, activeHref));
+    const visible = group.items.filter((_, index) => shown.includes(index));
+    const overflow = group.items.filter((_, index) => !shown.includes(index));
+    const overflowActive = overflow.some(isActive);
 
     return (
         <nav aria-label={t('shell.moduleNavigation')} ref={containerRef} className="relative w-full min-w-0">
-            {/* Measuring row mirrors the real tab widths. The zero-size clipping wrapper keeps
-                it from widening the page (it caused horizontal scroll before). */}
+            {/* Measuring row mirrors the real tab widths (bold, the widest state). The zero-size clipping wrapper
+                keeps it from widening the page. */}
             <div aria-hidden="true" className="pointer-events-none invisible absolute top-0 start-0 size-0 overflow-hidden">
-                <div ref={measureRef} className="flex w-max gap-1 whitespace-nowrap [&>*]:shrink-0">
+                <div ref={measureRef} data-tab-measure className="flex w-max gap-0.5 whitespace-nowrap [&>*]:shrink-0">
                     {group.items.map((entry) => (
-                        <span key={entryKey(entry)} className={tabClass(false)}>
+                        <span key={entryKey(entry)} className={tabClass(true)}>
                             {entry.label}
-                            {isNavSection(entry) && <IconChevronDown />}
                         </span>
                     ))}
-                    <span className={tabClass(false)}>
+                    <span className={tabClass(true)}>
                         <IconMore />
                         {t('shell.more')}
                         <IconChevronDown />
@@ -756,53 +750,34 @@ function ModuleTabs({ group, activeHref, activeSectionKey }: { group: NavGroup; 
                 </div>
             </div>
 
-            <ul className="flex items-center gap-0.5 lg:justify-center">
-                {visible.map((entry) => (
-                    <li key={entryKey(entry)} className="shrink-0">
-                        {isNavSection(entry) ? (
-                            <Dropdown
-                                label={entry.label}
-                                active={activeSectionKey === entry.key}
-                                buttonClassName={tabClass(activeSectionKey === entry.key)}
-                            >
-                                {entry.items.map((item) => (
-                                    <MenuLink key={item.href} href={item.href} active={activeHref === item.href} icon={item.icon}>
-                                        {item.label}
-                                    </MenuLink>
-                                ))}
-                            </Dropdown>
-                        ) : (
-                            <Link href={entry.href} aria-current={activeHref === entry.href ? 'page' : undefined} className={tabClass(activeHref === entry.href)}>
-                                {entry.label}
+            <ul className="flex min-w-0 items-center gap-0.5 lg:justify-center">
+                {visible.map((entry) => {
+                    const active = isActive(entry);
+                    const target = entryItem(entry).href;
+                    return (
+                        <li key={entryKey(entry)} className={active ? 'min-w-0' : 'shrink-0'}>
+                            <Link href={target} aria-current={active ? (target === activeHref ? 'page' : 'true') : undefined} className={`${tabClass(active)} max-w-full`}>
+                                <span className="truncate">{entry.label}</span>
                             </Link>
-                        )}
-                    </li>
-                ))}
+                        </li>
+                    );
+                })}
                 {overflow.length > 0 && (
                     <li className="shrink-0">
+                        {/* One link per hidden tab: sections are never expanded here, their pages live in the local navigation. */}
                         <Dropdown
                             label={t('shell.more')}
                             icon={<IconMore />}
                             active={overflowActive}
                             buttonClassName={tabClass(overflowActive)}
                             align="end"
+                            width="w-60"
                         >
-                            {overflow.map((entry) =>
-                                isNavSection(entry) ? (
-                                    <div key={entry.key} role="group" aria-label={entry.label} className="py-1">
-                                        <p className="px-3 pt-1 pb-1 text-[13px] font-medium text-ink-faint">{entry.label}</p>
-                                        {entry.items.map((item) => (
-                                            <MenuLink key={item.href} href={item.href} active={activeHref === item.href} icon={item.icon}>
-                                                {item.label}
-                                            </MenuLink>
-                                        ))}
-                                    </div>
-                                ) : (
-                                    <MenuLink key={entry.href} href={entry.href} active={activeHref === entry.href} icon={entry.icon}>
-                                        {entry.label}
-                                    </MenuLink>
-                                ),
-                            )}
+                            {overflow.map((entry) => (
+                                <MenuLink key={entryKey(entry)} href={entryItem(entry).href} active={isActive(entry)} icon={entry.icon}>
+                                    {entry.label}
+                                </MenuLink>
+                            ))}
                         </Dropdown>
                     </li>
                 )}
@@ -812,11 +787,10 @@ function ModuleTabs({ group, activeHref, activeSectionKey }: { group: NavGroup; 
 }
 
 const entryKey = (entry: NavEntry) => (isNavSection(entry) ? entry.key : entry.href);
-const entryContains = (entry: NavEntry, href?: string) => (isNavSection(entry) ? entry.items.some((item) => item.href === href) : entry.href === href);
 
 function tabClass(active: boolean) {
     // Editorial tabs: quiet text, a petrol underline marks the current page/section.
-    return `relative inline-flex min-h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-[15px] tracking-[-0.01em] xl:text-base transition-soft after:pointer-events-none after:absolute after:inset-x-3 after:bottom-0 after:h-[3px] after:rounded-full after:transition-soft lg:min-h-12 lg:rounded-none lg:px-3.5 ${
+    return `relative inline-flex min-h-10 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-sm tracking-[-0.01em] 2xl:text-base transition-soft after:pointer-events-none after:absolute after:inset-x-2.5 after:bottom-0 after:h-[3px] after:rounded-full after:transition-soft lg:min-h-12 lg:rounded-none 2xl:px-3.5 2xl:after:inset-x-3 ${
         active
             ? 'font-bold text-ink after:bg-primary'
             : 'font-medium text-ink-muted after:bg-transparent hover:text-ink hover:after:bg-line-strong data-[active]:text-ink'
@@ -882,11 +856,11 @@ function SearchTrigger({ onOpen }: { onOpen: () => void }) {
             title={`${t('palette.title')} (${mac ? '⌘' : 'Ctrl'} K)`}
             aria-haspopup="dialog"
             aria-keyshortcuts="Control+K Meta+K"
-            className="glass-pill flex size-9 shrink-0 cursor-pointer items-center justify-center gap-2.5 rounded-full text-sm text-ink-muted transition-soft hover:text-ink sm:size-10 xl:w-auto xl:min-w-[11.5rem] xl:ps-3 xl:pe-1.5 [&>svg]:size-[18px]"
+            className="glass-pill flex size-9 shrink-0 cursor-pointer items-center justify-center gap-2.5 rounded-full text-sm text-ink-muted transition-soft hover:text-ink sm:size-10 2xl:w-auto 2xl:min-w-[11.5rem] 2xl:ps-3 2xl:pe-1.5 [&>svg]:size-[18px]"
         >
             <IconSearch />
-            <span className="hidden flex-1 text-start text-[13px] xl:inline">{t('palette.trigger')}</span>
-            <kbd className="hidden rounded-md border border-line bg-raised px-1.5 py-0.5 font-sans text-[11px] font-medium text-ink-muted xl:inline">{mac ? '⌘ K' : 'Ctrl K'}</kbd>
+            <span className="hidden flex-1 text-start text-[13px] 2xl:inline">{t('palette.trigger')}</span>
+            <kbd className="hidden rounded-md border border-line bg-raised px-1.5 py-0.5 font-sans text-[11px] font-medium text-ink-muted 2xl:inline">{mac ? '⌘ K' : 'Ctrl K'}</kbd>
         </button>
     );
 }
@@ -903,13 +877,13 @@ function ContextMenu() {
                 icon={
                     <span className="flex min-w-0 items-center gap-2">
                         <IconStore />
-                        <span className="hidden max-w-40 truncate text-[13px] font-semibold text-ink xl:inline">{summary}</span>
+                        <span className="hidden max-w-40 truncate text-[13px] font-semibold text-ink 2xl:inline">{summary}</span>
                     </span>
                 }
                 hideLabel
                 align="end"
                 width="w-72"
-                buttonClassName="glass-pill flex min-h-10 min-w-10 cursor-pointer items-center justify-center gap-2 rounded-full px-2.5 text-ink-muted transition-soft hover:text-ink xl:px-3 [&_svg]:size-[17px]"
+                buttonClassName="glass-pill flex min-h-10 min-w-10 cursor-pointer items-center justify-center gap-2 rounded-full px-2.5 text-ink-muted transition-soft hover:text-ink 2xl:px-3 [&_svg]:size-[17px]"
             >
                 <div className="p-2">
                     <p className="mb-3 text-sm font-semibold text-ink">{t('shell.context')}</p>
@@ -971,22 +945,11 @@ function ThemeToggle() {
     );
 }
 
-function ProfileMenu({
-    userName,
-    userEmail,
-    showSandbox,
-    showUsers,
-    showSettings,
-    organizationId,
-}: {
-    userName?: string;
-    userEmail?: string;
-    showSandbox: boolean;
-    showUsers: boolean;
-    showSettings: boolean;
-    organizationId?: number | string;
-}) {
+function ProfileMenu({ userName, userEmail, showSandbox, groups }: { userName?: string; userEmail?: string; showSandbox: boolean; groups: NavGroup[] }) {
     const { t } = useI18n();
+    const pages = navItems(groups);
+    const users = pages.find((item) => item.href.endsWith('/users-access'));
+    const company = pages.find((item) => item.href === '/document-profile');
     const initial = (userName ?? '?').trim().charAt(0).toUpperCase();
     return (
         <Dropdown
@@ -1005,12 +968,14 @@ function ProfileMenu({
                 <p className="text-sm font-semibold text-ink">{userName}</p>
                 <p className="truncate text-[13px] text-ink-muted">{userEmail}</p>
             </div>
-            <MenuLink href="/account/profile">{t('common.profile')}</MenuLink>
-            <MenuLink href="/security">{t('common.security')}</MenuLink>
-            <MenuLink href="/account/notifications">{t('common.notifications')}</MenuLink>
-            {(showUsers || showSettings || showSandbox) && <div className="my-1 border-t border-line" />}
-            {showUsers && organizationId !== undefined && <MenuLink href={`/organizations/${organizationId}/users-access`}>{t('common.usersAccess')}</MenuLink>}
-            {showSettings && <MenuLink href="/document-profile">{t('common.organizationSettings')}</MenuLink>}
+            {buildAccountItems(t).map((item) => (
+                <MenuLink key={item.href} href={item.href}>
+                    {item.label}
+                </MenuLink>
+            ))}
+            {(users || company || showSandbox) && <div className="my-1 border-t border-line" />}
+            {users && <MenuLink href={users.href}>{users.label}</MenuLink>}
+            {company && <MenuLink href={company.href}>{t('common.organizationSettings')}</MenuLink>}
             {showSandbox && <MenuLink href="/test-mode">{t('sandboxPage.title')}</MenuLink>}
             <div className="my-1 border-t border-line" />
             <LocaleSwitcher />

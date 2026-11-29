@@ -1,5 +1,5 @@
 import { useI18n } from '@/i18n';
-import { buildQuickActions, isNavSection, IconSearch, IconUsers, SEARCHABLE_INDEX_HREFS } from '@/layouts/navigation';
+import { buildAccountItems, buildQuickActions, isNavSection, navItems, IconSearch, IconUsers, SEARCHABLE_INDEX_HREFS } from '@/layouts/navigation';
 import type { NavGroup } from '@/layouts/navigation';
 import type { SharedPageProps } from '@/types/app';
 import { router, usePage } from '@inertiajs/react';
@@ -104,26 +104,27 @@ function Palette({ onClose, groups }: { onClose: () => void; groups: NavGroup[] 
     /* Result sections ------------------------------------------------------ */
     const sections = useMemo<Section[]>(() => {
         const pages: (Result & { rank: number })[] = [];
+        const addPage = (item: { href: string; label: string; icon: ReactNode }, context: string) => {
+            const rank = needle ? Math.max(score(item.label, needle) * 2, score(context, needle)) : 1;
+            if (rank > 0) pages.push({ id: `page:${item.href}`, href: item.href, label: item.label, meta: context === item.label ? undefined : context, icon: item.icon, rank });
+        };
         groups.forEach((group) =>
             group.items.forEach((entry) => {
                 const items = isNavSection(entry) ? entry.items : [entry];
-                const context = isNavSection(entry) ? `${group.label} · ${entry.label}` : group.label;
-                items.forEach((item) => {
-                    const rank = needle ? Math.max(score(item.label, needle) * 2, score(context, needle)) : 1;
-                    if (rank > 0) pages.push({ id: `page:${item.href}`, href: item.href, label: item.label, meta: context === item.label ? undefined : context, icon: item.icon, rank });
-                });
+                // A section named like its group or its page adds nothing to the context line.
+                items.forEach((item) =>
+                    addPage(item, isNavSection(entry) && entry.label !== item.label && entry.label !== group.label ? `${group.label} · ${entry.label}` : group.label),
+                );
             }),
         );
+        buildAccountItems(t).forEach((item) => addPage(item, t('nav.ia.account')));
         pages.sort((a, b) => b.rank - a.rank);
 
         const actions = buildQuickActions(t, tenant, { supplierInvoicesEnabled: supplierInvoicesEnabled, sandboxActive: sandboxActive })
             .filter((action) => !needle || score(action.label, needle) > 0)
             .map((action) => ({ id: `action:${action.href}`, href: action.href, label: action.label, icon: action.icon }));
 
-        const visibleHrefs = new Map<string, { label: string; icon: ReactNode }>();
-        groups.forEach((group) =>
-            group.items.forEach((entry) => (isNavSection(entry) ? entry.items : [entry]).forEach((item) => visibleHrefs.set(item.href, item))),
-        );
+        const visibleHrefs = new Map<string, { label: string; icon: ReactNode }>(navItems(groups).map((item) => [item.href, item]));
         const term = query.trim();
         const searchIn: Result[] =
             term.length >= 2
