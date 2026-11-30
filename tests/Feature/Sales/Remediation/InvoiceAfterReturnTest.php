@@ -11,7 +11,7 @@ use App\Services\Documents\InvoiceEligibility;
 use Illuminate\Support\Str;
 use Tests\Support\SalesLifecycleUatTestCase;
 
-/** FC-03.3-R / FC033-D01: a full invoice is never created or issued over returned goods that no credit note covers. */
+/** FC033-D01, superseded by R01: a gross full invoice is never issued over returned goods; the retained part is billed. */
 class InvoiceAfterReturnTest extends SalesLifecycleUatTestCase
 {
     private function createReturn(SalesOrder $order, string $quantity): CustomerReturn
@@ -44,16 +44,6 @@ class InvoiceAfterReturnTest extends SalesLifecycleUatTestCase
         return [$order, Payment::query()->latest('id')->firstOrFail()];
     }
 
-    /** Draft creation is refused over HTTP, with the business message, and nothing is written. */
-    private function assertDraftBlocked(SalesOrder $order): void
-    {
-        $writes = $this->writeFootprint();
-        $this->draftHttp($order)->assertSessionHasErrors(['order' => __('invoices.returned_goods')]);
-        $this->assertSame($writes, $this->writeFootprint());
-        $this->web()->get(route('sales.orders.show', $order))->assertOk()
-            ->assertInertia(fn ($page) => $page->where('invoiceBlockedReason', __('invoices.returned_goods')));
-    }
-
     public function test_no_return_leaves_the_normal_workflow_available(): void
     {
         [$order] = $this->settledSale();
@@ -72,29 +62,31 @@ class InvoiceAfterReturnTest extends SalesLifecycleUatTestCase
         $this->draft($order);
     }
 
-    public function test_a_partial_return_blocks_the_full_invoice_whatever_the_refund_state(): void
+    public function test_a_partial_return_is_billed_net_whatever_the_refund_state(): void
     {
         [$order, $payment] = $this->settledSale();
-        $return = $this->receive($this->createReturn($order, '4'));
-        $this->assertDraftBlocked($order);
+        $this->refund($this->receive($this->createReturn($order, '4')), $payment, '4800');
 
-        $this->refund($return, $payment, '4800');
-        $this->assertDraftBlocked($order);
+        $this->assertSame('7200.0000', $this->issue($this->draft($order))->total_incl_tax);
 
         $snapshot = $this->snapshot($order);
-        $this->assertSame(['0.0000', '0.0000', '0.0000'], [$snapshot['receivable'], $snapshot['to_collect'], $snapshot['net_invoiced']]);
+        $this->assertSame(['0.0000', '0.0000', '7200.0000'], [$snapshot['receivable'], $snapshot['to_collect'], $snapshot['net_invoiced']]);
     }
 
     public function test_a_full_return_blocks_the_invoice(): void
     {
         [$order, $payment] = $this->settledSale();
         $this->refund($this->receive($this->createReturn($order, '10')), $payment, '12000');
+        $writes = $this->writeFootprint();
 
-        $this->assertDraftBlocked($order);
-        $this->assertSame(0, Invoice::query()->count());
+        $this->draftHttp($order)->assertSessionHasErrors(['order' => __('invoices.nothing_to_invoice')]);
+
+        $this->assertSame($writes, $this->writeFootprint());
+        $this->web()->get(route('sales.orders.show', $order))->assertOk()
+            ->assertInertia(fn ($page) => $page->where('invoiceBlockedReason', __('invoices.nothing_to_invoice')));
     }
 
-    public function test_a_return_received_after_the_draft_blocks_issuance_without_consuming_a_number(): void
+    public function test_a_return_received_after_the_draft_cancels_it_without_consuming_a_number(): void
     {
         [$order] = $this->settledSale();
         $return = $this->createReturn($order, '4');
@@ -102,12 +94,10 @@ class InvoiceAfterReturnTest extends SalesLifecycleUatTestCase
         $this->receive($return);
         $writes = $this->writeFootprint();
 
-        $this->issueHttp($invoice)->assertSessionHasErrors(['invoice' => __('invoices.returned_goods')]);
+        $this->issueHttp($invoice)->assertSessionHasErrors('invoice');
 
         $this->assertSame($writes, $this->writeFootprint());
-        $this->assertSame(['draft', null], [$invoice->fresh()->status->value, $invoice->fresh()->invoice_number]);
-        $this->web()->get(route('invoices.show', $invoice))->assertOk()
-            ->assertInertia(fn ($page) => $page->where('issueBlockedReason', __('invoices.returned_goods')));
+        $this->assertSame(['cancelled', null], [$invoice->fresh()->status->value, $invoice->fresh()->invoice_number]);
     }
 
     public function test_a_return_received_after_issuance_keeps_the_invoice_and_issues_a_credit_note(): void
@@ -139,18 +129,17 @@ class InvoiceAfterReturnTest extends SalesLifecycleUatTestCase
             [$snapshot['net_invoiced'], $snapshot['receivable'], $snapshot['to_collect'], $snapshot['refund_due']]);
     }
 
-    public function test_crediting_at_reception_requires_the_credit_note_permission(): void
+    public function test_reception_without_the_credit_note_permission_leaves_the_credit_pending(): void
     {
         [$order] = $this->settledSale();
         $return = $this->createReturn($order, '4');
         $this->issue($this->draft($order));
         $receiver = $this->member(['sales_returns.view', 'sales_returns.receive']);
-        $writes = $this->writeFootprint();
 
-        $this->actingAs($receiver)->post(route('sales.returns.receive', $return))->assertForbidden();
+        $this->actingAs($receiver)->post(route('sales.returns.receive', $return))->assertSessionHasNoErrors();
 
-        $this->assertSame($writes, $this->writeFootprint());
-        $this->assertSame('draft', $return->fresh()->status);
+        $this->assertSame(['received', 'pending'], [$return->fresh()->status, $return->fresh()->financial_status]);
+        $this->assertSame(0, CreditNote::query()->where('status', 'issued')->count());
     }
 
     public function test_cancelling_the_return_before_reception_restores_eligibility(): void

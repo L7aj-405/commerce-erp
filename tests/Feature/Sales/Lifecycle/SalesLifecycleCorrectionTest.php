@@ -75,19 +75,20 @@ class SalesLifecycleCorrectionTest extends SalesLifecycleUatTestCase
         $this->assertSame('fully_returned', $this->registerRow($order)['payment_status']);
     }
 
-    /** G12 - FC033-D01 (fixed in FC-03.3-R): a full invoice over a received, uncredited return is refused with no write. */
-    public function test_g12_fc033_d01_invoicing_after_a_partial_return_is_refused(): void
+    /** G12 - FC033-D01 / R01: after a partial return the invoice bills the retained quantity; nobody owes anything. */
+    public function test_g12_r01_invoicing_after_a_partial_return_bills_the_retained_quantity(): void
     {
         [$order, $payment] = $this->settledSale();
         $this->refund($this->returnUnits($order, '4'), $payment, '4800')->assertSessionHasNoErrors();
-        $before = $this->snapshot($order);
-        $writes = $this->writeFootprint();
 
-        $this->draftHttp($order)->assertSessionHasErrors(['order' => __('invoices.returned_goods')]);
+        $invoice = $this->issue($this->draft($order));
 
-        $this->assertSame($writes, $this->writeFootprint());
-        $this->assertSame($before, $this->snapshot($order));
-        $this->assertSame(['0.0000', '0.0000', '0.0000'], [$before['receivable'], $before['to_collect'], $before['refund_due']]);
+        $this->assertSame('7200.0000', $this->money($invoice->total_incl_tax));
+        $this->assertSame(0, CreditNote::query()->count());
+        $this->assertSame($this->expected('12000', 10, true, overrides: [
+            'refunded' => '4800.0000', 'cash' => '7200.0000', 'net_collected' => '7200.0000', 'net_sales' => '7200.0000', 'on_hand' => '9.0000',
+            'net_invoiced' => '7200.0000', 'receivable' => '0.0000', 'to_collect' => '0.0000', 'remaining' => '0.0000',
+        ]), $this->snapshot($order));
     }
 
     /** G13 - FC033-D01, worst case: a fully returned and refunded sale can no longer be invoiced. */
@@ -96,7 +97,7 @@ class SalesLifecycleCorrectionTest extends SalesLifecycleUatTestCase
         [$order, $payment] = $this->settledSale();
         $this->refund($this->returnUnits($order, '10'), $payment, '12000')->assertSessionHasNoErrors();
 
-        $this->draftHttp($order)->assertSessionHasErrors('order');
+        $this->draftHttp($order)->assertSessionHasErrors(['order' => __('invoices.nothing_to_invoice')]);
 
         $snapshot = $this->snapshot($order);
         $this->assertSame(0, Invoice::query()->count());

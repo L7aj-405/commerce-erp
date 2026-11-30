@@ -33,6 +33,7 @@ use App\Models\SalesOrderInventoryAllocation;
 use App\Models\Supplier;
 use App\Models\Warehouse;
 use App\Services\ActiveTenantContext;
+use App\Services\Documents\InvoiceCoverage;
 use App\Services\Documents\InvoiceEligibility;
 use App\Services\Fulfillment\FulfillmentQuery;
 use App\Services\Pos\PosDraftLifecycle;
@@ -236,11 +237,10 @@ class SalesOrderController extends Controller
         $latestIssuedInvoice = $order->invoices()
             ->where('status', InvoiceStatus::Issued->value)
             ->latest('version')
-            ->with('lines:id,invoice_id,sales_order_line_id')
+            ->with('lines:id,invoice_id,sales_order_line_id,quantity')
             ->first();
         $invoiceStaleAfterCompletion = $latestIssuedInvoice !== null
-            && $latestIssuedInvoice->lines->pluck('sales_order_line_id')->filter()->map(fn ($id) => (int) $id)->sort()->values()->all()
-                !== $order->lines->pluck('id')->map(fn ($id) => (int) $id)->sort()->values()->all();
+            && ! app(InvoiceCoverage::class)->representsCurrentOrder($latestIssuedInvoice, $order);
         $pendingReplacementInvoice = $pendingReplacementInvoice || ($invoiceStaleAfterCompletion
             && ! $invoices->contains(fn (Invoice $invoice) => $invoice->status === InvoiceStatus::Draft));
         $returns = $order->customerReturns()->with(['lines', 'creditNotes:id,customer_return_id,credit_note_number,status,total_incl_tax', 'refunds:id,customer_return_id,status,amount'])->latest('id')->get();

@@ -6,6 +6,7 @@ use App\Actions\Documents\Concerns\AuthorizesDocumentAction;
 use App\Enums\InvoiceStatus;
 use App\Enums\PaymentMethod;
 use App\Enums\PaymentStatus;
+use App\Enums\SalesOrderDiscountType;
 use App\Enums\SalesOrderStatus;
 use App\Models\Invoice;
 use App\Models\InvoiceFamily;
@@ -14,6 +15,7 @@ use App\Models\PaymentAllocation;
 use App\Models\SalesOrder;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\Documents\InvoiceCoverage;
 use App\Services\Documents\InvoiceEligibility;
 use App\Services\DocumentSellerProfile;
 use App\Services\DocumentSnapshotVerifier;
@@ -32,6 +34,7 @@ class CreateFullInvoiceFromSalesOrderAction
         private readonly DocumentTemplateRegistry $templates,
         private readonly AuditLogger $audit,
         private readonly InvoiceEligibility $eligibility,
+        private readonly InvoiceCoverage $coverage,
     ) {}
 
     /** @param array<string, mixed> $data */
@@ -60,7 +63,7 @@ class CreateFullInvoiceFromSalesOrderAction
                 throw ValidationException::withMessages(['order' => 'La correction commerciale doit être confirmée avant de créer la facture.']);
             }
 
-            if (($refusal = $this->eligibility->refusalReason($order)) !== null) {
+            if (($refusal = $this->eligibility->refusalReason($order, lock: true)) !== null) {
                 throw ValidationException::withMessages(['order' => $refusal]);
             }
 
@@ -79,10 +82,10 @@ class CreateFullInvoiceFromSalesOrderAction
             $latestIssued = Invoice::query()->where('organization_id', $order->organization_id)
                 ->where('sales_order_id', $order->getKey())
                 ->where('status', InvoiceStatus::Issued->value)
-                ->latest('version')->lockForUpdate()->with('lines:id,invoice_id,sales_order_line_id')->first();
+                ->latest('version')->lockForUpdate()->with('lines:id,invoice_id,sales_order_line_id,quantity')->first();
             $previousInvoice = $revision ? $latestIssued : null;
             if (! $revision && $latestIssued) {
-                if ($this->representsCurrentOrder($latestIssued, $order)) {
+                if ($this->coverage->representsCurrentOrder($latestIssued, $order)) {
                     throw ValidationException::withMessages(['order' => 'Cette commande possède déjà une facture active à jour.']);
                 }
 
@@ -133,16 +136,20 @@ class CreateFullInvoiceFromSalesOrderAction
             $invoice->billing_address = $order->customer?->billing_address;
             $invoice->representative_name = $data['representative_name'] ?? $order->createdBy?->name;
             $invoice->payment_method_summary = $data['payment_method_summary'] ?? $this->derivePaymentMethodSummary($order);
-            $invoice->subtotal_excl_tax = $order->subtotal_excl_tax;
-            $invoice->discount_total = $order->discount_total;
-            $invoice->tax_total = $order->tax_total;
-            $invoice->total_incl_tax = $order->total_incl_tax;
+            // R01: the invoice bills what the customer keeps; received returns it excludes are snapshotted on it.
+            $netted = $this->coverage->returns($order, $latestIssued)['netted'];
+            $retained = $this->coverage->retainedLines($order->lines, $netted);
+            foreach ($this->coverage->retainedTotals($order, $netted) as $field => $value) {
+                $invoice->{$field} = $value;
+            }
+            $invoice->netted_returns = $this->coverage->snapshot($netted);
             $invoice->notes = $data['notes'] ?? null;
             $invoice->seller_snapshot = $this->sellerProfile->snapshot($order->organization, $order->store);
             $invoice->template_version = $this->templates->currentInvoiceVersion();
             $invoice->save();
 
-            foreach ($order->lines as $source) {
+            foreach ($order->lines->filter(fn ($line) => isset($retained[(int) $line->getKey()])) as $source) {
+                $values = $retained[(int) $source->getKey()];
                 $line = new InvoiceLine;
                 $line->organization_id = $order->organization_id;
                 $line->invoice_id = $invoice->getKey();
@@ -153,6 +160,13 @@ class CreateFullInvoiceFromSalesOrderAction
                 $line->description = $source->product_name;
                 foreach (['product_name', 'variant_name', 'sku', 'reference', 'unit_label', 'quantity', 'unit_price_excl_tax', 'unit_price_incl_tax', 'discount_type', 'discount_value', 'subtotal_excl_tax', 'discount_amount', 'taxable_amount', 'tax_name', 'tax_rate', 'tax_amount', 'total_incl_tax'] as $field) {
                     $line->{$field} = $source->{$field};
+                }
+                foreach ($values as $field => $value) {
+                    $line->{$field} = $value;
+                }
+                // A fixed line discount is an amount: the invoice states the retained part of it.
+                if ($source->discount_type === SalesOrderDiscountType::Fixed) {
+                    $line->discount_value = $values['discount_amount'];
                 }
                 $line->save();
             }
@@ -169,14 +183,6 @@ class CreateFullInvoiceFromSalesOrderAction
 
             return $invoice->load(['lines', 'salesOrder']);
         });
-    }
-
-    private function representsCurrentOrder(Invoice $invoice, SalesOrder $order): bool
-    {
-        $invoiceLineIds = $invoice->lines->pluck('sales_order_line_id')->filter()->map(fn ($id) => (int) $id)->sort()->values();
-        $orderLineIds = $order->lines->pluck('id')->map(fn ($id) => (int) $id)->sort()->values();
-
-        return $invoiceLineIds->all() === $orderLineIds->all();
     }
 
     /**

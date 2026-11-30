@@ -1,5 +1,7 @@
 <?php
 
 return [
-    'returned_goods' => 'Cette commande contient des articles retournés qui ne sont couverts par aucun avoir. La facturation intégrale n’est plus possible dans son état actuel.',
+    'return_awaiting_credit' => 'Un retour réceptionné attend son avoir sur la facture actuelle. Traitez d’abord ce retour (service financier), puis créez la nouvelle facture.',
+    'nothing_to_invoice' => 'Tous les articles de cette commande ont été retournés : il n’y a rien à facturer.',
+    'draft_outdated_by_return' => 'Un retour a été réceptionné après la préparation de ce brouillon. Annulez-le et créez une nouvelle facture.',
 ];

@@ -145,7 +145,7 @@ final class McpInvoiceIssueService
                 'details' => ['sales_order_id' => $order->getKey(), 'status' => $order->status->value]],
             $existing !== null && $field === 'order' => ['path' => 'sales_order', 'code' => 'invoice_already_issued', 'message' => $message,
                 'details' => ['invoice_id' => $existing->getKey(), 'invoice_number' => $existing->invoice_number]],
-            $message === __('invoices.returned_goods') => ['path' => 'sales_order', 'code' => 'sales_order_has_returned_items', 'message' => $message,
+            in_array($message, [__('invoices.return_awaiting_credit'), __('invoices.nothing_to_invoice'), __('invoices.draft_outdated_by_return')], true) => ['path' => 'sales_order', 'code' => 'sales_order_has_returned_items', 'message' => $message,
                 'details' => ['sales_order_id' => $order->getKey()]],
             Decimal::compare($payment['outstanding_amount'], '0') > 0 => ['path' => 'sales_order', 'code' => 'sales_order_not_fully_paid',
                 'message' => 'La commande n’est pas entièrement réglée.',
