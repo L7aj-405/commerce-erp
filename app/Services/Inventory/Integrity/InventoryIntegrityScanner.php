@@ -185,11 +185,13 @@ class InventoryIntegrityScanner
 
     private function returnsWithoutMovement(): Collection
     {
-        $lines = $this->query('customer_returns', 'c', 'c.warehouse_id', 'rl.product_variant_id')
+        // The destination is per line (the header one for older rows); non-stock items never have a movement.
+        $destination = DB::raw('COALESCE(rl.warehouse_id, c.warehouse_id)');
+        $lines = $this->query('customer_returns', 'c', $destination, 'rl.product_variant_id')
             ->join('customer_return_lines as rl', fn ($join) => $join->on('rl.customer_return_id', '=', 'c.id')->on('rl.organization_id', '=', 'c.organization_id'))
-            ->whereNull('c.sandbox_id')->where('c.status', 'received')->where('c.disposition', 'restock')
+            ->whereNull('c.sandbox_id')->where('c.status', 'received')->where('c.disposition', 'restock')->whereNotNull('rl.product_variant_id')
             ->orderBy('rl.id')
-            ->get(['rl.id', 'c.id as return_id', 'c.return_number', 'c.warehouse_id', 'rl.product_variant_id', 'rl.quantity']);
+            ->get(['rl.id', 'c.id as return_id', 'c.return_number', DB::raw('COALESCE(rl.warehouse_id, c.warehouse_id) as warehouse_id'), 'rl.product_variant_id', 'rl.quantity']);
         if ($lines->isEmpty()) {
             return collect();
         }
@@ -271,7 +273,7 @@ class InventoryIntegrityScanner
             });
     }
 
-    private function query(string $table, ?string $alias = null, ?string $warehouseColumn = null, ?string $variantColumn = null): Builder
+    private function query(string $table, ?string $alias = null, string|\Illuminate\Contracts\Database\Query\Expression|null $warehouseColumn = null, ?string $variantColumn = null): Builder
     {
         $prefix = $alias === null ? '' : "{$alias}.";
 

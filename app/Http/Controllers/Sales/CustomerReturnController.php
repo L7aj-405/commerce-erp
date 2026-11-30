@@ -15,6 +15,8 @@ use App\Models\SalesOrder;
 use App\Services\ActiveTenantContext;
 use App\Services\ReturnPolicyService;
 use App\Services\Returns\ReturnableQuantities;
+use App\Services\Returns\ReturnDestinations;
+use App\Services\SalesOrderPaymentCalculator;
 use App\Support\Decimal;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -46,7 +48,8 @@ class CustomerReturnController extends Controller
         if ($search === '') {
             return response()->json(['data' => []]);
         }
-        $orders = SalesOrder::query()->where('organization_id', $organization->id)->where('store_id', $store->id)->where('fulfillment_status', 'fulfilled')
+        $orders = SalesOrder::query()->where('organization_id', $organization->id)->where('store_id', $store->id)->where('status', 'confirmed')
+            ->whereIn('fulfillment_status', ['fulfilled', 'partially_fulfilled'])
             ->where(fn ($query) => $query->where('order_number', 'like', "%{$search}%")->orWhere('customer_name', 'like', "%{$search}%")
                 ->orWhereHas('invoices', fn ($invoice) => $invoice->where('invoice_number', 'like', "%{$search}%")))
             ->with(['organization', 'store', 'invoices' => fn ($query) => $query->whereIn('status', [InvoiceStatus::Issued->value, InvoiceStatus::Superseded->value])->select('id', 'sales_order_id', 'invoice_number')])
@@ -59,17 +62,28 @@ class CustomerReturnController extends Controller
         })->values()]);
     }
 
-    public function create(Request $request, SalesOrder $order, ReturnPolicyService $policies, ReturnableQuantities $returnable): Response
+    public function create(Request $request, SalesOrder $order, ReturnPolicyService $policies, ReturnableQuantities $returnable, ReturnDestinations $destinations, SalesOrderPaymentCalculator $calculator): Response
     {
         $this->authorize('view', $order);
         abort_unless($request->user()->hasPermission($order->organization_id, 'sales_returns.create'), 403);
         $order->load(['organization', 'store', 'lines']);
         $availability = $returnable->for($order);
+        $origins = $destinations->origins($order, $order->lines->map(fn ($line) => (int) $line->id)->all());
+        $options = $order->lines->mapWithKeys(fn ($line) => [$line->id => $line->product_variant_id
+            ? $destinations->options($order, $origins[(int) $line->id]) : ['default' => null, 'allowed' => []]]);
+        $warehouses = $destinations->authorized($order, array_values(array_unique(array_merge(...array_values($origins ?: [[]])))));
+        $payment = $calculator->summary($order);
 
         return Inertia::render('Sales/Returns/Create', [
             'order' => [...$order->only(['id', 'order_number', 'customer_name', 'fulfilled_at', 'currency_code']), 'invoices' => $order->invoices()->whereIn('status', ['issued', 'superseded'])->get(['id', 'invoice_number', 'status'])],
             'policy' => $policies->evaluate($order),
-            'lines' => $order->lines->whereNotNull('product_variant_id')->map(fn ($line) => [...$line->only(['id', 'product_name', 'variant_name', 'sku', 'reference', 'unit_label', 'quantity', 'unit_price_incl_tax', 'total_incl_tax']), 'already_returned' => $availability['lines'][$line->id]['claimed'], 'returnable' => $availability['lines'][$line->id]['returnable']])->values(),
+            'lines' => $order->lines->map(fn ($line) => [...$line->only(['id', 'product_name', 'variant_name', 'sku', 'reference', 'unit_label', 'quantity', 'unit_price_incl_tax', 'total_incl_tax']),
+                'delivered' => $availability['lines'][$line->id]['delivered'], 'already_returned' => $availability['lines'][$line->id]['claimed'], 'returnable' => $availability['lines'][$line->id]['returnable'],
+                'stock' => $line->product_variant_id !== null, 'default_warehouse_id' => $options[$line->id]['default'], 'warehouse_ids' => $options[$line->id]['allowed'],
+                'requires_destination' => $line->product_variant_id !== null && $options[$line->id]['default'] === null])->values(),
+            'warehouses' => $warehouses->map(fn ($warehouse) => $warehouse->only(['id', 'name', 'code']))->values(),
+            // Inputs of the on-screen ESTIMATE only; the server recomputes every amount.
+            'financial' => ['paid' => $payment['paid'], 'commercial_total' => $payment['commercial_total']],
             'returnState' => $availability['state'],
             'canOverride' => $request->user()->hasPermission($order->organization_id, 'sales_returns.override_policy'),
             'submitUrl' => route('sales.orders.returns.store', $order),
@@ -82,6 +96,7 @@ class CustomerReturnController extends Controller
             'client_operation_id' => ['required', 'uuid'], 'reason' => ['nullable', 'string', 'max:2000'], 'disposition' => ['required', 'in:restock,damaged'],
             'override_policy' => ['sometimes', 'boolean'], 'override_reason' => ['nullable', 'string', 'max:2000'], 'lines' => ['required', 'array', 'min:1'],
             'lines.*.sales_order_line_id' => ['required', 'integer'], 'lines.*.quantity' => ['required', 'numeric', 'gt:0'],
+            'lines.*.warehouse_id' => ['nullable', 'integer'],
         ], ['lines.required' => __('returns.select_lines'), 'lines.min' => __('returns.select_lines')]);
         $return = $action->execute($request->user(), $order, $data['lines'], (string) ($data['reason'] ?? ''), $data['disposition'], $data['client_operation_id'], (bool) ($data['override_policy'] ?? false), $data['override_reason'] ?? null);
 
@@ -91,7 +106,7 @@ class CustomerReturnController extends Controller
     public function show(Request $request, CustomerReturn $customerReturn): Response
     {
         $this->authorize('view', $customerReturn);
-        $customerReturn->load(['salesOrder:id,order_number,customer_name,total_incl_tax', 'warehouse:id,name,code', 'lines', 'creditNotes.invoice:id,invoice_number,version,total_incl_tax', 'refunds.payment:id,payment_number', 'createdBy:id,name', 'receivedBy:id,name']);
+        $customerReturn->load(['salesOrder:id,order_number,customer_name,total_incl_tax', 'warehouse:id,name,code', 'lines.warehouse:id,name,code', 'creditNotes.invoice:id,invoice_number,version,total_incl_tax', 'refunds.payment:id,payment_number', 'createdBy:id,name', 'receivedBy:id,name']);
         $refunded = $customerReturn->refunds->where('status', 'posted')->reduce(fn ($sum, $refund) => Decimal::add($sum, $refund->amount), '0.0000');
         $remainingRefund = Decimal::subtract($customerReturn->total_incl_tax, $refunded);
         // A cancelled return owes nothing: no credit note was issued and no refund is possible, so the historical

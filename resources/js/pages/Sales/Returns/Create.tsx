@@ -23,8 +23,13 @@ type Line = {
     quantity: string;
     unit_price_incl_tax: string;
     total_incl_tax: string;
+    delivered: string;
     already_returned: string;
     returnable: string;
+    stock: boolean;
+    default_warehouse_id: number | null;
+    warehouse_ids: number[];
+    requires_destination: boolean;
 };
 type Policy = {
     enabled: boolean;
@@ -49,6 +54,8 @@ type Props = {
     };
     policy: Policy;
     lines: Line[];
+    warehouses: { id: number; name: string; code: string }[];
+    financial: { paid: string; commercial_total: string };
     canOverride: boolean;
     submitUrl: string;
     returnState: ReturnState;
@@ -57,6 +64,8 @@ export default function ReturnCreate({
     order,
     policy,
     lines,
+    warehouses,
+    financial,
     canOverride,
     submitUrl,
     returnState,
@@ -71,23 +80,24 @@ export default function ReturnCreate({
         lines: lines.map((line) => ({
             sales_order_line_id: line.id,
             quantity: "",
+            warehouse_id: line.default_warehouse_id ?? ("" as number | ""),
         })),
     });
-    const setQty = (id: number, value: string) =>
+    const setLine = (id: number, change: { quantity?: string; warehouse_id?: number | "" }) =>
         form.setData(
             "lines",
             form.data.lines.map((line) =>
                 line.sales_order_line_id === id
-                    ? { ...line, quantity: value }
+                    ? { ...line, ...change }
                     : line,
             ),
         );
     const all = () =>
         form.setData(
             "lines",
-            lines.map((line) => ({
-                sales_order_line_id: line.id,
-                quantity: Number(line.returnable) > 0 ? line.returnable : "",
+            form.data.lines.map((row, index) => ({
+                ...row,
+                quantity: Number(lines[index].returnable) > 0 ? lines[index].returnable : "",
             })),
         );
     const submit = (e: FormEvent) => {
@@ -99,8 +109,18 @@ export default function ReturnCreate({
         form.post(submitUrl);
     };
     const nothingLeft = returnState !== "available";
+    // On-screen estimate only: the server computes the return value, the credit note and any refundable amount.
+    const estimatedValue = lines.reduce(
+        (sum, line, index) => sum + (Number(form.data.lines[index]?.quantity) || 0) * (Number(line.total_incl_tax) / (Number(line.quantity) || 1)),
+        0,
+    );
+    const estimatedBalance = Number(financial.commercial_total) - estimatedValue - Number(financial.paid);
+    const missingDestination = lines.some(
+        (line, index) => line.stock && Number(form.data.lines[index]?.quantity) > 0 && !form.data.lines[index]?.warehouse_id,
+    );
     const blocked =
         nothingLeft ||
+        missingDestination ||
         !hasReturnSelection(form.data.lines, lines) ||
         !policy.enabled ||
         (!policy.within_policy &&
@@ -201,10 +221,12 @@ export default function ReturnCreate({
                                     {[
                                         "item",
                                         "purchased",
+                                        "delivered",
                                         "alreadyReturned",
                                         "returnable",
                                         "historicalPrice",
                                         "quantity",
+                                        "destination",
                                     ].map((key) => (
                                         <th key={key} className="p-3">
                                             {t(
@@ -241,6 +263,9 @@ export default function ReturnCreate({
                                             {formatQuantity(line.quantity)}
                                         </td>
                                         <td className="p-3">
+                                            {formatQuantity(line.delivered)}
+                                        </td>
+                                        <td className="p-3">
                                             {formatQuantity(
                                                 line.already_returned,
                                             )}
@@ -265,10 +290,7 @@ export default function ReturnCreate({
                                                         ?.quantity ?? ""
                                                 }
                                                 onChange={(e) =>
-                                                    setQty(
-                                                        line.id,
-                                                        e.target.value,
-                                                    )
+                                                    setLine(line.id, { quantity: e.target.value })
                                                 }
                                                 disabled={
                                                     Number(line.returnable) <= 0
@@ -276,6 +298,33 @@ export default function ReturnCreate({
                                                 aria-label={`${t("returns.column.quantity")} · ${line.product_name}`}
                                                 className="control-input w-28"
                                             />
+                                        </td>
+                                        <td className="p-3">
+                                            {!line.stock ? (
+                                                <span className="text-ink-muted">{t("returns.noStockItem")}</span>
+                                            ) : (
+                                                <select
+                                                    value={form.data.lines[index]?.warehouse_id ?? ""}
+                                                    onChange={(e) =>
+                                                        setLine(line.id, { warehouse_id: e.target.value ? Number(e.target.value) : "" })
+                                                    }
+                                                    disabled={Number(line.returnable) <= 0}
+                                                    aria-label={`${t("returns.column.destination")} · ${line.product_name}`}
+                                                    aria-required={line.requires_destination}
+                                                    className="control-select min-w-40"
+                                                >
+                                                    {line.default_warehouse_id === null && (
+                                                        <option value="">{t("returns.chooseWarehouse")}</option>
+                                                    )}
+                                                    {warehouses
+                                                        .filter((warehouse) => line.warehouse_ids.includes(warehouse.id))
+                                                        .map((warehouse) => (
+                                                            <option key={warehouse.id} value={warehouse.id}>
+                                                                {warehouse.name}
+                                                            </option>
+                                                        ))}
+                                                </select>
+                                            )}
                                         </td>
                                     </tr>
                                 ))}
@@ -314,6 +363,19 @@ export default function ReturnCreate({
                                 rows={3}
                             />
                         </label>
+                        <dl className="grid gap-2 rounded-field bg-raised p-3 text-sm sm:col-span-2 sm:grid-cols-2">
+                            <div>
+                                <dt className="text-ink-muted">{t("returns.estimatedValue")}</dt>
+                                <dd className="font-semibold" dir="ltr">{formatMoney(estimatedValue.toFixed(2), order.currency_code)}</dd>
+                            </div>
+                            <div>
+                                <dt className="text-ink-muted">
+                                    {estimatedBalance < 0 ? t("returns.estimatedOwed") : t("returns.estimatedDue")}
+                                </dt>
+                                <dd className="font-semibold" dir="ltr">{formatMoney(Math.abs(estimatedBalance).toFixed(2), order.currency_code)}</dd>
+                            </div>
+                            <p className="text-xs text-ink-muted sm:col-span-2">{t("returns.estimateHelp")}</p>
+                        </dl>
                         <div className="sm:col-span-2">
                             {Object.values(form.errors).map(
                                 (error) =>

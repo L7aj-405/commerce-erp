@@ -4,6 +4,7 @@ namespace App\Actions\Returns;
 
 use App\Enums\InvoiceStatus;
 use App\Enums\SalesOrderFulfillmentStatus;
+use App\Enums\SalesOrderStatus;
 
 use App\Models\CustomerReturn;
 use App\Models\CustomerReturnLine;
@@ -15,6 +16,8 @@ use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\CustomerReturnNumberGenerator;
 use App\Services\Returns\CreditNoteDrafter;
+use App\Services\Returns\ReturnableQuantities;
+use App\Services\Returns\ReturnDestinations;
 use App\Services\Finance\FinanceClosedPeriodGuard;
 use App\Services\ReturnPolicyService;
 use App\Services\Sandbox\SandboxContext;
@@ -31,9 +34,11 @@ class CreateCustomerReturnAction
         private readonly AuditLogger $audit,
         private readonly FinanceClosedPeriodGuard $periods,
         private readonly CreditNoteDrafter $creditNotes,
+        private readonly ReturnableQuantities $returnable,
+        private readonly ReturnDestinations $destinations,
     ) {}
 
-    /** @param list<array{sales_order_line_id:int,quantity:string|int|float}> $requestedLines */
+    /** @param list<array{sales_order_line_id:int,quantity:string|int|float,warehouse_id?:int|string|null}> $requestedLines */
     public function execute(User $actor, SalesOrder $order, array $requestedLines, string $reason, string $disposition, string $operationId, bool $override = false, ?string $overrideReason = null): CustomerReturn
     {
         app(SandboxContext::class)->assertSameEnvironment($order->sandbox_id);
@@ -44,7 +49,12 @@ class CreateCustomerReturnAction
         return DB::transaction(function () use ($actor, $order, $requestedLines, $reason, $disposition, $operationId, $override, $overrideReason) {
             $order = SalesOrder::query()->where('organization_id', $order->organization_id)->where('store_id', $order->store_id)
                 ->whereKey($order->id)->lockForUpdate()->with(['organization', 'store', 'lines'])->firstOrFail();
-            if ($order->fulfillment_status !== SalesOrderFulfillmentStatus::Fulfilled || ! $order->fulfilled_at) {
+            // Only physically delivered goods come back: a fulfilled order, or the delivered part of a partly fulfilled one.
+            $delivered = $this->returnable->delivered($order);
+            $fulfilled = $order->fulfillment_status === SalesOrderFulfillmentStatus::Fulfilled && $order->fulfilled_at;
+            $partly = $order->fulfillment_status === SalesOrderFulfillmentStatus::PartiallyFulfilled
+                && collect($delivered)->contains(fn (string $quantity) => Decimal::compare($quantity, '0') > 0);
+            if ($order->status !== SalesOrderStatus::Confirmed || (! $fulfilled && ! $partly)) {
                 throw ValidationException::withMessages(['order' => 'Seule une commande physiquement livrée peut faire l’objet d’un retour.']);
             }
             if (! in_array($disposition, ['restock', 'damaged'], true)) {
@@ -88,10 +98,8 @@ class CreateCustomerReturnAction
 
             $allRemaining = true;
             $prepared = [];
+            $origins = $this->destinations->origins($order, $lines->map(fn (SalesOrderLine $line) => (int) $line->id)->all());
             foreach ($lines as $line) {
-                if (! $line->product_variant_id) {
-                    throw ValidationException::withMessages(['lines' => 'Un article non stocké ne peut pas être reçu en retour physique.']);
-                }
                 $quantity = Decimal::positive($requested[$line->id]['quantity'], 'lines.quantity');
                 $previousLines = CustomerReturnLine::query()->where('organization_id', $order->organization_id)->where('sales_order_line_id', $line->id)
                     ->whereHas('customerReturn', fn ($query) => $query->whereIn('status', ['draft', 'received']))
@@ -101,7 +109,8 @@ class CreateCustomerReturnAction
                 if (Decimal::compare($remaining, '0') <= 0) {
                     throw ValidationException::withMessages(['lines' => __('returns.line_fully_claimed', ['product' => $line->product_name])]);
                 }
-                if (Decimal::compare($quantity, $remaining) > 0) {
+                $available = Decimal::subtract($delivered[(int) $line->id], $already);
+                if (Decimal::compare($quantity, $remaining) > 0 || Decimal::compare($quantity, $available) > 0) {
                     throw ValidationException::withMessages(['lines' => "La quantité retournée dépasse le solde pour {$line->product_name}."]);
                 }
                 if (Decimal::compare($quantity, $remaining) < 0) {
@@ -112,7 +121,12 @@ class CreateCustomerReturnAction
                         fn (string $sum, CustomerReturnLine $returnLine) => Decimal::add($sum, $returnLine->{$field}),
                         '0.0000',
                     )])->all();
-                $prepared[] = [$line, $quantity, $this->amounts($line, $quantity, $remaining, $previousAmounts)];
+                // A non-stock item has no destination: its return never moves inventory.
+                $requestedWarehouse = $requested[$line->id]['warehouse_id'] ?? null;
+                $destination = $line->product_variant_id
+                    ? $this->destinations->resolve($order, $origins[(int) $line->id], $requestedWarehouse === null || $requestedWarehouse === '' ? null : (int) $requestedWarehouse, $line->product_name)
+                    : null;
+                $prepared[] = [$line, $quantity, $this->amounts($line, $quantity, $remaining, $previousAmounts), $destination];
             }
             $fullOrderReturn = $allRemaining && $this->allOrderQuantitiesSelected($order, $prepared);
             if (! $policy['allow_partial'] && ! $fullOrderReturn) {
@@ -126,10 +140,9 @@ class CreateCustomerReturnAction
             $customerReturn->organization_id = $order->organization_id;
             $customerReturn->store_id = $order->store_id;
             $customerReturn->sales_order_id = $order->id;
-            $customerReturn->warehouse_id = $order->pos_warehouse_id;
-            if (! $customerReturn->warehouse_id) {
-                throw ValidationException::withMessages(['order' => 'Aucun emplacement de retour n’est associé à cette commande.']);
-            }
+            // The header names the destination only when every stock line goes to the same one.
+            $warehouses = array_values(array_unique(array_filter(array_column($prepared, 3))));
+            $customerReturn->warehouse_id = count($warehouses) === 1 ? $warehouses[0] : null;
             $customerReturn->return_number = $this->numbers->next($order->organization, BusinessTime::currentYear($order->organization));
             $customerReturn->client_operation_id = $operationId;
             $customerReturn->status = 'draft';
@@ -143,12 +156,13 @@ class CreateCustomerReturnAction
             }
             $customerReturn->save();
 
-            foreach ($prepared as $position => [$line, $quantity, $amounts]) {
+            foreach ($prepared as $position => [$line, $quantity, $amounts, $destination]) {
                 $returnLine = new CustomerReturnLine;
                 $returnLine->organization_id = $order->organization_id;
                 $returnLine->customer_return_id = $customerReturn->id;
                 $returnLine->sales_order_line_id = $line->id;
                 $returnLine->product_variant_id = $line->product_variant_id;
+                $returnLine->warehouse_id = $destination;
                 $returnLine->position = $position + 1;
                 foreach (['product_name', 'variant_name', 'sku', 'reference', 'unit_label', 'unit_price_excl_tax', 'unit_price_incl_tax', 'tax_name', 'tax_rate'] as $field) {
                     $returnLine->{$field} = $line->{$field};
@@ -197,6 +211,6 @@ class CreateCustomerReturnAction
 
     private function allOrderQuantitiesSelected(SalesOrder $order, array $prepared): bool
     {
-        return count($prepared) === $order->lines->whereNotNull('product_variant_id')->count();
+        return count($prepared) === $order->lines->count();
     }
 }

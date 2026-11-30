@@ -140,7 +140,9 @@ export default function ReturnShow({
                         {item.disposition === "restock"
                             ? t("returns.restockDisposition")
                             : t("returns.damagedDisposition")}{" "}
-                        · {t("returns.warehouse")} : {item.warehouse.name}
+                        · {t("returns.warehouse")} :{" "}
+                        {[...new Set(item.lines.map((line: any) => (line.warehouse ?? item.warehouse)?.name).filter(Boolean))].join(", ") ||
+                            t("returns.noStockItem")}
                     </p>
                 </section>
 

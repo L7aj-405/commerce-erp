@@ -247,9 +247,14 @@ class SalesOrderController extends Controller
         $receivedReturns = $returns->where('status', 'received');
         $returnSummary = $this->returnSummary($order, $receivedReturns);
         $completion = $completionEligibility->evaluate(request()->user(), $order);
-        $returnState = $order->fulfillment_status === SalesOrderFulfillmentStatus::Fulfilled
+        $returnState = $order->status === SalesOrderStatus::Confirmed
+            && in_array($order->fulfillment_status, [SalesOrderFulfillmentStatus::Fulfilled, SalesOrderFulfillmentStatus::PartiallyFulfilled], true)
             ? app(ReturnableQuantities::class)->for($order)['state']
             : null;
+        // Nothing delivered yet on a partly shipped order: no return notice at all.
+        if ($order->fulfillment_status === SalesOrderFulfillmentStatus::PartiallyFulfilled && $returnState === ReturnableQuantities::NOTHING_RETURNABLE) {
+            $returnState = null;
+        }
 
         // Real handed-over quantity per line (BUG-05): a counter-fulfilled order has
         // delivered its lines; otherwise only shipped (handed to carrier / in transit /
@@ -320,7 +325,7 @@ class SalesOrderController extends Controller
                     'return_number' => $exchange->customerReturn?->return_number,
                     'addendum_sequence' => $exchange->salesOrderAddendum?->sequence,
                 ]),
-            'returnPolicy' => $order->fulfilled_at ? $returnPolicies->evaluate($order) : null,
+            'returnPolicy' => $order->fulfilled_at || $returnState !== null ? $returnPolicies->evaluate($order) : null,
             'commercialSummary' => $returnSummary,
             'marginSummary' => $canViewMargin ? $margins->forOrder($order) : null,
             'salespersons' => $canReassignSalesperson ? $salespersons->choices($order->organization_id) : [],
@@ -390,6 +395,7 @@ class SalesOrderController extends Controller
                 'createReturn' => $returnState === ReturnableQuantities::AVAILABLE
                     && request()->user()->hasPermission($order->organization_id, 'sales_returns.create'),
                 'createExchange' => $returnState === ReturnableQuantities::AVAILABLE
+                    && $order->fulfillment_status === SalesOrderFulfillmentStatus::Fulfilled
                     && $order->invoices()->where('status', InvoiceStatus::Issued->value)->exists()
                     && request()->user()->can('create', [CustomerExchange::class, $order]),
                 'viewMargin' => $canViewMargin,

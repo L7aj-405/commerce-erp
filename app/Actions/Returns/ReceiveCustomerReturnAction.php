@@ -5,6 +5,7 @@ namespace App\Actions\Returns;
 use App\Actions\Commissions\CreateReturnCommissionReversalsAction;
 use App\Enums\InventoryMovementType;
 use App\Enums\InvoiceStatus;
+use App\Enums\WarehouseStatus;
 use App\Models\CreditNote;
 use App\Models\CustomerReturn;
 use App\Models\InventoryMovement;
@@ -47,7 +48,7 @@ class ReceiveCustomerReturnAction
             $order = SalesOrder::query()->where('organization_id', $customerReturn->organization_id)
                 ->whereKey($customerReturn->sales_order_id)->lockForUpdate()->with(['organization', 'store'])->firstOrFail();
             $customerReturn = CustomerReturn::query()->where('organization_id', $customerReturn->organization_id)->where('store_id', $customerReturn->store_id)
-                ->whereKey($customerReturn->id)->lockForUpdate()->with(['organization', 'store', 'warehouse', 'lines.productVariant', 'creditNotes.lines', 'creditNotes.invoice'])->firstOrFail();
+                ->whereKey($customerReturn->id)->lockForUpdate()->with(['organization', 'store', 'warehouse', 'lines.productVariant', 'lines.warehouse', 'creditNotes.lines', 'creditNotes.invoice'])->firstOrFail();
             if ($customerReturn->status === 'received') {
                 return $customerReturn;
             }
@@ -75,13 +76,21 @@ class ReceiveCustomerReturnAction
             }
 
             if ($customerReturn->disposition === 'restock') {
-                foreach ($customerReturn->lines as $line) {
-                    $balance = $this->balances->lock($customerReturn->organization, $customerReturn->warehouse, $line->productVariant);
+                // Non-stock items never move inventory. Lines recorded before per-line destinations use the header.
+                // Balances are locked in (warehouse, variant) order so two receptions cannot deadlock each other.
+                $stockLines = $customerReturn->lines->whereNotNull('product_variant_id')
+                    ->sortBy(fn ($line) => sprintf('%020d-%020d', $line->warehouse_id ?? $customerReturn->warehouse_id, $line->product_variant_id));
+                foreach ($stockLines as $line) {
+                    $warehouse = $line->warehouse_id !== null ? $line->warehouse : $customerReturn->warehouse;
+                    if (! $warehouse || (int) $warehouse->organization_id !== (int) $customerReturn->organization_id || $warehouse->status !== WarehouseStatus::Active) {
+                        throw ValidationException::withMessages(['return' => __('returns.destination_inactive', ['product' => $line->product_name])]);
+                    }
+                    $balance = $this->balances->lock($customerReturn->organization, $warehouse, $line->productVariant);
                     $before = $balance->on_hand;
                     $after = Decimal::add($before, $line->quantity);
                     $movement = new InventoryMovement;
                     $movement->organization_id = $customerReturn->organization_id;
-                    $movement->warehouse_id = $customerReturn->warehouse_id;
+                    $movement->warehouse_id = $warehouse->getKey();
                     $movement->product_variant_id = $line->product_variant_id;
                     $movement->movement_type = InventoryMovementType::CustomerReturn;
                     $movement->quantity = $line->quantity;

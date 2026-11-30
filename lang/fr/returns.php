@@ -1,6 +1,9 @@
 <?php
 
 return [
+    'destination_required' => 'Choisissez l’entrepôt de réception pour :product.',
+    'destination_not_allowed' => 'L’entrepôt choisi pour :product n’est pas autorisé (inactif, d’une autre organisation ou d’un autre magasin).',
+    'destination_inactive' => 'L’entrepôt de réception de :product n’est plus actif. Annulez ce retour et recréez-le avec un autre entrepôt.',
     'select_lines' => 'Sélectionnez au moins un article à retourner, avec une quantité supérieure à zéro.',
     'line_fully_claimed' => 'L’article :product a déjà été entièrement retourné (ou figure sur un retour en cours). Aucun nouveau retour n’est possible.',
 ];

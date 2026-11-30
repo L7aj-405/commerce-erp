@@ -10,7 +10,7 @@ use App\Models\InventoryMovement;
 use App\Models\SalesOrder;
 use App\Models\User;
 use App\Models\Warehouse;
-use Illuminate\Support\Facades\DB;
+
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Tests\Support\SalesLifecycleUatTestCase;
@@ -144,16 +144,12 @@ class OrdinaryOrderReturnTest extends SalesLifecycleUatTestCase
         $this->assertSame(['13.0000', '5.0000'], [$this->onHand(), $this->onHand($this->secondWarehouse)]);
     }
 
-    /** One line sourced 6 + 4 from two warehouses. */
+    /** One line of 17 units: 15 available at the preferred warehouse, 2 sourced from the second one at confirmation. */
     private function splitSourcedOrder(): SalesOrder
     {
         $this->openStock($this->owner, $this->org, $this->secondWarehouse, $this->variant, '5.0000');
         $order = $this->createDraftOrder($this->owner, $this->org, $this->store, $this->individual, ['sale_date' => '2026-11-30']);
-        $line = $this->addCatalogLine($this->owner, $order, $this->variant, $this->warehouse, ['quantity' => '10']);
-        $allocation = (array) DB::table('sales_order_inventory_allocations')->where('sales_order_line_id', $line->id)->first();
-        DB::table('sales_order_inventory_allocations')->where('id', $allocation['id'])->update(['quantity' => '6']);
-        unset($allocation['id']);
-        DB::table('sales_order_inventory_allocations')->insert(array_replace($allocation, ['warehouse_id' => $this->secondWarehouse->id, 'quantity' => '4']));
+        $this->addCatalogLine($this->owner, $order, $this->variant, $this->warehouse, ['quantity' => '17']);
         $order = app(ConfirmSalesOrderAction::class)->execute($this->owner, $order)->fresh();
         $this->fulfillAll($order);
 
@@ -170,7 +166,7 @@ class OrdinaryOrderReturnTest extends SalesLifecycleUatTestCase
 
         $this->receive($this->createReturn($order, [[$line, '2', $this->secondWarehouse->id]]));
 
-        $this->assertSame(['9.0000', '3.0000'], [$this->onHand(), $this->onHand($this->secondWarehouse)]);
+        $this->assertSame(['0.0000', '5.0000'], [$this->onHand(), $this->onHand($this->secondWarehouse)]);
     }
 
     public function test_unauthorized_destinations_are_refused(): void

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\SalesOrderFulfillmentStatus;
 use App\Models\Organization;
 use App\Models\SalesOrder;
 use App\Models\Store;
@@ -42,7 +43,11 @@ class ReturnPolicyService
         $evaluatedAt = $evaluatedAt !== null
             ? BusinessTime::toLocal($order->organization, $evaluatedAt)
             : BusinessTime::now($order->organization);
-        $fulfilledAt = $order->fulfilled_at ? BusinessTime::toLocal($order->organization, $order->fulfilled_at) : null;
+        // A partly fulfilled order has no fulfilment instant yet: its window runs from the latest confirmed delivery.
+        $reference = $order->fulfilled_at ?? ($order->fulfillment_status === SalesOrderFulfillmentStatus::PartiallyFulfilled
+            ? $order->fulfillments()->whereNotNull('delivered_at')->latest('delivered_at')->first()?->delivered_at
+            : null);
+        $fulfilledAt = $reference ? BusinessTime::toLocal($order->organization, $reference) : null;
         $deadline = $fulfilledAt?->addMinutes((int) $policy['window_minutes']);
         // Purely temporal: is "now" still inside the window, regardless of whether returns are enabled?
         $windowOpen = $deadline !== null && $evaluatedAt->lessThanOrEqualTo($deadline);
