@@ -17,6 +17,8 @@ export type PdfOrientation = 'landscape' | 'portrait';
 export type PdfLayout = {
     columns: { key: string; width: number; default: boolean }[];
     pageWidths: Record<PdfOrientation, number>;
+    /** Share (%) of the widths a report may print at, in smaller type, when the normal size does not fit. */
+    dense?: number;
 };
 
 /** The chosen column keys, always in register order and without unknown keys. */
@@ -32,10 +34,13 @@ export function orderedColumns(layout: PdfLayout, selected: Iterable<string>): s
  */
 export function columnFit(layout: PdfLayout, selected: Iterable<string>, orientation: PdfOrientation): { fits: boolean; tight: boolean; fitsLandscape: boolean } {
     const chosen = new Set(selected);
-    const needed = layout.columns.reduce((sum, column) => (chosen.has(column.key) ? sum + column.width : sum), 0);
+    const picked = layout.columns.filter((column) => chosen.has(column.key));
+    const needed = picked.reduce((sum, column) => sum + column.width, 0);
+    // The narrowest the report can print the selection.
+    const minimum = layout.dense ? picked.reduce((sum, column) => sum + Math.floor((column.width * layout.dense!) / 100), 0) : needed;
     const available = layout.pageWidths[orientation];
 
-    return { fits: needed <= available, tight: needed > available * 0.9, fitsLandscape: needed <= layout.pageWidths.landscape };
+    return { fits: minimum <= available, tight: needed > available * 0.9, fitsLandscape: minimum <= layout.pageWidths.landscape };
 }
 
 export type DayRange = { from: string; to: string };

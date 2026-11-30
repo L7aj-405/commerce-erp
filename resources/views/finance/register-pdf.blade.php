@@ -15,7 +15,7 @@
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<title>Rapport de facturation</title>
+<title>{{ $footerTitle }}</title>
 <style>
     @page { margin: 11mm 10mm 17mm; }
     * { box-sizing: border-box; }
@@ -33,7 +33,7 @@
     .company-heading { font-size: 16pt; font-weight: bold; line-height: 1.2; margin-bottom: 1.5mm; word-wrap: break-word; color: {{ $ink }}; }
     .seller-meta { color: #55584f; font-size: 6.8pt; line-height: 1.5; padding-right: 8mm; word-wrap: break-word; }
 
-    .title { text-align: right; white-space: nowrap; font-size: {{ $orientation === 'portrait' ? '12.5pt' : '16pt' }}; font-weight: bold; letter-spacing: .04em; color: {{ $accent }}; margin-bottom: 2mm; }
+    .title { text-align: right; {{ mb_strlen($title) > 30 ? '' : 'white-space: nowrap;' }} font-size: {{ $orientation === 'portrait' || mb_strlen($title) > 30 ? '12.5pt' : '16pt' }}; font-weight: bold; letter-spacing: .04em; color: {{ $accent }}; margin-bottom: 2mm; }
     table.facts { border-collapse: collapse; margin-left: auto; }
     table.facts td { padding: 0.4mm 0 0.4mm 4mm; font-size: 7pt; text-align: right; vertical-align: top; }
     table.facts td.label { color: #6a6d63; white-space: nowrap; }
@@ -59,11 +59,16 @@
     table.lines tr.total td { border-top: 1.5px solid {{ $ink }}; border-bottom: 0.5px solid {{ $ink }}; font-weight: bold; font-size: 6.5pt; background: #eaede5; padding-top: 5px; padding-bottom: 5px; }
     table.lines tr.total-label td { border-bottom: none; }
     table.lines tr.total-label + tr.total td { border-top: none; padding-top: 1px; }
+@if ($dense ?? false)
+    table.lines th { font-size: 5.6pt; padding: 3px 1mm; }
+    table.lines td { font-size: 6.3pt; padding: 3px 1mm; }
+    table.lines tr.total td { font-size: 5.6pt; }
+@endif
 </style>
 </head>
 <body>
     <div class="footer-rule"></div>
-    <div class="footer"><b>{{ \Illuminate\Support\Str::limit($seller['legal_name'], 70) }}</b> · Rapport de facturation · Généré par 10xScale ERP</div>
+    <div class="footer"><b>{{ \Illuminate\Support\Str::limit($seller['legal_name'], 70) }}</b> · {{ $footerTitle }} · Généré par 10xScale ERP</div>
 
     <table class="masthead">
         <tr>
@@ -81,14 +86,11 @@
                 </div>
             </td>
             <td style="width: 40%;">
-                <div class="title">RAPPORT DE FACTURATION</div>
+                <div class="title">{{ $title }}</div>
                 <table class="facts">
-                    <tr><td class="label">Mois</td><td class="value">{{ $month }}</td></tr>
-                    <tr><td class="label">Magasin</td><td class="value">{{ $store }}</td></tr>
-                    <tr><td class="label">Factures</td><td class="value">{{ $count }}</td></tr>
-                    <tr><td class="label">{{ count($currencies) > 1 ? 'Devises' : 'Devise' }}</td><td class="value">{{ implode(', ', $currencies) }}</td></tr>
-                    <tr><td class="label">Soldes arrêtés au</td><td class="value">{{ $asOf }}</td></tr>
-                    <tr><td class="label">Généré le</td><td class="value">{{ $generatedAt }}</td></tr>
+                    @foreach ($facts as [$label, $value])
+                        <tr><td class="label">{{ $label }}</td><td class="value">{{ $value }}</td></tr>
+                    @endforeach
                 </table>
             </td>
         </tr>
@@ -114,7 +116,7 @@
             @foreach ($rows as $index => $row)
                 <tr class="{{ $index % 2 === 1 ? 'alt' : '' }}">
                     @foreach ($columns as $column)
-                        <td class="{{ $column['money'] ? 'num fixed' : (in_array($column['key'], ['customer', 'status'], true) ? 'wrap' : 'fixed') }}" style="width: {{ number_format($widths[$column['key']], 3, '.', '') }}%;">{{ $row[$column['key']] }}</td>
+                        <td class="{{ $column['money'] ? 'num fixed' : (in_array($column['key'], $wrapping, true) ? 'wrap' : 'fixed') }}" style="width: {{ number_format($widths[$column['key']], 3, '.', '') }}%;">{{ $row[$column['key']] }}</td>
                     @endforeach
                 </tr>
             @endforeach

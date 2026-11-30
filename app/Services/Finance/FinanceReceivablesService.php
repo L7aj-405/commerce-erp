@@ -96,26 +96,6 @@ class FinanceReceivablesService
     }
 
     /**
-     * Confirmed orders with a payable balance and NO issued/superseded invoice (the commercial exposure, disjoint from the
-     * invoice receivable), paginated, oldest due date first (undated last).
-     *
-     * @return LengthAwarePaginator<int, array<string,mixed>>
-     */
-    public function unbilledOrdersAsOf(Organization $organization, Carbon $asOf, ?Store $store, int $perPage = 30): LengthAwarePaginator
-    {
-        $organizationId = (int) $organization->getKey();
-        $page = $this->orderExposureQuery($organization, $asOf, $store)
-            ->whereNotExists(fn ($bill) => $bill->selectRaw('1')->from('invoices as bill')
-                ->whereColumn('bill.sales_order_id', 'sales_orders.id')->where('bill.organization_id', $organizationId)
-                ->whereIn('bill.status', [InvoiceStatus::Issued->value, InvoiceStatus::Superseded->value]))
-            ->orderByRaw('CASE WHEN sales_orders.due_date IS NULL THEN 1 ELSE 0 END')->orderBy('sales_orders.due_date')->orderBy('sales_orders.id')
-            ->paginate($perPage)->withQueryString();
-        $page->setCollection($page->getCollection()->map(fn (SalesOrder $order) => $this->exposureRow($order)));
-
-        return $page;
-    }
-
-    /**
      * Order exposure totals only (dashboards): one aggregate query.
      *
      * @return array{total: string, status_counts: array{unpaid:int,partially_paid:int}, status_amounts: array{unpaid:string,partially_paid:string}}
@@ -149,6 +129,20 @@ class FinanceReceivablesService
      * @return Builder<SalesOrder>
      */
     public function orderExposureQuery(Organization $organization, Carbon $asOf, ?Store $store)
+    {
+        return $this->orderLedgerQuery($organization, $asOf, $store)
+            ->whereDate('sales_orders.sale_date', '<=', $asOf->toDateString())
+            ->whereRaw("({$this->outstandingSql()}) >= (".Money::payableThresholdSql('sales_orders.currency_code').')');
+    }
+
+    /**
+     * Every confirmed Production order with the same aggregated components and derived columns as orderExposureQuery(),
+     * WITHOUT its payable-balance condition (settled orders included) and without a sale-date bound. This is an
+     * operational selection, never a receivable: a debt figure must come from orderExposureQuery().
+     *
+     * @return Builder<SalesOrder>
+     */
+    public function orderLedgerQuery(Organization $organization, Carbon $asOf, ?Store $store)
     {
         $organizationId = (int) $organization->getKey();
         $date = $asOf->toDateString();
@@ -190,9 +184,7 @@ class FinanceReceivablesService
             ->leftJoinSub($returns, 'exp_returns', 'exp_returns.sales_order_id', '=', 'sales_orders.id')
             ->where('sales_orders.organization_id', $organizationId)
             ->where('sales_orders.status', SalesOrderStatus::Confirmed->value)
-            ->whereDate('sales_orders.sale_date', '<=', $date)
             ->when($store, fn ($query) => $query->where('sales_orders.store_id', $store->getKey()))
-            ->whereRaw("({$outstanding}) >= (".Money::payableThresholdSql('sales_orders.currency_code').')')
             ->select([
                 'sales_orders.id', 'sales_orders.organization_id', 'sales_orders.store_id', 'sales_orders.order_number',
                 'sales_orders.sale_date', 'sales_orders.customer_name', 'sales_orders.customer_company',

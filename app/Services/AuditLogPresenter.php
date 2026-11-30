@@ -45,6 +45,7 @@ final class AuditLogPresenter
         'financial_account.opening_position_updated' => 'Solde d’ouverture corrigé',
         'financial_account.movements_exported' => 'Journal des mouvements exporté',
         'finance_clients.invoice_register_exported' => 'Registre des factures exporté',
+        'finance_clients.unbilled_register_exported' => 'Registre des commandes non facturées exporté',
         'finance_expected_collection.created' => 'Encaissement attendu planifié',
         'finance_expected_collection.updated' => 'Encaissement attendu modifié',
         'finance_expected_collection.cancelled' => 'Encaissement attendu annulé',
