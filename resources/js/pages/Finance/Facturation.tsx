@@ -62,8 +62,8 @@ export default function FinanceFacturation({ organization, period, periodLabel, 
     const current = usePage().url;
     const section = useSection(['invoices', 'credit_notes', 'unbilled', 'summary'] as const, 'invoices');
     const sections = [{ key: 'invoices', label: t('fc.inv.s.invoices') }, { key: 'credit_notes', label: t('fc.inv.s.creditNotes') }, { key: 'unbilled', label: t('fc.inv.s.unbilled') }, { key: 'summary', label: t('fc.inv.s.summary') }];
-    const statusLabel = (status: NonNullable<InvoiceRow['settlement_status']>) => status === 'paid' ? t('finance.billing.settled') : status === 'partial' ? t('finance.partiallyPaid')
-        : status === 'settled_by_credit_note' ? t('p3.inv.settled.credit') : status === 'settled_mixed' ? t('p3.inv.settled.mixed') : t('finance.unpaid');
+    // The same labels as the status filter and the exports.
+    const statusLabel = (status: NonNullable<InvoiceRow['settlement_status']>) => t(`fir.status.${status}`);
     const settlement = (invoice: InvoiceRow) => invoice.settlement_status ?? invoice.status;
     const badge = (invoice: InvoiceRow) => (settlement(invoice) === 'settled_by_credit_note' || settlement(invoice) === 'settled_mixed' ? 'paid' : invoice.status);
     const htTitle = (invoice: InvoiceRow) => (invoice.subtotal_excl_tax && invoice.discount_total !== undefined ? t('p3.inv.htDetail').replace('{gross}', formatMoney(invoice.subtotal_excl_tax)).replace('{discount}', formatMoney(invoice.discount_total)) : undefined);

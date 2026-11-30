@@ -36,6 +36,10 @@ class InvoiceRegisterFiltersTest extends InvoiceRegisterTestCase
         $this->assertSame(['FAC-2026-0202'], $this->numbers(['search' => '0202']));
         $this->assertSame(['FAC-2026-0101'], $this->numbers(['search' => 'amrani']));
         $this->assertSame(['FAC-2026-0202'], $this->numbers(['search' => 'Atlas Tra']));
+        // Case-insensitive on every engine of the pipeline (this file also runs in the MySQL job).
+        $this->assertSame(['FAC-2026-0101'], $this->numbers(['search' => 'AMRANI']));
+        $this->assertSame(['FAC-2026-0101'], $this->numbers(['search' => 'fac-2026-0101']));
+        $this->assertSame(['FAC-2026-0202'], $this->numbers(['search' => 'atlas TRADING']));
         $this->assertSame(['FAC-2026-0303'], $this->numbers(['search' => '100%']));
         $this->assertSame([], $this->numbers(['search' => '%_%']), 'wildcards are typed text, not patterns');
         $this->assertCount(3, $this->numbers(['search' => '   ']));

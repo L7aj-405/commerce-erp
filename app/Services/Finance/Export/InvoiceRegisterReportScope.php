@@ -13,7 +13,7 @@ final class InvoiceRegisterReportScope
     {
         $lines = [
             ['Mois de facturation', $filters->period->label()],
-            ['Boutique', $filters->store?->name ?? 'Toutes les boutiques'],
+            ['Magasin', $filters->store?->name ?? 'Tous les magasins'],
         ];
         if ($filters->search !== null) {
             $lines[] = ['Recherche', $filters->search];

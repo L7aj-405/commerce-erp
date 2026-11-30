@@ -19,6 +19,9 @@ use Illuminate\Validation\ValidationException;
  * Legibility is a rule, not a hope: every column has a minimum width (widened to its longest unbreakable value); a
  * selection that does not fit the page is refused instead of being clipped or shrunk. With the totals option off, no sum
  * appears anywhere; with it on, only the chosen monetary columns are totalled, per currency, once, after the last row.
+ *
+ * Arabic and Hebrew are refused: Dompdf neither shapes nor reorders them, and a financial document with a corrupted legal
+ * name must not look like a correct one.
  */
 class FinanceInvoiceRegisterPdfExport
 {
@@ -35,11 +38,20 @@ class FinanceInvoiceRegisterPdfExport
 
     private const PADDING_MM = 2.8;
 
+    /** The logo box in millimetres. */
+    private const LOGO_WIDTH_MM = 55;
+
+    private const LOGO_HEIGHT_MM = 19;
+
+    /** Right-to-left scripts the PDF engine cannot lay out (includes the Arabic presentation forms). */
+    private const UNSUPPORTED_SCRIPT = '/[\p{Arabic}\p{Hebrew}]/u';
+
     public function __construct(
         private readonly PdfGenerator $pdf,
         private readonly FinanceInvoiceRegister $register,
         private readonly DocumentSellerProfile $sellerProfile,
         private readonly DocumentValueFormatter $format,
+        private readonly ReportLogoResolver $logos,
     ) {}
 
     /**
@@ -91,10 +103,17 @@ class FinanceInvoiceRegisterPdfExport
             }
         }
 
+        $seller = $this->sellerProfile->reportIdentity($organization);
+        $scope = InvoiceRegisterReportScope::lines($filters);
+        $this->refuseUnsupportedScript($seller, $scope, $rows, $selected);
+
         return view('finance.invoice-register-pdf', [
-            'seller' => $this->sellerProfile->reportIdentity($organization),
+            'seller' => $seller,
+            'logo' => $this->logo($organization),
+            'month' => $filters->period->label(),
+            'store' => $filters->store?->name ?? 'Tous les magasins',
             'orientation' => $orientation,
-            'scope' => InvoiceRegisterReportScope::lines($filters),
+            'scope' => $scope,
             'count' => $rows->count(),
             'generatedAt' => BusinessTime::now($organization)->format('d/m/Y H:i'),
             'asOf' => InvoiceRegisterReportScope::date($asOf),
@@ -104,6 +123,55 @@ class FinanceInvoiceRegisterPdfExport
             'rows' => $cells,
             'totals' => $totals,
         ])->render();
+    }
+
+    /** @return array{src: string, width: string, height: string}|null the embedded logo and its printed size */
+    private function logo(Organization $organization): ?array
+    {
+        $logo = $this->logos->resolve($organization);
+        if ($logo === null) {
+            return null;
+        }
+        [$width, $height] = $logo->fit(self::LOGO_WIDTH_MM, self::LOGO_HEIGHT_MM);
+
+        return [
+            'src' => 'data:image/png;base64,'.base64_encode($logo->png),
+            'width' => number_format($width, 2, '.', ''),
+            'height' => number_format($height, 2, '.', ''),
+        ];
+    }
+
+    /**
+     * Looks only at what this report would print: an Arabic customer name does not block a report without the customer
+     * column. Names are never altered or transliterated.
+     *
+     * @param  array<string, mixed>  $seller
+     * @param  list<array{string, string}>  $scope
+     * @param  Collection<int, array<string, mixed>>  $rows
+     * @param  list<string>  $selected
+     */
+    private function refuseUnsupportedScript(array $seller, array $scope, Collection $rows, array $selected): void
+    {
+        $unsupported = fn (string $text) => preg_match(self::UNSUPPORTED_SCRIPT, $text) === 1;
+        $advice = ' Le moteur PDF actuel les afficherait de façon illisible : exportez en Excel';
+
+        $header = [$seller['legal_name'], (string) $seller['address'], ...$seller['contacts'], ...$seller['identifiers']];
+        if ($unsupported(implode(' ', $header))) {
+            throw ValidationException::withMessages(['content' => 'Le profil de documents de la société contient des caractères arabes ou hébreux.'.$advice.'.']);
+        }
+        if ($unsupported(implode(' ', array_column($scope, 1)))) {
+            throw ValidationException::withMessages(['content' => 'Le nom du magasin ou la recherche contient des caractères arabes ou hébreux.'.$advice.'.']);
+        }
+        if (! in_array('customer', $selected, true)) {
+            return;
+        }
+        $affected = $rows->filter(fn (array $row) => $unsupported(InvoiceRegisterColumns::customer($row)))->pluck('invoice_number');
+        if ($affected->isNotEmpty()) {
+            throw ValidationException::withMessages(['content' => sprintf(
+                '%d facture(s) ont un nom de client en caractères arabes ou hébreux (%s%s).', $affected->count(),
+                $affected->take(5)->implode(', '), $affected->count() > 5 ? '…' : '',
+            ).$advice.' ou décochez la colonne Client.']);
+        }
     }
 
     /**

@@ -201,7 +201,7 @@ class InvoiceRegisterExportTest extends InvoiceRegisterTestCase
         $this->assertSame('landscape', $this->renderer->calls[0]['options']['orientation']);
         $this->assertTrue($this->renderer->calls[0]['options']['pageNumbers']);
         $this->assertSame(['N° facture', 'Date de facturation', 'Client', 'Montant HT', 'TVA', 'Montant TTC', 'Montant réglé', 'Reste à payer'], $this->headings($html));
-        foreach (['RAPPORT DE FACTURATION', 'Atlas Distribution SARL', 'ICE : 000111222', 'IF : 998877', 'Totaux (MAD)', '1 234,50', 'Soldes arrêtés au 30/11/2026', 'Novembre 2026'] as $text) {
+        foreach (['RAPPORT DE FACTURATION', 'Atlas Distribution SARL', 'ICE : 000111222', 'IF : 998877', 'Totaux (MAD)', '1 234,50', 'Soldes arrêtés au</td><td class="value">30/11/2026', 'Novembre 2026'] as $text) {
             $this->assertStringContainsString($text, $html);
         }
         foreach (['RC :', 'TP :', 'Tél :', '<img', '24/12/2026', '<script>', '<tfoot'] as $absent) {

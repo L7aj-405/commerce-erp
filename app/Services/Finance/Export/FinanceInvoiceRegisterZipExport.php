@@ -55,6 +55,13 @@ class FinanceInvoiceRegisterZipExport
         }
 
         $pdfPaths = [];
+        // A fatal error (execution time, memory) skips "finally": the working files are removed at shutdown too.
+        register_shutdown_function(static function () use ($workingDir): void {
+            if (is_dir($workingDir)) {
+                array_map('unlink', glob($workingDir.DIRECTORY_SEPARATOR.'*') ?: []);
+                @rmdir($workingDir);
+            }
+        });
         $names = [];
         $completed = false;
         $final = null;
@@ -106,6 +113,8 @@ class FinanceInvoiceRegisterZipExport
         if (! is_string($final)) {
             throw new RuntimeException('Impossible de finaliser l’archive ZIP.');
         }
+        // Also covers a request killed before the response removed the archive.
+        register_shutdown_function(static fn () => is_file($final) && @unlink($final));
 
         return ['path' => $final, 'filename' => "Factures_{$filters->period->month}.zip", 'rows' => count($ids)];
     }
@@ -119,8 +128,12 @@ class FinanceInvoiceRegisterZipExport
     {
         $number = trim((string) preg_replace('/[^A-Za-z0-9._-]+/', '-', (string) $invoice->invoice_number), '-.') ?: 'document';
         $name = 'Facture_'.$number.($invoice->version > 1 ? '_V'.$invoice->version : '');
-        // Only distinct numbers that sanitise to the same name ever need the suffix.
-        $candidate = isset($used[strtolower($name)]) ? $name.'_'.$invoice->getKey() : $name;
+        // Only distinct numbers that sanitise to the same name ever need a suffix: the record id first, then a counter
+        // in case another official number already looks like the suffixed name.
+        $candidate = $name;
+        for ($attempt = 1; isset($used[strtolower($candidate)]); $attempt++) {
+            $candidate = $name.'_'.$invoice->getKey().($attempt > 1 ? '_'.$attempt : '');
+        }
         $used[strtolower($candidate)] = true;
 
         return $candidate.'.pdf';

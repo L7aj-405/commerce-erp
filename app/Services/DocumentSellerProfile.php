@@ -384,24 +384,54 @@ class DocumentSellerProfile
     }
 
     /**
-     * Identity block of an internal accounting report: the organization identity plus the other legal references already
-     * configured on the Document Profile. Only configured values are returned; the template prints nothing for the rest.
+     * Identity block of an internal accounting report (XLSX / PDF register): the organization's current, configured legal
+     * references only, legal name falling back to the organization's name. The logo is resolved separately (and safely) by
+     * ReportLogoResolver; official documents keep rendering their own issuance snapshot.
      *
-     * @return array<string, mixed>
+     * @return array{legal_name: string, address: ?string, contacts: list<string>, identifiers: list<string>, accent_color: string}
      */
     public function reportIdentity(Organization $organization): array
     {
         $profile = data_get($organization->settings, 'document_profile', []);
+        $additional = collect($profile['additional_identifiers'] ?? [])->map(fn ($item) => [
+            'label' => trim((string) ($item['label'] ?? '')),
+            'value' => trim((string) ($item['value'] ?? '')),
+        ])->filter(fn ($item) => $item['label'] !== '' && $item['value'] !== '');
+        // The tax identifier "IF" is entered as an additional identifier: it is listed with ICE and RC.
+        [$fiscal, $others] = $additional->partition(fn ($item) => mb_strtoupper(rtrim($item['label'], ' .:')) === 'IF');
+        $labelled = fn (string $label, ?string $value) => $value === null ? null : $label.' : '.$value;
+        $text = fn ($items) => $items->map(fn ($item) => $item['label'].' : '.$item['value'])->all();
 
-        return $this->organizationIdentity($organization) + [
-            'fax' => $this->value($profile, 'fax'),
-            'website' => $this->value($profile, 'website'),
-            'patente_number' => $this->value($profile, 'patente_number'),
-            'additional_identifiers' => collect($profile['additional_identifiers'] ?? [])->map(fn ($item) => [
-                'label' => trim((string) ($item['label'] ?? '')),
-                'value' => trim((string) ($item['value'] ?? '')),
-            ])->filter(fn ($item) => $item['label'] !== '' && $item['value'] !== '')->values()->all(),
+        return [
+            'legal_name' => $this->value($profile, 'legal_name') ?: $organization->name,
+            'address' => $this->value($profile, 'address'),
+            'contacts' => array_values(array_filter([
+                $labelled('Tél', $this->value($profile, 'phone')),
+                $labelled('Fax', $this->value($profile, 'fax')),
+                $this->value($profile, 'email'),
+                $this->value($profile, 'website'),
+            ])),
+            'identifiers' => array_values(array_filter([
+                $labelled('ICE', $this->value($profile, 'tax_identifier')),
+                ...$text($fiscal),
+                $labelled('RC', $this->value($profile, 'registration_number')),
+                $labelled('TP', $this->value($profile, 'patente_number')),
+                ...$text($others),
+            ])),
+            'accent_color' => $this->readableAccent($this->accentColor($profile)),
         ];
+    }
+
+    /** A report prints white text on the accent and accent text on white: a light accent falls back to the default. */
+    private function readableAccent(string $color): string
+    {
+        if (preg_match('/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i', $color, $rgb) !== 1) {
+            return self::DEFAULT_ACCENT_COLOR;
+        }
+        // Perceived brightness, 0 to 255 (integer weights; colour, not money).
+        $brightness = intdiv(hexdec($rgb[1]) * 299 + hexdec($rgb[2]) * 587 + hexdec($rgb[3]) * 114, 1000);
+
+        return $brightness > 150 ? self::DEFAULT_ACCENT_COLOR : $color;
     }
 
     /**
@@ -432,6 +462,7 @@ class DocumentSellerProfile
     public function presentationSettings(Organization $organization): array
     {
         $profile = data_get($organization->settings, 'document_profile', []);
+
         return $this->presentationSettingsForTemplate($organization, $this->effectivePdfTemplate($profile));
     }
 

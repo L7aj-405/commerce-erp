@@ -1,20 +1,6 @@
 @php
-    $accent = $seller['accent_color'] ?? \App\Services\DocumentSellerProfile::DEFAULT_ACCENT_COLOR;
+    $accent = $seller['accent_color'];
     $ink = '#1f211d';
-
-    $contact = collect([
-        ($seller['phone'] ?? null) ? 'Tél : '.$seller['phone'] : null,
-        ($seller['fax'] ?? null) ? 'Fax : '.$seller['fax'] : null,
-        $seller['email'] ?? null,
-        $seller['website'] ?? null,
-    ])->filter()->implode('   ·   ');
-
-    $legal = collect([
-        ($seller['tax_identifier'] ?? null) ? 'ICE : '.$seller['tax_identifier'] : null,
-        ($seller['registration_number'] ?? null) ? 'RC : '.$seller['registration_number'] : null,
-        ($seller['patente_number'] ?? null) ? 'TP : '.$seller['patente_number'] : null,
-    ])->merge(collect($seller['additional_identifiers'] ?? [])->map(fn ($item) => $item['label'].' : '.$item['value']))
-        ->filter()->implode('   ·   ');
 
     // The totals label takes the columns left of the first amount; with an amount first, it gets its own line.
     $lead = 0;
@@ -31,28 +17,38 @@
 <meta charset="utf-8">
 <title>Rapport de facturation</title>
 <style>
-    @page { margin: 11mm 10mm 15mm; }
+    @page { margin: 11mm 10mm 17mm; }
     * { box-sizing: border-box; }
     body { color: {{ $ink }}; background: #ffffff; font-family: "DejaVu Sans", sans-serif; font-size: 7.5pt; line-height: 1.35; margin: 0; }
 
-    table.masthead { width: 100%; border-collapse: collapse; margin-bottom: 7px; }
-    table.masthead td { vertical-align: top; padding: 0; }
-    .logo { max-height: 44px; max-width: 170px; margin-bottom: 4px; }
-    .company-name { font-size: 11pt; font-weight: bold; margin-bottom: 2px; }
-    .seller-meta { color: #55584f; font-size: 6.8pt; line-height: 1.5; }
-    .title { text-align: right; white-space: nowrap; font-size: {{ $orientation === 'portrait' ? '12.5pt' : '15pt' }}; font-weight: bold; letter-spacing: .03em; color: {{ $accent }}; }
-    .subtitle { text-align: right; color: #55584f; font-size: 7pt; margin-top: 2px; }
+    /* Repeated on every page; the page number is stamped on the same line, at the right. */
+    .footer { position: fixed; left: 0; right: 45mm; bottom: -12.3mm; font-size: 6.5pt; color: #7a7d73; }
+    .footer-rule { position: fixed; left: 0; right: 0; bottom: -7mm; border-top: 0.5px solid #d9dbd3; height: 0; }
+    .footer b { color: #4a4d45; }
 
-    table.scope { border-collapse: collapse; margin: 0 0 8px; width: 100%; border-top: 1.5px solid {{ $accent }}; }
-    table.scope td { padding: 2px 10px 0 0; vertical-align: top; font-size: 7pt; }
-    table.scope td.label { color: #6a6d63; width: 105px; white-space: nowrap; }
-    table.scope td.value { font-weight: bold; word-wrap: break-word; }
+    table.masthead { width: 100%; border-collapse: collapse; table-layout: fixed; }
+    table.masthead td { vertical-align: top; padding: 0; }
+    .logo { margin-bottom: 2.5mm; }
+    .company-name { font-size: 10.5pt; font-weight: bold; margin-bottom: 1mm; word-wrap: break-word; }
+    .company-heading { font-size: 16pt; font-weight: bold; line-height: 1.2; margin-bottom: 1.5mm; word-wrap: break-word; color: {{ $ink }}; }
+    .seller-meta { color: #55584f; font-size: 6.8pt; line-height: 1.5; padding-right: 8mm; word-wrap: break-word; }
+
+    .title { text-align: right; white-space: nowrap; font-size: {{ $orientation === 'portrait' ? '12.5pt' : '16pt' }}; font-weight: bold; letter-spacing: .04em; color: {{ $accent }}; margin-bottom: 2mm; }
+    table.facts { border-collapse: collapse; margin-left: auto; }
+    table.facts td { padding: 0.4mm 0 0.4mm 4mm; font-size: 7pt; text-align: right; vertical-align: top; }
+    table.facts td.label { color: #6a6d63; white-space: nowrap; }
+    table.facts td.value { font-weight: bold; }
+
+    .divider { border-top: 1.5px solid {{ $accent }}; margin: 3mm 0 2mm; height: 0; }
+    .filters { background: #f3f5ef; padding: 1.6mm 2.5mm; margin-bottom: 3mm; font-size: 6.8pt; line-height: 1.6; word-wrap: break-word; }
+    .filters .heading { font-weight: bold; color: {{ $accent }}; }
+    .filters .name { color: #6a6d63; }
 
     table.lines { width: 100%; border-collapse: collapse; table-layout: fixed; }
     table.lines thead { display: table-header-group; }
     table.lines tr { page-break-inside: avoid; }
     table.lines th {
-        border-top: 1px solid {{ $ink }}; border-bottom: 1px solid {{ $ink }}; background: #eef0ea;
+        border-top: 1px solid {{ $accent }}; border-bottom: 1px solid {{ $accent }}; background: #eaede5; color: {{ $ink }};
         font-size: 6.6pt; font-weight: bold; text-align: left; vertical-align: bottom; padding: 4px 1.4mm;
     }
     table.lines td { border-bottom: 0.5px solid #d9dbd3; padding: 3.5px 1.4mm; vertical-align: top; overflow: hidden; }
@@ -60,40 +56,51 @@
     table.lines .num { text-align: right; }
     table.lines td.fixed { white-space: nowrap; }
     table.lines td.wrap { word-wrap: break-word; }
-    table.lines tr.total td { border-top: 1.5px solid {{ $ink }}; border-bottom: none; font-weight: bold; font-size: 6.5pt; background: #ffffff; padding-top: 5px; }
+    table.lines tr.total td { border-top: 1.5px solid {{ $ink }}; border-bottom: 0.5px solid {{ $ink }}; font-weight: bold; font-size: 6.5pt; background: #eaede5; padding-top: 5px; padding-bottom: 5px; }
     table.lines tr.total-label td { border-bottom: none; }
     table.lines tr.total-label + tr.total td { border-top: none; padding-top: 1px; }
 </style>
 </head>
 <body>
+    <div class="footer-rule"></div>
+    <div class="footer"><b>{{ \Illuminate\Support\Str::limit($seller['legal_name'], 70) }}</b> · Rapport de facturation · Généré par 10xScale ERP</div>
+
     <table class="masthead">
         <tr>
             <td style="width: 60%;">
-                @if ($seller['logo'] ?? null)
-                    <img class="logo" src="{{ $seller['logo'] }}" alt="">
+                @if ($logo)
+                    <img class="logo" src="{{ $logo['src'] }}" style="width: {{ $logo['width'] }}mm; height: {{ $logo['height'] }}mm;" alt="">
+                    <div class="company-name">{{ $seller['legal_name'] }}</div>
+                @else
+                    <div class="company-heading">{{ $seller['legal_name'] }}</div>
                 @endif
-                <div class="company-name">{{ $seller['legal_name'] }}</div>
                 <div class="seller-meta">
-                    @if ($seller['address'] ?? null){{ $seller['address'] }}<br>@endif
-                    @if ($contact !== ''){{ $contact }}<br>@endif
-                    @if ($legal !== ''){{ $legal }}@endif
+                    @if ($seller['address']){{ $seller['address'] }}<br>@endif
+                    @if ($seller['contacts']){{ implode('   ·   ', $seller['contacts']) }}<br>@endif
+                    @if ($seller['identifiers']){{ implode('   ·   ', $seller['identifiers']) }}@endif
                 </div>
             </td>
             <td style="width: 40%;">
                 <div class="title">RAPPORT DE FACTURATION</div>
-                <div class="subtitle">Généré le {{ $generatedAt }}</div>
-                <div class="subtitle">Soldes arrêtés au {{ $asOf }}</div>
+                <table class="facts">
+                    <tr><td class="label">Mois</td><td class="value">{{ $month }}</td></tr>
+                    <tr><td class="label">Magasin</td><td class="value">{{ $store }}</td></tr>
+                    <tr><td class="label">Factures</td><td class="value">{{ $count }}</td></tr>
+                    <tr><td class="label">{{ count($currencies) > 1 ? 'Devises' : 'Devise' }}</td><td class="value">{{ implode(', ', $currencies) }}</td></tr>
+                    <tr><td class="label">Soldes arrêtés au</td><td class="value">{{ $asOf }}</td></tr>
+                    <tr><td class="label">Généré le</td><td class="value">{{ $generatedAt }}</td></tr>
+                </table>
             </td>
         </tr>
     </table>
 
-    <table class="scope">
+    <div class="divider"></div>
+    <div class="filters">
+        <span class="heading">Filtres appliqués</span>
         @foreach ($scope as [$label, $value])
-            <tr><td class="label">{{ $label }}</td><td class="value">{{ $value }}</td></tr>
+            {{ $loop->first ? '—' : '·' }} <span class="name">{{ $label }} :</span> <b>{{ $value }}</b>
         @endforeach
-        <tr><td class="label">Nombre de factures</td><td class="value">{{ $count }}</td></tr>
-        <tr><td class="label">{{ count($currencies) > 1 ? 'Devises' : 'Devise' }}</td><td class="value">{{ implode(', ', $currencies) }}</td></tr>
-    </table>
+    </div>
 
     <table class="lines">
         <thead>
