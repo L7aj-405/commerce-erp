@@ -13,7 +13,8 @@ type Props = {
     period: string;
     storeId: number | null;
     stores: FinanceStore[];
-    extra?: Record<string, string | number | undefined>;
+    /** A function receives the month being navigated to, for params that depend on it. */
+    extra?: Record<string, string | number | undefined> | ((month: string) => Record<string, string | number | undefined>);
     /** Page-level actions (exports…) rendered at the end of the bar. */
     actions?: ReactNode;
 };
@@ -28,7 +29,7 @@ const monthLabel = (month: string, intlLocale: string) => {
 /**
  * Shared month + store filter bar for every Finance page. The backend accepts only
  * `month` (Y-m, defaults to the current month) and `store_id` (all stores when empty);
- * `extra` carries page-specific params unchanged. Navigating keeps the user's global
+ * `extra` carries page-specific params. Navigating keeps the user's global
  * active store untouched — this is Finance's own, independent filter.
  */
 export default function FinanceFilters({ path, period, storeId, stores, extra, actions }: Props) {
@@ -42,7 +43,7 @@ export default function FinanceFilters({ path, period, storeId, stores, extra, a
             {
                 month: next.month ?? period,
                 store_id: next.store_id ?? (storeId ? String(storeId) : ''),
-                ...extra,
+                ...(typeof extra === 'function' ? extra(next.month ?? period) : extra),
             },
             {
                 preserveState: true,

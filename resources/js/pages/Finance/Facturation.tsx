@@ -1,6 +1,9 @@
 import { withFinanceReturn } from '@/components/shell/FinanceReturnLink';
 import { FinancePlaceholder, SectionTabs, useCurrentPath, useSection } from '@/components/finance/FinanceClientsKit';
 import FinanceFilters, { type FinanceStore } from '@/components/finance/FinanceFilters';
+import InvoiceRegisterExport from '@/components/finance/InvoiceRegisterExport';
+import InvoiceRegisterToolbar from '@/components/finance/InvoiceRegisterToolbar';
+import { Button } from '@/components/ui/Button';
 import { MetricCard } from '@/components/ui/MetricCard';
 import PageHeader from '@/components/ui/PageHeader';
 import EmptyState from '@/components/ui/EmptyState';
@@ -9,7 +12,8 @@ import StatusBadge from '@/components/ui/StatusBadge';
 import { useI18n } from '@/i18n';
 import ApplicationShell from '@/layouts/ApplicationShell';
 import { formatBusinessDate, formatMoney } from '@/utils/format';
-import { Head, Link, usePage } from '@inertiajs/react';
+import { filterParams, type PdfLayout, type RegisterFilters } from '@/utils/invoiceRegister';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 
 type InvoiceRow = {
     id: number;
@@ -41,6 +45,10 @@ type Props = {
     stores: FinanceStore[];
     invoices: { data: InvoiceRow[]; links: LinkData[]; total: number; from?: number | null; to?: number | null };
     counts: { invoices: number; credit_notes: number };
+    /** The invoice register filters the server really applied. */
+    filters: RegisterFilters;
+    can: { export: boolean };
+    pdfLayout: PdfLayout;
     summary?: { gross: string; credit_notes: string; net: string };
     creditNotes?: { data: CreditNoteRow[]; links: LinkData[]; total: number; from?: number | null; to?: number | null } | null;
     unbilledOrders?: { data: UnbilledRow[]; links: LinkData[]; total: number; from?: number | null; to?: number | null } | null;
@@ -48,34 +56,49 @@ type Props = {
 type CreditNoteRow = { id: number; credit_note_number: string | null; date: string; subtotal_excl_tax: string; discount_total: string; net_excl_tax: string; tax_total: string; total_incl_tax: string; reason: string; invoice_id: number; invoice_number: string | null; customer: string };
 type UnbilledRow = { id: number; order_number: string; sale_date: string; due_date: string | null; is_overdue: boolean; customer: string; total_incl_tax: string; paid_amount: string; outstanding: string };
 
-export default function FinanceFacturation({ organization, period, periodLabel, storeId, stores, invoices, summary, counts, creditNotes, unbilledOrders }: Props) {
-    const { t } = useI18n();
+export default function FinanceFacturation({ organization, period, periodLabel, storeId, stores, invoices, summary, counts, creditNotes, unbilledOrders, filters, can, pdfLayout }: Props) {
+    const { t, locale } = useI18n();
     const path = useCurrentPath();
     const current = usePage().url;
     const section = useSection(['invoices', 'credit_notes', 'unbilled', 'summary'] as const, 'invoices');
     const sections = [{ key: 'invoices', label: t('fc.inv.s.invoices') }, { key: 'credit_notes', label: t('fc.inv.s.creditNotes') }, { key: 'unbilled', label: t('fc.inv.s.unbilled') }, { key: 'summary', label: t('fc.inv.s.summary') }];
-    const statusLabel = (status: NonNullable<InvoiceRow['settlement_status']>) => status === 'paid' ? t('finance.billing.settled') : status === 'partial' ? t('finance.partiallyPaid')
-        : status === 'settled_by_credit_note' ? t('p3.inv.settled.credit') : status === 'settled_mixed' ? t('p3.inv.settled.mixed') : t('finance.unpaid');
+    // The same labels as the status filter and the exports.
+    const statusLabel = (status: NonNullable<InvoiceRow['settlement_status']>) => t(`fir.status.${status}`);
     const settlement = (invoice: InvoiceRow) => invoice.settlement_status ?? invoice.status;
     const badge = (invoice: InvoiceRow) => (settlement(invoice) === 'settled_by_credit_note' || settlement(invoice) === 'settled_mixed' ? 'paid' : invoice.status);
     const htTitle = (invoice: InvoiceRow) => (invoice.subtotal_excl_tax && invoice.discount_total !== undefined ? t('p3.inv.htDetail').replace('{gross}', formatMoney(invoice.subtotal_excl_tax)).replace('{discount}', formatMoney(invoice.discount_total)) : undefined);
+    const filtered = Object.keys(filterParams(filters)).some((key) => key !== 'date_type') || filters.date_type === 'due';
+    const emptyTitle = filtered ? t('fir.empty') : t('finance.billing.empty');
+    const resetFilters = () => router.get(path, { section, month: period, ...(storeId ? { store_id: storeId } : {}) }, { preserveState: true, preserveScroll: true });
+    const emptyAction = filtered ? <Button variant="secondary" onClick={resetFilters}>{t('fir.reset')}</Button> : undefined;
+    const [year, month] = period.split('-').map(Number);
+    const monthText = new Intl.DateTimeFormat(locale === 'ar' ? 'ar-MA' : 'fr-FR', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(year!, month! - 1, 1)));
+    const store = stores.find((item) => item.id === storeId);
     return (
         <ApplicationShell wide>
             <Head title={`${t('finance.billing.title')} — Finance`} />
             <PageHeader
                 title={t('finance.billing.title')}
                 description={`${organization.name} · ${periodLabel} · ${counts.invoices} ${t('p3.inv.countIssued')} · ${counts.credit_notes} ${t('p3.inv.countCredit')} — ${t('finance.billing.currentDocumentHelp')}`}
+                actions={
+                    section === 'invoices' && can.export ? (
+                        <InvoiceRegisterExport period={period} monthText={monthText} storeId={storeId} storeName={store?.name ?? null} filters={filters} total={invoices.total} layout={pdfLayout} />
+                    ) : undefined
+                }
             />
             <SectionTabs sections={sections} active={section} label={t('fc.sections')} />
-            <FinanceFilters path={path} extra={{ section }} period={period} storeId={storeId} stores={stores} />
+            {/* The register filters follow every navigation (tabs, month, store, pages, return from an invoice). */}
+            <FinanceFilters path={path} extra={(next) => ({ section, ...filterParams(filters, next !== period) })} period={period} storeId={storeId} stores={stores} />
 
             {section === 'invoices' && (
                 <>
+            <InvoiceRegisterToolbar path={path} period={period} filters={filters} />
             {/* Desktop/tablet: table */}
             <TableShell
                 label={t('finance.billing.title')}
                 state={invoices.data.length === 0 ? 'empty' : 'ready'}
-                emptyTitle={t('finance.billing.empty')}
+                emptyTitle={emptyTitle}
+                emptyAction={emptyAction}
                 className="hidden md:block"
                 footer={invoices.data.length === 0 ? undefined : <TablePager links={invoices.links} from={invoices.from} to={invoices.to} total={invoices.total} />}
             >
@@ -127,7 +150,7 @@ export default function FinanceFacturation({ organization, period, periodLabel, 
             {/* Mobile: stacked cards */}
             <div className="space-y-3 md:hidden">
                 {invoices.data.length === 0 ? (
-                    <EmptyState compact title={t('finance.billing.empty')} />
+                    <EmptyState compact title={emptyTitle} actions={emptyAction} />
                 ) : (
                     <>
                         <ul className="space-y-3">

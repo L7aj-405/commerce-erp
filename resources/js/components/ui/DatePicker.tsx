@@ -12,19 +12,19 @@ import { createPortal } from 'react-dom';
 type Ymd = { y: number; m: number; d: number };
 const pad = (n: number) => String(n).padStart(2, '0');
 export const isIsoDate = (value: string | null | undefined): value is string => Boolean(value && /^\d{4}-\d{2}-\d{2}$/.test(value));
-const parse = (value: string): Ymd => {
+export const parse = (value: string): Ymd => {
     const [y, m, d] = value.split('-').map(Number);
     return { y, m: m - 1, d };
 };
-const format = ({ y, m, d }: Ymd) => `${String(y).padStart(4, '0')}-${pad(m + 1)}-${pad(d)}`;
-const utc = ({ y, m, d }: Ymd) => new Date(Date.UTC(y, m, d));
+export const format = ({ y, m, d }: Ymd) => `${String(y).padStart(4, '0')}-${pad(m + 1)}-${pad(d)}`;
+export const utc = ({ y, m, d }: Ymd) => new Date(Date.UTC(y, m, d));
 const fromUtc = (date: Date): Ymd => ({ y: date.getUTCFullYear(), m: date.getUTCMonth(), d: date.getUTCDate() });
-const addDays = (value: string, days: number) => {
+export const addDays = (value: string, days: number) => {
     const date = utc(parse(value));
     date.setUTCDate(date.getUTCDate() + days);
     return format(fromUtc(date));
 };
-const addMonths = (value: string, months: number) => {
+export const addMonths = (value: string, months: number) => {
     const { y, m, d } = parse(value);
     const index = y * 12 + m + months;
     const ny = Math.floor(index / 12);
