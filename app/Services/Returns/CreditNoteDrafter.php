@@ -6,6 +6,7 @@ use App\Enums\InvoiceStatus;
 use App\Models\CreditNote;
 use App\Models\CreditNoteLine;
 use App\Models\CustomerReturn;
+use App\Models\Invoice;
 use App\Models\InvoiceLine;
 use App\Models\SalesOrder;
 use App\Models\User;
@@ -26,13 +27,28 @@ class CreditNoteDrafter
         private readonly FinanceClosedPeriodGuard $periods,
     ) {}
 
+    /** Cancels provisional drafts that point at an invoice version which is no longer the issued one. */
+    public function discardObsoleteDrafts(CustomerReturn $customerReturn, SalesOrder $order): void
+    {
+        CreditNote::query()->where('organization_id', $order->organization_id)->where('customer_return_id', $customerReturn->id)->where('status', 'draft')
+            ->whereHas('invoice', fn ($query) => $query->where('status', '!=', InvoiceStatus::Issued->value))
+            ->get()->each(function (CreditNote $note) {
+                $note->status = 'cancelled';
+                $note->save();
+            });
+    }
+
     /** @return int number of credit note drafts created. Call inside the caller's transaction. */
     public function draftMissing(User $actor, CustomerReturn $customerReturn, SalesOrder $order): int
     {
         $notes = CreditNote::query()->where('organization_id', $order->organization_id)->where('customer_return_id', $customerReturn->id);
         $creditedLines = CreditNoteLine::query()->where('organization_id', $order->organization_id)
             ->whereIn('credit_note_id', (clone $notes)->where('status', '!=', 'cancelled')->pluck('id'))->pluck('customer_return_line_id');
-        $returnLines = $customerReturn->lines()->get()->whereNotIn('id', $creditedLines->all())->keyBy('sales_order_line_id');
+        // R01: units the effective invoice already excludes need no credit note.
+        $effectiveId = Invoice::query()->where('organization_id', $order->organization_id)->where('sales_order_id', $order->id)
+            ->where('status', InvoiceStatus::Issued->value)->value('id');
+        $returnLines = $customerReturn->lines()->get()->whereNotIn('id', $creditedLines->all())
+            ->reject(fn ($line) => $effectiveId !== null && (int) $line->netted_invoice_id === (int) $effectiveId)->keyBy('sales_order_line_id');
         if ($returnLines->isEmpty()) {
             return 0;
         }

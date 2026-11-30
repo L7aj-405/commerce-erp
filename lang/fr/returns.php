@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'financials_need_reception' => 'Le retour doit être réceptionné avant son traitement financier.',
+    'refund_awaits_credit' => 'L’avoir de ce retour doit être émis avant le remboursement (traitement financier en attente).',
     'refund_exceeds_owed' => 'Le remboursement dépasse le montant réellement dû au client sur cette commande.',
     'destination_required' => 'Choisissez l’entrepôt de réception pour :product.',
     'destination_not_allowed' => 'L’entrepôt choisi pour :product n’est pas autorisé (inactif, d’une autre organisation ou d’un autre magasin).',

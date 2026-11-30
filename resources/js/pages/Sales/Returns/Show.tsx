@@ -22,14 +22,19 @@ type PaymentOption = {
 
 type Props = {
     customerReturn: any;
-    creditSummary: { issued: string };
-    refundSummary: { refunded: string; remaining: string; eligible: string };
+    stage: "requested" | "financial_pending" | "refund_pending" | "refunded" | "closed" | "cancelled";
+    creditIssued: boolean;
+    // Null for users who may not see amounts (warehouse staff).
+    creditSummary: { issued: string } | null;
+    refundSummary: { refunded: string; remaining: string; eligible: string } | null;
     payments: PaymentOption[];
-    can: { receive: boolean; cancel: boolean; refund: boolean };
+    can: { receive: boolean; cancel: boolean; refund: boolean; processFinancials: boolean; viewOrder: boolean };
 };
 
 export default function ReturnShow({
     customerReturn: item,
+    stage,
+    creditIssued,
     creditSummary,
     refundSummary,
     payments,
@@ -38,13 +43,15 @@ export default function ReturnShow({
     const { t } = useI18n();
     const cancel = useForm({ reason: "" });
     const receipt = useForm({});
+    const financials = useForm({});
+    const showAmounts = refundSummary !== null;
     const [confirmReceive, setConfirmReceive] = useState(false);
     const [confirmCancel, setConfirmCancel] = useState(false);
     const statusTone: Record<string, BadgeTone> = { draft: "warning", received: "positive", cancelled: "danger" };
     const statusLabel: Record<string, string> = { draft: t("returns.draft"), received: t("returns.received"), cancelled: t("returns.cancelled") };
     const refund = useForm({
         payment_id: payments[0]?.id ?? 0,
-        amount: payments[0]?.suggested_amount ?? refundSummary.eligible,
+        amount: payments[0]?.suggested_amount ?? refundSummary?.eligible ?? "",
         reason: "",
         client_operation_id: newOperationId(),
     });
@@ -78,15 +85,25 @@ export default function ReturnShow({
                             <DocBadge tone={statusTone[item.status] ?? "neutral"}>
                                 {statusLabel[item.status] ?? String(item.status).replaceAll("_", " ")}
                             </DocBadge>
+                            <DocBadge tone={stage === "financial_pending" || stage === "refund_pending" ? "warning" : "info"}>
+                                {t(`returns.stage.${stage}`)}
+                            </DocBadge>
+                            {creditIssued && <DocBadge tone="positive">{t("returns.creditIssued")}</DocBadge>}
                         </div>
                         <p className="text-sm text-ink-muted">
-                            <Link
-                                href={`/sales/orders/${item.sales_order.id}`}
-                                className="font-medium text-ink underline-offset-2 hover:text-accent hover:underline"
-                            >
-                                {t("returns.order")}{" "}
-                                <bdi>{item.sales_order.order_number}</bdi>
-                            </Link>
+                            {can.viewOrder ? (
+                                <Link
+                                    href={`/sales/orders/${item.sales_order.id}`}
+                                    className="font-medium text-ink underline-offset-2 hover:text-accent hover:underline"
+                                >
+                                    {t("returns.order")}{" "}
+                                    <bdi>{item.sales_order.order_number}</bdi>
+                                </Link>
+                            ) : (
+                                <span className="font-medium text-ink">
+                                    {t("returns.order")} <bdi>{item.sales_order.order_number}</bdi>
+                                </span>
+                            )}
                             {" · "}
                             {item.sales_order.customer_name ||
                                 t("common.counterCustomer")}
@@ -107,34 +124,14 @@ export default function ReturnShow({
                 </header>
 
                 <section className="surface-card grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-4">
-                    <Summary
-                        label={t("returns.returnedAmount")}
-                        value={formatMoney(
-                            item.total_incl_tax,
-                            item.currency_code,
-                        )}
-                    />
-                    <Summary
-                        label={t("returns.issuedCredit")}
-                        value={formatMoney(
-                            creditSummary.issued,
-                            item.currency_code,
-                        )}
-                    />
-                    <Summary
-                        label={t("returns.refunded")}
-                        value={formatMoney(
-                            refundSummary.refunded,
-                            item.currency_code,
-                        )}
-                    />
-                    <Summary
-                        label={t("returns.remainingRefund")}
-                        value={formatMoney(
-                            refundSummary.remaining,
-                            item.currency_code,
-                        )}
-                    />
+                    {showAmounts && creditSummary && (
+                        <>
+                            <Summary label={t("returns.returnedAmount")} value={formatMoney(item.total_incl_tax, item.currency_code)} />
+                            <Summary label={t("returns.issuedCredit")} value={formatMoney(creditSummary.issued, item.currency_code)} />
+                            <Summary label={t("returns.refunded")} value={formatMoney(refundSummary.refunded, item.currency_code)} />
+                            <Summary label={t("returns.remainingRefund")} value={formatMoney(refundSummary.remaining, item.currency_code)} />
+                        </>
+                    )}
                     <p className="sm:col-span-4 text-sm text-ink-muted">
                         {t("returns.disposition")} :{" "}
                         {item.disposition === "restock"
@@ -163,11 +160,8 @@ export default function ReturnShow({
                                     : ""}
                             </span>
                             <span>
-                                {formatQuantity(line.quantity)} ·{" "}
-                                {formatMoney(
-                                    line.total_incl_tax,
-                                    item.currency_code,
-                                )}
+                                {formatQuantity(line.quantity)}
+                                {showAmounts && <> · {formatMoney(line.total_incl_tax, item.currency_code)}</>}
                             </span>
                         </div>
                     ))}
@@ -266,12 +260,22 @@ export default function ReturnShow({
                     </div>
                 </Dialog>
 
-                {item.status === "received" && Number(refundSummary.remaining) > 0 && Number(refundSummary.eligible) <= 0 && (
+                {can.processFinancials && (
+                    <section className="surface-card space-y-3 p-5">
+                        <p className="text-sm text-ink-muted">{t("returns.processFinancialsHelp")}</p>
+                        {Object.values(financials.errors as Record<string, string | undefined>).map((error) => error && <p key={error} className="text-sm text-danger">{error}</p>)}
+                        <Button loading={financials.processing} onClick={() => financials.post(`/sales/returns/${item.id}/financials`)}>
+                            {t("returns.processFinancials")}
+                        </Button>
+                    </section>
+                )}
+
+                {item.status === "received" && stage !== "financial_pending" && refundSummary && Number(refundSummary.remaining) > 0 && Number(refundSummary.eligible) <= 0 && (
                     <p className="surface-card p-5 text-sm text-ink-muted">{t("returns.nothingOwed")}</p>
                 )}
 
                 {can.refund &&
-                    Number(refundSummary.eligible) > 0 &&
+                    Number(refundSummary?.eligible) > 0 &&
                     payments.length > 0 && (
                         <section className="space-y-3 surface-card p-5">
                             <div>

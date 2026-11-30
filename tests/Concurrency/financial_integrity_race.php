@@ -8,7 +8,8 @@
  * Real actions, separate PHP processes (separate MySQL sessions), one start barrier. Each round:
  *
  *   A. Return reception against invoice issuance: never an issued invoice over a received, uncredited return.
- *   B. Return reception against invoice draft creation: consistent, and a following issuance obeys the same rule.
+ *   B. Return reception against invoice draft creation: whatever draft survives bills the retained quantity only.
+ *   F. Financial processing of one received return from parallel sessions: exactly one issued credit note.
  *   C. Direct hand-over against carrier hand-overs with distinct operation ids: stock leaves exactly once.
  *   D. Refunds of two returns with distinct operation ids: never more than what is owed back.
  *   E. POS complements against payments under a blocking credit limit: the limit holds, nothing is overpaid.
@@ -25,6 +26,7 @@ use App\Actions\Inventory\OpeningStockAction;
 use App\Actions\Payments\RecordPaymentAction;
 use App\Actions\Pos\AddItemsToCompletedPosOrderAction;
 use App\Actions\Returns\CreateCustomerReturnAction;
+use App\Actions\Returns\ProcessCustomerReturnFinancialsAction;
 use App\Actions\Returns\ReceiveCustomerReturnAction;
 use App\Actions\Returns\RefundCustomerReturnAction;
 use App\Actions\Sales\ConfirmSalesOrderAction;
@@ -96,6 +98,7 @@ if (isset($options['child'])) {
         }
         match ($kind) {
             'receive' => app(ReceiveCustomerReturnAction::class)->execute($user, $return),
+            'process' => app(ProcessCustomerReturnFinancialsAction::class)->execute($user, $return),
             'issue' => app(IssueInvoiceAction::class)->execute($user, $invoice),
             'draft' => app(CreateFullInvoiceFromSalesOrderAction::class)->execute($user, $order),
             'fulfill' => app(FulfillSalesOrderAction::class)->execute($user, $order),
@@ -258,14 +261,33 @@ for ($round = 1; $round <= $rounds; $round++) {
     $return = $returnOf($w, $o, '1');
     $results = $launch($w['owner'], $mix(['receive', ['return' => $return->id]], ['draft', ['order' => $o->id]]));
     $errors = $unexpected($results);
-    $drafts = DB::table('invoices')->where('sales_order_id', $o->id)->pluck('id');
-    $drafts->count() <= 1 || $errors[] = "{$drafts->count()} drafts";
-    if ($drafts->count() === 1) {
-        $issue = $launch($w['owner'], [['issue', ['invoice' => (int) $drafts->first()]]]);
-        $issue[0]['ok'] && $errors[] = 'a draft was issued over a received return';
+    $drafts = DB::table('invoices')->where('sales_order_id', $o->id)->where('status', 'draft')->pluck('id');
+    $drafts->count() <= 1 || $errors[] = "{$drafts->count()} live drafts";
+    if ($drafts->count() === 0) {
+        $drafts = collect([app(CreateFullInvoiceFromSalesOrderAction::class)->execute($w['owner'], $o->fresh())->id]);
     }
-    $uncredited($o) === 1 || $errors[] = 'expected the received return to stay without credit note (never invoiced)';
-    $report("B#{$round} reception vs draft creation ({$drafts->count()} draft)", $errors);
+    $issue = $launch($w['owner'], [['issue', ['invoice' => (int) $drafts->first()]]]);
+    $issue[0]['ok'] || $errors[] = 'the surviving draft could not be issued: '.json_encode($issue[0]);
+    $billed = (string) DB::table('invoices')->where('sales_order_id', $o->id)->where('status', 'issued')->selectRaw('CAST(SUM(total_incl_tax) AS CHAR) as v')->value('v');
+    $billed === '100.0000' || $errors[] = "billed {$billed} for a retained value of 100";
+    DB::table('credit_notes')->where('sales_order_id', $o->id)->count() === 0 || $errors[] = 'a netted return was also credited';
+    $report("B#{$round} reception vs draft creation, billed {$billed}", $errors);
+
+    // F. one pending return processed by several sessions
+    $w = $world('F');
+    $o = $order($w, '2');
+    $pay($w, $o, '200.0000');
+    app(FulfillSalesOrderAction::class)->execute($w['owner'], $o->fresh());
+    app(IssueInvoiceAction::class)->execute($w['owner'], app(CreateFullInvoiceFromSalesOrderAction::class)->execute($w['owner'], $o->fresh()));
+    $return = $returnOf($w, $o, '1');
+    app(ReceiveCustomerReturnAction::class)->execute($w['owner'], $return, processFinancials: false);
+    $results = $launch($w['owner'], $mix(['process', ['return' => $return->id]]));
+    $errors = $unexpected($results);
+    $issued = DB::table('credit_notes')->where('sales_order_id', $o->id)->where('status', 'issued')->count();
+    $issued === 1 || $errors[] = "{$issued} issued credit notes";
+    DB::table('credit_notes')->where('sales_order_id', $o->id)->count() === 1 || $errors[] = 'duplicate credit note rows';
+    DB::table('audit_logs')->where('organization_id', $w['org']->id)->where('event', 'sales_return.financials_processed')->count() === 1 || $errors[] = 'processed more than once';
+    $report("F#{$round} {$sessions} financial processings of one return", $errors);
 
     // C. concurrent fulfilment, distinct operations
     $w = $world('C');

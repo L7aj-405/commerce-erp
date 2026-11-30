@@ -10,6 +10,7 @@ use App\Models\PaymentRefund;
 use App\Models\SalesOrder;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\Documents\InvoiceCoverage;
 use App\Services\Finance\FinanceClosedPeriodGuard;
 use App\Services\PaymentRefundNumberGenerator;
 use App\Services\SalesOrderPaymentCalculator;
@@ -26,10 +27,10 @@ class RefundCustomerReturnAction
         private readonly SalesOrderPaymentCalculator $payments,
         private readonly AuditLogger $audit,
         private readonly FinanceClosedPeriodGuard $periods,
+        private readonly InvoiceCoverage $coverage,
     ) {}
 
-    /** @param  bool  $exchangeSettlement  the caller is the exchange settlement, which bounds the refund by the exchange difference */
-    public function execute(User $actor, CustomerReturn $customerReturn, Payment $payment, string $amount, string $reason, string $operationId, bool $exchangeSettlement = false): PaymentRefund
+    public function execute(User $actor, CustomerReturn $customerReturn, Payment $payment, string $amount, string $reason, string $operationId): PaymentRefund
     {
         app(SandboxContext::class)->assertSameEnvironment($customerReturn->sandbox_id);
         abort_unless($actor->active_organization_id === $customerReturn->organization_id && $actor->active_store_id === $customerReturn->store_id, 404);
@@ -42,7 +43,7 @@ class RefundCustomerReturnAction
             throw ValidationException::withMessages(['reason' => 'Le motif du remboursement est obligatoire.']);
         }
 
-        return DB::transaction(function () use ($actor, $customerReturn, $payment, $amount, $reason, $operationId, $exchangeSettlement) {
+        return DB::transaction(function () use ($actor, $customerReturn, $payment, $amount, $reason, $operationId) {
             // The Sales Order is locked FIRST (same order as reception): two refunds of one order, even of different
             // returns or payments, are serialized and each sees what the other already paid back.
             $order = SalesOrder::query()->where('organization_id', $customerReturn->organization_id)
@@ -73,13 +74,14 @@ class RefundCustomerReturnAction
             if (Decimal::compare($amount, Decimal::subtract($allocation->amount, (string) $paymentRefunded)) > 0) {
                 throw ValidationException::withMessages(['amount' => 'Le remboursement dépasse le solde du paiement sélectionné.']);
             }
+            // R04: an invoiced return is refunded only once its credit note exists.
+            if ($this->coverage->returns($order)['awaiting']->contains(fn ($line) => (int) $line->customer_return_id === (int) $customerReturn->id)) {
+                throw ValidationException::withMessages(['amount' => __('returns.refund_awaits_credit')]);
+            }
             // Only money actually owed back leaves the company: what is retained above the order's value after its
-            // received returns. A return on a partly paid order reduces the balance due instead. An exchange keeps its
-            // existing rule (refund of the exchange difference, bounded by its settlement action under lock).
-            if (! $exchangeSettlement) {
-                if (Decimal::compare($amount, $this->payments->owedBackAmount($order)) > 0) {
-                    throw ValidationException::withMessages(['amount' => __('returns.refund_exceeds_owed')]);
-                }
+            // received returns (exchanges included, R03). A return on a partly paid order reduces the balance instead.
+            if (Decimal::compare($amount, $this->payments->owedBackAmount($order)) > 0) {
+                throw ValidationException::withMessages(['amount' => __('returns.refund_exceeds_owed')]);
             }
             $refundDate = BusinessTime::today($customerReturn->organization);
             $this->periods->assertOpen($customerReturn->organization, $refundDate, 'refund_date');

@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'financials_need_reception' => 'The return must be received before its financial processing.',
+    'refund_awaits_credit' => 'The credit note of this return must be issued before any refund (financial processing pending).',
     'refund_exceeds_owed' => 'The refund exceeds the amount actually owed back to the customer on this order.',
     'destination_required' => 'Choose the receiving warehouse for :product.',
     'destination_not_allowed' => 'The warehouse chosen for :product is not allowed (inactive, another organization or another store).',

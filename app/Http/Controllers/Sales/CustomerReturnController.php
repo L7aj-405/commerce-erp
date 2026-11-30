@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Sales;
 
 use App\Actions\Returns\CancelCustomerReturnAction;
 use App\Actions\Returns\CreateCustomerReturnAction;
+use App\Actions\Returns\ProcessCustomerReturnFinancialsAction;
 use App\Actions\Returns\ReceiveCustomerReturnAction;
 use App\Actions\Returns\RefundCustomerReturnAction;
 use App\Enums\InvoiceStatus;
@@ -12,6 +13,7 @@ use App\Models\CustomerReturn;
 use App\Models\Payment;
 use App\Models\PaymentAllocation;
 use App\Models\SalesOrder;
+use App\Policies\CustomerReturnPolicy;
 use App\Services\ActiveTenantContext;
 use App\Services\ReturnPolicyService;
 use App\Services\Returns\ReturnableQuantities;
@@ -33,8 +35,17 @@ class CustomerReturnController extends Controller
         $this->authorize('viewAny', [CustomerReturn::class, $organization, $store]);
 
         return Inertia::render('Sales/Returns/Index', [
+            // R04: finance finds the received returns that await a credit note; warehouse staff get no amounts.
             'returns' => CustomerReturn::query()->where('organization_id', $organization->id)->where('store_id', $store->id)
-                ->with('salesOrder:id,order_number,customer_name')->latest('id')->paginate(25),
+                ->with('salesOrder:id,order_number,customer_name')
+                ->when($request->query('financial') === 'pending', fn ($query) => $query->where('status', 'received')->where('financial_status', 'pending'))
+                ->latest('id')->paginate(25)->withQueryString()
+                ->through(fn (CustomerReturn $return) => CustomerReturnPolicy::seesAmounts($request->user(), $organization->id) ? $return
+                    : $return->makeHidden(['subtotal_excl_tax', 'discount_total', 'tax_total', 'total_incl_tax'])),
+            'filters' => ['financial' => $request->query('financial') === 'pending' ? 'pending' : null],
+            'pendingFinancials' => $request->user()->hasPermission($organization, 'credit_notes.issue')
+                ? CustomerReturn::query()->where('organization_id', $organization->id)->where('store_id', $store->id)
+                    ->where('status', 'received')->where('financial_status', 'pending')->count() : null,
             'searchUrl' => route('sales.returns.search'),
         ]);
     }
@@ -124,7 +135,10 @@ class CustomerReturnController extends Controller
             ->pluck('refunded_amount', 'payment_id');
         // What can actually be paid back now (RefundCustomerReturnAction enforces the same bound under lock).
         $owed = app(SalesOrderPaymentCalculator::class)->owedBackAmount($customerReturn->salesOrder);
-        $eligibleRefund = $customerReturn->status !== 'received' ? '0.0000'
+        $awaiting = $customerReturn->status === 'received'
+            && app(ProcessCustomerReturnFinancialsAction::class)->awaitsCreditNote($customerReturn->salesOrder, $customerReturn);
+        $creditIssued = $customerReturn->creditNotes->contains(fn ($note) => $note->status === 'issued');
+        $eligibleRefund = $customerReturn->status !== 'received' || $awaiting ? '0.0000'
             : (Decimal::compare($owed, $remainingRefund) < 0 ? $owed : $remainingRefund);
         $payments = $customerReturn->salesOrder->paymentAllocations()
             ->where('organization_id', $customerReturn->organization_id)
@@ -147,21 +161,51 @@ class CustomerReturnController extends Controller
                 ];
             })->filter(fn (array $payment) => Decimal::compare($payment['refundable_amount'], '0.0000') > 0)->values();
 
+        // R04: one status for everyone; amounts and money documents only for users allowed to see them.
+        $stage = match (true) {
+            $customerReturn->status !== 'received' => $customerReturn->status === 'draft' ? 'requested' : 'cancelled',
+            $awaiting => 'financial_pending',
+            Decimal::compare($eligibleRefund, '0') > 0 => 'refund_pending',
+            Decimal::compare($refunded, '0') > 0 => 'refunded',
+            default => 'closed',
+        };
+        $visible = CustomerReturnPolicy::seesAmounts($request->user(), $customerReturn->organization_id);
+        if (! $visible) {
+            $customerReturn->makeHidden(['subtotal_excl_tax', 'discount_total', 'tax_total', 'total_incl_tax']);
+            $customerReturn->lines->each->makeHidden(['unit_price_excl_tax', 'unit_price_incl_tax', 'subtotal_excl_tax', 'discount_amount', 'taxable_amount', 'tax_amount', 'total_incl_tax']);
+            $customerReturn->salesOrder->makeHidden(['total_incl_tax']);
+            $customerReturn->setRelation('creditNotes', collect())->setRelation('refunds', collect());
+        }
+
         return Inertia::render('Sales/Returns/Show', [
             'customerReturn' => $customerReturn,
-            'creditSummary' => ['issued' => $credited],
-            'refundSummary' => ['refunded' => $refunded, 'remaining' => $remainingRefund, 'eligible' => $eligibleRefund],
-            'payments' => $payments,
-            'can' => ['receive' => $request->user()->can('receive', $customerReturn), 'cancel' => $request->user()->can('cancel', $customerReturn), 'refund' => $request->user()->can('refund', $customerReturn)],
+            'stage' => $stage,
+            'creditIssued' => $creditIssued,
+            'creditSummary' => $visible ? ['issued' => $credited] : null,
+            'refundSummary' => $visible ? ['refunded' => $refunded, 'remaining' => $remainingRefund, 'eligible' => $eligibleRefund] : null,
+            'payments' => $visible ? $payments : [],
+            'can' => ['receive' => $request->user()->can('receive', $customerReturn), 'cancel' => $request->user()->can('cancel', $customerReturn),
+                'refund' => $visible && ! $awaiting && $request->user()->can('refund', $customerReturn),
+                'processFinancials' => $awaiting && $request->user()->can('processFinancials', $customerReturn),
+                'viewOrder' => $request->user()->can('view', $customerReturn->salesOrder)],
         ]);
     }
 
     public function receive(Request $request, CustomerReturn $customerReturn, ReceiveCustomerReturnAction $action): RedirectResponse
     {
         $this->authorize('receive', $customerReturn);
+        $received = $action->execute($request->user(), $customerReturn);
+
+        return back()->with('success', $received->financial_status === ProcessCustomerReturnFinancialsAction::PENDING
+            ? 'Retour réceptionné. Le traitement financier est en attente.' : 'Retour réceptionné.');
+    }
+
+    public function processFinancials(Request $request, CustomerReturn $customerReturn, ProcessCustomerReturnFinancialsAction $action): RedirectResponse
+    {
+        $this->authorize('processFinancials', $customerReturn);
         $action->execute($request->user(), $customerReturn);
 
-        return back()->with('success', 'Retour réceptionné. Les mouvements de stock et avoirs ont été comptabilisés.');
+        return back()->with('success', 'Traitement financier du retour enregistré.');
     }
 
     public function cancel(Request $request, CustomerReturn $customerReturn, CancelCustomerReturnAction $action): RedirectResponse

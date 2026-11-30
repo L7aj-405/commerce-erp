@@ -700,6 +700,7 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::post('/returns/{customerReturn}/receive', [CustomerReturnController::class, 'receive'])->name('returns.receive');
         Route::post('/returns/{customerReturn}/cancel', [CustomerReturnController::class, 'cancel'])->name('returns.cancel');
         Route::post('/returns/{customerReturn}/refunds', [CustomerReturnController::class, 'refund'])->name('returns.refunds.store');
+        Route::post('/returns/{customerReturn}/financials', [CustomerReturnController::class, 'processFinancials'])->name('returns.financials.store');
         Route::get('/customers', [CustomerController::class, 'index'])->name('customers.index');
         Route::get('/customers/create', [CustomerController::class, 'create'])->name('customers.create');
         Route::post('/customers', [CustomerController::class, 'store'])->name('customers.store');
@@ -734,6 +735,7 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::post('/exchanges/{exchange}/payments', [CustomerExchangeController::class, 'pay'])->name('exchanges.payments.store');
         Route::post('/exchanges/{exchange}/refunds', [CustomerExchangeController::class, 'refund'])->name('exchanges.refunds.store');
         Route::post('/exchanges/{exchange}/cancel', [CustomerExchangeController::class, 'cancel'])->name('exchanges.cancel');
+        Route::post('/exchanges/{exchange}/close', [CustomerExchangeController::class, 'close'])->name('exchanges.close');
         Route::post('/orders/{order}/cancel', [SalesOrderLifecycleController::class, 'cancel'])->name('orders.cancel');
         // Hard delete of a CANCELLED, never-confirmed POS draft with no commercial history (else 422).
         Route::delete('/orders/{order}', [SalesOrderLifecycleController::class, 'destroyCancelledPosDraft'])->name('orders.destroy');
