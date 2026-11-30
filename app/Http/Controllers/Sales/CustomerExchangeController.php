@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Sales;
 
 use App\Actions\Exchanges\CancelCustomerExchangeAction;
+use App\Actions\Exchanges\CloseCustomerExchangeAction;
 use App\Actions\Exchanges\CreateCustomerExchangeAction;
 use App\Actions\Exchanges\FulfillCustomerExchangeReplacementAction;
 use App\Actions\Exchanges\ReceiveCustomerExchangeReturnAction;
@@ -19,8 +20,10 @@ use App\Models\InventoryBalance;
 use App\Models\Payment;
 use App\Models\ProductVariant;
 use App\Models\SalesOrder;
+use App\Policies\CustomerReturnPolicy;
 use App\Services\ProductPriceResolver;
 use App\Services\ReturnPolicyService;
+use App\Services\Returns\ExchangeSettlement;
 use App\Support\Decimal;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -80,6 +83,8 @@ class CustomerExchangeController extends Controller
         $payments = Payment::query()->where('organization_id', $exchange->organization_id)->where('store_id', $exchange->store_id)
             ->where('status', PaymentStatus::Posted->value)->whereHas('allocations', fn ($query) => $query->where('sales_order_id', $exchange->sales_order_id))
             ->with('financialAccount:id,name,code,type')->get(['id', 'payment_number', 'method', 'amount', 'financial_account_id']);
+        // R03: what is still required comes from the position of the whole exchanged order.
+        $requirement = app(ExchangeSettlement::class)->requirement($exchange);
         $direction = Decimal::compare($exchange->difference_amount, '0.0000');
         $settledAmount = $direction > 0
             ? $exchange->payments->where('status', PaymentStatus::Posted)->reduce(fn (string $sum, $payment) => Decimal::add($sum, $payment->amount), '0.0000')
@@ -89,9 +94,23 @@ class CustomerExchangeController extends Controller
         if ($exchange->status === 'cancelled') {
             $target = '0.0000';
         }
-        $remaining = Decimal::subtract($target, $settledAmount);
-        if (Decimal::compare($remaining, '0.0000') < 0) {
-            $remaining = '0.0000';
+        // Awaiting settlement: what is required now. Before the hand-over: the planned difference. Closed: nothing.
+        $planned = Decimal::subtract($target, $settledAmount);
+        $remaining = match (true) {
+            $exchange->status === 'awaiting_settlement' => $requirement['amount'],
+            in_array($exchange->status, ['completed', 'cancelled'], true) || Decimal::compare($planned, '0') < 0 => '0.0000',
+            default => $planned,
+        };
+        $visible = CustomerReturnPolicy::seesAmounts(request()->user(), $exchange->organization_id);
+        if (! $visible) {
+            $exchange->makeHidden(['returned_total', 'new_items_total', 'difference_amount']);
+            $exchange->customerReturn->makeHidden(['subtotal_excl_tax', 'discount_total', 'tax_total', 'total_incl_tax']);
+            $exchange->customerReturn->lines->each->makeHidden(['unit_price_excl_tax', 'unit_price_incl_tax', 'subtotal_excl_tax', 'discount_amount', 'taxable_amount', 'tax_amount', 'total_incl_tax']);
+            $exchange->salesOrderAddendum?->lines->each->makeHidden(['unit_price_excl_tax', 'unit_price_incl_tax', 'subtotal_excl_tax', 'discount_amount', 'taxable_amount', 'tax_amount', 'total_incl_tax',
+                'cost_total_snapshot', 'margin_amount_snapshot', 'unit_cost_snapshot', 'margin_rate_snapshot', 'discount_value']);
+            $exchange->salesOrderAddendum?->makeHidden(['before_total', 'added_total', 'after_total']);
+            $exchange->customerReturn->unsetRelation('creditNotes')->unsetRelation('refunds');
+            $exchange->unsetRelation('payments');
         }
 
         return Inertia::render('Sales/Exchanges/Show', [
@@ -102,9 +121,12 @@ class CustomerExchangeController extends Controller
                 return [...$item, 'product_name' => $variant?->product?->name ?? 'Article', 'variant_name' => $variant?->label,
                     'reference' => $variant?->reference ?? $variant?->sku];
             })->values(),
-            'settlementSummary' => ['target' => $target, 'settled' => $settledAmount, 'remaining' => $remaining,
-                'direction' => $direction > 0 ? 'payment' : ($direction < 0 ? 'refund' : 'zero')],
-            'payments' => $payments,
+            'settlementSummary' => $visible ? ['target' => $target, 'settled' => $settledAmount, 'remaining' => $remaining,
+                'direction' => $direction > 0 ? 'payment' : ($direction < 0 ? 'refund' : 'zero'),
+                'balance_due' => $requirement['balance_due'], 'owed_back' => $requirement['owed_back']] : null,
+            'canClose' => $exchange->status === 'awaiting_settlement' && $requirement['direction'] === ExchangeSettlement::NONE
+                && request()->user()->can('process', $exchange),
+            'payments' => $visible ? $payments : [],
             'financialAccounts' => FinancialAccount::query()->where('organization_id', $exchange->organization_id)->where('status', 'active')->orderBy('name')->get(['id', 'name', 'code', 'type', 'accepted_methods']),
             'can' => ['process' => request()->user()->can('process', $exchange), 'refund' => request()->user()->hasPermission($exchange->organization_id, 'payments.refund')],
         ]);
@@ -171,6 +193,14 @@ class CustomerExchangeController extends Controller
         $action->execute($request->user(), $exchange, $payment, $data['amount'], $data['reason'], $data['client_operation_id']);
 
         return back()->with('success', 'Remboursement enregistré.');
+    }
+
+    public function close(Request $request, CustomerExchange $exchange, CloseCustomerExchangeAction $action): RedirectResponse
+    {
+        $this->authorize('process', $exchange);
+        $action->execute($request->user(), $exchange);
+
+        return back()->with('success', 'Échange clôturé. Le solde éventuel reste visible sur la commande.');
     }
 
     public function cancel(Request $request, CustomerExchange $exchange, CancelCustomerExchangeAction $action): RedirectResponse

@@ -15,7 +15,10 @@ type Props = {
         settled: string;
         remaining: string;
         direction: "payment" | "refund" | "zero";
-    };
+        balance_due: string;
+        owed_back: string;
+    } | null;
+    canClose: boolean;
     payments: any[];
     financialAccounts: any[];
     can: { process: boolean; refund: boolean };
@@ -25,6 +28,7 @@ export default function ShowExchange({
     exchange,
     replacementItems,
     settlementSummary,
+    canClose,
     payments,
     financialAccounts,
     can,
@@ -38,7 +42,7 @@ export default function ShowExchange({
             {
                 method: "cash",
                 financial_account_id: "",
-                amount: settlementSummary.remaining,
+                amount: settlementSummary?.remaining ?? "",
                 payment_date: businessToday,
                 reference: `Échange ${exchange.exchange_number}`,
             },
@@ -47,7 +51,7 @@ export default function ShowExchange({
     const refundForm = useForm({
         client_operation_id: newOperationId(),
         payment_id: "",
-        amount: settlementSummary.remaining,
+        amount: settlementSummary?.remaining ?? "",
         reason: `Échange ${exchange.exchange_number}`,
     });
     const cancelForm = useForm({ reason: "" });
@@ -72,7 +76,7 @@ export default function ShowExchange({
                         {exchange.status} · {exchange.settlement_status}
                     </p>
                 </header>
-                <section className="surface-card p-5">
+                {settlementSummary && <section className="surface-card p-5">
                     <div className="grid gap-4 sm:grid-cols-4">
                         <div>
                             <p className="text-sm text-ink-muted">
@@ -124,7 +128,17 @@ export default function ShowExchange({
                             </p>
                         </div>
                     </div>
-                </section>
+                    <p className="mt-3 text-sm text-ink-muted">
+                        {t("exchanges.balanceDue")} : <bdi>{formatMoney(settlementSummary.balance_due, currency)}</bdi> ·{" "}
+                        {t("exchanges.owedBack")} : <bdi>{formatMoney(settlementSummary.owed_back, currency)}</bdi>
+                    </p>
+                </section>}
+                {canClose && (
+                    <section className="surface-card space-y-3 p-5">
+                        <p className="text-sm text-ink-muted">{t("exchanges.closeHelp")}</p>
+                        <Button onClick={() => router.post(`/sales/exchanges/${exchange.id}/close`)}>{t("exchanges.close")}</Button>
+                    </section>
+                )}
                 <div className="grid gap-6 md:grid-cols-2">
                     <section className="surface-card p-5">
                         <h2 className="font-semibold">
@@ -139,9 +153,11 @@ export default function ShowExchange({
                                     {line.product_name} ×{" "}
                                     {formatQuantity(line.quantity)}
                                 </span>
-                                <span>
-                                    {formatMoney(line.total_incl_tax, currency)}
-                                </span>
+                                {settlementSummary && (
+                                    <span>
+                                        {formatMoney(line.total_incl_tax, currency)}
+                                    </span>
+                                )}
                             </div>
                         ))}
                     </section>
@@ -194,7 +210,7 @@ export default function ShowExchange({
                 )}
                 {can.process &&
                     exchange.status === "awaiting_settlement" &&
-                    difference > 0 && (
+                    difference > 0 && Number(settlementSummary?.remaining) > 0 && (
                         <section className="surface-card p-5">
                             <h2 className="font-semibold">
                                 {t("exchanges.additionalPayment")}
@@ -279,7 +295,7 @@ export default function ShowExchange({
                 {can.process &&
                     can.refund &&
                     exchange.status === "awaiting_settlement" &&
-                    difference < 0 && (
+                    difference < 0 && Number(settlementSummary?.remaining) > 0 && (
                         <section className="surface-card p-5">
                             <h2 className="font-semibold">
                                 {t("exchanges.refund")}

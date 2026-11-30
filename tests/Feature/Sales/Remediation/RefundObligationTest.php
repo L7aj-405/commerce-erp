@@ -4,7 +4,6 @@ namespace Tests\Feature\Sales\Remediation;
 
 use App\Actions\Sales\ConfirmSalesOrderAction;
 use App\Models\Customer;
-use App\Models\CustomerExchange;
 use App\Models\CustomerReturn;
 use App\Models\Payment;
 use App\Models\ProductVariant;
@@ -143,14 +142,15 @@ class RefundObligationTest extends SalesLifecycleUatTestCase
         $this->assertPosition('10000', '0');
     }
 
-    public function test_the_later_invoice_stays_blocked_so_nothing_is_counted_twice(): void
+    public function test_the_later_net_invoice_counts_the_obligation_once(): void
     {
         $order = $this->order('10000');
         $this->receive($this->createReturn($order, '3'));
 
-        $this->draftHttp($order)->assertSessionHasErrors('order');
+        $this->assertSame('7000.0000', $this->issue($this->draft($order))->total_incl_tax);
 
         $this->assertPosition('0', '3000');
+        $this->assertOrganizationOwes('3000');
     }
 
     public function test_an_invoiced_return_states_the_obligation_once_through_its_credit_note(): void
@@ -195,29 +195,6 @@ class RefundObligationTest extends SalesLifecycleUatTestCase
 
         $this->assertPosition('10000', '2000');
         $this->assertOrganizationOwes('2000');
-    }
-
-    public function test_an_exchange_on_a_partly_paid_sale_keeps_its_existing_difference_refund(): void
-    {
-        $order = $this->counterSale($this->company);
-        $this->issue($this->draft($order));
-        $this->web()->post(route('payments.reverse', Payment::query()->sole()), ['reason' => 'QA'])->assertSessionHasNoErrors();
-        $payment = $this->pay($order->fresh(), '6000.0000');
-        $this->web()->post(route('sales.orders.exchanges.store', $order), ['client_operation_id' => (string) Str::uuid(), 'reason' => 'Échange QA',
-            'disposition' => 'restock', 'returned_items' => [['sales_order_line_id' => $order->lines()->first()->id, 'quantity' => '4']],
-            'replacement_items' => [['product_variant_id' => $this->variant->id, 'quantity' => '2']]])->assertSessionHasNoErrors();
-        $exchange = CustomerExchange::query()->sole();
-        $this->web()->post(route('sales.exchanges.receive', $exchange))->assertSessionHasNoErrors();
-        $this->web()->post(route('sales.exchanges.fulfill', $exchange))->assertSessionHasNoErrors();
-        $refund = fn (string $route, $target) => $this->web()->post(route($route, $target), ['payment_id' => $payment->id, 'amount' => '2400',
-            'reason' => 'QA', 'client_operation_id' => (string) Str::uuid()]);
-
-        $refund('sales.returns.refunds.store', $exchange->customerReturn)->assertSessionHasErrors('amount');
-        $refund('sales.exchanges.refunds.store', $exchange)->assertSessionHasNoErrors();
-
-        $this->assertSame('completed', $exchange->fresh()->status);
-        // 12 000 - 4 800 + 2 400 = 9 600 owed on the order, 3 600 retained: 6 000 stays visibly to be collected.
-        $this->assertPosition('6000', '0');
     }
 
     public function test_reversing_the_payment_removes_the_obligation(): void

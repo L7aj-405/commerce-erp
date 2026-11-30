@@ -5,8 +5,10 @@ namespace App\Actions\Exchanges;
 use App\Actions\Payments\RecordSalesOrderPaymentsAction;
 use App\Models\CustomerExchange;
 use App\Models\Payment;
+use App\Models\SalesOrder;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\Returns\ExchangeSettlement;
 use App\Services\Sandbox\SandboxContext;
 use App\Support\Decimal;
 use Illuminate\Support\Facades\DB;
@@ -14,7 +16,7 @@ use Illuminate\Validation\ValidationException;
 
 class SettleCustomerExchangePaymentAction
 {
-    public function __construct(private readonly RecordSalesOrderPaymentsAction $payments, private readonly AuditLogger $audit) {}
+    public function __construct(private readonly RecordSalesOrderPaymentsAction $payments, private readonly AuditLogger $audit, private readonly ExchangeSettlement $settlement) {}
 
     /** @param list<array<string,mixed>> $entries */
     public function execute(User $actor, CustomerExchange $exchange, array $entries, string $operationId): CustomerExchange
@@ -34,10 +36,13 @@ class SettleCustomerExchangePaymentAction
             // and returns the same rows; nothing is posted twice and the cap is not re-applied to the replay.
             $replay = $exchange->payments()->where(Payment::environmentTable().'.client_operation_id', $operationId)->exists();
             if (! $replay) {
-                if ($exchange->status !== 'awaiting_settlement' || Decimal::compare($exchange->difference_amount, '0') <= 0) {
+                // Lock order: exchange -> sales order, so the balance read below cannot move under this settlement.
+                SalesOrder::query()->where('organization_id', $exchange->organization_id)->whereKey($exchange->sales_order_id)->lockForUpdate()->firstOrFail();
+                $requirement = $this->settlement->requirement($exchange);
+                if ($exchange->status !== 'awaiting_settlement' || $requirement['direction'] !== ExchangeSettlement::PAYMENT) {
                     throw ValidationException::withMessages(['exchange' => 'Cet échange n’attend pas de paiement complémentaire.']);
                 }
-                $remaining = Decimal::subtract($exchange->difference_amount, $this->postedPayments($exchange));
+                $remaining = $requirement['amount'];
                 $submitted = collect($entries)->reduce(fn (string $sum, array $entry) => Decimal::add($sum, Decimal::positive($entry['amount'])), '0.0000');
                 if (Decimal::compare($submitted, $remaining) > 0) {
                     throw ValidationException::withMessages(['payments' => 'Le paiement dépasse la différence restante de l’échange.']);
@@ -55,7 +60,7 @@ class SettleCustomerExchangePaymentAction
             $this->audit->record('sales_exchange.settlement_recorded', $actor, $exchange->organization, $exchange->store, $exchange, newValues: [
                 'direction' => 'customer_payment', 'payment_ids' => $created->pluck('id')->all(), 'paid' => $paid,
             ]);
-            if (Decimal::compare($paid, $exchange->difference_amount) >= 0) {
+            if ($this->settlement->requirement($exchange)['direction'] === ExchangeSettlement::NONE) {
                 $this->complete($actor, $exchange);
             }
 
