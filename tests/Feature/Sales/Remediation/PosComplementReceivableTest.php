@@ -159,7 +159,7 @@ class PosComplementReceivableTest extends PosTestCase
         $this->assertSame([$receivable, $refund, $unbilled], [$single['receivable'], $single['overcollected'], $single['unbilled']]);
         $this->assertSame($total, app(FinanceReceivablesService::class)->orderExposureSummaryAsOf($organization, Carbon::today(), null)['total']);
         $this->assertSame($refund, app(FinanceReceivablesService::class)->refundObligationAsOf($organization, Carbon::today(), null));
-        $aging = app(CustomerAgingReport::class)->build($organization, [$this->store->id], Carbon::today());
+        $aging = app(CustomerAgingReport::class)->build($organization, $this->store, Carbon::today());
         $this->assertSame($total, $aging['totals']['MAD']['total'] ?? '0.0000');
         $this->assertSame('pass', app(FinanceReconciliationService::class)->r1ReceivablesEqualExposure($organization)['status']);
     }

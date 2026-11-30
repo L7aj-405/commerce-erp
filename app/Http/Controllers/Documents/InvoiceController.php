@@ -18,6 +18,7 @@ use App\Models\SalesOrder;
 use App\Services\ActiveTenantContext;
 use App\Services\Documents\InvoiceEligibility;
 use App\Services\DocumentSellerProfile;
+use App\Services\Finance\FinanceReceivablesService;
 use App\Services\DocumentStampRenderer;
 use App\Services\DocumentValueFormatter;
 use App\Services\OrganizationOutboundMailService;
@@ -186,7 +187,9 @@ class InvoiceController extends Controller
         }
         $paymentSummary = $payments->summary($invoice->salesOrder);
         $receivable = Decimal::subtract($netAfterCredits, $paymentSummary['net']);
-        $refundObligation = Decimal::subtract($paymentSummary['net'], $netAfterCredits);
+        // FC033-D02: money paying a complement this invoice does not cover is not owed back to the customer.
+        $refundObligation = Decimal::subtract(Decimal::subtract($paymentSummary['net'], $netAfterCredits),
+            $isIssued && ! $invoice->isTest() ? app(FinanceReceivablesService::class)->absorbedByUncoveredPart($invoice->salesOrder) : '0.0000');
         if (Decimal::compare($receivable, '0.0000') < 0) {
             $receivable = '0.0000';
         }

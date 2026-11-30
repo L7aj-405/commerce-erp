@@ -75,6 +75,9 @@ class FinanceReconciliationService
         $unbilled = Decimal::normalize((string) DB::query()->fromSub($unbilledQuery->toBase(), 'u')
             ->selectRaw('COALESCE(SUM(outstanding_raw), 0) as total')->value('total'));
 
+        // FC033-D02: what an issued invoice does not cover (POS complement, revision not yet re-invoiced) is unbilled too.
+        $unbilled = Decimal::add($unbilled, $this->receivables->uncoveredUnbilledAsOf($organization, $asOf, null));
+
         $actual = Decimal::add($receivable, $unbilled);
 
         return $this->equality('R-1', 'Receivables + unbilled exposure = remaining on confirmed orders', $exposure, $actual,
