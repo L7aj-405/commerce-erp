@@ -11,12 +11,15 @@ use App\Services\Dashboards\ExecutiveDashboardService;
 use App\Services\Finance\CustomerAgingReport;
 use App\Services\Finance\CustomerCollectionForecast;
 use App\Services\Finance\CustomerReminderTemplates;
+use App\Services\Finance\Export\InvoiceRegisterColumns;
 use App\Services\Finance\FinanceAccessGuard;
 use App\Services\Finance\FinanceCaEncaisseService;
 use App\Services\Finance\FinanceInvoiceReadModel;
+use App\Services\Finance\FinanceInvoiceRegister;
 use App\Services\Finance\FinanceMonthlyReportService;
 use App\Services\Finance\FinancePeriod;
 use App\Services\Finance\FinanceReceivablesService;
+use App\Services\Finance\InvoiceRegisterFilters;
 use App\Support\BusinessTime;
 use App\Support\Decimal;
 use Illuminate\Http\RedirectResponse;
@@ -93,6 +96,7 @@ class FinanceDashboardController extends Controller
         ActiveTenantContext $context,
         FinanceAccessGuard $guard,
         FinanceInvoiceReadModel $invoices,
+        FinanceInvoiceRegister $register,
         FinanceMonthlyReportService $report,
         FinanceReceivablesService $receivables,
     ): Response {
@@ -101,6 +105,8 @@ class FinanceDashboardController extends Controller
         $period = $this->period($request);
         $store = $guard->resolveStore($organization, $request->query('store_id'));
         $section = in_array($request->query('section'), ['credit_notes', 'unbilled', 'summary'], true) ? $request->query('section') : 'invoices';
+        // An unusable filter value is ignored here (the page echoes what it really applied); the exports refuse it instead.
+        [$filters] = InvoiceRegisterFilters::fromInput($period, $store, $request->query());
 
         return Inertia::render('Finance/Facturation', [
             'organization' => $organization->only(['id', 'name']),
@@ -109,7 +115,10 @@ class FinanceDashboardController extends Controller
             'storeId' => $store?->id,
             'stores' => $this->stores($organization),
             // Section data is computed only for the requested tab (invoices stays the default and the original payload).
-            'invoices' => $section === 'invoices' ? $invoices->issuedDuring($organization, $period, $store) : ['data' => [], 'links' => [], 'total' => 0],
+            'invoices' => $section === 'invoices' ? $register->paginate($organization, $filters) : ['data' => [], 'links' => [], 'total' => 0],
+            'filters' => $filters->toQuery(),
+            'can' => ['export' => $request->user()->hasPermission($organization, 'finance.export')],
+            'pdfLayout' => InvoiceRegisterColumns::layout(),
             'creditNotes' => $section === 'credit_notes' ? $invoices->creditNotesDuring($organization, $period, $store) : null,
             'unbilledOrders' => $section === 'unbilled' ? $receivables->unbilledOrdersAsOf($organization, $period->end, $store) : null,
             // Additive, read-only (Finance clients "Synthèse"): the same two totals the monthly situation already uses.

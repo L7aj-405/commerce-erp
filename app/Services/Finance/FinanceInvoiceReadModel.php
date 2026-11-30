@@ -8,6 +8,7 @@ use App\Models\Invoice;
 use App\Models\Organization;
 use App\Models\Store;
 use App\Support\Decimal;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -26,30 +27,25 @@ class FinanceInvoiceReadModel
 {
     public function __construct(private readonly FinanceReceivablesService $receivables) {}
 
-    /** Paginated "current effective" issued invoices for a period (Facturation drill-down). */
-    public function issuedDuring(Organization $organization, FinancePeriod $period, ?Store $store, int $perPage = 30): LengthAwarePaginator
+    /**
+     * "Current effective" invoices of an issuance period: issued only (no draft, cancelled or superseded version), Test Mode
+     * excluded by the model's sandbox scope. The one definition of what belongs to the Facturation register and its exports
+     * (see FinanceInvoiceRegister for the narrowing filters).
+     *
+     * @return Builder<Invoice>
+     */
+    public function issuedQuery(Organization $organization, FinancePeriod $period, ?Store $store): Builder
     {
-        $paginator = $this->baseQuery($organization, $store)
+        return $this->baseQuery($organization, $store)
             ->where('status', InvoiceStatus::Issued->value)
             ->whereDate('invoice_date', '>=', $period->start->toDateString())
-            ->whereDate('invoice_date', '<=', $period->end->toDateString())
-            ->orderBy('invoice_date')->orderBy('id')
-            ->paginate($perPage)->withQueryString();
-
-        // Batch-enrich the page's invoices in 3 queries total BEFORE mapping —
-        // through() maps row-by-row, so building each row's summary lazily
-        // inside that closure (one lookup per invoice) would be exactly the
-        // N+1 pattern this read model exists to avoid.
-        $enrichedById = $this->withPaymentSummaries($paginator->getCollection())->keyBy('id');
-
-        return $paginator->through(fn (Invoice $invoice) => $enrichedById[$invoice->id]);
+            ->whereDate('invoice_date', '<=', $period->end->toDateString());
     }
 
     /** Number of issued invoices of the period: the same filter as the register, independent of the active tab (FCUX-04). */
     public function countIssuedDuring(Organization $organization, FinancePeriod $period, ?Store $store): int
     {
-        return $this->baseQuery($organization, $store)->where('status', InvoiceStatus::Issued->value)
-            ->whereDate('invoice_date', '>=', $period->start->toDateString())->whereDate('invoice_date', '<=', $period->end->toDateString())->count();
+        return $this->issuedQuery($organization, $period, $store)->count();
     }
 
     public function countCreditNotesDuring(Organization $organization, FinancePeriod $period, ?Store $store): int
@@ -112,14 +108,9 @@ class FinanceInvoiceReadModel
     /** Mode 1 — Factures émises durant le mois. */
     public function issuedInMonth(Organization $organization, FinancePeriod $period, ?Store $store): Collection
     {
-        $invoices = $this->baseQuery($organization, $store)
-            ->where('status', InvoiceStatus::Issued->value)
-            ->whereDate('invoice_date', '>=', $period->start->toDateString())
-            ->whereDate('invoice_date', '<=', $period->end->toDateString())
+        return $this->issuedQuery($organization, $period, $store)
             ->orderBy('invoice_date')->orderBy('id')
             ->get();
-
-        return $invoices;
     }
 
     /** Mode 3 — Factures ayant reçu un paiement durant le mois. */

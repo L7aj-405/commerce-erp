@@ -5,7 +5,9 @@ namespace Tests\Feature\Finance;
 use App\Actions\Sales\ConfirmSalesOrderAction;
 use App\Models\User;
 use App\Services\Finance\FinanceInvoiceReadModel;
+use App\Services\Finance\FinanceInvoiceRegister;
 use App\Services\Finance\FinancePeriod;
+use App\Services\Finance\InvoiceRegisterFilters;
 use Illuminate\Support\Facades\DB;
 use Tests\Support\DocumentTestCase;
 
@@ -79,12 +81,12 @@ class FinancePerformanceTest extends DocumentTestCase
 
         DB::enableQueryLog();
         DB::flushQueryLog();
-        app(FinanceInvoiceReadModel::class)->issuedDuring($organization, $period, null, perPage: 50);
+        app(FinanceInvoiceRegister::class)->paginate($organization, new InvoiceRegisterFilters($period, null), perPage: 50);
         $queriesForTwo = count(DB::getQueryLog());
 
         $create(8); // 10 total now
         DB::flushQueryLog();
-        app(FinanceInvoiceReadModel::class)->issuedDuring($organization, $period, null, perPage: 50);
+        app(FinanceInvoiceRegister::class)->paginate($organization, new InvoiceRegisterFilters($period, null), perPage: 50);
         $queriesForTen = count(DB::getQueryLog());
         DB::disableQueryLog();
 
