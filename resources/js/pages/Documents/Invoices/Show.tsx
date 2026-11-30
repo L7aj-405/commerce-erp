@@ -121,7 +121,7 @@ type Props = {
     relatedOrderPaymentSummary: { paid: string; collected: string; refunded: string; net: string; remaining: string; status: string };
     issueBlockedReason: string | null;
     creditNotes: { id: number; credit_note_number: string; credit_note_date: string; total_incl_tax: string }[];
-    creditSummary: { credited: string; net: string; receivable: string; refund_obligation: string; state: 'none' | 'partial' | 'full' };
+    creditSummary: { credited: string; pending: string; net: string; receivable: string; refund_obligation: string; state: 'none' | 'partial' | 'full' };
     sharing: Sharing | null;
     mailConfigured: boolean;
     stamp: { applied: boolean; appliedAt: string | null; unavailable: boolean };
@@ -411,6 +411,7 @@ export default function InvoiceShow({
                             <SummaryRow term={t('invoices.netCollected')} value={formatMoney(relatedOrderPaymentSummary.net, currency)} />
                             <SummaryRow term={t('invoices.remainingReceivable')} value={formatMoney(creditSummary.receivable, currency)} />
                             {invoice.due_date && <SummaryRow term={t('invoices.dueDate')} value={formatDate(invoice.due_date)} />}
+                            {Number(creditSummary.pending) > 0 && <SummaryRow term={t('invoices.pendingCredit')} value={`-${formatMoney(creditSummary.pending, currency)}`} />}
                             <SummaryRow term={t('invoices.customerRefundDue')} value={formatMoney(creditSummary.refund_obligation, currency)} />
                         </dl>
                         <p className="mt-2 text-xs text-ink-faint">{t('invoices.creditRefundDistinct')}</p>

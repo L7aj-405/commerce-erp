@@ -53,7 +53,7 @@ class UnbilledSalesRegisterPosTest extends PosTestCase
         $this->assertNull($row['settlement_date']);
     }
 
-    public function test_an_order_invoiced_before_a_complement_stays_out_of_the_register(): void
+    public function test_an_order_invoiced_before_a_complement_returns_for_the_complement_only(): void
     {
         $owner = User::factory()->create();
         $organization = $this->createOrganization($owner);
@@ -69,7 +69,8 @@ class UnbilledSalesRegisterPosTest extends PosTestCase
 
         app(AddItemsToCompletedPosOrderAction::class)->execute($owner, $order->fresh(), (string) Str::uuid(), [['product_variant_id' => $variant->id, 'quantity' => '1.0000']]);
 
-        // Documented limitation: there is no partial-invoice accounting, the issued invoice keeps the order out.
-        $this->assertNull($this->row($order));
+        // FC-03.3-R2 / R05: only what the issued invoice does not cover is listed.
+        $row = $this->row($order);
+        $this->assertSame(['complement', '100.0000', '100.0000'], [$row['invoice_status'], $row['net'], $row['outstanding']]);
     }
 }

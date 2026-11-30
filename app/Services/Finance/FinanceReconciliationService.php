@@ -63,7 +63,8 @@ class FinanceReconciliationService
     public function r1ReceivablesEqualExposure(Organization $organization): array
     {
         $asOf = Carbon::parse(self::OPEN_ENDED_AS_OF);
-        $receivable = $this->receivables->totalAsOf($organization, $asOf, null);
+        // R04: a received return awaiting its credit note has already reduced what the customer owes.
+        $receivable = $this->receivables->totalAsOf($organization, $asOf, null, includePendingCredits: true);
         $exposure = $this->receivables->orderExposureSummaryAsOf($organization, $asOf, null)['total'];
 
         $unbilledQuery = $this->receivables->orderExposureQuery($organization, $asOf, null)

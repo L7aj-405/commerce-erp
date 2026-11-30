@@ -157,6 +157,8 @@ final class CustomerFinancialPositionService
                 'mixed_currency' => (bool) ($position['mixed_currency'] ?? false),
                 'invoiced_gross' => $zeroIfNoDocuments('invoiced_gross', $canInvoices),
                 'credited' => $zeroIfNoDocuments('credited', $canInvoices),
+                // R04: received returns whose credit note is not issued yet (already deducted from the receivable).
+                'pending_credit' => $zeroIfNoDocuments('pending_credit', $canInvoices),
                 'net_invoiced' => $zeroIfNoDocuments('net_invoiced', $canInvoices),
                 'paid' => $zeroIfNoDocuments('paid', $canReceivable),
                 'receivable' => $receivable,

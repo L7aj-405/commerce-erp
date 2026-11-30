@@ -95,7 +95,8 @@ final class UnbilledOrderColumns
             'returns', 'refunds' => trim((string) $value, '0.') !== '' ? '-'.$value : $value,
             'delivery_status' => self::DELIVERY_LABELS[$value],
             'payment_status' => self::PAYMENT_LABELS[$value],
-            'invoice_status' => self::INVOICE_LABELS[$value],
+            // R05: the complement of an invoiced order that no issued invoice covers yet.
+            'invoice_status' => $value === 'complement' ? 'Complément non facturé' : self::INVOICE_LABELS[$value],
             default => $value,
         };
     }

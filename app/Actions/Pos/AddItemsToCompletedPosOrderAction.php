@@ -18,12 +18,14 @@ use App\Models\Warehouse;
 use App\Services\AuditLogger;
 use App\Services\Finance\CustomerCreditGuard;
 use App\Services\InventoryReservationManager;
+use App\Services\Policies\PolicyResolver;
 use App\Services\Pos\PosOrderCompletionEligibility;
 use App\Services\ProductPriceResolver;
 use App\Services\SaleLineMarginCalculator;
 use App\Services\SalesLineCalculator;
 use App\Services\SalesOrderPaymentCalculator;
 use App\Services\SalesOrderTotalsCalculator;
+use App\Support\BusinessTime;
 use App\Support\Decimal;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -48,6 +50,7 @@ class AddItemsToCompletedPosOrderAction
         private readonly PosOrderCompletionEligibility $eligibility,
         private readonly SaleLineMarginCalculator $margins,
         private readonly CustomerCreditGuard $credit,
+        private readonly PolicyResolver $policies,
     ) {}
 
     /** @param list<array{product_variant_id: int, quantity: string}> $items */
@@ -93,6 +96,9 @@ class AddItemsToCompletedPosOrderAction
                 $addendum->added_total = '0.0000';
                 $addendum->after_total = $beforeTotal;
                 $addendum->created_by_user_id = $actor->getKey();
+                // R06: the complement is a new obligation, due from its own date on the same terms as an order.
+                $addendum->due_date = BusinessTime::now($order->organization)->startOfDay()->addDays(
+                    $this->credit->paymentTermDays($order) ?? $this->policies->salesOrderPaymentTermDays($order->organization))->toDateString();
                 $addendum->save();
 
                 $position = (int) $order->lines()->max('position');

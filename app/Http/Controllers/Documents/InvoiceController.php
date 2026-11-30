@@ -16,6 +16,7 @@ use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\SalesOrder;
 use App\Services\ActiveTenantContext;
+use App\Services\Documents\InvoiceCoverage;
 use App\Services\Documents\InvoiceEligibility;
 use App\Services\DocumentSellerProfile;
 use App\Services\DocumentStampRenderer;
@@ -175,8 +176,7 @@ class InvoiceController extends Controller
         $history = $this->correctionHistory($invoice);
         $currentVersion = collect($history)->firstWhere('is_current', true);
         $orderExpandedAfterInvoice = $invoice->status === InvoiceStatus::Issued
-            && $invoice->lines->pluck('sales_order_line_id')->filter()->map(fn ($id) => (int) $id)->sort()->values()->all()
-                !== $invoice->salesOrder->lines()->pluck('id')->map(fn ($id) => (int) $id)->sort()->values()->all();
+            && ! app(InvoiceCoverage::class)->representsCurrentOrder($invoice, $invoice->salesOrder->loadMissing('lines'));
         $creditNotes = CreditNote::query()->where('organization_id', $invoice->organization_id)
             ->where('sales_order_id', $invoice->sales_order_id)->where('status', 'issued')->orderBy('issued_at')
             ->get(['id', 'invoice_id', 'credit_note_number', 'credit_note_date', 'status', 'total_incl_tax']);
@@ -186,9 +186,12 @@ class InvoiceController extends Controller
             $netAfterCredits = '0.0000';
         }
         $paymentSummary = $payments->summary($invoice->salesOrder);
-        $receivable = Decimal::subtract($netAfterCredits, $paymentSummary['net']);
+        // R04: received returns awaiting their credit note already reduce what is owed (provisional, shown apart).
+        $pendingCredit = $isIssued && ! $invoice->isTest() ? app(FinanceReceivablesService::class)->pendingCreditFor($invoice->salesOrder) : '0.0000';
+        $netAfterPending = Decimal::subtract($netAfterCredits, $pendingCredit);
+        $receivable = Decimal::subtract($netAfterPending, $paymentSummary['net']);
         // FC033-D02: money paying a complement this invoice does not cover is not owed back to the customer.
-        $refundObligation = Decimal::subtract(Decimal::subtract($paymentSummary['net'], $netAfterCredits),
+        $refundObligation = Decimal::subtract(Decimal::subtract($paymentSummary['net'], $netAfterPending),
             $isIssued && ! $invoice->isTest() ? app(FinanceReceivablesService::class)->absorbedByUncoveredPart($invoice->salesOrder) : '0.0000');
         if (Decimal::compare($receivable, '0.0000') < 0) {
             $receivable = '0.0000';
@@ -230,7 +233,7 @@ class InvoiceController extends Controller
             'currentVersion' => $currentVersion,
             'orderExpandedAfterInvoice' => $orderExpandedAfterInvoice,
             'creditNotes' => $creditNotes,
-            'creditSummary' => ['credited' => $credited, 'net' => $netAfterCredits, 'receivable' => $receivable, 'refund_obligation' => $refundObligation, 'state' => Decimal::compare($credited, '0') === 0 ? 'none' : (Decimal::compare($credited, $invoice->total_incl_tax) >= 0 ? 'full' : 'partial')],
+            'creditSummary' => ['credited' => $credited, 'pending' => $pendingCredit, 'net' => $netAfterCredits, 'receivable' => $receivable, 'refund_obligation' => $refundObligation, 'state' => Decimal::compare($credited, '0') === 0 ? 'none' : (Decimal::compare($credited, $invoice->total_incl_tax) >= 0 ? 'full' : 'partial')],
             // FC033-D01: the same server rule IssueInvoiceAction enforces, so the button states why it would be refused.
             'issueBlockedReason' => $invoice->status === InvoiceStatus::Draft ? app(InvoiceEligibility::class)->refusalReason($invoice->salesOrder) : null,
             'mailConfigured' => $mail->isConfigured($invoice->organization),

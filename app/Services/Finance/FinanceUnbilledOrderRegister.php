@@ -8,6 +8,7 @@ use App\Models\SalesOrder;
 use App\Services\SalesOrderPaymentCalculator;
 use App\Support\BusinessTime;
 use App\Support\Decimal;
+use App\Support\Money;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -23,8 +24,9 @@ use Illuminate\Support\Facades\DB;
  * register is the current situation, never a month-end reconstruction). Test Mode orders are excluded.
  *
  * "Invoiced" means an invoice of the order is issued or superseded — the rule the commercial exposure already applies. A
- * draft or cancelled invoice leaves the order in the register. An order invoiced before a later POS complement stays out,
- * even though the complement is not on that invoice (there is no partial-invoice accounting).
+ * draft or cancelled invoice leaves the order in the register. An invoiced order comes back for the part its effective
+ * invoice does not cover (a later POS complement, an unissued revision): its row states that part only, dated by the
+ * complement, with the amounts of FinanceReceivablesService::uncoveredInvoicedQuery() (R05).
  */
 class FinanceUnbilledOrderRegister
 {
@@ -35,6 +37,7 @@ class FinanceUnbilledOrderRegister
         private readonly SalesOrderPaymentCalculator $payments,
         private readonly UnbilledOrderDelivery $delivery,
         private readonly UnbilledOrderSettlement $settlement,
+        private readonly ObligationDueDates $dueDates,
     ) {}
 
     /**
@@ -49,7 +52,9 @@ class FinanceUnbilledOrderRegister
 
         $matching = $this->query($organization, $filters, $asOf)->get()->chunk(self::BATCH)
             ->flatMap(fn (Collection $batch) => $this->describe($organization, $batch->values(), $asOf))
+            ->concat($this->uncoveredRows($organization, $filters, $asOf))
             ->filter(fn (array $row) => $this->matches($row, $filters))
+            ->sortBy([['sale_date', 'asc'], ['id', 'asc']])
             ->values();
 
         $counts = ['all' => $matching->count()];
@@ -87,7 +92,7 @@ class FinanceUnbilledOrderRegister
     {
         $organizationId = (int) $organization->getKey();
 
-        return $this->receivables->orderLedgerQuery($organization, Carbon::parse($asOf), $filters->store)
+        return $this->search($this->receivables->orderLedgerQuery($organization, Carbon::parse($asOf), $filters->store), $filters)
             ->addSelect(['sales_orders.source', 'sales_orders.fulfillment_status', 'sales_orders.subtotal_excl_tax',
                 'sales_orders.discount_total', 'sales_orders.tax_total'])
             ->whereNotExists(fn ($bill) => $bill->selectRaw('1')->from('invoices as bill')
@@ -96,14 +101,6 @@ class FinanceUnbilledOrderRegister
             ->when($filters->period !== null, fn (Builder $query) => $query
                 ->whereDate('sales_orders.sale_date', '>=', $filters->period->start->toDateString())
                 ->whereDate('sales_orders.sale_date', '<=', $filters->period->end->toDateString()))
-            ->when($filters->search !== null, function (Builder $query) use ($filters) {
-                // The typed text is a literal: % and _ are not wildcards.
-                $like = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], (string) $filters->search).'%';
-                $query->where(fn (Builder $match) => $match
-                    ->whereRaw("sales_orders.order_number LIKE ? ESCAPE '!'", [$like])
-                    ->orWhereRaw("sales_orders.customer_name LIKE ? ESCAPE '!'", [$like])
-                    ->orWhereRaw("sales_orders.customer_company LIKE ? ESCAPE '!'", [$like]));
-            })
             ->when($filters->dateType === 'sale' && $filters->dateFrom !== null, fn (Builder $query) => $query->whereDate('sales_orders.sale_date', '>=', $filters->dateFrom))
             ->when($filters->dateType === 'sale' && $filters->dateTo !== null, fn (Builder $query) => $query->whereDate('sales_orders.sale_date', '<=', $filters->dateTo))
             ->orderBy('sales_orders.sale_date')->orderBy('sales_orders.id');
@@ -137,8 +134,9 @@ class FinanceUnbilledOrderRegister
         }
         $settlements = $this->settlement->dates($organization, $settled, $asOf);
         $today = Carbon::parse($asOf);
+        $parts = $this->dueDates->parts($organizationId, $ids);
 
-        return $orders->map(function (SalesOrder $order) use ($summaries, $deliveries, $settlements, $stores, $drafts, $today, $asOf) {
+        return $orders->map(function (SalesOrder $order) use ($summaries, $deliveries, $settlements, $stores, $drafts, $today, $asOf, $parts) {
             $id = (int) $order->getKey();
             $summary = $summaries[$id];
             $delivery = $deliveries[$id];
@@ -176,8 +174,118 @@ class FinanceUnbilledOrderRegister
                 'finalized_on' => $finalizedOn,
                 'age_days' => $finalizedOn === null ? null : max(0, (int) Carbon::parse($finalizedOn)->diffInDays($today, false)),
                 'due_date' => $dueDate,
-                'is_overdue' => $dueDate !== null && Decimal::compare($summary['remaining'], '0') > 0 && $dueDate < $asOf,
+                // R06: overdue when any open portion is past its own due date.
+                'is_overdue' => $this->isOverdue($summary['remaining'], $dueDate, $parts[$id] ?? [], $asOf),
             ];
+        });
+    }
+
+    /** @param  list<array{due: string, amount: string}>  $parts */
+    private function isOverdue(string $outstanding, ?string $dueDate, array $parts, string $asOf): bool
+    {
+        return collect($this->dueDates->split($outstanding, $dueDate, $parts))
+            ->contains(fn (array $portion) => $portion['due'] !== null && $portion['due'] < $asOf);
+    }
+
+    /**
+     * R05: invoiced orders with an uncovered part, as register rows stating that part only.
+     *
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function uncoveredRows(Organization $organization, UnbilledOrderFilters $filters, string $asOf): Collection
+    {
+        $organizationId = (int) $organization->getKey();
+        $coverage = $this->receivables->uncoveredInvoicedQuery($organization, Carbon::parse($asOf), $filters->store)->get()->keyBy('sales_order_id');
+        if ($coverage->isEmpty()) {
+            return collect();
+        }
+        $ids = $coverage->keys()->map(fn ($id) => (int) $id)->all();
+        $orders = $this->search($this->receivables->orderLedgerQuery($organization, Carbon::parse($asOf), $filters->store), $filters)
+            ->addSelect(['sales_orders.source', 'sales_orders.fulfillment_status', 'sales_orders.subtotal_excl_tax', 'sales_orders.discount_total', 'sales_orders.tax_total'])
+            ->whereIn('sales_orders.id', $ids)->get();
+        $complements = DB::table('sales_order_lines as l')
+            ->join('sales_order_addenda as a', fn ($join) => $join->on('a.id', '=', 'l.sales_order_addendum_id')->on('a.organization_id', '=', 'l.organization_id'))
+            ->where('l.organization_id', $organizationId)->whereIn('l.sales_order_id', $ids)
+            ->whereNotExists(fn ($covered) => $covered->selectRaw('1')->from('invoice_lines as il')
+                ->join('invoices as i', fn ($join) => $join->on('i.id', '=', 'il.invoice_id')->on('i.organization_id', '=', 'il.organization_id'))
+                ->whereColumn('il.sales_order_line_id', 'l.id')->whereColumn('il.organization_id', 'l.organization_id')
+                ->whereNull('i.sandbox_id')->where('i.status', InvoiceStatus::Issued->value))
+            ->select(['l.sales_order_id', 'a.created_at', 'l.subtotal_excl_tax', 'l.discount_amount', 'l.tax_amount', 'l.total_incl_tax'])
+            ->selectRaw($this->returnedOnLine('total_incl_tax').' as returned_total')
+            ->selectRaw($this->returnedOnLine('subtotal_excl_tax - rl.discount_amount').' as returned_net')
+            ->selectRaw($this->returnedOnLine('tax_amount').' as returned_tax')
+            ->get()->groupBy('sales_order_id');
+        $invoices = DB::table('invoices')->where('organization_id', $organizationId)->whereIn('id', $coverage->pluck('invoice_id'))
+            ->get(['id', 'subtotal_excl_tax', 'discount_total', 'tax_total'])->keyBy('id');
+        $parts = $this->dueDates->parts($organizationId, $ids);
+
+        return $orders->chunk(self::BATCH)->flatMap(fn (Collection $batch) => $this->describe($organization, $batch->values(), $asOf))
+            ->map(function (array $row) use ($coverage, $complements, $invoices, $parts, $organization, $asOf, $orders) {
+                $id = $row['id'];
+                $covered = $coverage[$id];
+                $lines = $complements->get($id) ?? collect();
+                $sum = fn (string $field) => $lines->reduce(fn (string $carry, object $line) => Decimal::add($carry, Decimal::normalize((string) $line->{$field})), '0.0000');
+                $value = Decimal::normalize((string) $covered->uncovered_raw);
+                $outstanding = Money::outstanding(Decimal::normalize((string) $covered->unbilled_raw), '0.0000', $row['currency_code']);
+                $collected = Decimal::subtract($value, Decimal::normalize((string) $covered->unbilled_raw));
+                if ((int) $covered->stale_revision === 1 || $lines->isEmpty()) {
+                    // A revision replaced the lines: the difference with the effective invoice, at header level.
+                    $order = $orders->firstWhere('id', $id);
+                    $invoice = $invoices[$covered->invoice_id];
+                    $gross = $value;
+                    $returned = '0.0000';
+                    $netExclTax = Decimal::subtract(Decimal::subtract((string) $order->subtotal_excl_tax, (string) $order->discount_total),
+                        Decimal::subtract((string) $invoice->subtotal_excl_tax, (string) $invoice->discount_total));
+                    $tax = Decimal::subtract((string) $order->tax_total, (string) $invoice->tax_total);
+                    $reference = $row['sale_date'];
+                } else {
+                    $gross = $sum('total_incl_tax');
+                    $returned = $sum('returned_total');
+                    $netExclTax = Decimal::subtract(Decimal::subtract($sum('subtotal_excl_tax'), $sum('discount_amount')), $sum('returned_net'));
+                    $tax = Decimal::subtract($sum('tax_amount'), $sum('returned_tax'));
+                    // The commercial reference of the amount is the complement, not the original sale.
+                    $reference = BusinessTime::toLocal($organization, Carbon::parse((string) $lines->max('created_at'), 'UTC'))->toDateString();
+                }
+                $orderParts = array_values(array_filter($parts[$id] ?? [], fn (array $part) => ! $part['billed']));
+                $portions = $this->dueDates->split($outstanding, $row['due_date'], $orderParts);
+                $payment = match (true) {
+                    Decimal::compare($outstanding, '0') === 0 => 'paid',
+                    Decimal::compare($collected, '0') === 0 => 'unpaid',
+                    default => 'partial',
+                };
+                $category = $this->category(['remaining' => $outstanding, 'payment_status' => $payment], $row['delivery_status']);
+
+                return array_replace($row, [
+                    'sale_date' => $reference,
+                    'net_excl_tax' => $netExclTax, 'tax_total' => $tax, 'total_incl_tax' => $gross, 'returned' => $returned,
+                    'net' => $value, 'collections' => $collected, 'refunds' => '0.0000', 'collected' => $collected, 'outstanding' => $outstanding,
+                    'payment_status' => $payment, 'category' => $category, 'settlement_date' => null, 'finalized_on' => null, 'age_days' => null,
+                    'invoice_status' => 'complement',
+                    'due_date' => $portions[0]['due'] ?? ($orderParts[0]['due'] ?? $row['due_date']),
+                    'is_overdue' => $this->isOverdue($outstanding, $row['due_date'], $orderParts, $asOf),
+                ]);
+            })
+            ->filter(fn (array $row) => ($filters->period === null || ($row['sale_date'] >= $filters->period->start->toDateString() && $row['sale_date'] <= $filters->period->end->toDateString()))
+                && ($filters->dateType !== 'sale' || (($filters->dateFrom === null || $row['sale_date'] >= $filters->dateFrom) && ($filters->dateTo === null || $row['sale_date'] <= $filters->dateTo))))
+            ->values();
+    }
+
+    private function returnedOnLine(string $column): string
+    {
+        return "(SELECT COALESCE(SUM(rl.{$column}), 0) FROM customer_return_lines rl JOIN customer_returns r ON r.id = rl.customer_return_id AND r.organization_id = rl.organization_id"
+            ." WHERE rl.organization_id = l.organization_id AND rl.sales_order_line_id = l.id AND r.status = 'received')";
+    }
+
+    /** @param  Builder<SalesOrder>  $query */
+    private function search(Builder $query, UnbilledOrderFilters $filters): Builder
+    {
+        return $query->when($filters->search !== null, function (Builder $query) use ($filters) {
+            // The typed text is a literal: % and _ are not wildcards.
+            $like = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], (string) $filters->search).'%';
+            $query->where(fn (Builder $match) => $match
+                ->whereRaw("sales_orders.order_number LIKE ? ESCAPE '!'", [$like])
+                ->orWhereRaw("sales_orders.customer_name LIKE ? ESCAPE '!'", [$like])
+                ->orWhereRaw("sales_orders.customer_company LIKE ? ESCAPE '!'", [$like]));
         });
     }
 

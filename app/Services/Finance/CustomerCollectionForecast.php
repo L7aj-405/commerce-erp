@@ -28,7 +28,7 @@ final class CustomerCollectionForecast
 
     private const CAP = 5000;
 
-    public function __construct(private readonly FinanceReceivablesService $receivables) {}
+    public function __construct(private readonly FinanceReceivablesService $receivables, private readonly ObligationDueDates $dueDates) {}
 
     /**
      * @return array{today:string, by_currency:array<string,array<string,string>>, installments:list<array<string,mixed>>, instruments:list<array<string,mixed>>, truncated:bool}
@@ -49,6 +49,7 @@ final class CustomerCollectionForecast
             ->orderBy('due_date')->orderBy('sequence')->get()->groupBy('sales_order_id');
         $promises = $ids === [] ? collect() : DB::table('customer_payment_promises')->where('organization_id', $organizationId)->whereIn('sales_order_id', $ids)->where('status', 'open')
             ->orderBy('promised_date')->get()->groupBy('sales_order_id');
+        $parts = $this->dueDates->parts($organizationId, $ids);
         $names = $ids === [] ? [] : DB::table('customers')->where('organization_id', $organizationId)->whereIn('id', $orders->pluck('customer_id')->filter()->unique()->all())->pluck('display_name', 'id')->all();
 
         $by = [];
@@ -90,9 +91,12 @@ final class CustomerCollectionForecast
                 }
             }
             if (Decimal::compare($left, '0') > 0) {
-                $date = $order->due_date === null ? null : substr((string) $order->due_date, 0, 10);
-                $bucket = $date === null ? 'undated' : $this->bucket($date, $today);
-                $by[$currency][$bucket] = Decimal::add($by[$currency][$bucket], $left);
+                // R06: the part added by a later-dated complement is expected on that complement's due date.
+                $base = $order->due_date === null ? null : substr((string) $order->due_date, 0, 10);
+                foreach ($this->dueDates->split($left, $base, $parts[(int) $order->id] ?? []) as $portion) {
+                    $bucket = $portion['due'] === null ? 'undated' : $this->bucket($portion['due'], $today);
+                    $by[$currency][$bucket] = Decimal::add($by[$currency][$bucket], $portion['amount']);
+                }
             }
         }
 
