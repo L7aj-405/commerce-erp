@@ -64,6 +64,26 @@ class SalesOrderPaymentCalculator
         return Decimal::subtract($collected, $refunded);
     }
 
+    /**
+     * Net money retained on the order and its value after received returns. Unlike paidAmount()/summary() it never
+     * throws on inconsistent historical rows (refunds above collections give a negative retention), so read screens and
+     * refund guards stay usable on them.
+     *
+     * @return array{paid: string, commercial_total: string}
+     */
+    public function retention(SalesOrder $order): array
+    {
+        return ['paid' => Decimal::subtract($this->collectedAmount($order), $this->refundedAmount($order)), 'commercial_total' => $this->commercialTotal($order)];
+    }
+
+    /** O3: money retained above what the order is worth after received returns, i.e. what may be paid back. */
+    public function owedBackAmount(SalesOrder $order): string
+    {
+        $retention = $this->retention($order);
+
+        return $this->nonNegative(Decimal::subtract($retention['paid'], $retention['commercial_total']));
+    }
+
     public function remainingAmount(SalesOrder $order): string
     {
         if ($order->status === SalesOrderStatus::Cancelled) {

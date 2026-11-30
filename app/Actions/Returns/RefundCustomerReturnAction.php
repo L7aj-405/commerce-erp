@@ -77,8 +77,7 @@ class RefundCustomerReturnAction
             // received returns. A return on a partly paid order reduces the balance due instead. An exchange keeps its
             // existing rule (refund of the exchange difference, bounded by its settlement action under lock).
             if (! $exchangeSettlement) {
-                $position = $this->payments->summary($order);
-                if (Decimal::compare($amount, Decimal::subtract($position['paid'], $position['commercial_total'])) > 0) {
+                if (Decimal::compare($amount, $this->payments->owedBackAmount($order)) > 0) {
                     throw ValidationException::withMessages(['amount' => __('returns.refund_exceeds_owed')]);
                 }
             }

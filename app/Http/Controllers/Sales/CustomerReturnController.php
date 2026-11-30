@@ -72,7 +72,7 @@ class CustomerReturnController extends Controller
         $options = $order->lines->mapWithKeys(fn ($line) => [$line->id => $line->product_variant_id
             ? $destinations->options($order, $origins[(int) $line->id]) : ['default' => null, 'allowed' => []]]);
         $warehouses = $destinations->authorized($order, array_values(array_unique(array_merge(...array_values($origins ?: [[]])))));
-        $payment = $calculator->summary($order);
+        $retention = $calculator->retention($order);
 
         return Inertia::render('Sales/Returns/Create', [
             'order' => [...$order->only(['id', 'order_number', 'customer_name', 'fulfilled_at', 'currency_code']), 'invoices' => $order->invoices()->whereIn('status', ['issued', 'superseded'])->get(['id', 'invoice_number', 'status'])],
@@ -83,7 +83,7 @@ class CustomerReturnController extends Controller
                 'requires_destination' => $line->product_variant_id !== null && $options[$line->id]['default'] === null])->values(),
             'warehouses' => $warehouses->map(fn ($warehouse) => $warehouse->only(['id', 'name', 'code']))->values(),
             // Inputs of the on-screen ESTIMATE only; the server recomputes every amount.
-            'financial' => ['paid' => $payment['paid'], 'commercial_total' => $payment['commercial_total']],
+            'financial' => $retention,
             'returnState' => $availability['state'],
             'canOverride' => $request->user()->hasPermission($order->organization_id, 'sales_returns.override_policy'),
             'submitUrl' => route('sales.orders.returns.store', $order),
@@ -123,9 +123,8 @@ class CustomerReturnController extends Controller
             ->groupBy('payment_id')
             ->pluck('refunded_amount', 'payment_id');
         // What can actually be paid back now (RefundCustomerReturnAction enforces the same bound under lock).
-        $position = app(SalesOrderPaymentCalculator::class)->summary($customerReturn->salesOrder);
-        $owed = Decimal::subtract($position['paid'], $position['commercial_total']);
-        $eligibleRefund = $customerReturn->status !== 'received' || Decimal::compare($owed, '0') <= 0 ? '0.0000'
+        $owed = app(SalesOrderPaymentCalculator::class)->owedBackAmount($customerReturn->salesOrder);
+        $eligibleRefund = $customerReturn->status !== 'received' ? '0.0000'
             : (Decimal::compare($owed, $remainingRefund) < 0 ? $owed : $remainingRefund);
         $payments = $customerReturn->salesOrder->paymentAllocations()
             ->where('organization_id', $customerReturn->organization_id)
