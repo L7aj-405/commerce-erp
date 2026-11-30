@@ -106,7 +106,7 @@ class CustomerReturnController extends Controller
     public function show(Request $request, CustomerReturn $customerReturn): Response
     {
         $this->authorize('view', $customerReturn);
-        $customerReturn->load(['salesOrder:id,order_number,customer_name,total_incl_tax', 'warehouse:id,name,code', 'lines.warehouse:id,name,code', 'creditNotes.invoice:id,invoice_number,version,total_incl_tax', 'refunds.payment:id,payment_number', 'createdBy:id,name', 'receivedBy:id,name']);
+        $customerReturn->load(['salesOrder:id,organization_id,store_id,order_number,customer_name,total_incl_tax,currency_code,status', 'warehouse:id,name,code', 'lines.warehouse:id,name,code', 'creditNotes.invoice:id,invoice_number,version,total_incl_tax', 'refunds.payment:id,payment_number', 'createdBy:id,name', 'receivedBy:id,name']);
         $refunded = $customerReturn->refunds->where('status', 'posted')->reduce(fn ($sum, $refund) => Decimal::add($sum, $refund->amount), '0.0000');
         $remainingRefund = Decimal::subtract($customerReturn->total_incl_tax, $refunded);
         // A cancelled return owes nothing: no credit note was issued and no refund is possible, so the historical
@@ -122,6 +122,11 @@ class CustomerReturnController extends Controller
             ->selectRaw('payment_id, SUM(amount) as refunded_amount')
             ->groupBy('payment_id')
             ->pluck('refunded_amount', 'payment_id');
+        // What can actually be paid back now (RefundCustomerReturnAction enforces the same bound under lock).
+        $position = app(SalesOrderPaymentCalculator::class)->summary($customerReturn->salesOrder);
+        $owed = Decimal::subtract($position['paid'], $position['commercial_total']);
+        $eligibleRefund = $customerReturn->status !== 'received' || Decimal::compare($owed, '0') <= 0 ? '0.0000'
+            : (Decimal::compare($owed, $remainingRefund) < 0 ? $owed : $remainingRefund);
         $payments = $customerReturn->salesOrder->paymentAllocations()
             ->where('organization_id', $customerReturn->organization_id)
             ->whereHas('payment', fn ($query) => $query
@@ -131,14 +136,14 @@ class CustomerReturnController extends Controller
             ->with('payment:id,organization_id,store_id,payment_number,method,amount,financial_account_id', 'payment.financialAccount:id,name,code,type')
             ->orderBy(PaymentAllocation::environmentTable().'.id')
             ->get()
-            ->map(function ($allocation) use ($refundsByPayment, $remainingRefund) {
+            ->map(function ($allocation) use ($refundsByPayment, $eligibleRefund) {
                 $payment = $allocation->payment;
                 $refundable = Decimal::subtract($allocation->amount, $refundsByPayment[$payment->id] ?? '0.0000');
 
                 return [...$payment->only(['id', 'payment_number', 'method', 'amount']),
                     'allocated_amount' => $allocation->amount,
                     'refundable_amount' => Decimal::compare($refundable, '0.0000') < 0 ? '0.0000' : $refundable,
-                    'suggested_amount' => Decimal::compare($refundable, $remainingRefund) < 0 ? $refundable : $remainingRefund,
+                    'suggested_amount' => Decimal::compare($refundable, $eligibleRefund) < 0 ? $refundable : $eligibleRefund,
                     'financial_account' => $payment->financialAccount?->only(['id', 'name', 'code', 'type']),
                 ];
             })->filter(fn (array $payment) => Decimal::compare($payment['refundable_amount'], '0.0000') > 0)->values();
@@ -146,7 +151,7 @@ class CustomerReturnController extends Controller
         return Inertia::render('Sales/Returns/Show', [
             'customerReturn' => $customerReturn,
             'creditSummary' => ['issued' => $credited],
-            'refundSummary' => ['refunded' => $refunded, 'remaining' => $remainingRefund],
+            'refundSummary' => ['refunded' => $refunded, 'remaining' => $remainingRefund, 'eligible' => $eligibleRefund],
             'payments' => $payments,
             'can' => ['receive' => $request->user()->can('receive', $customerReturn), 'cancel' => $request->user()->can('cancel', $customerReturn), 'refund' => $request->user()->can('refund', $customerReturn)],
         ]);

@@ -48,7 +48,8 @@ class SalesLifecycleCorrectionTest extends SalesLifecycleUatTestCase
         [$order, $payment] = $this->settledSale();
         $return = $this->returnUnits($order, '4');
         $returned = ['net_sales' => '7200.0000', 'on_hand' => '9.0000', 'register' => 'finalized'];
-        $this->assertSame($this->expected('12000', 10, overrides: $returned), $this->snapshot($order));
+        // O3 (FC-03.3-R): the 4 800 to give back is visible before any invoice exists.
+        $this->assertSame($this->expected('12000', 10, overrides: $returned + ['refund_due' => '4800.0000']), $this->snapshot($order));
         $row = $this->registerRow($order);
         $this->assertSame(['7200.0000', '4800.0000'], [$this->money($row['net']), $this->money($row['returned'])]);
         $this->assertSame(0, CreditNote::query()->count(), 'no invoice, no credit note');
@@ -74,37 +75,32 @@ class SalesLifecycleCorrectionTest extends SalesLifecycleUatTestCase
         $this->assertSame('fully_returned', $this->registerRow($order)['payment_status']);
     }
 
-    /**
-     * FC033-D01 (DEFECT, current behaviour pinned, not endorsed): invoicing an order after a received return issues the
-     * full gross amount with no credit note, so a customer who owes nothing appears with a 4 800 MAD receivable.
-     * When FC033-D01 is fixed this test must be updated.
-     */
-    public function test_defect_fc033_d01_invoicing_after_a_partial_return_creates_a_phantom_receivable(): void
+    /** G12 - FC033-D01 (fixed in FC-03.3-R): a full invoice over a received, uncredited return is refused with no write. */
+    public function test_g12_fc033_d01_invoicing_after_a_partial_return_is_refused(): void
     {
         [$order, $payment] = $this->settledSale();
         $this->refund($this->returnUnits($order, '4'), $payment, '4800')->assertSessionHasNoErrors();
-        $this->assertSame('0.0000', $this->snapshot($order)['to_collect']);
+        $before = $this->snapshot($order);
+        $writes = $this->writeFootprint();
 
-        $invoice = $this->issue($this->draft($order));
+        $this->draftHttp($order)->assertSessionHasErrors(['order' => __('invoices.returned_goods')]);
 
-        $this->assertSame('12000.0000', $this->money($invoice->total_incl_tax));
-        $this->assertSame(0, CreditNote::query()->count());
-        $this->assertSame($this->expected('12000', 10, true, overrides: [
-            'refunded' => '4800.0000', 'cash' => '7200.0000', 'net_collected' => '7200.0000', 'net_sales' => '7200.0000', 'on_hand' => '9.0000',
-            'net_invoiced' => '12000.0000', 'receivable' => '4800.0000', 'to_collect' => '4800.0000', 'remaining' => '0.0000',
-        ]), $this->snapshot($order), 'order says nothing is due, the customer position says 4 800 is receivable');
+        $this->assertSame($writes, $this->writeFootprint());
+        $this->assertSame($before, $this->snapshot($order));
+        $this->assertSame(['0.0000', '0.0000', '0.0000'], [$before['receivable'], $before['to_collect'], $before['refund_due']]);
     }
 
-    /** FC033-D01, worst case: the whole sale was returned and refunded, and a full invoice can still be issued. */
-    public function test_defect_fc033_d01_a_fully_returned_and_refunded_order_can_still_be_invoiced_in_full(): void
+    /** G13 - FC033-D01, worst case: a fully returned and refunded sale can no longer be invoiced. */
+    public function test_g13_fc033_d01_a_fully_returned_and_refunded_order_cannot_be_invoiced(): void
     {
         [$order, $payment] = $this->settledSale();
         $this->refund($this->returnUnits($order, '10'), $payment, '12000')->assertSessionHasNoErrors();
 
-        $this->issue($this->draft($order));
+        $this->draftHttp($order)->assertSessionHasErrors('order');
 
         $snapshot = $this->snapshot($order);
-        $this->assertSame(['0.0000', '0.0000', '12000.0000', '12000.0000', '12000.0000'],
+        $this->assertSame(0, Invoice::query()->count());
+        $this->assertSame(['0.0000', '0.0000', '0.0000', '0.0000', '0.0000'],
             [$snapshot['net_sales'], $snapshot['remaining'], $snapshot['net_invoiced'], $snapshot['receivable'], $snapshot['to_collect']]);
     }
 
@@ -146,26 +142,21 @@ class SalesLifecycleCorrectionTest extends SalesLifecycleUatTestCase
         $this->assertSame(0, DB::table('payment_refunds')->count());
     }
 
-    /**
-     * FC033-D03 (DEFECT / functional gap, current behaviour pinned): only the POS writes the order's return warehouse, so
-     * a delivered back-office order can never be returned (hence never credited).
-     */
-    public function test_defect_fc033_d03_a_delivered_back_office_order_cannot_be_returned(): void
+    /** G14 - FC033-D03 (fixed in FC-03.3-R): a delivered back-office order is returned to the warehouse it left from. */
+    public function test_g14_fc033_d03_a_delivered_back_office_order_can_be_returned(): void
     {
         $order = $this->sale($this->individual);
         $this->pay($order, '12000.0000');
         $this->fulfillAll($order);
-        $before = $this->writeFootprint();
-
-        $this->web()->post(route('sales.orders.returns.store', $order), [
-            'client_operation_id' => (string) Str::uuid(), 'reason' => 'Retour QA', 'disposition' => 'restock',
-            'lines' => [['sales_order_line_id' => $order->lines()->first()->id, 'quantity' => '4']],
-        ])->assertSessionHasErrors('order');
-
         $this->web()->get(route('sales.orders.show', $order))->assertOk()->assertInertia(fn ($page) => $page->where('can.createReturn', true));
+
+        $return = $this->returnUnits($order, '4');
+
         $this->assertNull($order->fresh()->pos_warehouse_id);
-        $this->assertSame($before, $this->writeFootprint());
-        $this->assertSame($this->expected('12000', 10), $this->snapshot($order));
+        $this->assertSame($this->warehouse->id, (int) $return->warehouse_id);
+        $snapshot = $this->snapshot($order);
+        $this->assertSame(['7200.0000', '9.0000', '4800.0000', '0.0000'],
+            [$snapshot['net_sales'], $snapshot['on_hand'], $snapshot['refund_due'], $snapshot['to_collect']]);
     }
 
     private function reviseQuantity(SalesOrder $order, string $quantity): void

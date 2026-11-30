@@ -47,12 +47,9 @@ class SalesLifecyclePosAddendumTest extends PosTestCase
         $this->assertSame(['100.0000', '0.0000', '100.0000', '100.0000'], $this->afterComplement(false));
     }
 
-    /**
-     * FC033-D02 (DEFECT of visibility, current behaviour pinned): after an invoice, the unpaid complement is due on the
-     * order but is neither a receivable nor unbilled exposure until a replacement invoice version is issued.
-     */
-    public function test_defect_fc033_d02_an_unpaid_complement_after_invoicing_disappears_from_the_amount_to_collect(): void
+    /** G11b - FC033-D02 (fixed in FC-03.3-R): after an invoice, the unpaid complement stays to be collected as unbilled. */
+    public function test_g11b_fc033_d02_an_unpaid_complement_after_invoicing_stays_to_be_collected(): void
     {
-        $this->assertSame(['100.0000', '0.0000', '0.0000', '0.0000'], $this->afterComplement(true));
+        $this->assertSame(['100.0000', '0.0000', '100.0000', '100.0000'], $this->afterComplement(true));
     }
 }

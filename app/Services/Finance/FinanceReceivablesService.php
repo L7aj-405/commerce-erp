@@ -272,6 +272,41 @@ class FinanceReceivablesService
         return DB::query()->fromSub($amounts, 'coverage');
     }
 
+    /**
+     * O3 — confirmed orders WITHOUT any issued/superseded invoice on which more money is retained than the order is
+     * worth after received returns (or a downward revision): owed back to the customer before any invoice exists.
+     * `excess_raw` = (collections − refunds) − max(order TTC − received returns, 0). Only money allocated to the order
+     * counts: an unallocated advance is not a refund obligation. Invoiced orders are covered by their documents
+     * (over-collection above the invoice), so an order is never in both sources.
+     */
+    public function uninvoicedExcessQuery(Organization $organization, Carbon $asOf, ?Store $store): \Illuminate\Database\Query\Builder
+    {
+        $organizationId = (int) $organization->getKey();
+        $orders = $this->orderLedgerQuery($organization, $asOf, $store)
+            ->whereDate('sales_orders.sale_date', '<=', $asOf->toDateString())
+            ->whereNotExists(fn ($bill) => $bill->selectRaw('1')->from('invoices as bill')
+                ->whereColumn('bill.sales_order_id', 'sales_orders.id')->where('bill.organization_id', $organizationId)
+                ->whereIn('bill.status', [InvoiceStatus::Issued->value, InvoiceStatus::Superseded->value]));
+        $rows = DB::query()->fromSub($orders->toBase(), 'u')
+            ->select(['u.id as sales_order_id', 'u.order_number', 'u.customer_id', 'u.customer_name', 'u.customer_company', 'u.store_id', 'u.currency_code'])
+            ->selectRaw('ROUND(0 - u.outstanding_raw, 4) as excess_raw');
+
+        return DB::query()->fromSub($rows, 'excess')->where('excess.excess_raw', '>', 0);
+    }
+
+    /**
+     * @param  list<int>  $customerIds
+     * @param  list<int>  $storeIds
+     */
+    private function uninvoicedExcessRows(Organization $organization, Carbon $asOf, array $customerIds, array $storeIds): \Illuminate\Support\Collection
+    {
+        return $this->uninvoicedExcessQuery($organization, $asOf, null)
+            ->whereIn('excess.customer_id', $customerIds)->whereIn('excess.store_id', $storeIds)
+            ->whereRaw('excess.excess_raw >= ('.Money::payableThresholdSql('excess.currency_code').')')
+            ->groupBy('excess.customer_id', 'excess.currency_code')->select('excess.customer_id', 'excess.currency_code')
+            ->selectRaw('ROUND(COALESCE(SUM(excess.excess_raw), 0), 4) as owed')->get();
+    }
+
     /** Remaining amount of the uncovered part of invoiced orders as of a date (payable at the currency precision). */
     public function uncoveredUnbilledAsOf(Organization $organization, Carbon $asOf, ?Store $store): string
     {
@@ -470,9 +505,12 @@ class FinanceReceivablesService
         $absorbed = $this->absorbedRows($organization, $asOf, [$customerId], $storeIds)
             ->reduce(fn (string $sum, object $row) => Decimal::add($sum, (string) $row->absorbed), '0.0000');
 
+        $beforeInvoice = $this->uninvoicedExcessRows($organization, $asOf, [$customerId], $storeIds)
+            ->reduce(fn (string $sum, object $row) => Decimal::add($sum, (string) $row->owed), '0.0000');
+
         return [
             'receivable' => Decimal::normalize((string) ($invoices->receivable ?? '0')),
-            'overcollected' => $this->nonNegative(Decimal::subtract((string) ($invoices->overcollected ?? '0'), $absorbed)),
+            'overcollected' => Decimal::add($this->nonNegative(Decimal::subtract((string) ($invoices->overcollected ?? '0'), $absorbed)), $beforeInvoice),
             'unbilled' => Decimal::normalize((string) ($unbilled ?? '0')),
         ];
     }
@@ -578,6 +616,13 @@ class FinanceReceivablesService
                     Decimal::subtract($out[$id]['by_currency'][$currency]['overcollected'], (string) $row->absorbed));
             }
         }
+        // O3: money owed back on orders that are not invoiced, added to the invoice-level over-collection.
+        foreach ($this->uninvoicedExcessRows($organization, $asOf, $customerIds, $storeIds) as $row) {
+            $id = (int) $row->customer_id;
+            $currency = (string) $row->currency_code;
+            $out[$id]['by_currency'][$currency] ??= array_fill_keys($zero, '0.0000');
+            $out[$id]['by_currency'][$currency]['overcollected'] = Decimal::add($out[$id]['by_currency'][$currency]['overcollected'], (string) $row->owed);
+        }
         $result = [];
         foreach ($out as $id => $data) {
             $currencies = array_keys($data['by_currency']);
@@ -598,8 +643,13 @@ class FinanceReceivablesService
     {
         $absorbed = $this->uncoveredInvoicedQuery($organization, $asOf, $store)
             ->selectRaw('ROUND(COALESCE(SUM(coverage.absorbed_raw), 0), 4) as total')->value('total');
+        $beforeInvoice = $this->uninvoicedExcessQuery($organization, $asOf, $store)
+            ->selectRaw('ROUND(COALESCE(SUM(excess.excess_raw), 0), 4) as total')->value('total');
 
-        return $this->nonNegative(Decimal::subtract($this->invoiceOverpaymentAsOf($organization, $asOf, $store), (string) ($absorbed ?? '0')));
+        return Decimal::add(
+            $this->nonNegative(Decimal::subtract($this->invoiceOverpaymentAsOf($organization, $asOf, $store), (string) ($absorbed ?? '0'))),
+            (string) ($beforeInvoice ?? '0'),
+        );
     }
 
     /**
@@ -644,7 +694,12 @@ class FinanceReceivablesService
                 DB::raw("{$owed} as obligation"),
             ]);
 
-        return DB::query()->fromSub($invoiced, 'owed')
+        $beforeInvoice = $this->uninvoicedExcessQuery($organization, $asOf, $store)
+            ->selectRaw('NULL as id, NULL as invoice_number')
+            ->addSelect(['excess.customer_name', 'excess.customer_company', 'excess.sales_order_id', 'excess.store_id', 'excess.order_number', 'excess.customer_id', 'excess.currency_code'])
+            ->selectRaw('excess.excess_raw as obligation');
+
+        return DB::query()->fromSub($invoiced->unionAll($beforeInvoice), 'owed')
             ->orderByDesc('obligation')->orderBy('sales_order_id')
             ->paginate($perPage)->withQueryString()
             ->through(fn ($row) => [

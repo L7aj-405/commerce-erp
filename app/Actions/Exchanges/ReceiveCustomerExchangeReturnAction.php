@@ -4,6 +4,7 @@ namespace App\Actions\Exchanges;
 
 use App\Actions\Returns\ReceiveCustomerReturnAction;
 use App\Models\CustomerExchange;
+use App\Models\SalesOrder;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Sandbox\SandboxContext;
@@ -25,6 +26,8 @@ class ReceiveCustomerExchangeReturnAction
         return DB::transaction(function () use ($actor, $exchange) {
             $exchange = CustomerExchange::query()->where('organization_id', $exchange->organization_id)->where('store_id', $exchange->store_id)
                 ->whereKey($exchange->id)->lockForUpdate()->firstOrFail();
+            // Lock order: exchange -> sales order -> return. Taken before any plain read (return reception relies on it).
+            SalesOrder::query()->where('organization_id', $exchange->organization_id)->whereKey($exchange->sales_order_id)->lockForUpdate()->firstOrFail();
             if ($exchange->status !== 'awaiting_return_receipt') {
                 throw ValidationException::withMessages(['exchange' => 'Cet échange n’attend pas de réception.']);
             }

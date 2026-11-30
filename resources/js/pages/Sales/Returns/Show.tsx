@@ -23,7 +23,7 @@ type PaymentOption = {
 type Props = {
     customerReturn: any;
     creditSummary: { issued: string };
-    refundSummary: { refunded: string; remaining: string };
+    refundSummary: { refunded: string; remaining: string; eligible: string };
     payments: PaymentOption[];
     can: { receive: boolean; cancel: boolean; refund: boolean };
 };
@@ -44,7 +44,7 @@ export default function ReturnShow({
     const statusLabel: Record<string, string> = { draft: t("returns.draft"), received: t("returns.received"), cancelled: t("returns.cancelled") };
     const refund = useForm({
         payment_id: payments[0]?.id ?? 0,
-        amount: payments[0]?.suggested_amount ?? refundSummary.remaining,
+        amount: payments[0]?.suggested_amount ?? refundSummary.eligible,
         reason: "",
         client_operation_id: newOperationId(),
     });
@@ -266,8 +266,12 @@ export default function ReturnShow({
                     </div>
                 </Dialog>
 
+                {item.status === "received" && Number(refundSummary.remaining) > 0 && Number(refundSummary.eligible) <= 0 && (
+                    <p className="surface-card p-5 text-sm text-ink-muted">{t("returns.nothingOwed")}</p>
+                )}
+
                 {can.refund &&
-                    Number(refundSummary.remaining) > 0 &&
+                    Number(refundSummary.eligible) > 0 &&
                     payments.length > 0 && (
                         <section className="space-y-3 surface-card p-5">
                             <div>

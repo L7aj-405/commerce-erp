@@ -109,7 +109,7 @@ final class CustomerReadService
                 'invoiced_total' => 'Sum of issued invoices (TTC).',
                 'paid_total' => 'Sum of posted payment allocations on this customer\'s sales orders.',
                 'outstanding' => 'Invoice receivable, computed order by order: for each issued invoice, invoice total minus the credit notes and the net payments (payments minus refunds) of ITS OWN order, floored at zero per invoice, then summed. A payment on another order never reduces it. Same rule as the Finance receivables screens. Test Mode documents are excluded.',
-                'refund_obligation' => 'Money paid above the net of the same invoice (e.g. after a credit note) and therefore owed back to the customer; reported separately, never netted against other invoices.',
+                'refund_obligation' => 'Money retained above what the same order is worth (above its net invoice, e.g. after a credit note, or above its value after received returns when not invoiced yet) and therefore owed back to the customer; reported separately, never netted against other orders.',
                 'unbilled_outstanding' => 'Remaining balance of confirmed orders that have no issued invoice yet (commercial exposure, not a receivable). Disjoint from outstanding: an order is in exactly one of the two.',
                 'last_activity' => 'Most recent sales order date.',
             ],

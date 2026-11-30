@@ -25,8 +25,10 @@ use Illuminate\Support\Facades\DB;
  *  - receivable : sum per issued invoice of max(net invoice - net collections, 0), settlement precision.
  *  - overdue / undated / not_due / bands : receivable split on invoices.due_date against the overdue basis date. An invoice
  *      with no due date is "undated" - a due date is never invented.
- *  - unbilled : remaining balance of confirmed orders WITHOUT an issued invoice (a commercial exposure, not a receivable).
- *  - overcollected : money held above the net invoice = refund obligation owed TO the customer.
+ *  - unbilled : remaining balance of confirmed orders WITHOUT an issued invoice, plus the part an issued invoice does not
+ *      cover, such as a later POS complement (a commercial exposure, not a receivable).
+ *  - overcollected : money held above the net invoice, or above the value of a not-yet-invoiced order after its
+ *      received returns = refund obligation owed TO the customer. Never netted against another order's debt.
  *  - opening_balance : signed sum of POSTED customer opening balances effective on/before the date. It is neither revenue
  *      nor cash: no sale, VAT, invoice or bank receipt is created.
  *  - advances_available : posted customer advances (payments with customer_id) minus what was allocated to orders.

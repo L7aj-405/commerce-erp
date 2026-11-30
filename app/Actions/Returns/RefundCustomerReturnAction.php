@@ -7,6 +7,7 @@ use App\Models\CustomerReturn;
 use App\Models\Payment;
 use App\Models\PaymentAllocation;
 use App\Models\PaymentRefund;
+use App\Models\SalesOrder;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Finance\FinanceClosedPeriodGuard;
@@ -41,6 +42,10 @@ class RefundCustomerReturnAction
         }
 
         return DB::transaction(function () use ($actor, $customerReturn, $payment, $amount, $reason, $operationId) {
+            // The Sales Order is locked FIRST (same order as reception): two refunds of one order, even of different
+            // returns or payments, are serialized and each sees what the other already paid back.
+            $order = SalesOrder::query()->where('organization_id', $customerReturn->organization_id)
+                ->whereKey($customerReturn->sales_order_id)->lockForUpdate()->firstOrFail();
             $customerReturn = CustomerReturn::query()->where('organization_id', $customerReturn->organization_id)->where('store_id', $customerReturn->store_id)
                 ->whereKey($customerReturn->id)->lockForUpdate()->with(['organization', 'store', 'salesOrder', 'creditNotes'])->firstOrFail();
             if ($customerReturn->status !== 'received') {
@@ -66,6 +71,12 @@ class RefundCustomerReturnAction
             }
             if (Decimal::compare($amount, Decimal::subtract($allocation->amount, (string) $paymentRefunded)) > 0) {
                 throw ValidationException::withMessages(['amount' => 'Le remboursement dépasse le solde du paiement sélectionné.']);
+            }
+            // Only money actually owed back leaves the company: what is retained above the order's value after its
+            // received returns. A return on a partly paid order reduces the balance due instead.
+            $position = $this->payments->summary($order);
+            if (Decimal::compare($amount, Decimal::subtract($position['paid'], $position['commercial_total'])) > 0) {
+                throw ValidationException::withMessages(['amount' => __('returns.refund_exceeds_owed')]);
             }
             $refundDate = BusinessTime::today($customerReturn->organization);
             $this->periods->assertOpen($customerReturn->organization, $refundDate, 'refund_date');

@@ -1,6 +1,7 @@
 <?php
 
 return [
+    'refund_exceeds_owed' => 'Le remboursement dépasse le montant réellement dû au client sur cette commande.',
     'destination_required' => 'Choisissez l’entrepôt de réception pour :product.',
     'destination_not_allowed' => 'L’entrepôt choisi pour :product n’est pas autorisé (inactif, d’une autre organisation ou d’un autre magasin).',
     'destination_inactive' => 'L’entrepôt de réception de :product n’est plus actif. Annulez ce retour et recréez-le avec un autre entrepôt.',

@@ -34,7 +34,7 @@ type RefundRow = {
     financial_account: { id: number; name: string; code: string; type: string } | null;
     order: { id: number; order_number: string; customer_name: string | null; customer_company: string | null } | null;
 };
-type Obligation = { invoice_id: number; invoice_number: string; sales_order_id: number; order_number: string; customer_id: number | null; customer: string; currency_code: string; amount: string };
+type Obligation = { invoice_id: number | null; invoice_number: string | null; sales_order_id: number; order_number: string; customer_id: number | null; customer: string; currency_code: string; amount: string };
 type LinkData = { url: string | null; label: string; active: boolean };
 type Props = {
     organization: { id: number; name: string };
@@ -207,9 +207,9 @@ export default function FinanceEncaissements({ organization, period, periodLabel
                             <thead><tr><th className="px-4 py-2.5">{t('common.customer')}</th><th className="px-4 py-2.5">{t('p3.ref.col.source')}</th><th className="px-4 py-2.5">{t('p3.ref.col.status')}</th><th className="num px-4 py-2.5">{t('common.amount')}</th><th className="px-4 py-2.5"><span className="sr-only">{t('common.actions')}</span></th></tr></thead>
                             <tbody>
                                 {(obligations?.data ?? []).map((o) => (
-                                    <tr key={o.invoice_id}>
+                                    <tr key={o.sales_order_id}>
                                         <td className="px-4 py-2.5">{o.customer_id && can.accounts ? <Link href={withFinanceReturn(`/finance/clients/comptes/${o.customer_id}?section=summary`, current)}>{o.customer}</Link> : o.customer}</td>
-                                        <td className="px-4 py-2.5"><Link href={withFinanceReturn(`/invoices/${o.invoice_id}`, current)}>{o.invoice_number}</Link> · <Link href={withFinanceReturn(`/sales/orders/${o.sales_order_id}`, current)}>{o.order_number}</Link></td>
+                                        <td className="px-4 py-2.5">{o.invoice_id === null ? <span className="text-ink-muted">{t('fc.m.notInvoiced')}</span> : <Link href={withFinanceReturn(`/invoices/${o.invoice_id}`, current)}>{o.invoice_number}</Link>} · <Link href={withFinanceReturn(`/sales/orders/${o.sales_order_id}`, current)}>{o.order_number}</Link></td>
                                         <td className="px-4 py-2.5 text-warning">{t('p3.ref.status')}</td>
                                         <td className="num px-4 py-2.5 font-medium" dir="ltr">{formatMoney(o.amount, o.currency_code)}</td>
                                         <td className="px-4 py-2.5 text-end"><Link className="text-[13px] underline" href={withFinanceReturn(`/sales/orders/${o.sales_order_id}`, current)}>{t('p3.ref.openOrder')}</Link></td>

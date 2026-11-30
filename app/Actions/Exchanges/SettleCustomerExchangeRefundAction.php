@@ -5,6 +5,7 @@ namespace App\Actions\Exchanges;
 use App\Actions\Returns\RefundCustomerReturnAction;
 use App\Models\CustomerExchange;
 use App\Models\Payment;
+use App\Models\SalesOrder;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Sandbox\SandboxContext;
@@ -30,6 +31,8 @@ class SettleCustomerExchangeRefundAction
         return DB::transaction(function () use ($actor, $exchange, $payment, $amount, $reason, $operationId) {
             $exchange = CustomerExchange::query()->where('organization_id', $exchange->organization_id)->where('store_id', $exchange->store_id)
                 ->whereKey($exchange->id)->lockForUpdate()->firstOrFail();
+            // Lock order: exchange -> sales order -> return -> payment. Taken before any plain read.
+            SalesOrder::query()->where('organization_id', $exchange->organization_id)->whereKey($exchange->sales_order_id)->lockForUpdate()->firstOrFail();
             $replay = $exchange->customerReturn->refunds()->where('client_operation_id', $operationId)->exists();
             $target = Decimal::subtract('0.0000', $exchange->difference_amount);
             if (! $replay) {

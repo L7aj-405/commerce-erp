@@ -132,8 +132,9 @@ class RefundObligationTest extends SalesLifecycleUatTestCase
 
     public function test_an_unallocated_advance_is_not_a_refund_obligation(): void
     {
-        $this->web()->post(route('finance.clients.settlements.store'), ['customer_id' => $this->company->id, 'financial_account_id' => $this->cash->id,
-            'method' => 'cash', 'amount' => '500', 'payment_date' => '2026-11-30', 'client_operation_id' => (string) Str::uuid()])->assertSessionHasNoErrors();
+        $this->web()->post(route('finance.clients.accounts.settlement.store', $this->company), ['client_operation_id' => (string) Str::uuid(),
+            'financial_account_id' => $this->cash->id, 'method' => 'cash', 'amount' => '500', 'payment_date' => '2026-11-30', 'allocations' => []])
+            ->assertSessionHasNoErrors();
         $this->order();
 
         $this->assertPosition('10000', '0');
