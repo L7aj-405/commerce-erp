@@ -36,4 +36,7 @@ return [
     'app/Services/Finance/Export/FinanceMonthlySituationExcelExport.php::App\\Services\\Finance\\Export\\FinanceMonthlySituationExcelExport::money::round' => $xlsx,
     'app/Services/Finance/Export/FinanceSituationExcelExport.php::App\\Services\\Finance\\Export\\FinanceSituationExcelExport::amount::float-cast' => $xlsx,
     'app/Services/Finance/Export/FinanceSituationExcelExport.php::App\\Services\\Finance\\Export\\FinanceSituationExcelExport::amount::round' => $xlsx,
+    'app/Services/Finance/Export/FinanceInvoiceRegisterExcelExport.php::App\\Services\\Finance\\Export\\FinanceInvoiceRegisterExcelExport::number::float-cast' => $xlsx,
+    'app/Services/Finance/Export/FinanceInvoiceRegisterPdfExport.php::App\\Services\\Finance\\Export\\FinanceInvoiceRegisterPdfExport::widths::array_sum' => 'Sums the minimum column widths in millimetres to share a PDF page between columns; no amount is involved.',
+    'app/Services/Finance/Export/FinanceInvoiceRegisterPdfExport.php::App\\Services\\Finance\\Export\\FinanceInvoiceRegisterPdfExport::textWidth::ceil' => 'Rounds an estimated text width in millimetres up for the PDF column layout; the amount text is only measured.',
 ];

@@ -384,6 +384,27 @@ class DocumentSellerProfile
     }
 
     /**
+     * Identity block of an internal accounting report: the organization identity plus the other legal references already
+     * configured on the Document Profile. Only configured values are returned; the template prints nothing for the rest.
+     *
+     * @return array<string, mixed>
+     */
+    public function reportIdentity(Organization $organization): array
+    {
+        $profile = data_get($organization->settings, 'document_profile', []);
+
+        return $this->organizationIdentity($organization) + [
+            'fax' => $this->value($profile, 'fax'),
+            'website' => $this->value($profile, 'website'),
+            'patente_number' => $this->value($profile, 'patente_number'),
+            'additional_identifiers' => collect($profile['additional_identifiers'] ?? [])->map(fn ($item) => [
+                'label' => trim((string) ($item['label'] ?? '')),
+                'value' => trim((string) ($item['value'] ?? '')),
+            ])->filter(fn ($item) => $item['label'] !== '' && $item['value'] !== '')->values()->all(),
+        ];
+    }
+
+    /**
      * Apply the current presentation to a draft preview. Official documents use
      * the presentation frozen into their seller snapshot at issuance instead.
      *

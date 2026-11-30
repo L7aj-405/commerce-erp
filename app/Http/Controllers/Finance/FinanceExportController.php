@@ -3,23 +3,31 @@
 namespace App\Http\Controllers\Finance;
 
 use App\Http\Controllers\Controller;
+use App\Models\Organization;
 use App\Services\ActiveTenantContext;
+use App\Services\AuditLogger;
 use App\Services\Finance\Export\FinanceCaEncaisseExcelExport;
 use App\Services\Finance\Export\FinanceCaEncaisseFullPackageExport;
 use App\Services\Finance\Export\FinanceCaEncaisseInvoiceZipExport;
 use App\Services\Finance\Export\FinanceCaEncaissePdfExport;
+use App\Services\Finance\Export\FinanceInvoiceRegisterExcelExport;
+use App\Services\Finance\Export\FinanceInvoiceRegisterPdfExport;
+use App\Services\Finance\Export\FinanceInvoiceRegisterZipExport;
 use App\Services\Finance\Export\FinanceSituationExcelExport;
 use App\Services\Finance\Export\FinanceSituationPdfExport;
+use App\Services\Finance\Export\InvoiceRegisterColumns;
 use App\Services\Finance\Export\MergedInvoicePdfExport;
 use App\Services\Finance\FinanceAccessGuard;
 use App\Services\Finance\FinancePeriod;
+use App\Services\Finance\InvoiceRegisterFilters;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 /**
- * All three Finance exports require `finance.export` specifically — holding
+ * Every Finance export requires `finance.export` specifically — holding
  * only `finance.view` (read the dashboard) is not enough to download data.
  */
 class FinanceExportController extends Controller
@@ -165,6 +173,92 @@ class FinanceExportController extends Controller
 
         return response()->download($result['path'], $result['filename'], [
             'Content-Type' => 'application/zip',
+            'Cache-Control' => 'private, no-store, max-age=0',
+            'X-Content-Type-Options' => 'nosniff',
+        ])->deleteFileAfterSend(true);
+    }
+
+    /** Facturation register, XLSX: every invoice matching the page filters, all twelve columns. */
+    public function invoiceRegisterXlsx(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard, FinanceInvoiceRegisterExcelExport $export, AuditLogger $audit): BinaryFileResponse
+    {
+        [$organization, $filters] = $this->registerScope($request, $context, $guard);
+        $result = $export->build($organization, $filters);
+        $this->auditRegisterExport($audit, $request, $organization, $filters, 'xlsx', $result['rows']);
+
+        return $this->privateFile($result, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    }
+
+    /** Facturation register, PDF report: chosen columns (allow-listed, register order), orientation and totals row. */
+    public function invoiceRegisterPdf(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard, FinanceInvoiceRegisterPdfExport $export, AuditLogger $audit): Response
+    {
+        [$organization, $filters] = $this->registerScope($request, $context, $guard);
+        // "columns=" (nothing selected) is a refusal, never a request for the defaults.
+        if (array_key_exists('columns', $request->query()) && ! is_array($request->query('columns'))) {
+            throw ValidationException::withMessages(['columns' => 'Sélectionnez au moins une colonne.']);
+        }
+        $options = $request->validate([
+            'columns' => ['sometimes', 'required', 'array', 'min:1'],
+            'columns.*' => ['required', 'string', 'distinct', Rule::in(InvoiceRegisterColumns::keys())],
+            'orientation' => ['nullable', Rule::in(['portrait', 'landscape'])],
+            'totals' => ['nullable', 'boolean'],
+        ], ['columns.required' => 'Sélectionnez au moins une colonne.', 'columns.*.in' => 'Colonne inconnue.']);
+
+        $result = $export->build($organization, $filters, $options['columns'] ?? InvoiceRegisterColumns::defaults(),
+            $options['orientation'] ?? 'landscape', filter_var($options['totals'] ?? true, FILTER_VALIDATE_BOOLEAN));
+        $this->auditRegisterExport($audit, $request, $organization, $filters, 'pdf', $result['rows']);
+
+        return $this->download($result['bytes'], $result['filename'], 'application/pdf')
+            ->header('Cache-Control', 'private, no-store, max-age=0')->header('X-Content-Type-Options', 'nosniff');
+    }
+
+    /** One individual official PDF per matching invoice, in a ZIP. Read-only: nothing is issued, stamped or modified. */
+    public function invoiceRegisterZip(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard, FinanceInvoiceRegisterZipExport $export, AuditLogger $audit): BinaryFileResponse
+    {
+        [$organization, $filters] = $this->registerScope($request, $context, $guard);
+        $result = $export->build($organization, $filters);
+        $this->auditRegisterExport($audit, $request, $organization, $filters, 'zip', $result['rows']);
+
+        return $this->privateFile($result, 'application/zip');
+    }
+
+    /**
+     * Viewing authorization AND finance.export, then strictly validated filters: an export never silently widens a
+     * selection because a parameter was unusable.
+     *
+     * @return array{Organization, InvoiceRegisterFilters}
+     */
+    private function registerScope(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard): array
+    {
+        $organization = $context->organizationOrFail();
+        $guard->authorizeView($request->user(), $organization);
+        $guard->authorizeExport($request->user(), $organization);
+        $request->validate(['month' => ['nullable', 'string', 'date_format:Y-m'], 'store_id' => ['nullable', 'integer']]);
+
+        [$filters, $errors] = InvoiceRegisterFilters::fromInput(
+            $this->period($request),
+            $guard->resolveStore($organization, $request->query('store_id')),
+            $request->query(),
+        );
+        if ($errors !== []) {
+            throw ValidationException::withMessages($errors);
+        }
+
+        return [$organization, $filters];
+    }
+
+    /** Audit scope only: format, filters and invoice count, never the exported data. */
+    private function auditRegisterExport(AuditLogger $audit, Request $request, Organization $organization, InvoiceRegisterFilters $filters, string $format, int $rows): void
+    {
+        $audit->record('finance_clients.invoice_register_exported', $request->user(), $organization, $filters->store, null, newValues: [
+            'format' => $format, 'filters' => ['month' => $filters->period->month] + $filters->toQuery(), 'row_count' => $rows,
+        ]);
+    }
+
+    /** @param  array{path: string, filename: string}  $result  a private temporary file, deleted once sent */
+    private function privateFile(array $result, string $mime): BinaryFileResponse
+    {
+        return response()->download($result['path'], $result['filename'], [
+            'Content-Type' => $mime,
             'Cache-Control' => 'private, no-store, max-age=0',
             'X-Content-Type-Options' => 'nosniff',
         ])->deleteFileAfterSend(true);
