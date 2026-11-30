@@ -10,7 +10,6 @@ use App\Models\InventoryMovement;
 use App\Models\SalesOrder;
 use App\Models\User;
 use App\Models\Warehouse;
-
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Tests\Support\SalesLifecycleUatTestCase;

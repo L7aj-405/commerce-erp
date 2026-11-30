@@ -132,7 +132,7 @@ final class McpInvoiceIssueService
     }
 
     /**
-     * @param array<string, mixed> $payment
+     * @param  array<string, mixed>  $payment
      * @return list<array<string, mixed>>
      */
     private function issues(ValidationException $exception, SalesOrder $order, array $payment, ?Invoice $existing): array

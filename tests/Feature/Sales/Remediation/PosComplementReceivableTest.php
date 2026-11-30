@@ -29,6 +29,7 @@ use App\Support\Decimal;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Tests\Support\PosTestCase;
 
 /** FC-03.3-R / FC033-D02: a POS complement added after the invoice stays visible, once, until it is paid. */
@@ -341,7 +342,7 @@ class PosComplementReceivableTest extends PosTestCase
         $this->complement($this->small);
         $this->assertFigures('0', '1500');
 
-        $this->expectException(\Illuminate\Validation\ValidationException::class);
+        $this->expectException(ValidationException::class);
         $this->complement($this->small);
     }
 }

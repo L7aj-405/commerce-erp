@@ -3,6 +3,7 @@
 namespace Tests\Feature\Sales\Remediation;
 
 use App\Actions\Sales\ConfirmSalesOrderAction;
+use App\Models\Customer;
 use App\Models\CustomerReturn;
 use App\Models\Payment;
 use App\Models\ProductVariant;
@@ -10,10 +11,11 @@ use App\Models\SalesOrder;
 use App\Models\User;
 use App\Services\CustomerFinancialSummary;
 use App\Services\Finance\CustomerCreditGuard;
-use App\Services\Finance\FinancePeriod;
 use App\Services\Finance\FinanceMonthlyReportService;
+use App\Services\Finance\FinancePeriod;
 use App\Services\Finance\FinanceReceivablesService;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -33,7 +35,7 @@ class RefundObligationTest extends SalesLifecycleUatTestCase
     }
 
     /** A delivered ordinary order of 10 000 MAD (10 x 1 000). */
-    private function order(string $paid = '0', ?\App\Models\Customer $customer = null): SalesOrder
+    private function order(string $paid = '0', ?Customer $customer = null): SalesOrder
     {
         $order = $this->createDraftOrder($this->owner, $this->org, $this->store, $customer ?? $this->company, ['sale_date' => '2026-11-30']);
         $this->addCatalogLine($this->owner, $order, $this->plain, $this->warehouse, ['quantity' => '10']);
@@ -70,7 +72,7 @@ class RefundObligationTest extends SalesLifecycleUatTestCase
     }
 
     /** Amount to collect and amount owed back, identical on every read model. */
-    private function assertPosition(string $collect, string $owed, ?\App\Models\Customer $customer = null): void
+    private function assertPosition(string $collect, string $owed, ?Customer $customer = null): void
     {
         $customer ??= $this->company;
         [$collect, $owed] = [$this->money($collect), $this->money($owed)];
@@ -176,7 +178,7 @@ class RefundObligationTest extends SalesLifecycleUatTestCase
         $this->refundHttp($other, '1000', $operation)->assertSessionHasNoErrors();
         $this->refundHttp($other, '1000', $operation)->assertSessionHasNoErrors();
         $this->refundHttp($other, '0.01')->assertSessionHasErrors('amount');
-        $this->assertSame(1, \Illuminate\Support\Facades\DB::table('payment_refunds')->count());
+        $this->assertSame(1, DB::table('payment_refunds')->count());
     }
 
     public function test_multiple_returns_refunds_and_orders_never_offset_each_other(): void

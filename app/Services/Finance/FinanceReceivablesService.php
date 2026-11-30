@@ -14,6 +14,7 @@ use App\Support\Money;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\LazyCollection;
 
@@ -298,7 +299,7 @@ class FinanceReceivablesService
      * @param  list<int>  $customerIds
      * @param  list<int>  $storeIds
      */
-    private function uninvoicedExcessRows(Organization $organization, Carbon $asOf, array $customerIds, array $storeIds): \Illuminate\Support\Collection
+    private function uninvoicedExcessRows(Organization $organization, Carbon $asOf, array $customerIds, array $storeIds): Collection
     {
         return $this->uninvoicedExcessQuery($organization, $asOf, null)
             ->whereIn('excess.customer_id', $customerIds)->whereIn('excess.store_id', $storeIds)
@@ -357,7 +358,7 @@ class FinanceReceivablesService
      * @param  list<int>  $customerIds
      * @param  list<int>  $storeIds
      */
-    private function absorbedRows(Organization $organization, Carbon $asOf, array $customerIds, array $storeIds): \Illuminate\Support\Collection
+    private function absorbedRows(Organization $organization, Carbon $asOf, array $customerIds, array $storeIds): Collection
     {
         return $this->uncoveredInvoicedQuery($organization, $asOf, null)
             ->whereIn('coverage.customer_id', $customerIds)->whereIn('coverage.store_id', $storeIds)

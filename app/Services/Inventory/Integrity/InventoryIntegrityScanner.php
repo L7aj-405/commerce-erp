@@ -14,6 +14,7 @@ use App\Models\InventoryReservation;
 use App\Models\SalesOrderInventoryAllocation;
 use App\Models\SalesOrderProcurement;
 use App\Support\InventoryQuantity;
+use Illuminate\Contracts\Database\Query\Expression;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -273,7 +274,7 @@ class InventoryIntegrityScanner
             });
     }
 
-    private function query(string $table, ?string $alias = null, string|\Illuminate\Contracts\Database\Query\Expression|null $warehouseColumn = null, ?string $variantColumn = null): Builder
+    private function query(string $table, ?string $alias = null, string|Expression|null $warehouseColumn = null, ?string $variantColumn = null): Builder
     {
         $prefix = $alias === null ? '' : "{$alias}.";
 
