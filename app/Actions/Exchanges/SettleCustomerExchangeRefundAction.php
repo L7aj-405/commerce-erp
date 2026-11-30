@@ -44,7 +44,7 @@ class SettleCustomerExchangeRefundAction
                 }
             }
 
-            $refund = $this->refunds->execute($actor, $exchange->customerReturn, $payment, $amount, $reason, $operationId);
+            $refund = $this->refunds->execute($actor, $exchange->customerReturn, $payment, $amount, $reason, $operationId, exchangeSettlement: true);
             if ($replay) {
                 return $exchange->fresh(['payments', 'customerReturn.refunds']);
             }

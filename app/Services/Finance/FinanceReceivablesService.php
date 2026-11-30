@@ -252,6 +252,11 @@ class FinanceReceivablesService
             ->leftJoinSub($this->creditedQuery($organization, $asOf), 'credits', 'credits.sales_order_id', '=', 'led.id')
             ->leftJoinSub($complements, 'complements', 'complements.sales_order_id', '=', 'led.id')
             ->whereNull('eff.sandbox_id')->where('eff.status', InvoiceStatus::Issued->value)->whereDate('eff.invoice_date', '<=', $date)
+            // Only an order with a complement or a commercial revision can have an uncovered part.
+            ->where(fn ($candidate) => $candidate->whereNotNull('led.current_revision_id')
+                ->orWhereExists(fn ($line) => $line->selectRaw('1')->from('sales_order_lines as al')
+                    ->whereColumn('al.sales_order_id', 'led.id')->whereColumn('al.organization_id', 'led.organization_id')
+                    ->whereNotNull('al.sales_order_addendum_id')))
             ->when($store, fn ($query) => $query->where('eff.store_id', $store->getKey()))
             ->select(['led.id as sales_order_id', 'led.order_number', 'led.due_date', 'eff.customer_id', 'eff.store_id', 'eff.currency_code'])
             ->selectRaw('led.net_paid_raw as paid_raw')

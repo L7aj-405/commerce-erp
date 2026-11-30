@@ -122,7 +122,7 @@ export default function ReturnsIndex({ returns, searchUrl }: Props) {
                                     <p className="text-[13px] text-ink-muted">
                                         {t('returns.invoiceDelivered')
                                             .replace('{invoice}', row.invoice_numbers.join(', ') || '—')
-                                            .replace('{date}', formatDate(row.fulfilled_at))}
+                                            .replace('{date}', row.fulfilled_at ? formatDate(row.fulfilled_at) : '—')}
                                     </p>
                                     <div className="mt-1.5">
                                         {row.return_state === 'available' ? (

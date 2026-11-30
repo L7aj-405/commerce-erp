@@ -4,7 +4,6 @@ namespace App\Actions\Returns;
 
 use App\Enums\InvoiceStatus;
 use App\Enums\SalesOrderFulfillmentStatus;
-use App\Enums\SalesOrderStatus;
 use App\Models\CustomerReturn;
 use App\Models\CustomerReturnLine;
 use App\Models\Invoice;
@@ -52,7 +51,7 @@ class CreateCustomerReturnAction
             $fulfilled = $order->fulfillment_status === SalesOrderFulfillmentStatus::Fulfilled && $order->fulfilled_at;
             $partly = $order->fulfillment_status === SalesOrderFulfillmentStatus::PartiallyFulfilled
                 && collect($delivered)->contains(fn (string $quantity) => Decimal::compare($quantity, '0') > 0);
-            if ($order->status !== SalesOrderStatus::Confirmed || (! $fulfilled && ! $partly)) {
+            if (! $fulfilled && ! $partly) {
                 throw ValidationException::withMessages(['order' => 'Seule une commande physiquement livrée peut faire l’objet d’un retour.']);
             }
             if (! in_array($disposition, ['restock', 'damaged'], true)) {

@@ -48,7 +48,7 @@ class CustomerReturnController extends Controller
         if ($search === '') {
             return response()->json(['data' => []]);
         }
-        $orders = SalesOrder::query()->where('organization_id', $organization->id)->where('store_id', $store->id)->where('status', 'confirmed')
+        $orders = SalesOrder::query()->where('organization_id', $organization->id)->where('store_id', $store->id)
             ->whereIn('fulfillment_status', ['fulfilled', 'partially_fulfilled'])
             ->where(fn ($query) => $query->where('order_number', 'like', "%{$search}%")->orWhere('customer_name', 'like', "%{$search}%")
                 ->orWhereHas('invoices', fn ($invoice) => $invoice->where('invoice_number', 'like', "%{$search}%")))
@@ -58,7 +58,7 @@ class CustomerReturnController extends Controller
         return response()->json(['data' => $orders->map(function (SalesOrder $order) use ($policies, $returnable) {
             $policy = $policies->evaluate($order);
 
-            return ['id' => $order->id, 'order_number' => $order->order_number, 'customer_name' => $order->customer_name, 'fulfilled_at' => $order->fulfilled_at?->toIso8601String(), 'deadline' => $policy['deadline'], 'eligible' => $policy['within_policy'], 'returns_enabled' => $policy['enabled'], 'status' => $policy['status'], 'return_state' => $returnable->for($order)['state'], 'invoice_numbers' => $order->invoices->pluck('invoice_number')->filter()->values()];
+            return ['id' => $order->id, 'order_number' => $order->order_number, 'customer_name' => $order->customer_name, 'fulfilled_at' => $policy['fulfilled_at'], 'deadline' => $policy['deadline'], 'eligible' => $policy['within_policy'], 'returns_enabled' => $policy['enabled'], 'status' => $policy['status'], 'return_state' => $returnable->for($order)['state'], 'invoice_numbers' => $order->invoices->pluck('invoice_number')->filter()->values()];
         })->values()]);
     }
 

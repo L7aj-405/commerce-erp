@@ -4,6 +4,7 @@ namespace Tests\Feature\Sales\Remediation;
 
 use App\Actions\Sales\ConfirmSalesOrderAction;
 use App\Models\Customer;
+use App\Models\CustomerExchange;
 use App\Models\CustomerReturn;
 use App\Models\Payment;
 use App\Models\ProductVariant;
@@ -194,6 +195,29 @@ class RefundObligationTest extends SalesLifecycleUatTestCase
 
         $this->assertPosition('10000', '2000');
         $this->assertOrganizationOwes('2000');
+    }
+
+    public function test_an_exchange_on_a_partly_paid_sale_keeps_its_existing_difference_refund(): void
+    {
+        $order = $this->counterSale($this->company);
+        $this->issue($this->draft($order));
+        $this->web()->post(route('payments.reverse', Payment::query()->sole()), ['reason' => 'QA'])->assertSessionHasNoErrors();
+        $payment = $this->pay($order->fresh(), '6000.0000');
+        $this->web()->post(route('sales.orders.exchanges.store', $order), ['client_operation_id' => (string) Str::uuid(), 'reason' => 'Échange QA',
+            'disposition' => 'restock', 'returned_items' => [['sales_order_line_id' => $order->lines()->first()->id, 'quantity' => '4']],
+            'replacement_items' => [['product_variant_id' => $this->variant->id, 'quantity' => '2']]])->assertSessionHasNoErrors();
+        $exchange = CustomerExchange::query()->sole();
+        $this->web()->post(route('sales.exchanges.receive', $exchange))->assertSessionHasNoErrors();
+        $this->web()->post(route('sales.exchanges.fulfill', $exchange))->assertSessionHasNoErrors();
+        $refund = fn (string $route, $target) => $this->web()->post(route($route, $target), ['payment_id' => $payment->id, 'amount' => '2400',
+            'reason' => 'QA', 'client_operation_id' => (string) Str::uuid()]);
+
+        $refund('sales.returns.refunds.store', $exchange->customerReturn)->assertSessionHasErrors('amount');
+        $refund('sales.exchanges.refunds.store', $exchange)->assertSessionHasNoErrors();
+
+        $this->assertSame('completed', $exchange->fresh()->status);
+        // 12 000 - 4 800 + 2 400 = 9 600 owed on the order, 3 600 retained: 6 000 stays visibly to be collected.
+        $this->assertPosition('6000', '0');
     }
 
     public function test_reversing_the_payment_removes_the_obligation(): void

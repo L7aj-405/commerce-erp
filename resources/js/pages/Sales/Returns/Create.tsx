@@ -161,7 +161,7 @@ export default function ReturnCreate({
                     </p>
                     <p className="text-sm">
                         {t("returns.deliveredOn")} :{" "}
-                        {formatDate(order.fulfilled_at)} ·{" "}
+                        {policy.fulfilled_at ? formatDate(policy.fulfilled_at) : "—"} ·{" "}
                         {t("returns.allowedUntil")} :{" "}
                         {policy.deadline ? formatDate(policy.deadline) : "—"}
                     </p>

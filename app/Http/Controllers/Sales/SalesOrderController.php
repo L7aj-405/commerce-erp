@@ -247,8 +247,7 @@ class SalesOrderController extends Controller
         $receivedReturns = $returns->where('status', 'received');
         $returnSummary = $this->returnSummary($order, $receivedReturns);
         $completion = $completionEligibility->evaluate(request()->user(), $order);
-        $returnState = $order->status === SalesOrderStatus::Confirmed
-            && in_array($order->fulfillment_status, [SalesOrderFulfillmentStatus::Fulfilled, SalesOrderFulfillmentStatus::PartiallyFulfilled], true)
+        $returnState = in_array($order->fulfillment_status, [SalesOrderFulfillmentStatus::Fulfilled, SalesOrderFulfillmentStatus::PartiallyFulfilled], true)
             ? app(ReturnableQuantities::class)->for($order)['state']
             : null;
         // Nothing delivered yet on a partly shipped order: no return notice at all.
