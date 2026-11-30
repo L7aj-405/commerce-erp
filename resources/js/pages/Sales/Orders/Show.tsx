@@ -260,6 +260,7 @@ type Props = {
     revisions: Revision[];
     activeCorrection: ActiveCorrection | null;
     pendingReplacementInvoice: boolean;
+    invoiceBlockedReason: string | null;
     invoiceStaleAfterCompletion: boolean;
     addenda: Addendum[];
     customerReturns: any[];
@@ -310,7 +311,7 @@ function Card({ label: l, children }: { label: string; children: ReactNode }) {
     );
 }
 
-export default function ShowOrder({ order, paymentSummary, payments, refunds, financialAccounts, documents, awaitingReplenishment, fulfillmentRouting, procurement, procurementPlan, fulfillment, transferRequests, revisions, activeCorrection, pendingReplacementInvoice, invoiceStaleAfterCompletion, addenda, customerReturns, customerExchanges, returnPolicy, returnState, commercialSummary, marginSummary, salespersons, completionEligibility, posDraft, can }: Props) {
+export default function ShowOrder({ order, paymentSummary, payments, refunds, financialAccounts, documents, awaitingReplenishment, fulfillmentRouting, procurement, procurementPlan, fulfillment, transferRequests, revisions, activeCorrection, pendingReplacementInvoice, invoiceBlockedReason, invoiceStaleAfterCompletion, addenda, customerReturns, customerExchanges, returnPolicy, returnState, commercialSummary, marginSummary, salespersons, completionEligibility, posDraft, can }: Props) {
     const { t } = useI18n();
     const businessToday = useBusinessToday();
     const [confirmCancel, setConfirmCancel] = useState(false);
@@ -348,7 +349,8 @@ export default function ShowOrder({ order, paymentSummary, payments, refunds, fi
     const showConfirm = order.status === 'draft' && !activeCorrection && Boolean(can.confirm);
     const showComplete = Boolean(can.completePos);
     const showContinueInvoice = Boolean(activeInvoice && activeInvoice.status === 'draft');
-    const showCreateInvoice = documentableStatus && (!activeInvoice || Boolean(pendingReplacementInvoice)) && Boolean(can.createInvoice);
+    const wantsInvoice = documentableStatus && (!activeInvoice || Boolean(pendingReplacementInvoice)) && Boolean(can.createInvoice);
+    const showCreateInvoice = wantsInvoice && !invoiceBlockedReason;
     const primaryAction = showContinueCorrection
         ? 'correction'
         : showConfirm
@@ -919,7 +921,7 @@ export default function ShowOrder({ order, paymentSummary, payments, refunds, fi
                             <p className="font-semibold text-ink">{invoiceStaleAfterCompletion ? t('orders.show.completedAfterInvoice') : t('orders.show.correctedNeedsInvoice')}</p>
                             <p className="mt-1 text-sm text-ink-muted">{t('orders.show.historicalInvoiceHelp')}</p>
                         </div>
-                        {documentableStatus && can.createInvoice && (
+                        {documentableStatus && can.createInvoice && !invoiceBlockedReason && (
                             <Button
                                 loading={createInvoice.processing}
                                 loadingText={t('common.creating')}
@@ -930,10 +932,15 @@ export default function ShowOrder({ order, paymentSummary, payments, refunds, fi
                         )}
                     </div>
                 )}
+                {wantsInvoice && invoiceBlockedReason && (
+                    <div className="mt-3">
+                        <Alert tone="warning">{invoiceBlockedReason}</Alert>
+                    </div>
+                )}
                 {documents.invoices.length === 0 && !pendingReplacementInvoice && (
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                         <p className="text-sm text-ink-muted">{t('orders.show.noInvoice')}</p>
-                        {documentableStatus && can.createInvoice && (
+                        {documentableStatus && can.createInvoice && !invoiceBlockedReason && (
                             <Button loading={createInvoice.processing} loadingText={t('common.creating')} onClick={() => createInvoice.post(`/sales/orders/${order.id}/invoices`)}>
                                 {t('orders.show.createAnInvoice')}
                             </Button>

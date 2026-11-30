@@ -16,6 +16,7 @@ use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\SalesOrder;
 use App\Services\ActiveTenantContext;
+use App\Services\Documents\InvoiceEligibility;
 use App\Services\DocumentSellerProfile;
 use App\Services\DocumentStampRenderer;
 use App\Services\DocumentValueFormatter;
@@ -227,6 +228,8 @@ class InvoiceController extends Controller
             'orderExpandedAfterInvoice' => $orderExpandedAfterInvoice,
             'creditNotes' => $creditNotes,
             'creditSummary' => ['credited' => $credited, 'net' => $netAfterCredits, 'receivable' => $receivable, 'refund_obligation' => $refundObligation, 'state' => Decimal::compare($credited, '0') === 0 ? 'none' : (Decimal::compare($credited, $invoice->total_incl_tax) >= 0 ? 'full' : 'partial')],
+            // FC033-D01: the same server rule IssueInvoiceAction enforces, so the button states why it would be refused.
+            'issueBlockedReason' => $invoice->status === InvoiceStatus::Draft ? app(InvoiceEligibility::class)->refusalReason($invoice->salesOrder) : null,
             'mailConfigured' => $mail->isConfigured($invoice->organization),
             'stamp' => [
                 'applied' => $stampRenderable,

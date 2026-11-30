@@ -13,6 +13,7 @@ use App\Models\PaymentRefund;
 use App\Models\SalesOrder;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\Documents\InvoiceEligibility;
 use App\Services\DocumentSellerProfile;
 use App\Services\DocumentSnapshotVerifier;
 use App\Services\DocumentTemplateRegistry;
@@ -47,6 +48,7 @@ class IssueInvoiceAction
         private readonly FinanceClosedPeriodGuard $periods,
         private readonly PolicyResolver $policies,
         private readonly CustomerInvoicingPolicyResolver $invoicingPolicy,
+        private readonly InvoiceEligibility $eligibility,
     ) {}
 
     public function execute(User $actor, Invoice $invoice): Invoice
@@ -54,13 +56,15 @@ class IssueInvoiceAction
         $this->authorizeInvoice($actor, $invoice, 'invoices.issue');
 
         return DB::transaction(function () use ($actor, $invoice) {
+            // The Sales Order is locked FIRST (the order -> document order used by return creation and reception), so
+            // eligibility below is read after any concurrent return reception of this order has committed, or it waits.
+            $order = SalesOrder::query()->where('organization_id', $invoice->organization_id)->whereKey($invoice->sales_order_id)->lockForUpdate()->firstOrFail();
             $invoice = Invoice::query()->where('organization_id', $invoice->organization_id)->where('store_id', $invoice->store_id)
                 ->whereKey($invoice->getKey())->lockForUpdate()->with(['organization', 'store', 'salesOrder.lines', 'lines'])->firstOrFail();
             if ($invoice->status !== InvoiceStatus::Draft) {
                 throw ValidationException::withMessages(['invoice' => 'Only a draft Invoice can be issued.']);
             }
             $test = $invoice->sandbox_id !== null;
-            $order = SalesOrder::query()->where('organization_id', $invoice->organization_id)->whereKey($invoice->sales_order_id)->lockForUpdate()->firstOrFail();
             if (! in_array($order->status, $test ? [SalesOrderStatus::Draft, SalesOrderStatus::Confirmed] : [SalesOrderStatus::Confirmed], true)) {
                 throw ValidationException::withMessages(['order' => 'The source Sales Order is no longer eligible for invoicing.']);
             }
@@ -80,6 +84,9 @@ class IssueInvoiceAction
                 ->when($invoice->corrected_invoice_id, fn ($query, $id) => $query->where('id', '!=', $id))
                 ->exists()) {
                 throw ValidationException::withMessages(['order' => 'This Sales Order already has an issued full Invoice.']);
+            }
+            if (($refusal = $this->eligibility->refusalReason($order)) !== null) {
+                throw ValidationException::withMessages(['invoice' => $refusal]);
             }
             // Payments are not sandboxed: a Test invoice has no settlement gate
             // and touches no payment row.

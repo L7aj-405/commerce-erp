@@ -8,11 +8,13 @@ use App\Enums\InvoiceStatus;
 use App\Models\CreditNote;
 use App\Models\CustomerReturn;
 use App\Models\InventoryMovement;
+use App\Models\SalesOrder;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\CreditNoteNumberGenerator;
 use App\Services\Finance\FinanceClosedPeriodGuard;
 use App\Services\InventoryBalanceLocker;
+use App\Services\Returns\CreditNoteDrafter;
 use App\Services\SalesOrderPaymentCalculator;
 use App\Services\Sandbox\SandboxContext;
 use App\Support\BusinessTime;
@@ -29,6 +31,7 @@ class ReceiveCustomerReturnAction
         private readonly CreateReturnCommissionReversalsAction $commissionReversals,
         private readonly AuditLogger $audit,
         private readonly FinanceClosedPeriodGuard $periods,
+        private readonly CreditNoteDrafter $creditNotes,
     ) {}
 
     public function execute(User $actor, CustomerReturn $customerReturn): CustomerReturn
@@ -39,6 +42,10 @@ class ReceiveCustomerReturnAction
         abort_unless($actor->hasPermission($customerReturn->organization_id, 'sales_returns.receive'), 403);
 
         return DB::transaction(function () use ($actor, $customerReturn) {
+            // The Sales Order is locked FIRST: reception serializes with invoice drafting and issuance (FC033-D01) and
+            // with refunds of the same order. It is the first read of the transaction, so later reads see committed data.
+            $order = SalesOrder::query()->where('organization_id', $customerReturn->organization_id)
+                ->whereKey($customerReturn->sales_order_id)->lockForUpdate()->with(['organization', 'store'])->firstOrFail();
             $customerReturn = CustomerReturn::query()->where('organization_id', $customerReturn->organization_id)->where('store_id', $customerReturn->store_id)
                 ->whereKey($customerReturn->id)->lockForUpdate()->with(['organization', 'store', 'warehouse', 'lines.productVariant', 'creditNotes.lines', 'creditNotes.invoice'])->firstOrFail();
             if ($customerReturn->status === 'received') {
@@ -46,6 +53,11 @@ class ReceiveCustomerReturnAction
             }
             if ($customerReturn->status !== 'draft') {
                 throw ValidationException::withMessages(['return' => 'Seul un retour brouillon peut être réceptionné.']);
+            }
+            // An invoice issued after this return was opened (nothing was received yet, so that was legitimate) has no
+            // credit note drafted for it: it is drafted here and issued below with the others.
+            if ($this->creditNotes->draftMissing($actor, $customerReturn, $order) > 0) {
+                $customerReturn->load(['creditNotes.lines', 'creditNotes.invoice']);
             }
             if ($customerReturn->creditNotes->isNotEmpty()) {
                 abort_unless($actor->hasPermission($customerReturn->organization_id, 'credit_notes.issue'), 403);

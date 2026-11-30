@@ -41,6 +41,7 @@ use App\Services\Procurement\SalesOrderProcurementPlanner;
 use App\Services\Procurement\SupplierCatalogQuery;
 use App\Services\ProductPriceResolver;
 use App\Services\ReturnPolicyService;
+use App\Services\Documents\InvoiceEligibility;
 use App\Services\Returns\ReturnableQuantities;
 use App\Services\SalesMarginReportService;
 use App\Services\SalesOrderPaymentCalculator;
@@ -307,6 +308,8 @@ class SalesOrderController extends Controller
             ],
             'activeCorrection' => $activeCorrection,
             'pendingReplacementInvoice' => $pendingReplacementInvoice,
+            // FC033-D01: why a full invoice cannot be created for this order (same rule as the invoicing actions).
+            'invoiceBlockedReason' => app(InvoiceEligibility::class)->refusalReason($order),
             'invoiceStaleAfterCompletion' => $invoiceStaleAfterCompletion,
             'customerReturns' => $returns,
             'returnState' => $returnState,

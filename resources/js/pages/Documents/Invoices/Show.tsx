@@ -119,6 +119,7 @@ type Props = {
     currentVersion: HistoryEntry | null;
     orderExpandedAfterInvoice: boolean;
     relatedOrderPaymentSummary: { paid: string; collected: string; refunded: string; net: string; remaining: string; status: string };
+    issueBlockedReason: string | null;
     creditNotes: { id: number; credit_note_number: string; credit_note_date: string; total_incl_tax: string }[];
     creditSummary: { credited: string; net: string; receivable: string; refund_obligation: string; state: 'none' | 'partial' | 'full' };
     sharing: Sharing | null;
@@ -149,6 +150,7 @@ export default function InvoiceShow({
     currentVersion,
     orderExpandedAfterInvoice,
     relatedOrderPaymentSummary,
+    issueBlockedReason,
     creditNotes,
     creditSummary,
     sharing,
@@ -467,7 +469,7 @@ export default function InvoiceShow({
                                                 loading={issueForm.processing}
                                                 loadingText={t('common.loading')}
                                                 onClick={() => setConfirmIssue(true)}
-                                                disabled={issueBlockedByPayment}
+                                                disabled={issueBlockedByPayment || Boolean(issueBlockedReason)}
                                             >
                                                 {isReplacement ? t('invoices.issueReplacement') : t('invoices.issue')}
                                             </Button>
@@ -501,7 +503,12 @@ export default function InvoiceShow({
                                                     </div>
                                                 </div>
                                             </Dialog>
-                                            {issueBlockedByPayment && (
+                                            {issueBlockedReason && (
+                                                <p role="alert" className="rounded-field border border-warning/30 bg-warning-soft/50 px-3 py-2 text-xs font-medium text-warning">
+                                                    {issueBlockedReason}
+                                                </p>
+                                            )}
+                                            {issueBlockedByPayment && !issueBlockedReason && (
                                                 <div className="rounded-field border border-warning/30 bg-warning-soft/50 px-3 py-2 text-xs text-warning">
                                                     <p className="font-medium">
                                                         {t('invoices.fullPaymentRequired')}

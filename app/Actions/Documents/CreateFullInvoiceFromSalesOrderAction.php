@@ -14,6 +14,7 @@ use App\Models\PaymentAllocation;
 use App\Models\SalesOrder;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\Documents\InvoiceEligibility;
 use App\Services\DocumentSellerProfile;
 use App\Services\DocumentSnapshotVerifier;
 use App\Services\DocumentTemplateRegistry;
@@ -30,6 +31,7 @@ class CreateFullInvoiceFromSalesOrderAction
         private readonly DocumentSellerProfile $sellerProfile,
         private readonly DocumentTemplateRegistry $templates,
         private readonly AuditLogger $audit,
+        private readonly InvoiceEligibility $eligibility,
     ) {}
 
     /** @param array<string, mixed> $data */
@@ -56,6 +58,10 @@ class CreateFullInvoiceFromSalesOrderAction
             $revision = $order->currentRevision;
             if ($revision && $revision->status !== 'completed') {
                 throw ValidationException::withMessages(['order' => 'La correction commerciale doit être confirmée avant de créer la facture.']);
+            }
+
+            if (($refusal = $this->eligibility->refusalReason($order)) !== null) {
+                throw ValidationException::withMessages(['order' => $refusal]);
             }
 
             $activeInvoices = Invoice::query()->where('organization_id', $order->organization_id)
