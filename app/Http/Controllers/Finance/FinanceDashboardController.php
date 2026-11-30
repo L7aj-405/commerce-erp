@@ -12,6 +12,7 @@ use App\Services\Finance\CustomerAgingReport;
 use App\Services\Finance\CustomerCollectionForecast;
 use App\Services\Finance\CustomerReminderTemplates;
 use App\Services\Finance\Export\InvoiceRegisterColumns;
+use App\Services\Finance\Export\UnbilledOrderColumns;
 use App\Services\Finance\FinanceAccessGuard;
 use App\Services\Finance\FinanceCaEncaisseService;
 use App\Services\Finance\FinanceInvoiceReadModel;
@@ -20,6 +21,8 @@ use App\Services\Finance\FinanceMonthlyReportService;
 use App\Services\Finance\FinancePeriod;
 use App\Services\Finance\FinanceReceivablesService;
 use App\Services\Finance\InvoiceRegisterFilters;
+use App\Services\Finance\UnbilledOrderFilters;
+use App\Services\Finance\UnbilledOrderPage;
 use App\Support\BusinessTime;
 use App\Support\Decimal;
 use Illuminate\Http\RedirectResponse;
@@ -98,7 +101,7 @@ class FinanceDashboardController extends Controller
         FinanceInvoiceReadModel $invoices,
         FinanceInvoiceRegister $register,
         FinanceMonthlyReportService $report,
-        FinanceReceivablesService $receivables,
+        UnbilledOrderPage $unbilled,
     ): Response {
         $organization = $context->organizationOrFail();
         $guard->authorizeView($request->user(), $organization);
@@ -107,6 +110,7 @@ class FinanceDashboardController extends Controller
         $section = in_array($request->query('section'), ['credit_notes', 'unbilled', 'summary'], true) ? $request->query('section') : 'invoices';
         // An unusable filter value is ignored here (the page echoes what it really applied); the exports refuse it instead.
         [$filters] = InvoiceRegisterFilters::fromInput($period, $store, $request->query());
+        [$unbilledFilters] = UnbilledOrderFilters::fromInput($period, $store, $request->query());
 
         return Inertia::render('Finance/Facturation', [
             'organization' => $organization->only(['id', 'name']),
@@ -120,7 +124,9 @@ class FinanceDashboardController extends Controller
             'can' => ['export' => $request->user()->hasPermission($organization, 'finance.export')],
             'pdfLayout' => InvoiceRegisterColumns::layout(),
             'creditNotes' => $section === 'credit_notes' ? $invoices->creditNotesDuring($organization, $period, $store) : null,
-            'unbilledOrders' => $section === 'unbilled' ? $receivables->unbilledOrdersAsOf($organization, $period->end, $store) : null,
+            'unbilled' => $section === 'unbilled' ? $unbilled->build($request->user(), $context, $organization, $unbilledFilters) : null,
+            'unbilledFilters' => $unbilledFilters->toQuery(),
+            'unbilledPdfLayout' => UnbilledOrderColumns::layout(),
             // Additive, read-only (Finance clients "Synthèse"): the same two totals the monthly situation already uses.
             'summary' => $this->invoicingSummary($report, $organization, $period, $store),
             // Global period counts, independent of the active tab (the tab only loads its own rows).

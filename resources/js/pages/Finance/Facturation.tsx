@@ -3,6 +3,8 @@ import { FinancePlaceholder, SectionTabs, useCurrentPath, useSection } from '@/c
 import FinanceFilters, { type FinanceStore } from '@/components/finance/FinanceFilters';
 import InvoiceRegisterExport from '@/components/finance/InvoiceRegisterExport';
 import InvoiceRegisterToolbar from '@/components/finance/InvoiceRegisterToolbar';
+import UnbilledRegister, { type UnbilledData } from '@/components/finance/UnbilledRegister';
+import UnbilledRegisterExport from '@/components/finance/UnbilledRegisterExport';
 import { Button } from '@/components/ui/Button';
 import { MetricCard } from '@/components/ui/MetricCard';
 import PageHeader from '@/components/ui/PageHeader';
@@ -13,6 +15,7 @@ import { useI18n } from '@/i18n';
 import ApplicationShell from '@/layouts/ApplicationShell';
 import { formatBusinessDate, formatMoney } from '@/utils/format';
 import { filterParams, type PdfLayout, type RegisterFilters } from '@/utils/invoiceRegister';
+import { unbilledParams, type UnbilledFilters } from '@/utils/unbilledRegister';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 
 type InvoiceRow = {
@@ -51,12 +54,13 @@ type Props = {
     pdfLayout: PdfLayout;
     summary?: { gross: string; credit_notes: string; net: string };
     creditNotes?: { data: CreditNoteRow[]; links: LinkData[]; total: number; from?: number | null; to?: number | null } | null;
-    unbilledOrders?: { data: UnbilledRow[]; links: LinkData[]; total: number; from?: number | null; to?: number | null } | null;
+    unbilled?: UnbilledData | null;
+    unbilledFilters: UnbilledFilters;
+    unbilledPdfLayout: PdfLayout;
 };
 type CreditNoteRow = { id: number; credit_note_number: string | null; date: string; subtotal_excl_tax: string; discount_total: string; net_excl_tax: string; tax_total: string; total_incl_tax: string; reason: string; invoice_id: number; invoice_number: string | null; customer: string };
-type UnbilledRow = { id: number; order_number: string; sale_date: string; due_date: string | null; is_overdue: boolean; customer: string; total_incl_tax: string; paid_amount: string; outstanding: string };
 
-export default function FinanceFacturation({ organization, period, periodLabel, storeId, stores, invoices, summary, counts, creditNotes, unbilledOrders, filters, can, pdfLayout }: Props) {
+export default function FinanceFacturation({ organization, period, periodLabel, storeId, stores, invoices, summary, counts, creditNotes, unbilled, unbilledFilters, unbilledPdfLayout, filters, can, pdfLayout }: Props) {
     const { t, locale } = useI18n();
     const path = useCurrentPath();
     const current = usePage().url;
@@ -83,12 +87,14 @@ export default function FinanceFacturation({ organization, period, periodLabel, 
                 actions={
                     section === 'invoices' && can.export ? (
                         <InvoiceRegisterExport period={period} monthText={monthText} storeId={storeId} storeName={store?.name ?? null} filters={filters} total={invoices.total} layout={pdfLayout} />
+                    ) : section === 'unbilled' && can.export && unbilled ? (
+                        <UnbilledRegisterExport period={period} monthText={monthText} storeId={storeId} storeName={store?.name ?? null} filters={unbilledFilters} total={unbilled.orders.total} layout={unbilledPdfLayout} />
                     ) : undefined
                 }
             />
             <SectionTabs sections={sections} active={section} label={t('fc.sections')} />
-            {/* The register filters follow every navigation (tabs, month, store, pages, return from an invoice). */}
-            <FinanceFilters path={path} extra={(next) => ({ section, ...filterParams(filters, next !== period) })} period={period} storeId={storeId} stores={stores} />
+            {/* Each register's own filters follow every navigation (tabs, month, store, pages, return from a document). */}
+            <FinanceFilters path={path} extra={(next) => ({ section, ...filterParams(filters, next !== period), ...unbilledParams(unbilledFilters, next !== period) })} period={period} storeId={storeId} stores={stores} />
 
             {section === 'invoices' && (
                 <>
@@ -237,39 +243,7 @@ export default function FinanceFacturation({ organization, period, periodLabel, 
                     </TableShell>
                 </>
             )}
-            {section === 'unbilled' && (
-                <>
-                <p className="mb-3 text-[13px] text-ink-muted">{t('p3.inv.unbilledNote')}</p>
-                <TableShell
-                    label={t('fc.inv.s.unbilled')}
-                    state={!unbilledOrders || unbilledOrders.data.length === 0 ? 'empty' : 'ready'}
-                    emptyTitle={t('fc2.inv.noUnbilled')}
-                    footer={unbilledOrders && unbilledOrders.data.length > 0 ? <TablePager links={unbilledOrders.links} from={unbilledOrders.from} to={unbilledOrders.to} total={unbilledOrders.total} /> : undefined}
-                >
-                    <table className="erp-table min-w-[860px]">
-                        <thead>
-                            <tr>
-                                <th className="px-4 py-2.5">{t('fc2.settle.order')}</th><th className="px-4 py-2.5">{t('common.date')}</th><th className="px-4 py-2.5">{t('fc2.due')}</th><th className="px-4 py-2.5">{t('common.customer')}</th>
-                                <th className="num px-4 py-2.5">{t('p3.inv.orderValue')}</th><th className="num px-4 py-2.5">{t('finance.paid')}</th><th className="num px-4 py-2.5">{t('p3.inv.toCollect')}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {(unbilledOrders?.data ?? []).map((order) => (
-                                <tr key={order.id}>
-                                    <td className="px-4 py-2.5 font-medium"><Link href={`/documents/open/sales_order/${order.id}`} method="post" as="button" className="text-start hover:underline">{order.order_number}</Link></td>
-                                    <td className="px-4 py-2.5 text-ink-muted">{formatBusinessDate(order.sale_date)}</td>
-                                    <td className={`px-4 py-2.5 ${order.is_overdue ? 'text-danger' : 'text-ink-muted'}`}>{order.due_date ? formatBusinessDate(order.due_date) : t('fc2.undated')}{order.is_overdue && ` · ${t('fc2.col.overdue')}`}</td>
-                                    <td className="px-4 py-2.5">{order.customer}</td>
-                                    <td className="num px-4 py-2.5" dir="ltr">{formatMoney(order.total_incl_tax)}</td>
-                                    <td className="num px-4 py-2.5" dir="ltr">{formatMoney(order.paid_amount)}</td>
-                                    <td className="num px-4 py-2.5 font-medium" dir="ltr">{formatMoney(order.outstanding)}</td>
-                                </tr>
-                            ))}
-                        </tbody>
-                    </table>
-                </TableShell>
-                </>
-            )}
+            {section === 'unbilled' && unbilled && <UnbilledRegister path={path} period={period} monthText={monthText} filters={unbilledFilters} data={unbilled} />}
             {section === 'summary' &&
                 (summary ? (
                     <div className="grid gap-4 sm:grid-cols-3">
