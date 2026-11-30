@@ -1153,7 +1153,7 @@ export const fr = {
     "finance.reconciliation.netCollections": "− Encaissements nets",
     "finance.reconciliation.closing": "= Position nette fin",
     "finance.reconciliation.receivables": "dont créances clients",
-    "finance.reconciliation.refunds": "dont obligations de remboursement",
+    "finance.reconciliation.refunds": "Obligations de remboursement (factures et ventes non facturées)",
     "finance.reconciliation.variancePrefix": "Écart de réconciliation :",
     "finance.reconciliation.varianceHelp":
         "inclut notamment {amount} de paiement(s) reçu(s) ce mois-ci sur des commandes pas encore facturées (état légitime : le paiement compte dans les encaissements mais n’a pas encore d’obligation facturée à réduire).",
@@ -7733,7 +7733,7 @@ export const ar: Record<TranslationKey, string> = {
     "finance.reconciliation.netCollections": "− صافي التحصيلات",
     "finance.reconciliation.closing": "= صافي الوضعية في النهاية",
     "finance.reconciliation.receivables": "منها مستحقات العملاء",
-    "finance.reconciliation.refunds": "منها التزامات رد المبالغ",
+    "finance.reconciliation.refunds": "التزامات رد المبالغ (الفواتير والمبيعات غير المفوترة)",
     "finance.reconciliation.variancePrefix": "فرق المطابقة:",
     "finance.reconciliation.varianceHelp":
         "يتضمن خصوصاً {amount} من الدفعات المستلمة هذا الشهر لطلبات لم تُفوتر بعد (وضع مشروع: تُحتسب الدفعة ضمن التحصيلات ولم ينشأ بعد التزام مفوتر لتخفيضه).",
