@@ -96,6 +96,7 @@ return [
         'sales_orders.override_price' => 'Override catalog sale prices',
         'sales_orders.apply_discount' => 'Apply sales order line discounts',
         'sales_orders.assign_salesperson' => 'Assign a salesperson before order confirmation',
+        'sales_orders.assign_customer' => 'Identify the customer of a confirmed order sold to Client comptoir',
         'sales_orders.reassign_salesperson' => 'Correct salesperson attribution after confirmation',
         'sales_returns.view' => 'View customer returns',
         'sales_returns.create' => 'Create customer returns',

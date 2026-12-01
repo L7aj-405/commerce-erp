@@ -349,19 +349,7 @@ class PosController extends Controller
             'notes' => ['nullable', 'string', 'max:5000'],
         ]);
 
-        $customer = $manager->create($request->user(), $organization, [
-            'type' => $data['type'],
-            'display_name' => $data['type'] === 'company'
-                ? trim((string) ($data['company_name'] ?? $data['contact_name']))
-                : trim((string) $data['display_name']),
-            'company_name' => $data['type'] === 'company' ? trim((string) $data['company_name']) : null,
-            'phone' => filled($data['phone'] ?? null) ? trim((string) $data['phone']) : null,
-            'email' => filled($data['email'] ?? null) ? trim((string) $data['email']) : null,
-            'tax_identifier' => filled($data['tax_identifier'] ?? null) ? trim((string) $data['tax_identifier']) : null,
-            'billing_address' => filled($data['billing_address'] ?? null) ? trim((string) $data['billing_address']) : null,
-            'notes' => $data['notes'] ?? null,
-            'status' => CustomerStatus::Active->value,
-        ]);
+        $customer = $manager->create($request->user(), $organization, $manager->quickAttributes($data));
 
         $payload = $customer->only([
             'id', 'type', 'display_name', 'company_name', 'phone', 'email', 'tax_identifier', 'billing_address',

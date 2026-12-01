@@ -2,6 +2,8 @@ import DatePicker from '@/components/ui/DatePicker';
 import { Dialog } from '@/components/ui/Dialog';
 import DocBadge from '@/components/ui/DocBadge';
 import SandboxDocumentBadge from '@/components/SandboxDocumentBadge';
+import CustomerIdentificationNotice from '@/components/customers/CustomerIdentificationNotice';
+import type { CustomerAssignment } from '@/components/customers/assignment';
 import { Button, ButtonLink } from '@/components/ui/Button';
 import SendDocumentEmailModal from '@/components/documents/SendDocumentEmailModal';
 import StampDocumentAction from '@/components/documents/StampDocumentAction';
@@ -108,6 +110,11 @@ type HistoryEntry = {
 };
 type Props = {
     invoice: Invoice;
+    /** Set while the source order is "Client comptoir". */
+    customerAssignment: CustomerAssignment | null;
+    invoiceIdentified: boolean;
+    /** The customer fields of this draft cannot name someone: identification is required for that. */
+    identityLocked: boolean;
     hasDiscount: boolean;
     accentColor: string;
     previewUrl: string;
@@ -138,6 +145,9 @@ type Props = {
 
 export default function InvoiceShow({
     invoice,
+    customerAssignment,
+    invoiceIdentified,
+    identityLocked,
     hasDiscount,
     accentColor,
     previewUrl,
@@ -180,6 +190,10 @@ export default function InvoiceShow({
     const issueForm = useForm({});
     const cancellation = useForm({ reason: '' });
     const issueBlockedByPayment = isDraft && Number(relatedOrderPaymentSummary.remaining) > 0.00005;
+    // A locked field stays editable while it still holds text, so an older draft can be cleared.
+    const locked = (field: 'customer_name' | 'customer_company' | 'customer_tax_identifier' | 'customer_email' | 'customer_phone' | 'billing_address') =>
+        identityLocked && !invoice[field];
+    const officialUnlinked = !isDraft && !invoiceIdentified && Boolean(invoice.customer_name || invoice.customer_company);
 
     const save = (event: FormEvent) => {
         event.preventDefault();
@@ -247,6 +261,20 @@ export default function InvoiceShow({
                     <p className="mt-1 text-ink-muted">{t('invoices.historicalVersionHelp')}</p>
                     {can.viewOrder && <Link href={`/sales/orders/${invoice.sales_order.id}`} className="mt-2 inline-block font-medium underline">{t('invoices.openOrder')}</Link>}
                 </div>
+            )}
+
+            {customerAssignment && (isDraft || officialUnlinked) && (
+                <section aria-labelledby="invoice-customer-status" className="surface-card mb-4 flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
+                    <div className="min-w-0 flex-1 basis-64">
+                        <h2 id="invoice-customer-status" className="font-semibold text-ink">
+                            {t('common.customer')} : {customerAssignment.current_name ?? t('assign.statusAnonymous')}
+                        </h2>
+                        <p className="mt-0.5 text-ink-muted">{isDraft ? t('assign.explain') : t('assign.officialUnlinked')}</p>
+                    </div>
+                    <div className="max-w-xl">
+                        <CustomerIdentificationNotice assignment={customerAssignment} source="invoice" invoiceId={invoice.id} />
+                    </div>
+                </section>
             )}
 
             <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
@@ -621,9 +649,11 @@ export default function InvoiceShow({
                                         className="control-input w-full"
                                     />
                                 </Field>
+                                {identityLocked && <p className="text-[13px] leading-5 text-ink-muted">{t('assign.lockedFields')}</p>}
                                 <Field label={t('quotations.nameCompany')}>
                                     <input
                                         value={form.data.customer_name}
+                                        readOnly={locked('customer_name')}
                                         onChange={(e) => form.setData('customer_name', e.target.value)}
                                         className="control-input w-full"
                                     />
@@ -631,6 +661,7 @@ export default function InvoiceShow({
                                 <Field label={t('quotations.company')}>
                                     <input
                                         value={form.data.customer_company}
+                                        readOnly={locked('customer_company')}
                                         onChange={(e) => form.setData('customer_company', e.target.value)}
                                         className="control-input w-full"
                                     />
@@ -638,6 +669,7 @@ export default function InvoiceShow({
                                 <Field label={t('quotations.taxId')}>
                                     <input
                                         value={form.data.customer_tax_identifier}
+                                        readOnly={locked('customer_tax_identifier')}
                                         onChange={(e) => form.setData('customer_tax_identifier', e.target.value)}
                                         className="control-input w-full"
                                     />
@@ -647,6 +679,7 @@ export default function InvoiceShow({
                                         <input
                                             type="email"
                                             value={form.data.customer_email}
+                                            readOnly={locked('customer_email')}
                                             onChange={(e) => form.setData('customer_email', e.target.value)}
                                             className="control-input w-full"
                                         />
@@ -654,6 +687,7 @@ export default function InvoiceShow({
                                     <Field label={t('quotations.phone')}>
                                         <input
                                             value={form.data.customer_phone}
+                                            readOnly={locked('customer_phone')}
                                             onChange={(e) => form.setData('customer_phone', e.target.value)}
                                             className="control-input w-full"
                                         />
@@ -662,6 +696,7 @@ export default function InvoiceShow({
                                 <Field label={t('quotations.billingAddress')}>
                                     <textarea
                                         value={form.data.billing_address}
+                                        readOnly={locked('billing_address')}
                                         onChange={(e) => form.setData('billing_address', e.target.value)}
                                         className="control-input w-full py-2"
                                     />

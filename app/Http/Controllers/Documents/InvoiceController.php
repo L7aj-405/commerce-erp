@@ -20,6 +20,8 @@ use App\Services\DocumentSellerProfile;
 use App\Services\DocumentStampRenderer;
 use App\Services\DocumentValueFormatter;
 use App\Services\OrganizationOutboundMailService;
+use App\Services\Sales\AnonymousInvoiceIdentityRule;
+use App\Services\Sales\CustomerAssignmentSummary;
 use App\Services\SalesOrderPaymentCalculator;
 use App\Services\WhatsAppContactLinkResolver;
 use App\Support\Decimal;
@@ -202,6 +204,11 @@ class InvoiceController extends Controller
 
         return Inertia::render('Documents/Invoices/Show', [
             'invoice' => $invoice,
+            // Anonymous order: identification is offered on a draft, and explained on an official invoice.
+            'customerAssignment' => app(CustomerAssignmentSummary::class)->for($request->user(), $invoice->salesOrder()->firstOrFail()),
+            'invoiceIdentified' => $invoice->customer_id !== null,
+            'identityLocked' => $invoice->status === InvoiceStatus::Draft
+                && app(AnonymousInvoiceIdentityRule::class)->applies($invoice, $invoice->salesOrder),
             'hasDiscount' => $hasDiscount,
             'sellerHasLogo' => $hasLogo,
             'isCorrection' => $isCorrection,

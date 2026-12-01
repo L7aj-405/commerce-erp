@@ -1,3 +1,5 @@
+import CustomerIdentificationNotice from '@/components/customers/CustomerIdentificationNotice';
+import type { CustomerAssignment } from '@/components/customers/assignment';
 import DatePicker from '@/components/ui/DatePicker';
 import { Dialog } from '@/components/ui/Dialog';
 import ReturnAvailabilityNotice from '@/components/sales/ReturnAvailabilityNotice';
@@ -272,6 +274,7 @@ type Props = {
     completionEligibility: CompletionEligibility;
     /** POS-specific state (null for non-POS orders). */
     posDraft: { attention: boolean; inactive_hours: number | null; last_activity_at: string | null; lines: number; can_delete: boolean } | null;
+    customerAssignment: CustomerAssignment | null;
     can: {
         update: boolean;
         confirm: boolean;
@@ -310,7 +313,7 @@ function Card({ label: l, children }: { label: string; children: ReactNode }) {
     );
 }
 
-export default function ShowOrder({ order, paymentSummary, payments, refunds, financialAccounts, documents, awaitingReplenishment, fulfillmentRouting, procurement, procurementPlan, fulfillment, transferRequests, revisions, activeCorrection, pendingReplacementInvoice, invoiceStaleAfterCompletion, addenda, customerReturns, customerExchanges, returnPolicy, returnState, commercialSummary, marginSummary, salespersons, completionEligibility, posDraft, can }: Props) {
+export default function ShowOrder({ order, customerAssignment, paymentSummary, payments, refunds, financialAccounts, documents, awaitingReplenishment, fulfillmentRouting, procurement, procurementPlan, fulfillment, transferRequests, revisions, activeCorrection, pendingReplacementInvoice, invoiceStaleAfterCompletion, addenda, customerReturns, customerExchanges, returnPolicy, returnState, commercialSummary, marginSummary, salespersons, completionEligibility, posDraft, can }: Props) {
     const { t } = useI18n();
     const businessToday = useBusinessToday();
     const [confirmCancel, setConfirmCancel] = useState(false);
@@ -695,6 +698,11 @@ export default function ShowOrder({ order, paymentSummary, payments, refunds, fi
                         {(order.customer?.email ?? order.customer_email) && <p className="break-all">{order.customer?.email ?? order.customer_email}</p>}
                         {(order.customer?.billing_address ?? null) && <p className="whitespace-pre-line">{order.customer?.billing_address}</p>}
                     </div>
+                    {customerAssignment && (
+                        <div className="mt-3">
+                            <CustomerIdentificationNotice assignment={customerAssignment} source="sales_order" />
+                        </div>
+                    )}
                     <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3 text-sm">
                         <div className="min-w-0">
                             <p className="text-ink-muted">{t('orders.show.salesperson')}</p>

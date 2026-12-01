@@ -7,6 +7,7 @@ use App\Enums\InvoiceStatus;
 use App\Models\Invoice;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\Sales\AnonymousInvoiceIdentityRule;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -14,7 +15,10 @@ class UpdateInvoiceDraftAction
 {
     use AuthorizesDocumentAction;
 
-    public function __construct(private readonly AuditLogger $audit) {}
+    public function __construct(
+        private readonly AuditLogger $audit,
+        private readonly AnonymousInvoiceIdentityRule $anonymousIdentity,
+    ) {}
 
     /** @param array<string, mixed> $data */
     public function execute(User $actor, Invoice $invoice, array $data): Invoice
@@ -28,6 +32,14 @@ class UpdateInvoiceDraftAction
                 ->whereKey($invoice->getKey())->lockForUpdate()->firstOrFail();
             if ($invoice->status !== InvoiceStatus::Draft) {
                 throw ValidationException::withMessages(['invoice' => 'Only a draft Invoice can be updated.']);
+            }
+            if ($this->anonymousIdentity->applies($invoice, $invoice->salesOrder)) {
+                // Only what this request changes: a draft saved earlier can still be edited or cleared.
+                $changes = array_filter($data, fn ($value, $field) => $invoice->getAttribute($field) !== $value, ARRAY_FILTER_USE_BOTH);
+                $offending = $this->anonymousIdentity->offendingFields($changes, $invoice->salesOrder);
+                if ($offending !== []) {
+                    throw ValidationException::withMessages(array_fill_keys($offending, AnonymousInvoiceIdentityRule::MESSAGE));
+                }
             }
             $oldDate = $invoice->invoice_date->toDateString();
             $updatedFields = [];
