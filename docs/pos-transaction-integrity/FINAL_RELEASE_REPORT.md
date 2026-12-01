@@ -57,7 +57,7 @@ The batches list each of the 385 test files exactly once (checked by script).
 
 | Check | Result |
 |---|---|
-| Existing CI race scripts (17, including customer identification) | all pass |
+| Other CI race scripts (18: 17 earlier ones and customer identification) | all pass |
 | Payment correction race | pass before the last change; re-run not completed |
 | Frontend tests | 142/142 |
 | `tsc --noEmit`, production build | pass |
