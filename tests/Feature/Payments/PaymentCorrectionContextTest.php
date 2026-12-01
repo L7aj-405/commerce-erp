@@ -7,6 +7,7 @@ use App\Actions\Documents\IssueInvoiceAction;
 use App\Actions\Exchanges\CreateCustomerExchangeAction;
 use App\Actions\Exchanges\FulfillCustomerExchangeReplacementAction;
 use App\Actions\Exchanges\ReceiveCustomerExchangeReturnAction;
+use App\Actions\Payments\CorrectPaymentAction;
 use App\Actions\Returns\CreateCustomerReturnAction;
 use App\Actions\Returns\ReceiveCustomerReturnAction;
 use App\Models\Customer;
@@ -20,8 +21,12 @@ use App\Models\Store;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Services\Finance\CustomerStatementService;
+use App\Services\Payments\PaymentCorrectionEligibility;
+use App\Services\Sales\CustomerAssignmentEligibility;
+use App\Services\Sandbox\SandboxContext;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\Support\PosTestCase;
 
 /** Corrections and identification around exchanges, returns, Test Mode and customer-account records. */
@@ -143,8 +148,21 @@ class PaymentCorrectionContextTest extends PosTestCase
         $this->post(route('payments.correct', $payment->id), ['operation_id' => (string) Str::uuid(), 'method' => 'bank_transfer', 'financial_account_id' => $bank->id, 'reason' => 'Test'])
             ->assertForbidden();
         $this->get(route('payments.show', $payment->id))->assertOk()->assertInertia(fn ($page) => $page->where('correction.permitted', false));
-        $response = $this->assign($owner, $order, $customer);
-        $this->assertContains($response->status(), [403, 404, 422]);
+        $this->assign($owner, $order, $customer)->assertForbidden();
+
+        // The domain layer refuses on its own, without the route or request guards in front of it.
+        $this->get(route('payments.show', $payment->id))->assertOk();
+        $this->assertTrue(app(SandboxContext::class)->isSandbox());
+        $this->assertSame(['test_mode'], array_keys(app(PaymentCorrectionEligibility::class)->blockers($payment->fresh())));
+        $this->assertSame([CustomerAssignmentEligibility::TEST_MODE], array_keys(app(CustomerAssignmentEligibility::class)->blockers($order->fresh())));
+        try {
+            app(CorrectPaymentAction::class)->execute($owner, $payment->fresh(), [
+                'operation_id' => (string) Str::uuid(), 'method' => 'bank_transfer', 'financial_account_id' => $bank->id, 'reason' => 'Test',
+            ]);
+            $this->fail('A Test payment must not be correctable.');
+        } catch (HttpException $exception) {
+            $this->assertSame(403, $exception->getStatusCode());
+        }
 
         $this->assertNull($order->fresh()->customer_id);
         $this->assertSame(['posted', 'cash'], [$payment->fresh()->status->value, $payment->fresh()->method->value]);

@@ -185,6 +185,31 @@ class PaymentCorrectionTest extends DocumentTestCase
         $this->assertUntouched($payment);
     }
 
+    public function test_each_of_the_two_periods_is_protected_on_its_own(): void
+    {
+        [$owner, $organization, , $order, $cash, $bank] = $this->context();
+        $payment = $this->recordPayment($owner, $order, $cash, '100.0000');
+        $earlier = now()->subMonthNoOverflow();
+        DB::table('payments')->where('id', $payment->id)->update(['payment_date' => $earlier->toDateString()]);
+        $close = fn (string $month) => DB::table('finance_month_reviews')->insert([
+            'organization_id' => $organization->id, 'period' => $month.'-01', 'status' => 'closed', 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $target = ['method' => 'bank_transfer', 'financial_account_id' => $bank->id];
+
+        // The replacement would be booked on the original receipt date: that month must be open.
+        $close($earlier->format('Y-m'));
+        $this->correct($owner, $payment, $target)->assertSessionHasErrors('payment');
+        // The reversal happens today: this month must be open too.
+        DB::table('finance_month_reviews')->delete();
+        $close(now()->format('Y-m'));
+        $this->correct($owner, $payment, $target)->assertSessionHasErrors('payment');
+        $this->assertUntouched($payment->fresh());
+
+        DB::table('finance_month_reviews')->delete();
+        $this->correct($owner, $payment, $target)->assertSessionHasNoErrors();
+        $this->assertSame($earlier->toDateString(), Payment::query()->where('status', 'posted')->sole()->payment_date->toDateString());
+    }
+
     public function test_the_permission_is_owner_only_and_grants_nothing_else(): void
     {
         [$owner, $organization, $store, $order, $cash, $bank] = $this->context();
