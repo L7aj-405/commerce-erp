@@ -3,16 +3,29 @@
 namespace App\Http\Requests\Pos;
 
 use App\Enums\PaymentMethod;
+use App\Enums\PosFulfillmentOrigin;
 use App\Enums\SalesOrderDiscountType;
 use App\Enums\SalesOrderLineType;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Enum;
 
 class CompletePosSaleRequest extends FormRequest
 {
     public function authorize(): bool
     {
         return $this->user() !== null;
+    }
+
+    /** @return array<string, string> */
+    public function messages(): array
+    {
+        $selectMethod = 'Veuillez sélectionner une modalité de paiement.';
+
+        return [
+            'payments.*.method.required' => $selectMethod,
+            'payments.*.method.'.Enum::class => $selectMethod,
+        ];
     }
 
     /** @return array<string, mixed> */
@@ -45,7 +58,7 @@ class CompletePosSaleRequest extends FormRequest
             'lines.*.discount_type' => ['required', Rule::enum(SalesOrderDiscountType::class)],
             'lines.*.discount_value' => ['nullable', 'decimal:0,4', 'gte:0'],
             'fulfillment_mode' => ['nullable', 'in:pickup,delivery'],
-            'fulfillment_origin' => ['nullable', Rule::enum(\App\Enums\PosFulfillmentOrigin::class)],
+            'fulfillment_origin' => ['nullable', Rule::enum(PosFulfillmentOrigin::class)],
         ];
     }
 }

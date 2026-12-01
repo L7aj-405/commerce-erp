@@ -43,7 +43,7 @@ class OrganizationDataResetBundleRegistry
             OrganizationDataResetScope::SalesAndDocuments => array_merge($this->tables($scope, [
                 'finance_expected_collection_matches',
                 'document_stamp_appositions',
-                'payment_refunds', 'payment_allocations',
+                'payment_corrections', 'payment_refunds', 'payment_allocations',
                 'credit_note_lines', 'credit_notes',
                 'customer_exchange_payments', 'customer_exchanges',
                 'customer_return_lines', 'customer_returns',
@@ -83,7 +83,7 @@ class OrganizationDataResetBundleRegistry
             OrganizationDataResetScope::TransactionalFinance => $this->tables($scope, [
                 'finance_expected_collection_matches',
                 'customer_exchange_payments',
-                'payment_refunds', 'payment_allocations',
+                'payment_corrections', 'payment_refunds', 'payment_allocations',
                 'finance_expected_collections',
                 'finance_payment_instruments',
                 'finance_outgoing_payment_allocations',

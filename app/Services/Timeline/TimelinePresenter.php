@@ -14,6 +14,7 @@ use App\Models\Quotation;
 use App\Models\SalesOrder;
 use App\Models\User;
 use App\Services\FollowUps\FollowUpAccess;
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Str;
 
 /**
@@ -50,7 +51,7 @@ final class TimelinePresenter
         private readonly int $rootId,
     ) {}
 
-    /** @param list<array{at: \Carbon\CarbonImmutable, rank: int, id: int, model: mixed}> $rows @return list<array<string, mixed>> */
+    /** @param list<array{at: CarbonImmutable, rank: int, id: int, model: mixed}> $rows @return list<array<string, mixed>> */
     public function present(array $rows): array
     {
         $this->load($rows);
@@ -172,7 +173,10 @@ final class TimelinePresenter
 
         return [
             'category' => 'payments',
-            'event' => $reversal ? 'payment.reversed' : 'payment.posted',
+            'event' => match (true) {
+                ($allocation->correction_id ?? null) !== null => $reversal ? 'payment.corrected' : 'payment.replacement',
+                default => $reversal ? 'payment.reversed' : 'payment.posted',
+            },
             'actor' => $this->actor($reversal ? $allocation->reversed_by_user_id : $allocation->received_by_user_id),
             'params' => array_filter([
                 'number' => $subject['label'],
@@ -226,6 +230,7 @@ final class TimelinePresenter
         if ($item === null) {
             return [];
         }
+
         return array_filter([
             'severity' => $item->severity->value,
             'attention_type' => $item->type->value,

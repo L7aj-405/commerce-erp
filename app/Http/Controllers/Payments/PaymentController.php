@@ -2,16 +2,20 @@
 
 namespace App\Http\Controllers\Payments;
 
+use App\Actions\Payments\CorrectPaymentAction;
 use App\Actions\Payments\RecordSalesOrderPaymentsAction;
 use App\Actions\Payments\ReversePaymentAction;
 use App\Enums\PaymentMethod;
 use App\Enums\PaymentStatus;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Payments\CorrectPaymentRequest;
 use App\Http\Requests\Payments\RecordSalesOrderPaymentsRequest;
 use App\Models\FinancialAccount;
 use App\Models\Payment;
+use App\Models\PaymentCorrection;
 use App\Models\SalesOrder;
 use App\Services\ActiveTenantContext;
+use App\Services\Payments\PaymentCorrectionSummary;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -79,6 +83,7 @@ class PaymentController extends Controller
                 'refunds.refundedBy:id,name',
             ]),
             'can' => ['reverse' => request()->user()->can('reverse', $payment)],
+            'correction' => app(PaymentCorrectionSummary::class)->for(request()->user(), $payment),
         ]);
     }
 
@@ -89,6 +94,19 @@ class PaymentController extends Controller
         $action->execute($request->user(), $order, $data['payments'], $data['client_operation_id']);
 
         return redirect()->route('sales.orders.show', $order);
+    }
+
+    public function correct(CorrectPaymentRequest $request, Payment $payment, CorrectPaymentAction $action): RedirectResponse
+    {
+        $replacement = $action->execute($request->user(), $payment, $request->validated());
+
+        // An issued invoice is never rewritten: say so instead of presenting everything as corrected.
+        $toReview = PaymentCorrection::query()->where('organization_id', $replacement->organization_id)
+            ->where('replacement_payment_id', $replacement->getKey())->first()?->document_effects['issued_to_review'] ?? [];
+
+        return redirect()->route('payments.show', $replacement)->with('success', $toReview === []
+            ? 'Paiement corrigé.'
+            : 'Paiement corrigé. La facture émise n’est pas modifiée : elle conserve l’ancienne modalité et doit être examinée.');
     }
 
     public function reverse(Request $request, Payment $payment, ReversePaymentAction $action): RedirectResponse

@@ -1,6 +1,7 @@
 import ContactForm from '@/components/contacts/ContactForm';
 import { toCommercialPayload } from '@/components/contacts/contactValues';
 import type { ContactCan, ContactResult, ContactValues } from '@/components/contacts/types';
+import type { CustomerPick } from '@/components/customers/assignment';
 import { useDebouncedValue } from '@/components/pos/useDebouncedValue';
 import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/Button';
@@ -25,6 +26,9 @@ type LoadState = 'idle' | 'loading' | 'ready' | 'error' | 'forbidden';
  *   PATCH /pos/customers/{id}      (edit the attached customer)
  * Attaching/removing goes through the caller (draft update), so the transaction
  * state stays owned by the POS page. A customer is optional (walk-in sales).
+ *
+ * With `selection`, the same picker only reports the choice: an existing record, or the values of a
+ * new customer. It writes nothing; the caller creates and links the customer when it confirms.
  */
 export default function PosCustomerDialog({
     open,
@@ -37,6 +41,7 @@ export default function PosCustomerDialog({
     onSelect,
     onUpdated,
     onRemove,
+    selection,
 }: {
     open: boolean;
     initialView?: View;
@@ -49,6 +54,17 @@ export default function PosCustomerDialog({
     onSelect: (customer: Customer) => Promise<boolean>;
     onUpdated: (customer: Customer) => Promise<void>;
     onRemove: () => void;
+    selection?: {
+        searchUrl: string;
+        title: string;
+        description: string;
+        /** Footer note of the search view. */
+        hint: string;
+        /** Submit button of the new customer form. */
+        submitLabel: string;
+        initialValues?: ContactValues;
+        onPick: (pick: CustomerPick) => void;
+    };
 }) {
     const { t } = useI18n();
     const toast = useToast();
@@ -60,6 +76,7 @@ export default function PosCustomerDialog({
     const [reloadKey, setReloadKey] = useState(0);
     const [choosingId, setChoosingId] = useState<number | null>(null);
     const listRef = useRef<HTMLUListElement>(null);
+    const deferredValues = useRef<ContactValues | null>(null);
 
      // The create / edit view is the shared ContactForm (quick mode). The cart, payments and every other POS state live in the POS page and are untouched.
     const [prefill, setPrefill] = useState('');
@@ -94,13 +111,15 @@ export default function PosCustomerDialog({
         }, 0);
     }, [open, view]);
 
+    const searchUrl = selection?.searchUrl ?? '/pos/customers';
+
     // Search: empty → recent customers; 1 char → keep list + hint; ≥2 → server search.
     useEffect(() => {
         if (!open || view !== 'search') return;
         if (debounced.length === 1) return;
         const controller = new AbortController();
         setLoad('loading');
-        fetch(`/pos/customers?${new URLSearchParams({ search: debounced })}`, {
+        fetch(`${searchUrl}?${new URLSearchParams({ search: debounced })}`, {
             headers: { Accept: 'application/json' },
             credentials: 'same-origin',
             signal: controller.signal,
@@ -119,7 +138,7 @@ export default function PosCustomerDialog({
                 if (reason.name !== 'AbortError') setLoad('error');
             });
         return () => controller.abort();
-    }, [open, view, debounced, reloadKey]);
+    }, [open, view, debounced, reloadKey, searchUrl]);
 
      function startCreate(name: string) {
         setPrefill(name);
@@ -131,6 +150,10 @@ export default function PosCustomerDialog({
     }
 
     async function choose(customer: Customer) {
+        if (selection) {
+            selection.onPick({ kind: 'existing', customer });
+            return;
+        }
         if (choosingId !== null || attaching) return;
         if (current?.id === customer.id) {
             onClose();
@@ -149,6 +172,10 @@ export default function PosCustomerDialog({
 
      /** POS transport of the shared form: the existing backward-compatible customer endpoints (no second creation path). */
     async function transport(values: ContactValues): Promise<ContactResult> {
+        if (selection) {
+            deferredValues.current = values;
+            return { party_id: 0, display_name: values.display_name, reused: false, customer: null, supplier: null };
+        }
         const body = toCommercialPayload(values);
         const editing = view === 'edit' && current;
         const payload = await posJson<{ data: Customer }>(editing ? `/pos/customers/${current.id}` : '/pos/customers', { method: editing ? 'PATCH' : 'POST', body });
@@ -156,6 +183,10 @@ export default function PosCustomerDialog({
     }
 
     async function saved(result: ContactResult) {
+        if (selection) {
+            if (deferredValues.current) selection.onPick({ kind: 'new', values: deferredValues.current });
+            return;
+        }
         const customer = result.customer as unknown as Customer;
         if (view === 'create') {
             toast.success(t('pos.customerSaved'));
@@ -204,7 +235,7 @@ export default function PosCustomerDialog({
                     {t('pos.removeCustomer')}
                 </Button>
             ) : (
-                <span className="text-[13px] text-ink-muted">{t('pos.walkInHelp')}</span>
+                <span className="text-[13px] text-ink-muted">{selection?.hint ?? t('pos.walkInHelp')}</span>
             )}
             <div className="ms-auto flex gap-2">
                 <Button variant="secondary" onClick={onClose}>
@@ -226,7 +257,7 @@ export default function PosCustomerDialog({
                 {view === 'edit' && initialView === 'edit' ? t('pos.cancel') : t('pos.backToSearch')}
             </Button>
             <Button type="submit" form="pos-customer-form" loading={busy} loadingText={t('pos.saving')}>
-                {view === 'create' ? t('pos.createCustomer') : t('pos.save')}
+                {view === 'create' ? (selection?.submitLabel ?? t('pos.createCustomer')) : t('pos.save')}
             </Button>
         </div>
     );
@@ -237,8 +268,8 @@ export default function PosCustomerDialog({
             onClose={() => !busy && onClose()}
             dismissible={!busy}
             size="md"
-            title={view === 'create' ? t('pos.newCustomerTitle') : view === 'edit' ? t('pos.editCustomerTitle') : t('pos.customerDialogTitle')}
-            description={view === 'search' ? t('pos.customerDialogHelp') : undefined}
+            title={view === 'create' ? t('pos.newCustomerTitle') : view === 'edit' ? t('pos.editCustomerTitle') : (selection?.title ?? t('pos.customerDialogTitle'))}
+            description={view === 'search' ? (selection?.description ?? t('pos.customerDialogHelp')) : undefined}
             footer={view === 'search' ? searchFooter : formFooter}
         >
             {view === 'search' ? (
@@ -365,7 +396,8 @@ export default function PosCustomerDialog({
                         can={QUICK_CAN}
                         formId="pos-customer-form"
                         hideActions
-                        initialValues={view === 'edit' && current ? valuesFromCustomer(current) : { display_name: prefill }}
+                        hideContactPerson={selection !== undefined}
+                        initialValues={view === 'edit' && current ? valuesFromCustomer(current) : (selection?.initialValues ?? { display_name: prefill })}
                         transport={transport}
                         onBusyChange={setSaving}
                         onSuccess={(result) => void saved(result)}

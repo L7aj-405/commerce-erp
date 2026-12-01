@@ -1,4 +1,6 @@
 import PaymentsLayout from "@/layouts/PaymentsLayout";
+import PaymentCorrectionPanel from "@/components/payments/PaymentCorrectionPanel";
+import type { PaymentCorrectionData } from "@/components/payments/correction";
 import SandboxPaymentBadge from '@/components/SandboxPaymentBadge';
 import { useI18n } from "@/i18n";
 import { formatDate, formatDateTime, formatMoney } from "@/utils/format";
@@ -15,6 +17,7 @@ type Payment = {
     payment_date: string;
     reference: string | null;
     external_reference: string | null;
+    financial_account_id: number;
     notes: string | null;
     reversal_reason: string | null;
     reversed_at: string | null;
@@ -43,9 +46,9 @@ type Payment = {
         refunded_by: { name: string } | null;
     }[];
 };
-type Props = { payment: Payment; can: { reverse: boolean } };
+type Props = { payment: Payment; can: { reverse: boolean }; correction: PaymentCorrectionData };
 
-export default function PaymentShow({ payment, can }: Props) {
+export default function PaymentShow({ payment, can, correction }: Props) {
     const { t } = useI18n();
     const reversal = useForm({ reason: "" });
     const reverse = (event: FormEvent) => {
@@ -159,6 +162,7 @@ export default function PaymentShow({ payment, can }: Props) {
                     </div>
                 ))}
             </section>
+            <PaymentCorrectionPanel payment={payment} data={correction} />
             {payment.refunds.length > 0 && (
                 <section className="mb-6 rounded-lg border border-danger/30 bg-danger-soft p-5">
                     <h3 className="mb-3 font-semibold text-danger">
