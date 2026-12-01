@@ -4,19 +4,17 @@ namespace App\Actions\Documents;
 
 use App\Actions\Documents\Concerns\AuthorizesDocumentAction;
 use App\Enums\InvoiceStatus;
-use App\Enums\PaymentMethod;
-use App\Enums\PaymentStatus;
 use App\Enums\SalesOrderStatus;
 use App\Models\Invoice;
 use App\Models\InvoiceFamily;
 use App\Models\InvoiceLine;
-use App\Models\PaymentAllocation;
 use App\Models\SalesOrder;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\DocumentSellerProfile;
 use App\Services\DocumentSnapshotVerifier;
 use App\Services\DocumentTemplateRegistry;
+use App\Services\Payments\OrderPaymentMethodSummary;
 use App\Support\BusinessTime;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -30,6 +28,7 @@ class CreateFullInvoiceFromSalesOrderAction
         private readonly DocumentSellerProfile $sellerProfile,
         private readonly DocumentTemplateRegistry $templates,
         private readonly AuditLogger $audit,
+        private readonly OrderPaymentMethodSummary $paymentMethods,
     ) {}
 
     /** @param array<string, mixed> $data */
@@ -126,7 +125,7 @@ class CreateFullInvoiceFromSalesOrderAction
             $invoice->customer_tax_identifier = $order->customer?->tax_identifier;
             $invoice->billing_address = $order->customer?->billing_address;
             $invoice->representative_name = $data['representative_name'] ?? $order->createdBy?->name;
-            $invoice->payment_method_summary = $data['payment_method_summary'] ?? $this->derivePaymentMethodSummary($order);
+            $invoice->payment_method_summary = $data['payment_method_summary'] ?? $this->paymentMethods->for($order);
             $invoice->subtotal_excl_tax = $order->subtotal_excl_tax;
             $invoice->discount_total = $order->discount_total;
             $invoice->tax_total = $order->tax_total;
@@ -171,26 +170,5 @@ class CreateFullInvoiceFromSalesOrderAction
         $orderLineIds = $order->lines->pluck('id')->map(fn ($id) => (int) $id)->sort()->values();
 
         return $invoiceLineIds->all() === $orderLineIds->all();
-    }
-
-    /**
-     * A concise French rendering of the payment methods actually used on the
-     * source Order's posted payments (e.g. "ESPÈCES / TPE"). This is a display
-     * string only — no Invoice-level payment is created.
-     */
-    private function derivePaymentMethodSummary(SalesOrder $order): ?string
-    {
-        $methods = PaymentAllocation::query()
-            ->where('organization_id', $order->organization_id)
-            ->where('sales_order_id', $order->getKey())
-            ->whereHas('payment', fn ($query) => $query->where('status', PaymentStatus::Posted->value))
-            ->with('payment:id,method')
-            ->get()
-            ->pluck('payment.method')
-            ->filter();
-
-        $summary = PaymentMethod::summary($methods->all());
-
-        return $summary === '' ? null : $summary;
     }
 }

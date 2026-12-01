@@ -103,6 +103,7 @@ use App\Http\Controllers\Sales\CustomerReturnController;
 use App\Http\Controllers\Sales\FulfillmentController;
 use App\Http\Controllers\Sales\PosOrderCompletionController;
 use App\Http\Controllers\Sales\SalesOrderController;
+use App\Http\Controllers\Sales\SalesOrderCustomerController;
 use App\Http\Controllers\Sales\SalesOrderLifecycleController;
 use App\Http\Controllers\Sales\SalesOrderLineController;
 use App\Http\Controllers\Settings\ActiveSessionController;
@@ -628,6 +629,7 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::get('/', [PaymentController::class, 'index'])->name('index');
         Route::get('/{payment}', [PaymentController::class, 'show'])->name('show');
         Route::post('/{payment}/reverse', [PaymentController::class, 'reverse'])->name('reverse');
+        Route::post('/{payment}/correct', [PaymentController::class, 'correct'])->middleware('throttle:30,1')->name('correct');
     });
 
     Route::get('/invoices', [InvoiceController::class, 'index'])->name('invoices.index');
@@ -715,6 +717,8 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::get('/orders/{order}/edit', [SalesOrderController::class, 'edit'])->name('orders.edit');
         Route::get('/orders/{order}/line-search', [SalesOrderController::class, 'lineSearch'])->name('orders.line-search');
         Route::get('/orders/{order}/customer-search', [SalesOrderController::class, 'customerSearch'])->name('orders.customer-search');
+        Route::get('/orders/{order}/customer-assignment/customers', [SalesOrderCustomerController::class, 'search'])->name('orders.customer-assignment.search');
+        Route::post('/orders/{order}/customer-assignment', [SalesOrderCustomerController::class, 'store'])->middleware('throttle:30,1')->name('orders.customer-assignment.store');
         Route::patch('/orders/{order}', [SalesOrderController::class, 'update'])->name('orders.update');
         Route::patch('/orders/{order}/salesperson', [SalesOrderController::class, 'reassignSalesperson'])->name('orders.salesperson.update');
         Route::post('/orders/{order}/lines', [SalesOrderLineController::class, 'store'])->name('orders.lines.store');

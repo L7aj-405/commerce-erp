@@ -20,6 +20,7 @@ use App\Services\Finance\CustomerInvoicingPolicyResolver;
 use App\Services\Finance\FinanceClosedPeriodGuard;
 use App\Services\InvoiceNumberGenerator;
 use App\Services\Policies\PolicyResolver;
+use App\Services\Sales\AnonymousInvoiceIdentityRule;
 use App\Services\SalesOrderPaymentCalculator;
 use App\Services\Sandbox\SandboxDocumentNumberGenerator;
 use Illuminate\Support\Facades\DB;
@@ -47,6 +48,7 @@ class IssueInvoiceAction
         private readonly FinanceClosedPeriodGuard $periods,
         private readonly PolicyResolver $policies,
         private readonly CustomerInvoicingPolicyResolver $invoicingPolicy,
+        private readonly AnonymousInvoiceIdentityRule $anonymousIdentity,
     ) {}
 
     public function execute(User $actor, Invoice $invoice): Invoice
@@ -80,6 +82,10 @@ class IssueInvoiceAction
                 ->when($invoice->corrected_invoice_id, fn ($query, $id) => $query->where('id', '!=', $id))
                 ->exists()) {
                 throw ValidationException::withMessages(['order' => 'This Sales Order already has an issued full Invoice.']);
+            }
+            if ($this->anonymousIdentity->applies($invoice, $order)
+                && $this->anonymousIdentity->offendingFields($invoice->getAttributes(), $order) !== []) {
+                throw ValidationException::withMessages(['invoice' => AnonymousInvoiceIdentityRule::MESSAGE]);
             }
             // Payments are not sandboxed: a Test invoice has no settlement gate
             // and touches no payment row.
