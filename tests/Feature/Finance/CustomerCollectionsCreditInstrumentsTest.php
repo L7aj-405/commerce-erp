@@ -257,6 +257,9 @@ class CustomerCollectionsCreditInstrumentsTest extends PaymentTestCase
 
     public function test_receivables_sections_aging_reminders_and_export_over_http(): void
     {
+        // The aging page reads the END of the current month: freeze a mid-month day so a due date 40 days old stays in
+        // the 31-60 band whatever day the suite runs (it failed from the 1st to the 10th of a month).
+        Carbon::setTestNow('2026-11-20 12:00:00');
         $this->order('250.0000', now()->subDays(40)->toDateString());
         $aging = $this->get(route('finance.clients.receivables', ['section' => 'aging']))->assertOk()->viewData('page')['props']['aging'];
         $this->assertSame('250.0000', $aging['rows'][0]['total']);
