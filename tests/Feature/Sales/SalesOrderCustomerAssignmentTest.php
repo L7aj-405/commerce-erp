@@ -292,6 +292,16 @@ class SalesOrderCustomerAssignmentTest extends DocumentTestCase
         $this->assertSame('issued', app(IssueInvoiceAction::class)->execute($owner, $invoice->fresh())->status->value);
     }
 
+    public function test_the_invoice_page_does_not_lock_the_fields_of_an_identified_order(): void
+    {
+        [$owner, $organization, , $order] = $this->anonymousOrder();
+        $invoice = $this->createInvoice($owner, $order);
+        // An older draft left unlinked although its order has a customer.
+        DB::table('sales_orders')->where('id', $order->id)->update(['customer_id' => $this->createCustomer($organization, 'Known')->id]);
+
+        $this->actingAs($owner)->get(route('invoices.show', $invoice))->assertInertia(fn (Assert $page) => $page->where('identityLocked', false));
+    }
+
     public function test_billing_details_edited_on_an_invoice_do_not_change_the_customer_or_the_order(): void
     {
         [$owner, $organization, , $order] = $this->anonymousOrder();
