@@ -127,7 +127,7 @@ class CustomerExchangeController extends Controller
             'canClose' => $exchange->status === 'awaiting_settlement' && $requirement['direction'] === ExchangeSettlement::NONE
                 && request()->user()->can('process', $exchange),
             'payments' => $visible ? $payments : [],
-            'financialAccounts' => FinancialAccount::query()->where('organization_id', $exchange->organization_id)->where('status', 'active')->orderBy('name')->get(['id', 'name', 'code', 'type', 'accepted_methods']),
+            'financialAccounts' => $visible ? FinancialAccount::query()->where('organization_id', $exchange->organization_id)->where('status', 'active')->orderBy('name')->get(['id', 'name', 'code', 'type', 'accepted_methods']) : [],
             'can' => ['process' => request()->user()->can('process', $exchange), 'refund' => request()->user()->hasPermission($exchange->organization_id, 'payments.refund')],
         ]);
     }

@@ -32,12 +32,14 @@ class SettleCustomerExchangePaymentAction
             $exchange = CustomerExchange::query()->where('organization_id', $exchange->organization_id)->where('store_id', $exchange->store_id)
                 ->whereKey($exchange->id)->lockForUpdate()->firstOrFail();
 
+            // Lock order: exchange -> sales order, taken before any plain read so the balance judged below is current.
+            SalesOrder::query()->where('organization_id', $exchange->organization_id)->whereKey($exchange->sales_order_id)->lockForUpdate()->firstOrFail();
+
             // Repeated submission of an already-recorded operation: the payment action validates the payload
             // and returns the same rows; nothing is posted twice and the cap is not re-applied to the replay.
             $replay = $exchange->payments()->where(Payment::environmentTable().'.client_operation_id', $operationId)->exists();
             if (! $replay) {
-                // Lock order: exchange -> sales order, so the balance read below cannot move under this settlement.
-                SalesOrder::query()->where('organization_id', $exchange->organization_id)->whereKey($exchange->sales_order_id)->lockForUpdate()->firstOrFail();
+
                 $requirement = $this->settlement->requirement($exchange);
                 if ($exchange->status !== 'awaiting_settlement' || $requirement['direction'] !== ExchangeSettlement::PAYMENT) {
                     throw ValidationException::withMessages(['exchange' => 'Cet échange n’attend pas de paiement complémentaire.']);

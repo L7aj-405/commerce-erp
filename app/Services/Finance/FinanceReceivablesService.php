@@ -690,9 +690,16 @@ class FinanceReceivablesService
                 return ['not_due'];
             }
             $days = (int) Carbon::parse($due)->diffInDays($today->copy()->startOfDay());
-            $band = $days <= 30 ? 'band_1_30' : ($days <= 60 ? 'band_31_60' : ($days <= 90 ? 'band_61_90' : 'band_90_plus'));
+            // Mirrors the bucket conditions of the position query exactly (it leaves day 91 in no band).
+            $band = match (true) {
+                $days <= 30 => 'band_1_30',
+                $days <= 60 => 'band_31_60',
+                $days <= 90 => 'band_61_90',
+                $days > 91 => 'band_90_plus',
+                default => null,
+            };
 
-            return ['overdue', $band];
+            return $band === null ? ['overdue'] : ['overdue', $band];
         };
         $move = function (object $row, string $prefix, array $orderParts) use (&$out, $fields): void {
             $base = $row->due_date === null ? null : substr((string) $row->due_date, 0, 10);

@@ -126,10 +126,15 @@ class InvoiceCoverage
     /** True when the effective invoice still states exactly what a new full invoice would (nothing new to bill). */
     public function representsCurrentOrder(Invoice $invoice, SalesOrder $order): bool
     {
-        $expected = $this->retainedLines($order->lines, $this->returns($order, $invoice)['netted']);
+        $netted = $this->returns($order, $invoice)['netted'];
+        $expected = $this->retainedLines($order->lines, $netted);
         $actual = $invoice->lines->pluck('quantity', 'sales_order_line_id');
+        // Without any netting the previous rule applies unchanged (same order lines), so a historical correction whose
+        // quantities differ from the order is not suddenly reported as outdated.
+        $quantitiesMatter = $netted->isNotEmpty() || ! empty($invoice->netted_returns);
 
         return $actual->count() === count($expected)
-            && collect($expected)->every(fn (array $values, int $lineId) => $actual->has($lineId) && Decimal::compare($actual[$lineId], $values['quantity']) === 0);
+            && collect($expected)->every(fn (array $values, int $lineId) => $actual->has($lineId)
+                && (! $quantitiesMatter || Decimal::compare($actual[$lineId], $values['quantity']) === 0));
     }
 }

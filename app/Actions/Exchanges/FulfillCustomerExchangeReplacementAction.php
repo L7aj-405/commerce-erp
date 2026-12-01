@@ -4,6 +4,7 @@ namespace App\Actions\Exchanges;
 
 use App\Actions\Pos\AddItemsToCompletedPosOrderAction;
 use App\Models\CustomerExchange;
+use App\Models\SalesOrder;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Returns\ExchangeSettlement;
@@ -27,6 +28,8 @@ class FulfillCustomerExchangeReplacementAction
         return DB::transaction(function () use ($actor, $exchange) {
             $exchange = CustomerExchange::query()->where('organization_id', $exchange->organization_id)->where('store_id', $exchange->store_id)
                 ->whereKey($exchange->id)->lockForUpdate()->firstOrFail();
+            // Lock order: exchange -> sales order, before any plain read: the settlement requirement must be current.
+            SalesOrder::query()->where('organization_id', $exchange->organization_id)->whereKey($exchange->sales_order_id)->lockForUpdate()->firstOrFail();
             if ($exchange->status !== 'awaiting_replacement' || $exchange->customerReturn->status !== 'received') {
                 throw ValidationException::withMessages(['exchange' => 'Le retour physique doit être reçu avant la remise des nouveaux articles.']);
             }
