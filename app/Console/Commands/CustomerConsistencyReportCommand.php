@@ -16,10 +16,15 @@ class CustomerConsistencyReportCommand extends Command
     protected $description = 'List invoices whose customer is missing or differs from their sales order (read-only)';
 
     private const CATEGORIES = [
-        'named_without_customer' => 'Invoice names a customer in free text; neither invoice nor order is linked',
-        'order_only' => 'Order is linked to a customer, invoice is not',
-        'invoice_only' => 'Invoice is linked to a customer, order is not',
-        'different_customers' => 'Invoice and order are linked to different customers',
+        'named_without_customer' => 'Invoice names a customer in free text; neither invoice nor order is linked (confirm the identity with a person)',
+        'order_only' => 'Order is linked to a customer, invoice is not (legitimate if the invoice predates the identification or a correction is pending)',
+        'invoice_only' => 'Invoice is linked to a customer, order is not (confirm: possible during a commercial correction)',
+        'different_customers' => 'Invoice and order are linked to different customers (legitimate for a superseded version; otherwise review)',
+    ];
+
+    /** How sure each finding is; none is repaired automatically. */
+    private const LEVELS = [
+        'named_without_customer' => 'confirm', 'order_only' => 'historical', 'invoice_only' => 'potential', 'different_customers' => 'potential',
     ];
 
     public function handle(): int
@@ -41,7 +46,7 @@ class CustomerConsistencyReportCommand extends Command
                 $category = $this->category($row);
                 if ($category !== null) {
                     $rows[] = [$row->organization_id, $row->store_id, $row->id, $row->invoice_number ?? '—', $row->status,
-                        $row->order_id, $row->order_number, $category];
+                        $row->order_id, $row->order_number, $category, self::LEVELS[$category]];
                 }
             });
 
@@ -50,7 +55,7 @@ class CustomerConsistencyReportCommand extends Command
 
             return self::SUCCESS;
         }
-        $this->table(['Org', 'Store', 'Invoice id', 'Number', 'Status', 'Order id', 'Order', 'Category'], $rows);
+        $this->table(['Org', 'Store', 'Invoice id', 'Number', 'Status', 'Order id', 'Order', 'Category', 'Level'], $rows);
         foreach (collect($rows)->countBy(fn (array $row) => $row[7]) as $category => $count) {
             $this->line("{$category}: {$count} — ".self::CATEGORIES[$category]);
         }

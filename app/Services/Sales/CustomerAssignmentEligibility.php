@@ -3,6 +3,7 @@
 namespace App\Services\Sales;
 
 use App\Enums\InvoiceStatus;
+use App\Enums\SalesOrderFulfillmentStatus;
 use App\Enums\SalesOrderStatus;
 use App\Models\Invoice;
 use App\Models\SalesOrder;
@@ -54,8 +55,10 @@ class CustomerAssignmentEligibility
             return [self::ALREADY_IDENTIFIED => 'Cette commande est déjà associée à un client. Le remplacement d’un client identifié n’est pas pris en charge.'];
         }
         if ($this->hasOfficialInvoice($order)) {
-            $blockers[self::OFFICIAL_INVOICE] = 'Une facture officielle a déjà été émise pour cette commande. Elle ne peut pas être modifiée : '
-                .'l’identification du client nécessite une correction documentaire, qui n’est pas encore disponible.';
+            $blockers[self::OFFICIAL_INVOICE] = 'Une facture officielle a déjà été émise pour cette commande. Elle ne peut pas être modifiée. '
+                .($order->fulfillment_status === SalesOrderFulfillmentStatus::Unfulfilled
+                    ? 'La commande n’étant pas livrée, le client se renseigne par la correction commerciale de la commande (« Corriger la commande »), qui produit une nouvelle version de la facture.'
+                    : 'La commande est livrée : aucune correction documentaire n’est prévue. Une décision comptable est nécessaire.');
         }
         if ($this->hasCustomerBoundRecords($order)) {
             $blockers[self::CUSTOMER_RECORDS] = 'Des écritures liées à un compte client (avance, échéancier, promesse, effet ou dérogation de crédit) '
