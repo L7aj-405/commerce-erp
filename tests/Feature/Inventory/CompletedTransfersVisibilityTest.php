@@ -280,7 +280,8 @@ class CompletedTransfersVisibilityTest extends PosTestCase
         // straddles a second boundary. Before the fix the record was stamped with a later, independent now().
         $ticked = false;
         DB::listen(function ($query) use (&$ticked) {
-            if (! $ticked && str_starts_with(strtolower($query->sql), 'insert into "inventory_movements"')) {
+            // Identifier quoting differs by engine: "table" on SQLite, `table` on MySQL.
+            if (! $ticked && str_starts_with(str_replace('`', '"', strtolower($query->sql)), 'insert into "inventory_movements"')) {
                 $ticked = true;
                 Carbon::setTestNow(Carbon::now()->addSecond());
             }
