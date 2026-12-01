@@ -834,9 +834,7 @@ export default function PosIndex({
 
             <PosCustomerPrompt
                 open={customerGuard.promptOpen}
-                canCreate={can.createCustomer}
                 onSelect={() => identifyCustomer('search')}
-                onCreate={() => identifyCustomer('create')}
                 onWalkIn={() => {
                     customerGuard.continueAsWalkIn();
                     setPanelMode('checkout');
