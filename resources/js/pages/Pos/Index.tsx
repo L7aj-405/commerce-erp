@@ -14,8 +14,9 @@ import HeldSalesDrawer from './HeldSalesDrawer';
 import PosCartPanel from './PosCartPanel';
 import PosCatalogue from './PosCatalogue';
 import PosCheckoutPanel from './PosCheckoutPanel';
-import { clearPaymentSnapshots } from './paymentStore';
+import { clearPaymentSnapshot } from './paymentStore';
 import PosCustomerDialog from './PosCustomerDialog';
+import PosCustomerPrompt from './PosCustomerPrompt';
 import PosFilters, { emptyFilters, filtersActive, type CatalogueFilters } from './PosFilters';
 import PosReceipt from './PosReceipt';
 import PosReviewModal from './PosReviewModal';
@@ -23,6 +24,7 @@ import PosSuccessToast from './PosSuccessToast';
 import PosSourcingModal from './PosSourcingModal';
 import type { SourcingTransport } from '@/pages/Quotations/Sourcing';
 import { newOperationId } from './pos-shared';
+import { useCustomerCheckoutGuard } from './useCustomerCheckoutGuard';
 import type { Account, CheckoutState, PosPending, ReviewData } from './pos-shared';
 import type { ActiveSale, CartLine, Customer, HeldSale, Option, ProductResult, StockConflict, Supplier, Warehouse } from './types';
 
@@ -122,7 +124,7 @@ export default function PosIndex({
     // The filter column only fits beside catalogue + cart from 1280px; below that it
     // lives in the same sheet as on mobile so the catalogue keeps usable card widths.
     const filtersInline = useMediaQuery('(min-width: 1280px)');
-    const [customerDialog, setCustomerDialog] = useState<null | 'search' | 'edit'>(null);
+    const [customerDialog, setCustomerDialog] = useState<null | 'search' | 'create' | 'edit'>(null);
     const [mobileCartOpen, setMobileCartOpen] = useState(false);
     const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
     const [stockConflict, setStockConflict] = useState<StockConflict | null>(initialStockConflict);
@@ -156,6 +158,8 @@ export default function PosIndex({
     const ensureDraftRef = useRef<Promise<ActiveSale> | null>(null);
     const operationIdRef = useRef<string>('');
     activeSaleRef.current = activeSale;
+    const customerGuard = useCustomerCheckoutGuard(activeSale);
+    const resetCustomerGuard = customerGuard.reset;
 
     // An EMPTY cart that the cashier leaves (tab close / reload / navigating away from the POS) is
     // abandoned server-side. Read through a ref so the listener always sees the current cart; the
@@ -187,6 +191,7 @@ export default function PosIndex({
     // and honour a pending "print" request from "Valider & imprimer".
     useEffect(() => {
         if (!completedOrder) return;
+        resetCustomerGuard();
         setPanelMode('cart');
         setMobileCartOpen(false);
         setReviewData(null);
@@ -207,7 +212,7 @@ export default function PosIndex({
             window.setTimeout(() => window.print(), 150);
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [completedOrder, t, toast]);
+    }, [completedOrder, t, toast, resetCustomerGuard]);
 
     const sync = useCallback((payload: DraftStatePayload) => {
         activeSaleRef.current = payload.active_sale;
@@ -417,6 +422,7 @@ export default function PosIndex({
             'sale:hold',
             async () => {
                 sync(await posJson<DraftStatePayload>(`/pos/drafts/${activeSaleRef.current?.id}/hold`, { method: 'POST', body: { start_new_sale: startNewSale, warehouse_id: warehouseId } }));
+                customerGuard.reset();
                 setPanelMode('cart');
                 setOptimisticQty({});
             },
@@ -432,6 +438,7 @@ export default function PosIndex({
         }
         void perform('sale:new', async () => {
             sync(await posJson<DraftStatePayload>('/pos/drafts', { method: 'POST', body: { warehouse_id: warehouseId } }));
+            customerGuard.reset();
             setPanelMode('cart');
             setOptimisticQty({});
         });
@@ -467,6 +474,7 @@ export default function PosIndex({
             `sale:resume:${sale.id}`,
             async () => {
                 sync(await posJson<DraftStatePayload>(`/pos/drafts/${sale.id}/resume`, { method: 'POST' }));
+                customerGuard.reset();
                 setShowHeld(false);
                 setPanelMode('cart');
                 setOptimisticQty({});
@@ -479,6 +487,7 @@ export default function PosIndex({
         if (!(await confirm({ title: t('pos.deleteHeldConfirm').replace('{order}', sale.order_number), danger: true }))) return;
         void perform(`sale:delete:${sale.id}`, async () => {
             sync(await posJson<DraftStatePayload>(`/pos/drafts/${sale.id}`, { method: 'DELETE', body: { confirm: true } }));
+            clearPaymentSnapshot(sale.id);
         });
     }
 
@@ -497,6 +506,26 @@ export default function PosIndex({
 
     function detachCustomer() {
         void perform('customer:detach', () => updateDraftFields({ customer_id: null }));
+    }
+
+    /** "Passer au paiement", identical in the desktop and mobile layouts. */
+    function requestCheckout() {
+        const sale = activeSaleRef.current;
+        // A customer being attached or removed is not settled yet.
+        if (!sale || pending.anyPending('customer:')) return;
+        if (customerGuard.allow(sale)) setPanelMode('checkout');
+    }
+
+    function identifyCustomer(view: 'search' | 'create') {
+        customerGuard.identify();
+        setCustomerDialog(view);
+    }
+
+    /** Dialog selection: resumes a pending checkout only once the draft really holds the customer. */
+    async function chooseCustomer(customer: Customer): Promise<boolean> {
+        const attached = await selectCustomer(customer);
+        if (attached && customerGuard.consumeResume(activeSaleRef.current, customer.id)) setPanelMode('checkout');
+        return attached;
     }
 
     async function updateCustomerLocal(customer: Customer) {
@@ -520,6 +549,8 @@ export default function PosIndex({
     }
 
     function openReview(data: ReviewData) {
+        // The customer may have been removed inside the checkout panel.
+        if (!activeSaleRef.current || !customerGuard.allow(activeSaleRef.current)) return;
         operationIdRef.current = newOperationId();
         setReviewError(null);
         setReviewData(data);
@@ -530,6 +561,7 @@ export default function PosIndex({
         setCompleting(true);
         setReviewError(null);
         const previousCompletedId = completedOrder?.id ?? null;
+        const submittedDraftId = activeSaleRef.current.id;
         try {
             if (print) sessionStorage.setItem(PRINT_FLAG, '1');
         } catch {
@@ -546,7 +578,7 @@ export default function PosIndex({
                     method: payment.method,
                     financial_account_id: payment.financial_account_id,
                     amount: payment.amount,
-                    cash_received: payment.method === 'cash' ? payment.cash_received ?? payment.amount : null,
+                    cash_received: payment.method === 'cash' ? payment.cash_received : null,
                     reference: payment.reference,
                 })),
             },
@@ -556,7 +588,7 @@ export default function PosIndex({
                 // payment choice; a rejected finalization lands on the same cart and keeps it.
                 onSuccess: (page) => {
                     const returned = (page.props as { completedOrder?: { id: number } | null }).completedOrder;
-                    if (returned && returned.id !== previousCompletedId) clearPaymentSnapshots();
+                    if (returned && returned.id !== previousCompletedId) clearPaymentSnapshot(submittedDraftId);
                 },
                 onError: (pageErrors) => {
                     // Keep the review open with the specific error so the cashier can
@@ -685,7 +717,7 @@ export default function PosIndex({
                                     onHold={() => holdCurrent(false)}
                                     onNewSale={createNewSale}
                                     onOpenHeld={() => setShowHeld(true)}
-                                    onCheckout={() => setPanelMode('checkout')}
+                                    onCheckout={requestCheckout}
                                     customer={activeSale?.customer ?? null}
                                     attachingCustomer={pending.anyPending('customer:')}
                                     onOpenCustomer={() => setCustomerDialog('search')}
@@ -759,7 +791,7 @@ export default function PosIndex({
                             onHold={() => holdCurrent(false)}
                             onNewSale={createNewSale}
                             onOpenHeld={() => setShowHeld(true)}
-                            onCheckout={() => setPanelMode('checkout')}
+                            onCheckout={requestCheckout}
                             customer={activeSale?.customer ?? null}
                             attachingCustomer={pending.anyPending('customer:')}
                             onOpenCustomer={() => setCustomerDialog('search')}
@@ -791,10 +823,25 @@ export default function PosIndex({
                 canCreate={can.createCustomer}
                 canUpdate={can.updateCustomer}
                 attaching={pending.anyPending('customer:')}
-                onClose={() => setCustomerDialog(null)}
-                onSelect={selectCustomer}
+                onClose={() => {
+                    customerGuard.cancel();
+                    setCustomerDialog(null);
+                }}
+                onSelect={chooseCustomer}
                 onUpdated={updateCustomerLocal}
                 onRemove={detachCustomer}
+            />
+
+            <PosCustomerPrompt
+                open={customerGuard.promptOpen}
+                canCreate={can.createCustomer}
+                onSelect={() => identifyCustomer('search')}
+                onCreate={() => identifyCustomer('create')}
+                onWalkIn={() => {
+                    customerGuard.continueAsWalkIn();
+                    setPanelMode('checkout');
+                }}
+                onCancel={customerGuard.cancel}
             />
 
             <Sheet
