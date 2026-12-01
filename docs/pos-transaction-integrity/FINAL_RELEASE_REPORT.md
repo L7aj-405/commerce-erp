@@ -1,6 +1,8 @@
 # POS Checkout Integrity & Secure Corrections — Final Release Report
 
-Date: 2026-12-01. Branch `hotfix/pos-transaction-integrity`. **Not pushed, not integrated, not deployed. Production impact: none.**
+Date: 2026-12-01. Branch `hotfix/pos-transaction-integrity`. **Not merged, not deployed. Production impact: none.**
+
+> Superseded for CI status, dependency findings, MySQL results and release decisions by [FINAL_ACCEPTANCE_CI_REPORT.md](FINAL_ACCEPTANCE_CI_REPORT.md). Sections 8 to 13 (deployment, rollback, user guide, production procedure) remain valid.
 
 ## 1. Decisions
 
