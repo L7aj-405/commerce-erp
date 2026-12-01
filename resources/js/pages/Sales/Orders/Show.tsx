@@ -1,3 +1,4 @@
+import { accountsFor, choiceProblems, withMethod } from '@/components/payments/paymentChoice';
 import CustomerIdentificationNotice from '@/components/customers/CustomerIdentificationNotice';
 import type { CustomerAssignment } from '@/components/customers/assignment';
 import DatePicker from '@/components/ui/DatePicker';
@@ -295,7 +296,7 @@ type Props = {
 };
 
 const blankPayment = (today: string, remaining = ''): PaymentEntry => ({
-    method: 'cash',
+    method: '',
     financial_account_id: '',
     amount: remaining,
     payment_date: today,
@@ -380,11 +381,19 @@ export default function ShowOrder({ order, customerAssignment, paymentSummary, p
             onSuccess: () => setShowSalespersonCorrection(false),
         });
     };
+    const [paymentAttempted, setPaymentAttempted] = useState(false);
+    const paymentProblems = choiceProblems(paymentForm.data.payments, financialAccounts);
     const recordPayments = (event: FormEvent) => {
         event.preventDefault();
+        setPaymentAttempted(true);
+        // Checked here for a clear message; the server validates every row again.
+        if (paymentProblems.length > 0) return;
         paymentForm.post(`/sales/orders/${order.id}/payments`, {
             preserveScroll: true,
-            onSuccess: () => paymentForm.setData({ client_operation_id: newOperationId(), payments: [blankPayment(businessToday)] }),
+            onSuccess: () => {
+                setPaymentAttempted(false);
+                paymentForm.setData({ client_operation_id: newOperationId(), payments: [blankPayment(businessToday)] });
+            },
         });
     };
     const setEntry = (index: number, key: keyof PaymentEntry, value: string) =>
@@ -1010,7 +1019,11 @@ export default function ShowOrder({ order, customerAssignment, paymentSummary, p
                                     <td className="px-4 py-3">{label(paymentMethodLabel, payment.method)}</td>
                                     <td className="px-4 py-3 text-ink-muted">{payment.financial_account?.name ?? '—'}</td>
                                     <td className="px-4 py-3 text-ink-muted">
-                                        {payment.reference || <span className="text-ink-faint">{payment.payment_number}</span>}
+                                        {payment.reference ? `${payment.reference} · ` : ''}
+                                        {/* The payment page holds the correction action and its history. */}
+                                        <Link href={`/payments/${payment.id}`} className="underline">
+                                            <bdi>{payment.payment_number}</bdi>
+                                        </Link>
                                     </td>
                                     <td className="num px-4 py-3" dir="ltr">
                                         {formatMoney(payment.allocated_amount, order.currency_code)}
@@ -1086,22 +1099,16 @@ export default function ShowOrder({ order, customerAssignment, paymentSummary, p
                                     {t('orders.show.method')}
                                     <select
                                         value={entry.method}
-                                        onChange={(e) => {
-                                            const nextMethod = e.target.value;
-                                            const stillCompatible = financialAccounts.some(
-                                                (account) => String(account.id) === entry.financial_account_id && account.accepted_methods.includes(nextMethod),
-                                            );
+                                        onChange={(e) =>
                                             paymentForm.setData(
                                                 'payments',
-                                                paymentForm.data.payments.map((row, position) =>
-                                                    position === index
-                                                        ? { ...row, method: nextMethod, financial_account_id: stillCompatible ? row.financial_account_id : '' }
-                                                        : row,
-                                                ),
-                                            );
-                                        }}
+                                                paymentForm.data.payments.map((row, position) => (position === index ? withMethod(row, e.target.value, financialAccounts) : row)),
+                                            )
+                                        }
+                                        aria-invalid={paymentAttempted && paymentProblems.some((p) => p.index === index && p.field === 'method') ? true : undefined}
                                         className="control-select mt-1"
                                     >
+                                        <option value="">{t('payfix.method')}</option>
                                         <option value="cash">{t('paymentMethods.cash')}</option>
                                         <option value="card">{t('paymentMethods.card')}</option>
                                         <option value="bank_transfer">{t('paymentMethods.bank_transfer')}</option>
@@ -1111,21 +1118,19 @@ export default function ShowOrder({ order, customerAssignment, paymentSummary, p
                                 <label className="text-sm md:col-span-2">
                                     {t('orders.show.account')}
                                     <select
-                                        required
                                         value={entry.financial_account_id}
                                         onChange={(e) => setEntry(index, 'financial_account_id', e.target.value)}
+                                        aria-invalid={paymentAttempted && paymentProblems.some((p) => p.index === index && p.field === 'account') ? true : undefined}
                                         className="control-select mt-1"
                                     >
                                         <option value="">{t('common.choose')}</option>
-                                        {financialAccounts
-                                            .filter((account) => account.accepted_methods.includes(entry.method))
-                                            .map((account) => (
-                                                <option key={account.id} value={account.id}>
-                                                    {account.code} · {account.name}
-                                                </option>
-                                            ))}
+                                        {accountsFor(entry.method, financialAccounts).map((account) => (
+                                            <option key={account.id} value={account.id}>
+                                                {account.code} · {account.name}
+                                            </option>
+                                        ))}
                                     </select>
-                                    {financialAccounts.length > 0 && financialAccounts.every((account) => !account.accepted_methods.includes(entry.method)) && (
+                                    {entry.method && financialAccounts.length > 0 && accountsFor(entry.method, financialAccounts).length === 0 && (
                                         <span className="mt-1 block text-xs text-warning">{t('orders.show.noCompatibleAccount')}</span>
                                     )}
                                 </label>
@@ -1168,6 +1173,12 @@ export default function ShowOrder({ order, customerAssignment, paymentSummary, p
                                 )}
                             </div>
                         ))}
+                        <div aria-live="assertive">
+                            {paymentAttempted &&
+                                [...new Set(paymentProblems.map((problem) => (problem.field === 'method' ? t('payfix.selectMethod') : t('payfix.entryAccount').replace('{number}', String(problem.index + 1)))))].map((message) => (
+                                    <p key={message} className="text-sm text-danger">{message}</p>
+                                ))}
+                        </div>
                         {Object.values(paymentForm.errors).map(
                             (error) => error && <p key={error} className="text-sm text-danger">{error}</p>,
                         )}

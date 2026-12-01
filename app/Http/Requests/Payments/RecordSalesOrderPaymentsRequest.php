@@ -5,12 +5,21 @@ namespace App\Http\Requests\Payments;
 use App\Enums\PaymentMethod;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Enum;
 
 class RecordSalesOrderPaymentsRequest extends FormRequest
 {
     public function authorize(): bool
     {
         return $this->user() !== null;
+    }
+
+    /** @return array<string, string> */
+    public function messages(): array
+    {
+        $selectMethod = 'Veuillez sélectionner une modalité de paiement.';
+
+        return ['payments.*.method.required' => $selectMethod, 'payments.*.method.'.Enum::class => $selectMethod];
     }
 
     /** @return array<string, mixed> */

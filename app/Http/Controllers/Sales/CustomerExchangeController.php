@@ -157,7 +157,9 @@ class CustomerExchangeController extends Controller
         $data = $request->validate(['client_operation_id' => ['required', 'uuid'], 'payments' => ['required', 'array', 'min:1'],
             'payments.*.method' => ['required', 'in:cash,card,bank_transfer,cheque'], 'payments.*.financial_account_id' => ['required', 'integer'],
             'payments.*.amount' => ['required', 'decimal:0,4', 'gt:0'], 'payments.*.payment_date' => ['required', 'date'],
-            'payments.*.reference' => ['nullable', 'string', 'max:255']]);
+            'payments.*.reference' => ['nullable', 'string', 'max:255']], [
+                'payments.*.method.required' => 'Veuillez sélectionner une modalité de paiement.',
+                'payments.*.method.in' => 'Veuillez sélectionner une modalité de paiement.']);
         $action->execute($request->user(), $exchange, $data['payments'], $data['client_operation_id']);
 
         return back()->with('success', 'Paiement complémentaire enregistré.');
