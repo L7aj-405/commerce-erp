@@ -629,6 +629,7 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::get('/', [PaymentController::class, 'index'])->name('index');
         Route::get('/{payment}', [PaymentController::class, 'show'])->name('show');
         Route::post('/{payment}/reverse', [PaymentController::class, 'reverse'])->name('reverse');
+        Route::post('/{payment}/correct', [PaymentController::class, 'correct'])->middleware('throttle:30,1')->name('correct');
     });
 
     Route::get('/invoices', [InvoiceController::class, 'index'])->name('invoices.index');

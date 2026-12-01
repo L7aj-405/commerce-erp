@@ -181,7 +181,12 @@ final class BusinessTimeline
                 ->select(['a.id', 'a.sales_order_id', 'a.amount', 'p.id as payment_id', 'p.payment_number', 'p.method', 'p.currency_code',
                     'p.created_at', 'p.received_by_user_id', 'p.reversed_at', 'p.reversed_by_user_id']);
             foreach ([self::PAYMENT => 'p.created_at', self::REVERSAL => 'p.reversed_at'] as $rank => $column) {
-                $query = $allocations()->when($rank === self::REVERSAL, fn ($query) => $query->whereNotNull('p.reversed_at'));
+                $query = $allocations()->when($rank === self::REVERSAL, fn ($query) => $query->whereNotNull('p.reversed_at'))
+                    // A reversal that is a recorded correction, and the payment that replaced it, are told apart.
+                    ->leftJoin('payment_corrections as pc', fn ($join) => $join
+                        ->on($rank === self::REVERSAL ? 'pc.original_payment_id' : 'pc.replacement_payment_id', '=', 'p.id')
+                        ->on('pc.organization_id', '=', 'p.organization_id'))
+                    ->addSelect('pc.id as correction_id');
                 foreach ($this->window($query, $column, 'a.id', $rank, $cursor, $limit)->get() as $row) {
                     $rows[] = ['at' => CarbonImmutable::parse($rank === self::PAYMENT ? $row->created_at : $row->reversed_at, 'UTC'), 'rank' => $rank, 'id' => (int) $row->id, 'model' => $row];
                 }

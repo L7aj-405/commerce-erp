@@ -20,6 +20,7 @@ use App\Services\DocumentSellerProfile;
 use App\Services\DocumentStampRenderer;
 use App\Services\DocumentValueFormatter;
 use App\Services\OrganizationOutboundMailService;
+use App\Services\Payments\IssuedInvoicePaymentReview;
 use App\Services\Sales\AnonymousInvoiceIdentityRule;
 use App\Services\Sales\CustomerAssignmentSummary;
 use App\Services\SalesOrderPaymentCalculator;
@@ -207,8 +208,9 @@ class InvoiceController extends Controller
             // Anonymous order: identification is offered on a draft, and explained on an official invoice.
             'customerAssignment' => app(CustomerAssignmentSummary::class)->for($request->user(), $invoice->salesOrder()->firstOrFail()),
             'invoiceIdentified' => $invoice->customer_id !== null,
+            'paymentReview' => app(IssuedInvoicePaymentReview::class)->for($invoice),
             'identityLocked' => $invoice->status === InvoiceStatus::Draft
-                && app(AnonymousInvoiceIdentityRule::class)->applies($invoice, $invoice->salesOrder),
+                && app(AnonymousInvoiceIdentityRule::class)->applies($invoice, $invoice->salesOrder()->firstOrFail()),
             'hasDiscount' => $hasDiscount,
             'sellerHasLogo' => $hasLogo,
             'isCorrection' => $isCorrection,

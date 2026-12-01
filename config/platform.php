@@ -115,6 +115,7 @@ return [
         'payments.view' => 'View payments',
         'payments.create' => 'Record payments',
         'payments.reverse' => 'Reverse posted payments',
+        'payments.correct' => 'Correct the method, account or reference of a mis-keyed payment (no refund)',
         'payments.refund' => 'Refund payments (returns, exchanges, paid-order cancellation)',
         'payments.backdate' => 'Record payments on a date other than today',
         'invoices.view' => 'View invoices',

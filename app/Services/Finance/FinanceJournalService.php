@@ -127,10 +127,14 @@ class FinanceJournalService
 
         $payments = DB::table('payments as p')->leftJoin('customers as c', 'c.id', '=', 'p.customer_id')->where('p.organization_id', $orgId)->where('p.status', 'reversed')->whereNotNull('p.reversed_at')
             ->when($store, fn ($q) => $q->where('p.store_id', $store->getKey()))->get(['p.id', 'p.payment_number', 'p.amount', 'p.reversed_at', 'c.display_name']);
+        // Reversals that are keying corrections are labelled as such: no money went back to anyone.
+        $replacements = DB::table('payment_corrections as pc')->join('payments as r', 'r.id', '=', 'pc.replacement_payment_id')
+            ->where('pc.organization_id', $orgId)->whereIn('pc.original_payment_id', $payments->pluck('id'))->pluck('r.payment_number', 'pc.original_payment_id');
         foreach ($payments as $p) {
             $date = BusinessTime::toLocal($organization, Carbon::parse((string) $p->reversed_at, 'UTC'))->toDateString();
             if ($date >= $from && $date <= $to) {
-                $events->push($info('payment_reversal', 'Annulation de règlement', (int) $p->id, $date, (string) $p->payment_number, null, $p->display_name, Decimal::normalize((string) $p->amount), true, "/payments/{$p->id}"));
+                $replacement = $replacements[$p->id] ?? null;
+                $events->push($info('payment_reversal', $replacement ? 'Correction de saisie (écriture remplacée)' : 'Annulation de règlement', (int) $p->id, $date, (string) $p->payment_number, $replacement ? "Remplacé par {$replacement}" : null, $p->display_name, Decimal::normalize((string) $p->amount), true, "/payments/{$p->id}"));
             }
         }
 

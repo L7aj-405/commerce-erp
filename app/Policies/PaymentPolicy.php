@@ -36,6 +36,13 @@ class PaymentPolicy
             && ! $payment->refunds()->where('status', 'posted')->exists();
     }
 
+    /** Fixing a keying error is separate from reversing and refunding, and unavailable in Test Mode. */
+    public function correct(User $user, Payment $payment): bool
+    {
+        return ! $payment->isSandboxInventory() && $this->view($user, $payment)
+            && $user->hasPermission($payment->organization_id, 'payments.correct');
+    }
+
     /** Phase 5: a Test (sandbox-ledger) payment is only reachable from Test Mode, and vice versa. */
     private function sameEnvironment(Payment $payment): bool
     {

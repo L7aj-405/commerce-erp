@@ -115,6 +115,8 @@ type Props = {
     invoiceIdentified: boolean;
     /** The customer fields of this draft cannot name someone: identification is required for that. */
     identityLocked: boolean;
+    /** Set when a payment was corrected after this invoice was issued and its printed method is now wrong. */
+    paymentReview: { recorded: string | null; current: string | null; can_correct_order: boolean } | null;
     hasDiscount: boolean;
     accentColor: string;
     previewUrl: string;
@@ -148,6 +150,7 @@ export default function InvoiceShow({
     customerAssignment,
     invoiceIdentified,
     identityLocked,
+    paymentReview,
     hasDiscount,
     accentColor,
     previewUrl,
@@ -260,6 +263,16 @@ export default function InvoiceShow({
                     <p className="font-medium">{t('invoices.orderCompletedAfter')}</p>
                     <p className="mt-1 text-ink-muted">{t('invoices.historicalVersionHelp')}</p>
                     {can.viewOrder && <Link href={`/sales/orders/${invoice.sales_order.id}`} className="mt-2 inline-block font-medium underline">{t('invoices.openOrder')}</Link>}
+                </div>
+            )}
+
+            {paymentReview && (
+                <div role="status" className="mb-4 rounded-card border border-warning/30 bg-warning-soft/50 px-4 py-3 text-sm text-ink">
+                    <p className="font-semibold">{t('payfix.reviewTitle')}</p>
+                    <p className="mt-1">
+                        {t('payfix.reviewBody').replace('{recorded}', paymentReview.recorded ?? '—').replace('{current}', paymentReview.current ?? '—')}
+                    </p>
+                    <p className="mt-1 text-ink-muted">{paymentReview.can_correct_order ? t('payfix.reviewByOrder') : t('payfix.reviewBlocked')}</p>
                 </div>
             )}
 
