@@ -5,10 +5,13 @@ name: Hotfix validation
 # check and changes none of the existing ones. It never deploys, reads no application secret, and talks only
 # to an ephemeral MySQL service container that dies with the job. It runs for this branch's pull request
 # only and can be deleted once the hotfix is released.
+#
+# FC-03.3-R: the same complete-suite job also runs for the Finance remediation pull request (it targets staging),
+# so the integrated Finance + POS revision gets the complete MySQL coverage before main or production approval.
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, staging]
 
 permissions:
   contents: read
@@ -24,7 +27,7 @@ concurrency:
 jobs:
   mysql-full:
     name: MySQL 8.4 tests (complete suite)
-    if: github.head_ref == 'hotfix/pos-transaction-integrity'
+    if: contains(fromJSON('["hotfix/pos-transaction-integrity", "fix/fc-03-3-r-financial-integrity"]'), github.head_ref)
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:

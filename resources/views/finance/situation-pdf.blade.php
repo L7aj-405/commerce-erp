@@ -52,13 +52,13 @@
         </table>
 
         <table class="recon">
-            <tr><td>Position nette début (créances - à rembourser)</td><td class="amount">{{ $section['position_nette_debut'] }}</td></tr>
+            <tr><td>Position nette début (créances - trop-perçus sur factures)</td><td class="amount">{{ $section['position_nette_debut'] }}</td></tr>
             <tr><td>+ Facturation nette</td><td class="amount">{{ $section['facturation'] }}</td></tr>
             <tr><td>- Encaissements bruts</td><td class="amount">{{ $section['encaissements'] }}</td></tr>
             <tr><td>+ Remboursements</td><td class="amount">{{ $section['remboursements'] }}</td></tr>
             <tr class="total"><td>= Position nette fin</td><td class="amount">{{ $section['position_nette_fin'] }}</td></tr>
             <tr><td>dont créances clients</td><td class="amount">{{ $section['creances_fin'] }}</td></tr>
-            <tr><td>dont obligations de remboursement</td><td class="amount">{{ $section['obligations_remboursement'] }}</td></tr>
+            <tr><td>Obligations de remboursement (factures et ventes non facturées)</td><td class="amount">{{ $section['obligations_remboursement'] }}</td></tr>
         </table>
         @if($section['has_variance'])
             <p class="variance">Écart de réconciliation de la position client : {{ $section['variance'] }}. Vérifier notamment les paiements de commandes non encore facturées.</p>

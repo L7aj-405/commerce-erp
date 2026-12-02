@@ -530,7 +530,8 @@ class CustomerReturnWorkflowTest extends PosTestCase
         }
     }
 
-    public function test_receipt_fails_closed_if_the_target_invoice_version_was_superseded(): void
+    /** R04: the goods are received, and no Credit Note is ever issued against a superseded Invoice version. */
+    public function test_no_credit_note_is_issued_against_a_superseded_invoice_version(): void
     {
         [$owner, $order] = $this->fulfilledOrder();
         $invoice = app(IssueInvoiceAction::class)->execute($owner, app(CreateFullInvoiceFromSalesOrderAction::class)->execute($owner, $order));
@@ -538,13 +539,10 @@ class CustomerReturnWorkflowTest extends PosTestCase
         $invoice->status = InvoiceStatus::Superseded;
         $invoice->save();
 
-        try {
-            app(ReceiveCustomerReturnAction::class)->execute($owner, $return);
-            $this->fail('A Credit Note must not be issued against a superseded Invoice version.');
-        } catch (ValidationException) {
-            $this->assertSame('draft', $return->fresh()->status);
-            $this->assertSame('draft', $return->creditNotes()->sole()->status);
-        }
+        app(ReceiveCustomerReturnAction::class)->execute($owner, $return);
+
+        $this->assertSame(['received', 'not_required'], [$return->fresh()->status, $return->fresh()->financial_status]);
+        $this->assertSame('cancelled', $return->creditNotes()->sole()->status);
     }
 
     public function test_issued_credit_note_and_lines_are_immutable(): void

@@ -94,7 +94,7 @@ class FinanceSituationExcelExport
         $writer->addRow(Row::fromValues(['- Encaissements nets', $this->amount($situation['net_encaisse'])]));
         $writer->addRow(Row::fromValues(['= Créances fin de période (attendu)', $this->amount($situation['reconciliation']['expected_fin'])]));
         $writer->addRow(Row::fromValues(['Créances fin de période (calculée)', $this->amount($situation['creances_fin'])]));
-        $writer->addRow(Row::fromValues(['Obligations de remboursement fin de période', $this->amount($situation['obligations_remboursement'])]));
+        $writer->addRow(Row::fromValues(['Obligations de remboursement fin de période (factures et ventes non facturées)', $this->amount($situation['obligations_remboursement'])]));
         $writer->addRow(Row::fromValues(['Position nette client fin de période', $this->amount($situation['position_nette_fin'])]));
         if (Decimal::compare($situation['reconciliation']['variance'], '0.0000') !== 0) {
             $writer->addRow(Row::fromValues([

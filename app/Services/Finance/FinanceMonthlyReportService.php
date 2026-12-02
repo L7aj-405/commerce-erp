@@ -65,8 +65,10 @@ class FinanceMonthlyReportService
         // explicitly so the report stays traceable instead of a black box.
         $expectedFin = Decimal::subtract(Decimal::add($creancesDebut, $facturation), $netEncaisse);
         $unapplied = $this->receivables->unappliedPaymentsTotal($organization, $period, $store);
-        $positionDebut = Decimal::subtract($creancesDebut, $obligationsDebut);
-        $positionFin = Decimal::subtract($creancesFin, $obligationsFin);
+        // The position identity is an issued-document ledger: it nets the invoice-level over-collection, which can differ
+        // from what is actually owed back (money paying a complement not invoiced yet, or owed on an unbilled sale).
+        $positionDebut = Decimal::subtract($creancesDebut, $this->receivables->invoiceOverpaymentAsOf($organization, $period->dayBeforeStart(), $store));
+        $positionFin = Decimal::subtract($creancesFin, $this->receivables->invoiceOverpaymentAsOf($organization, $period->end, $store));
         $expectedPositionFin = Decimal::subtract(Decimal::add($positionDebut, $facturation), $netEncaisse);
 
         return [

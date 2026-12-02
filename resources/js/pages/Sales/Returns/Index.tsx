@@ -32,18 +32,21 @@ type ReturnRow = {
     id: number;
     return_number: string;
     status: string;
-    total_incl_tax: string;
+    // Absent for users who may not see amounts.
+    total_incl_tax?: string;
     currency_code: string;
     sales_order: { id: number; order_number: string; customer_name: string | null };
 };
 type Props = {
     returns: { data: ReturnRow[]; links: LinkData[]; from?: number | null; to?: number | null; total?: number };
     searchUrl: string;
+    filters: { financial: 'pending' | null };
+    pendingFinancials: number | null;
 };
 
 const statusTone: Record<string, BadgeTone> = { draft: 'warning', received: 'positive', cancelled: 'danger' };
 
-export default function ReturnsIndex({ returns, searchUrl }: Props) {
+export default function ReturnsIndex({ returns, searchUrl, filters, pendingFinancials }: Props) {
     const { t } = useI18n();
     const { tenant } = usePage<SharedPageProps>().props;
     const canViewOrders = tenant.permissions.includes('sales_orders.view');
@@ -122,7 +125,7 @@ export default function ReturnsIndex({ returns, searchUrl }: Props) {
                                     <p className="text-[13px] text-ink-muted">
                                         {t('returns.invoiceDelivered')
                                             .replace('{invoice}', row.invoice_numbers.join(', ') || '—')
-                                            .replace('{date}', formatDate(row.fulfilled_at))}
+                                            .replace('{date}', row.fulfilled_at ? formatDate(row.fulfilled_at) : '—')}
                                     </p>
                                     <div className="mt-1.5">
                                         {row.return_state === 'available' ? (
@@ -149,6 +152,14 @@ export default function ReturnsIndex({ returns, searchUrl }: Props) {
                     <div className="mb-3">
                         <h2 className="text-base font-semibold text-ink">{t('returns.history')}</h2>
                         <p className="text-sm text-ink-muted">{t('returns.historyHelp')}</p>
+                        {pendingFinancials !== null && (
+                            <div className="mt-2 flex flex-wrap gap-2">
+                                <ButtonLink href="/sales/returns" size="sm" variant={filters.financial === null ? 'secondary' : 'ghost'}>{t('returns.allReturns')}</ButtonLink>
+                                <ButtonLink href="/sales/returns?financial=pending" size="sm" variant={filters.financial === 'pending' ? 'secondary' : 'ghost'}>
+                                    {t('returns.pendingFinancials').replace('{count}', String(pendingFinancials))}
+                                </ButtonLink>
+                            </div>
+                        )}
                     </div>
 
                     <TableShell
@@ -189,7 +200,7 @@ export default function ReturnsIndex({ returns, searchUrl }: Props) {
                                                 <DocBadge tone={statusTone[row.status] ?? 'neutral'}>{statusLabel(row.status)}</DocBadge>
                                             </td>
                                             <td className="num px-4 py-3 font-semibold text-ink" dir="ltr">
-                                                {formatMoney(row.total_incl_tax, row.currency_code)}
+                                                {row.total_incl_tax === undefined ? '—' : formatMoney(row.total_incl_tax, row.currency_code)}
                                             </td>
                                             <td className="px-4 py-3 text-end">
                                                 <ButtonLink href={`/sales/returns/${row.id}`} size="sm" variant="outline">

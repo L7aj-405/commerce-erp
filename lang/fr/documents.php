@@ -46,6 +46,7 @@ return [
     'amount_in_words_intro' => 'Arrêtée la présente facture à la somme de :',
     'amount_in_words_intro_quotation' => 'Devis arrêté à la somme de :',
     'notes' => 'Notes',
+    'netted_returns' => 'Retours déjà déduits (commande :order) : :returns',
     'issued_by' => 'Émise par',
     'delivered_by' => 'Livré par',
     'received_by' => 'Reçu par (client)',

@@ -48,6 +48,8 @@ class Invoice extends Model
             'issued_at' => 'datetime',
             'cancelled_at' => 'datetime',
             'seller_snapshot' => 'array',
+            // R01: received returns this invoice excludes (it bills retained quantities).
+            'netted_returns' => 'array',
         ];
     }
 

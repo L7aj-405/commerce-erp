@@ -87,6 +87,12 @@ class CreateCustomerExchangeAction
                     ]);
                 }
 
+                // Exchanges keep their existing scope: returned items must be stocked articles.
+                if (SalesOrderLine::query()->where('organization_id', $order->organization_id)->where('sales_order_id', $order->id)
+                    ->whereIn('id', collect($returnedItems)->pluck('sales_order_line_id'))->whereNull('product_variant_id')->exists()) {
+                    throw ValidationException::withMessages(['lines' => 'Un article non stocké ne peut pas être échangé : utilisez un retour.']);
+                }
+
                 $plannedRestock = collect();
                 if ($disposition === 'restock') {
                     $sourceLines = SalesOrderLine::query()->where('organization_id', $order->organization_id)->where('sales_order_id', $order->id)

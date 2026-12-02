@@ -34,7 +34,7 @@ type OrderRow = {
     delivery_date: string | null;
     payment_status: string;
     settlement_date: string | null;
-    invoice_status: 'none' | 'draft';
+    invoice_status: 'none' | 'draft' | 'complement';
     draft_invoice_id: number | null;
     age_days: number | null;
     due_date: string | null;
@@ -181,6 +181,7 @@ export default function UnbilledRegister({ path, period, monthText, filters, dat
             <Badge size="sm" variant={DELIVERY_TONE[order.delivery_status]}>{t(key(`fur.delivery.${order.delivery_status}`))}</Badge>
             <Badge size="sm" variant={PAYMENT_TONE[order.payment_status]}>{t(key(`fur.payment.${order.payment_status}`))}</Badge>
             {order.invoice_status === 'draft' && <Badge size="sm" variant="info">{t('fur.invoice.draft')}</Badge>}
+            {order.invoice_status === 'complement' && <Badge size="sm" variant="info">{t('fur.invoice.complement')}</Badge>}
         </>
     );
     const pager = empty ? undefined : <TablePager links={orders.links} from={orders.from} to={orders.to} total={orders.total} />;
