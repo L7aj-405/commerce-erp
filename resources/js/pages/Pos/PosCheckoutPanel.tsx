@@ -10,6 +10,7 @@ import type { ReactNode } from 'react';
 import PosCustomerCard from './PosCustomerCard';
 import { PlusIcon } from './PosCustomerDialog';
 import { loadPaymentSnapshot, savePaymentSnapshot } from './paymentStore';
+import { validatePayments, type PaymentField, type PaymentIssue } from './paymentValidation';
 import {
     type Account,
     type CheckoutState,
@@ -18,13 +19,14 @@ import {
     type PaymentMethod,
     type ReviewData,
     type SettlementMode,
+    assignPaymentMethod,
     buildEmptyPayment,
     buildInitialPayment,
     compatibleAccounts,
     defaultOriginFor,
-    firstCompatibleAccountId,
-    normalizeAmount,
+    followOrderTotal,
     positiveAmount,
+    reconcilePaymentAccounts,
 } from './pos-shared';
 import type { ActiveSale } from './types';
 
@@ -155,7 +157,7 @@ export default function PosCheckoutPanel({
     // The payment choice is restored from the per-draft store, never re-defaulted on remount.
     const [restored] = useState(() => loadPaymentSnapshot(sale.id));
     const [settlementMode, setSettlementMode] = useState<SettlementMode>(restored?.settlementMode ?? 'full');
-    const [payments, setPayments] = useState<PaymentDraft[]>(() => restored?.payments ?? [buildInitialPayment(sale.summary.total, financialAccounts)]);
+    const [payments, setPayments] = useState<PaymentDraft[]>(() => (restored ? reconcilePaymentAccounts(restored.payments, financialAccounts) : [buildInitialPayment(sale.summary.total)]));
     const [error, setError] = useState('');
     /** Every blocking payment problem found by the last "review" attempt (shown together). */
     const [paymentIssues, setPaymentIssues] = useState<string[]>([]);
@@ -183,42 +185,37 @@ export default function PosCheckoutPanel({
         savePaymentSnapshot(sale.id, { settlementMode, payments });
     }, [sale.id, settlementMode, payments]);
 
-    // A full-payment line the cashier never edited tracks the order total (cart or shipping
+    // A full-payment amount the cashier never edited tracks the order total (cart or shipping
     // changes), so a restored selection cannot go stale. Deferred / edited lines are untouched.
     useEffect(() => {
         if (settlementMode !== 'full') return;
-        setPayments((current) => {
-            let changed = false;
-            const next = current.map((payment) => {
-                if (!payment.method || payment.amountTouched) return payment;
-                const amount = normalizeAmount(currentTotal);
-                if (payment.amount === amount) return payment;
-                changed = true;
-
-                return { ...payment, amount, cash_received: payment.method === 'cash' && !payment.cashReceivedTouched ? amount : payment.cash_received };
-            });
-
-            return changed ? next : current;
-        });
+        setPayments((current) => followOrderTotal(current, currentTotal));
     }, [currentTotal, settlementMode]);
 
-    const cashErrors = payments
-        .map((payment, index) => {
-            if (payment.method !== 'cash' || positiveAmount(payment.amount) <= 0) return null;
-            if (!payment.cash_received) return t('pos.cashReceivedRequired').replace('{number}', String(index + 1));
-            if (positiveAmount(payment.cash_received) < positiveAmount(payment.amount)) return t('pos.cashReceivedTooLow').replace('{number}', String(index + 1));
-            return null;
-        })
-        .filter((message): message is string => message !== null);
-    const accountErrors = payments
-        .map((payment, index) => {
-            if (!payment.method) return null;
-            const compatible = compatibleAccounts(payment.method, financialAccounts);
-            if (compatible.length === 0) return t('pos.accountMissingForMethod').replace('{number}', String(index + 1)).replace('{method}', paymentLabels[payment.method]);
-            if (compatible.length > 1 && payment.financial_account_id === '') return t('pos.selectReceiptAccount').replace('{number}', String(index + 1));
-            return null;
-        })
-        .filter((message): message is string => message !== null);
+    // An account that stopped accepting the method (or disappeared) is never kept silently.
+    useEffect(() => {
+        setPayments((current) => reconcilePaymentAccounts(current, financialAccounts));
+    }, [financialAccounts]);
+
+    // Live view of the rules, used to highlight fields once a review has been attempted.
+    const validation = validatePayments(settlementMode, payments, currentTotal, financialAccounts);
+    const isInvalid = (index: number, field: PaymentField) =>
+        attempted && validation.issues.some((issue) => issue.index === index && issue.field === field) ? true : undefined;
+
+    function issueMessage({ code, index }: PaymentIssue): string {
+        const number = String((index ?? 0) + 1);
+        const method = index === null ? '' : payments[index]?.method;
+        switch (code) {
+            case 'methodRequired': return t('pos.selectPaymentMethod');
+            case 'amountRequired': return t('pos.paymentAmountRequired').replace('{number}', number);
+            case 'cashReceivedRequired': return t('pos.cashReceivedRequired').replace('{number}', number);
+            case 'cashReceivedTooLow': return t('pos.cashReceivedTooLow').replace('{number}', number);
+            case 'accountMissing': return t('pos.accountMissingForMethod').replace('{number}', number).replace('{method}', method ? paymentLabels[method] : '');
+            case 'accountRequired': return t('pos.selectReceiptAccount').replace('{number}', number);
+            case 'fullAmountMismatch': return t('pos.fullPaymentRequired');
+            case 'partialTooHigh': return t('pos.partialMustBeLower');
+        }
+    }
 
     function checkoutPayload(next: CheckoutState) {
         return {
@@ -287,12 +284,14 @@ export default function PosCheckoutPanel({
     }
 
     function setSettlement(mode: SettlementMode) {
+        // Re-clicking the current mode must not wipe the cashier's selection.
+        if (mode === settlementMode) return;
         setSettlementMode(mode);
         setError('');
         setPaymentIssues([]);
         setAttempted(false);
         if (mode === 'full') {
-            setPayments([buildInitialPayment(currentTotal, financialAccounts)]);
+            setPayments([buildInitialPayment(currentTotal)]);
         } else if (mode === 'partial') {
             setPayments([buildEmptyPayment()]);
         } else {
@@ -301,45 +300,22 @@ export default function PosCheckoutPanel({
     }
 
     function assignMethod(index: number, method: PaymentMethod | '') {
-        setPayments((current) =>
-            current.map((payment, itemIndex) => {
-                if (itemIndex !== index) return payment;
-                const compatible = compatibleAccounts(method, financialAccounts);
-                const stillCompatible = compatible.some((account) => account.id === payment.financial_account_id);
-                const allocatedElsewhere = current.reduce((carry, row, rowIndex) => (rowIndex === index ? carry : carry + positiveAmount(row.amount)), 0);
-                const suggestion = Math.max(0, Number(currentTotal) - allocatedElsewhere).toFixed(4);
-                const amount = payment.amountTouched ? payment.amount : method ? normalizeAmount(suggestion) : '';
-                return {
-                    ...payment,
-                    method,
-                    financial_account_id: method ? (stillCompatible ? payment.financial_account_id : firstCompatibleAccountId(method, financialAccounts)) : '',
-                    amount,
-                    cash_received: method === 'cash' ? (payment.cashReceivedTouched ? payment.cash_received : amount) : '',
-                    cashReceivedTouched: method === 'cash' ? payment.cashReceivedTouched : false,
-                };
-            }),
-        );
+        setPayments((current) => assignPaymentMethod(current, index, method, currentTotal, financialAccounts));
     }
 
     async function submitReview() {
         if (reviewing.current) return;
         setAttempted(true);
-        if (settlementMode !== 'deferred') {
-            // Same rules and order as before; all failing rules are now listed together.
-            const messages = [...cashErrors, ...accountErrors];
-            if (paid <= 0) messages.push(t('pos.selectPayment'));
-            else if (settlementMode === 'full' && Math.abs(Number(currentTotal) - paid) > 0.00005) messages.push(t('pos.fullPaymentRequired'));
-            else if (settlementMode === 'partial' && paid >= Number(currentTotal)) messages.push(t('pos.partialMustBeLower'));
-            if (messages.length > 0) {
-                setPaymentIssues(messages);
-                setError('');
-                return;
-            }
+        const { issues, active } = validation;
+        if (issues.length > 0) {
+            // Identical sentences (e.g. two rows without a method) are listed once.
+            setPaymentIssues([...new Set(issues.map(issueMessage))]);
+            setError('');
+            return;
         }
         setPaymentIssues([]);
         setError('');
 
-        const active = payments.filter((payment) => payment.method && positiveAmount(payment.amount) > 0);
         reviewing.current = true;
         try {
             // Make sure the draft (delivery address, notes, fee...) is persisted before reviewing.
@@ -374,14 +350,12 @@ export default function PosCheckoutPanel({
             remaining,
             payments: active.map((payment) => {
                 const method = payment.method as PaymentMethod;
-                const account = compatibleAccounts(method, financialAccounts).find((item) => item.id === payment.financial_account_id)
-                    ?? compatibleAccounts(method, financialAccounts)[0]
-                    ?? null;
+                const account = compatibleAccounts(method, financialAccounts).find((item) => item.id === payment.financial_account_id) ?? null;
                 return {
                     method,
                     label: paymentLabels[method],
                     amount: payment.amount,
-                    cash_received: method === 'cash' ? payment.cash_received || payment.amount : null,
+                    cash_received: method === 'cash' ? payment.cash_received : null,
                     reference: method !== 'cash' ? payment.reference || null : null,
                     financial_account_id: Number(account?.id ?? payment.financial_account_id),
                     account_label: account ? `${account.code} · ${account.name}` : null,
@@ -560,7 +534,7 @@ export default function PosCheckoutPanel({
                                             value={payment.method}
                                             onChange={(event) => assignMethod(index, event.target.value as PaymentMethod | '')}
                                             aria-label={`${t('pos.method')} ${index + 1}`}
-                                            aria-invalid={attempted && !payment.method ? true : undefined}
+                                            aria-invalid={isInvalid(index, 'method')}
                                             className="control-select h-10 min-w-0 flex-1 text-sm"
                                         >
                                             <option value="">{t('pos.method')}</option>
@@ -579,7 +553,7 @@ export default function PosCheckoutPanel({
                                             }
                                             placeholder={t('pos.amount')}
                                             aria-label={`${t('pos.amount')} ${index + 1}`}
-                                            aria-invalid={attempted && payment.method !== '' && positiveAmount(payment.amount) <= 0 ? true : undefined}
+                                            aria-invalid={isInvalid(index, 'amount')}
                                             className="control-input h-10 w-28 text-end text-sm tabular-nums"
                                         />
                                         {payments.length > 1 && (
@@ -601,7 +575,7 @@ export default function PosCheckoutPanel({
                                                 <NumericInput
                                                     value={payment.cash_received}
                                                     onValueChange={(next) => patchPayment(index, { cash_received: next, cashReceivedTouched: true })}
-                                                    aria-invalid={attempted && positiveAmount(payment.amount) > 0 && positiveAmount(payment.cash_received) < positiveAmount(payment.amount) ? true : undefined}
+                                                    aria-invalid={isInvalid(index, 'cash')}
                                                     placeholder="0,00"
                                                     className="control-input h-10 w-28 text-end text-sm tabular-nums"
                                                 />
@@ -625,9 +599,9 @@ export default function PosCheckoutPanel({
                                     {payment.method && compatible.length > 1 && (
                                         <select
                                             value={payment.financial_account_id}
-                                            onChange={(event) => patchPayment(index, { financial_account_id: event.target.value ? Number(event.target.value) : '' })}
+                                            onChange={(event) => patchPayment(index, { financial_account_id: event.target.value ? Number(event.target.value) : '', accountTouched: event.target.value !== '' })}
                                             aria-label={t('pos.receiptAccount')}
-                                            aria-invalid={attempted && payment.financial_account_id === '' ? true : undefined}
+                                            aria-invalid={isInvalid(index, 'account')}
                                             className="control-select mt-2 h-10 text-sm"
                                         >
                                             <option value="">{t('pos.receiptAccount')}</option>

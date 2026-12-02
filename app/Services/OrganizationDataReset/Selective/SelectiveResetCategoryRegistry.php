@@ -67,7 +67,7 @@ class SelectiveResetCategoryRegistry
                     $this->root('payments', 'payment_number', 'payment_date', 'status'),
                     $this->root('payment_refunds', 'refund_number', 'refund_date', 'status'),
                 ],
-                'owns' => ['payment_allocations', 'finance_expected_collection_matches', 'customer_exchange_payments'],
+                'owns' => ['payment_allocations', 'payment_corrections', 'finance_expected_collection_matches', 'customer_exchange_payments'],
             ],
             'purchase_orders' => [
                 'module' => 'purchasing',

@@ -66,12 +66,19 @@ final class BusinessTimeline
 
     // Source ranks: the tie-breaker after occurred_at, before the source row id.
     private const AUDIT = 8;
+
     private const EMAIL = 7;
+
     private const PAYMENT = 6;
+
     private const REVERSAL = 5;
+
     private const REFUND = 4;
+
     private const DETECTED = 3;
+
     private const ESCALATED = 2;
+
     private const RESOLVED = 1;
 
     private const SOURCES = [self::AUDIT => 'audit', self::EMAIL => 'email', self::PAYMENT => 'payment', self::REVERSAL => 'reversal',
@@ -79,13 +86,19 @@ final class BusinessTimeline
 
     /** Business lifecycle only — edits of drafts, stamps and previews stay in the technical audit. */
     private const QUOTATION_EVENTS = ['quotation.created', 'quotation.issued', 'quotation.revision_started', 'quotation.accepted', 'quotation.rejected', 'quotation.converted'];
-    private const ORDER_EVENTS = ['sales_order.created', 'sales_order.confirmed', 'sales_order.fulfilled', 'sales_order.cancelled', 'sales_order.correction_started', 'sales_order.correction_completed',
+
+    private const ORDER_EVENTS = ['sales_order.created', 'sales_order.confirmed', 'sales_order.fulfilled', 'sales_order.cancelled', 'sales_order.correction_started', 'sales_order.correction_completed', 'sales_order.customer_assigned',
         'sales_order.shipment_shared_email', 'sales_order.shipment_shared_whatsapp'];
+
     private const INVOICE_EVENTS = ['invoice.issued', 'invoice.draft_cancelled'];
+
     private const CUSTOMER_EVENTS = ['customer.created', 'customer.updated'];
+
     private const CONTACT_EVENTS = ['contact.created', 'contact.updated', 'contact.archived'];
+
     private const FOLLOW_UP_EVENTS = ['follow_up.created', 'follow_up.reassigned', 'follow_up.rescheduled', 'follow_up.completed', 'follow_up.cancelled', 'follow_up.reopened',
         'shipment_follow_up.reception_confirmed', 'shipment_follow_up.not_received', 'shipment_follow_up.client_unreachable', 'shipment_follow_up.delivery_problem'];
+
     private const ATTENTION_EVENTS = ['attention.claimed', 'attention.reassigned', 'attention.unassigned', 'attention.snoozed', 'attention.dismissed', 'attention.follow_up_created'];
 
     public function __construct(
@@ -168,7 +181,12 @@ final class BusinessTimeline
                 ->select(['a.id', 'a.sales_order_id', 'a.amount', 'p.id as payment_id', 'p.payment_number', 'p.method', 'p.currency_code',
                     'p.created_at', 'p.received_by_user_id', 'p.reversed_at', 'p.reversed_by_user_id']);
             foreach ([self::PAYMENT => 'p.created_at', self::REVERSAL => 'p.reversed_at'] as $rank => $column) {
-                $query = $allocations()->when($rank === self::REVERSAL, fn ($query) => $query->whereNotNull('p.reversed_at'));
+                $query = $allocations()->when($rank === self::REVERSAL, fn ($query) => $query->whereNotNull('p.reversed_at'))
+                    // A reversal that is a recorded correction, and the payment that replaced it, are told apart.
+                    ->leftJoin('payment_corrections as pc', fn ($join) => $join
+                        ->on($rank === self::REVERSAL ? 'pc.original_payment_id' : 'pc.replacement_payment_id', '=', 'p.id')
+                        ->on('pc.organization_id', '=', 'p.organization_id'))
+                    ->addSelect('pc.id as correction_id');
                 foreach ($this->window($query, $column, 'a.id', $rank, $cursor, $limit)->get() as $row) {
                     $rows[] = ['at' => CarbonImmutable::parse($rank === self::PAYMENT ? $row->created_at : $row->reversed_at, 'UTC'), 'rank' => $rank, 'id' => (int) $row->id, 'model' => $row];
                 }

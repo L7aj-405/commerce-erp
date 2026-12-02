@@ -44,6 +44,7 @@ use App\Services\Procurement\SupplierCatalogQuery;
 use App\Services\ProductPriceResolver;
 use App\Services\ReturnPolicyService;
 use App\Services\Returns\ReturnableQuantities;
+use App\Services\Sales\CustomerAssignmentSummary;
 use App\Services\SalesMarginReportService;
 use App\Services\SalesOrderPaymentCalculator;
 use App\Services\SalespersonEligibilityService;
@@ -275,6 +276,7 @@ class SalesOrderController extends Controller
         }
 
         return Inertia::render('Sales/Orders/Show', [
+            'customerAssignment' => app(CustomerAssignmentSummary::class)->for(request()->user(), $order),
             'order' => $order,
             'posDraft' => $this->posDraftState($order, $order->lines()->count(), app(PosDraftLifecycle::class)),
             'paymentSummary' => $payments->summary($order),

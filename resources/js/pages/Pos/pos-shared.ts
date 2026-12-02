@@ -38,6 +38,8 @@ export type PaymentDraft = {
     reference: string;
     amountTouched: boolean;
     cashReceivedTouched: boolean;
+    /** The cashier picked the receipt account themselves (never set by a default). */
+    accountTouched: boolean;
 };
 
 /** Where the goods physically leave inventory — independent of pickup / delivery. */
@@ -163,20 +165,85 @@ export function compatibleAccounts(method: PaymentMethod | '', financialAccounts
     return financialAccounts.filter((account) => account.accepted_methods.includes(method));
 }
 
-export function firstCompatibleAccountId(method: PaymentMethod | '', financialAccounts: Account[]): number | '' {
-    return compatibleAccounts(method, financialAccounts)[0]?.id ?? '';
+/**
+ * The receipt account a payment row may keep for `method`. An account is only filled in
+ * automatically when it is the sole compatible one; with several, the cashier must choose
+ * (a previous choice is kept only if they made it and it is still compatible).
+ */
+export function accountForMethod(
+    method: PaymentMethod | '',
+    financialAccounts: Account[],
+    current: Pick<PaymentDraft, 'financial_account_id' | 'accountTouched'>,
+): Pick<PaymentDraft, 'financial_account_id' | 'accountTouched'> {
+    const compatible = compatibleAccounts(method, financialAccounts);
+    if (current.accountTouched && compatible.some((account) => account.id === current.financial_account_id)) {
+        return { financial_account_id: current.financial_account_id, accountTouched: true };
+    }
+
+    return { financial_account_id: compatible.length === 1 ? compatible[0]!.id : '', accountTouched: false };
 }
 
-export function buildInitialPayment(total: string, financialAccounts: Account[]): PaymentDraft {
-    return {
-        method: 'cash',
-        financial_account_id: firstCompatibleAccountId('cash', financialAccounts),
-        amount: normalizeAmount(total),
-        cash_received: normalizeAmount(total),
-        reference: '',
-        amountTouched: false,
-        cashReceivedTouched: false,
-    };
+/** Re-checks every row's account against today's accounts (restored snapshots, refreshed props). */
+export function reconcilePaymentAccounts(payments: PaymentDraft[], financialAccounts: Account[]): PaymentDraft[] {
+    let changed = false;
+    const next = payments.map((payment) => {
+        const account = accountForMethod(payment.method, financialAccounts, payment);
+        if (account.financial_account_id === payment.financial_account_id && account.accountTouched === payment.accountTouched) return payment;
+        changed = true;
+
+        return { ...payment, ...account };
+    });
+
+    return changed ? next : payments;
+}
+
+/** The cashier chose (or cleared) the method of one payment row. */
+export function assignPaymentMethod(
+    payments: PaymentDraft[],
+    index: number,
+    method: PaymentMethod | '',
+    total: string,
+    financialAccounts: Account[],
+): PaymentDraft[] {
+    return payments.map((payment, itemIndex) => {
+        if (itemIndex !== index) return payment;
+        const allocatedElsewhere = payments.reduce((carry, row, rowIndex) => (rowIndex === index ? carry : carry + positiveAmount(row.amount)), 0);
+        const suggestion = Math.max(0, Number(total) - allocatedElsewhere).toFixed(4);
+        // Clearing the method keeps the amount: the row then asks for a method again.
+        const amount = payment.amountTouched || !method ? payment.amount : normalizeAmount(suggestion);
+
+        return {
+            ...payment,
+            ...accountForMethod(method, financialAccounts, payment),
+            method,
+            amount,
+            cash_received: method === 'cash' ? (payment.cashReceivedTouched ? payment.cash_received : amount) : '',
+            cashReceivedTouched: method === 'cash' ? payment.cashReceivedTouched : false,
+        };
+    });
+}
+
+/**
+ * Full settlement: an amount the cashier never edited follows the order total. This covers the
+ * first row even before a method is chosen; additional blank rows stay blank.
+ */
+export function followOrderTotal(payments: PaymentDraft[], total: string): PaymentDraft[] {
+    let changed = false;
+    const next = payments.map((payment, index) => {
+        if (payment.amountTouched || (!payment.method && index > 0)) return payment;
+        const amount = normalizeAmount(total);
+        if (payment.amount === amount) return payment;
+        changed = true;
+
+        return { ...payment, amount, cash_received: payment.method === 'cash' && !payment.cashReceivedTouched ? amount : payment.cash_received };
+    });
+
+    return changed ? next : payments;
+}
+
+/** The full-settlement starting row: the amount is prefilled, the method is never chosen for the cashier. */
+export function buildInitialPayment(total: string): PaymentDraft {
+    return { ...buildEmptyPayment(), amount: normalizeAmount(total) };
 }
 
 export function buildEmptyPayment(): PaymentDraft {
@@ -188,6 +255,7 @@ export function buildEmptyPayment(): PaymentDraft {
         reference: '',
         amountTouched: false,
         cashReceivedTouched: false,
+        accountTouched: false,
     };
 }
 

@@ -6,6 +6,8 @@ import { useBusinessToday } from "@/utils/businessDate";
 import { formatMoney, formatQuantity } from "@/utils/format";
 import { Head, Link, router, useForm } from "@inertiajs/react";
 import { newOperationId } from '@/utils/uuid';
+import { accountsFor, choiceProblems, withMethod } from '@/components/payments/paymentChoice';
+import { useState } from "react";
 
 type Props = {
     exchange: any;
@@ -40,7 +42,7 @@ export default function ShowExchange({
         client_operation_id: newOperationId(),
         payments: [
             {
-                method: "cash",
+                method: "",
                 financial_account_id: "",
                 amount: settlementSummary?.remaining ?? "",
                 payment_date: businessToday,
@@ -55,6 +57,14 @@ export default function ShowExchange({
         reason: `Échange ${exchange.exchange_number}`,
     });
     const cancelForm = useForm({ reason: "" });
+    const [paymentAttempted, setPaymentAttempted] = useState(false);
+    const paymentProblems = choiceProblems(paymentForm.data.payments, financialAccounts);
+    const recordPayment = () => {
+        setPaymentAttempted(true);
+        // Checked here for a clear message; the server validates the row again.
+        if (paymentProblems.length > 0) return;
+        paymentForm.post(`/sales/exchanges/${exchange.id}/payments`);
+    };
     const currency = exchange.sales_order.currency_code;
 
     return (
@@ -218,16 +228,12 @@ export default function ShowExchange({
                             <div className="mt-3 grid gap-3 sm:grid-cols-3">
                                 <select
                                     value={paymentForm.data.payments[0].method}
-                                    onChange={(e) =>
-                                        paymentForm.setData("payments", [
-                                            {
-                                                ...paymentForm.data.payments[0],
-                                                method: e.target.value,
-                                            },
-                                        ])
-                                    }
+                                    onChange={(e) => paymentForm.setData("payments", [withMethod(paymentForm.data.payments[0], e.target.value, financialAccounts)])}
+                                    aria-label={t("payfix.method")}
+                                    aria-invalid={paymentAttempted && paymentProblems.some((p) => p.field === "method") ? true : undefined}
                                     className="control-select"
                                 >
+                                    <option value="">{t("payfix.method")}</option>
                                     <option value="cash">
                                         {t("payments.method.cash")}
                                     </option>
@@ -255,12 +261,14 @@ export default function ShowExchange({
                                             },
                                         ])
                                     }
+                                    aria-label={t("exchanges.receivingAccount")}
+                                    aria-invalid={paymentAttempted && paymentProblems.some((p) => p.field === "account") ? true : undefined}
                                     className="control-select"
                                 >
                                     <option value="">
                                         {t("exchanges.receivingAccount")}
                                     </option>
-                                    {financialAccounts.map((a) => (
+                                    {accountsFor(paymentForm.data.payments[0].method, financialAccounts).map((a) => (
                                         <option key={a.id} value={a.id}>
                                             {a.name}
                                         </option>
@@ -279,14 +287,18 @@ export default function ShowExchange({
                                     className="control-input"
                                 />
                             </div>
+                            <div aria-live="assertive">
+                                {paymentAttempted && paymentProblems.length > 0 && (
+                                    <p className="mt-2 text-sm text-danger">
+                                        {paymentProblems[0].field === "method" ? t("payfix.selectMethod") : t("payfix.entryAccount").replace("{number}", "1")}
+                                    </p>
+                                )}
+                                {Object.values(paymentForm.errors).map((message) => message && <p key={message} className="mt-2 text-sm text-danger">{message}</p>)}
+                            </div>
                             <Button
                                 className="mt-3"
                                 loading={paymentForm.processing}
-                                onClick={() =>
-                                    paymentForm.post(
-                                        `/sales/exchanges/${exchange.id}/payments`,
-                                    )
-                                }
+                                onClick={recordPayment}
                             >
                                 {t("payments.record")}
                             </Button>

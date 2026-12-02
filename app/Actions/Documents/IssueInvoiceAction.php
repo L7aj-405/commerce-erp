@@ -23,6 +23,7 @@ use App\Services\Finance\CustomerInvoicingPolicyResolver;
 use App\Services\Finance\FinanceClosedPeriodGuard;
 use App\Services\InvoiceNumberGenerator;
 use App\Services\Policies\PolicyResolver;
+use App\Services\Sales\AnonymousInvoiceIdentityRule;
 use App\Services\SalesOrderPaymentCalculator;
 use App\Services\Sandbox\SandboxDocumentNumberGenerator;
 use Illuminate\Support\Facades\DB;
@@ -52,6 +53,7 @@ class IssueInvoiceAction
         private readonly CustomerInvoicingPolicyResolver $invoicingPolicy,
         private readonly InvoiceEligibility $eligibility,
         private readonly InvoiceCoverage $coverage,
+        private readonly AnonymousInvoiceIdentityRule $anonymousIdentity,
     ) {}
 
     public function execute(User $actor, Invoice $invoice): Invoice
@@ -90,6 +92,11 @@ class IssueInvoiceAction
             }
             if (($refusal = $this->eligibility->refusalReason($order, lock: true)) !== null) {
                 throw ValidationException::withMessages(['invoice' => $refusal]);
+            }
+            // POS integrity: an anonymous order's invoice may not carry customer identity.
+            if ($this->anonymousIdentity->applies($invoice, $order)
+                && $this->anonymousIdentity->offendingFields($invoice->getAttributes(), $order) !== []) {
+                throw ValidationException::withMessages(['invoice' => AnonymousInvoiceIdentityRule::MESSAGE]);
             }
             // R01: a draft must state exactly the returns that apply now (a reception after it was drafted makes it stale).
             $netted = $this->coverage->returns($order, lock: true)['netted'];

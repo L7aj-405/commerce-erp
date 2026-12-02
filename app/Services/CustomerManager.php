@@ -34,6 +34,31 @@ class CustomerManager
         ];
     }
 
+    /**
+     * Attributes of a customer captured by a quick form (POS, customer identification): a company is
+     * displayed under its company name. Status is active.
+     *
+     * @param  array<string, mixed>  $data  validated input: type plus the supported identity fields
+     * @return array<string, mixed>
+     */
+    public function quickAttributes(array $data): array
+    {
+        $company = $data['type'] === 'company';
+        $text = fn (string $key) => filled($data[$key] ?? null) ? trim((string) $data[$key]) : null;
+
+        return [
+            'type' => $data['type'],
+            'display_name' => $company ? (string) ($text('company_name') ?? $text('contact_name')) : (string) $text('display_name'),
+            'company_name' => $company ? (string) $text('company_name') : null,
+            'phone' => $text('phone'),
+            'email' => $text('email'),
+            'tax_identifier' => $text('tax_identifier'),
+            'billing_address' => $text('billing_address'),
+            'notes' => $data['notes'] ?? null,
+            'status' => CustomerStatus::Active->value,
+        ];
+    }
+
     /** @param array<string, mixed> $data */
     public function create(User $actor, Organization $organization, array $data): Customer
     {

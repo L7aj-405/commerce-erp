@@ -33,6 +33,8 @@ export type ContactFormProps = {
     transport?: (values: ContactValues) => Promise<ContactResult>;
     initialValues?: Partial<ContactValues>;
     submitLabel?: string;
+    /** For a caller that stores the organisation only: never show a field it would discard. */
+    hideContactPerson?: boolean;
     formId?: string;
     /** The wrapper renders its own footer buttons (drawer / dialog footers) and wires them with form={formId}. */
     hideActions?: boolean;
@@ -175,7 +177,7 @@ export default function ContactForm(props: ContactFormProps) {
                 />
                 <TextField label={t('cts.phone')} type="tel" dir="ltr" value={values.phone} onChange={(event) => set('phone', event.target.value)} error={errors.phone} maxLength={64} />
                 <TextField label={t('cts.email')} type="email" dir="ltr" value={values.email} onChange={(event) => set('email', event.target.value)} error={errors.email} maxLength={254} />
-                {org && !editing && (
+                {org && !editing && !props.hideContactPerson && (
                     <TextField className="sm:col-span-2" label={t('cts.contactPerson')} hint={t('cts.contactPersonHelp')} value={values.contact_person} onChange={(event) => set('contact_person', event.target.value)} maxLength={255} />
                 )}
             </div>
