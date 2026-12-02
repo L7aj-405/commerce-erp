@@ -71,4 +71,24 @@ class ObligationDueDates
 
         return $portions;
     }
+
+    /**
+     * The date an alert about this open amount must use: the earliest due date of its portions. A complement's open
+     * amount is due on the complement's own date, not on the older order / invoice date; while any amount remains on the
+     * general date, that date still applies. Falls back to `$baseDue` when no dated complement is involved.
+     *
+     * @param  bool  $billedOnly  true for an issued invoice (its own complements), false for an order not invoiced
+     */
+    public function alertDueDate(int $organizationId, int $salesOrderId, string $baseDue, string $outstanding, bool $billedOnly): string
+    {
+        $baseDue = substr($baseDue, 0, 10);
+        $parts = array_values(array_filter($this->parts($organizationId, [$salesOrderId])[$salesOrderId] ?? [],
+            fn (array $part) => ! $billedOnly || $part['billed']));
+        if ($parts === []) {
+            return $baseDue;
+        }
+        $dates = array_map(fn (array $portion) => $portion['due'] ?? $baseDue, $this->split($outstanding, $baseDue, $parts));
+
+        return $dates === [] ? $baseDue : min($dates);
+    }
 }

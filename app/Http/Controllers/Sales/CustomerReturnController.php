@@ -38,16 +38,33 @@ class CustomerReturnController extends Controller
             // R04: finance finds the received returns that await a credit note; warehouse staff get no amounts.
             'returns' => CustomerReturn::query()->where('organization_id', $organization->id)->where('store_id', $store->id)
                 ->with('salesOrder:id,order_number,customer_name')
-                ->when($request->query('financial') === 'pending', fn ($query) => $query->where('status', 'received')->where('financial_status', 'pending'))
+                ->when($request->query('financial') === 'pending', fn ($query) => $query->whereIn('id', $this->awaitingCreditNoteIds($organization->id, $store->id)))
                 ->latest('id')->paginate(25)->withQueryString()
                 ->through(fn (CustomerReturn $return) => CustomerReturnPolicy::seesAmounts($request->user(), $organization->id) ? $return
                     : $return->makeHidden(['subtotal_excl_tax', 'discount_total', 'tax_total', 'total_incl_tax'])),
             'filters' => ['financial' => $request->query('financial') === 'pending' ? 'pending' : null],
             'pendingFinancials' => $request->user()->hasPermission($organization, 'credit_notes.issue')
-                ? CustomerReturn::query()->where('organization_id', $organization->id)->where('store_id', $store->id)
-                    ->where('status', 'received')->where('financial_status', 'pending')->count() : null,
+                ? count($this->awaitingCreditNoteIds($organization->id, $store->id)) : null,
             'searchUrl' => route('sales.returns.search'),
         ]);
+    }
+
+    /**
+     * Received returns whose units are billed with no issued credit note: the same rule as the detail page
+     * (`awaitsCreditNote`). Returns received before the financial status existed carry none (null); netted returns and
+     * returns that need no credit note are not pending. Stored `processed` / `not_required` are final.
+     *
+     * @return list<int>
+     */
+    private function awaitingCreditNoteIds(int $organizationId, int $storeId): array
+    {
+        $financials = app(ProcessCustomerReturnFinancialsAction::class);
+
+        return CustomerReturn::query()->where('organization_id', $organizationId)->where('store_id', $storeId)->where('status', 'received')
+            ->where(fn ($query) => $query->where('financial_status', ProcessCustomerReturnFinancialsAction::PENDING)->orWhereNull('financial_status'))
+            ->with('salesOrder')->get()
+            ->filter(fn (CustomerReturn $return) => $return->salesOrder !== null && $financials->awaitsCreditNote($return->salesOrder, $return))
+            ->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
     }
 
     public function search(Request $request, ActiveTenantContext $context, ReturnPolicyService $policies, ReturnableQuantities $returnable): JsonResponse

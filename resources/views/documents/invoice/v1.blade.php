@@ -364,6 +364,10 @@
     </tbody>
 </table>
 
+@if (! empty($document['netted_returns']))
+    <div class="notes">{{ __('documents.netted_returns', ['order' => $document['order_number'], 'returns' => implode(', ', $document['netted_returns'])], locale: $locale) }}</div>
+@endif
+
 @if ($document['notes'])
     <div class="notes"><strong>{{ $t('notes') }}</strong><br>{{ $document['notes'] }}</div>
 @endif

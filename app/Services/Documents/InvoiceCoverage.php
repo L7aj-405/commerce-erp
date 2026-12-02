@@ -117,9 +117,19 @@ class InvoiceCoverage
      */
     public function snapshot(Collection $netted): ?array
     {
-        return $netted->isEmpty() ? null : $netted->sortBy('id')->map(fn (CustomerReturnLine $line) => [
+        if ($netted->isEmpty()) {
+            return null;
+        }
+        $netted->loadMissing('customerReturn.salesOrder:id,order_number');
+
+        // Immutable references: the original order and the received return document each line comes from.
+        return $netted->sortBy('id')->map(fn (CustomerReturnLine $line) => [
             'customer_return_line_id' => (int) $line->id, 'sales_order_line_id' => (int) $line->sales_order_line_id,
             'quantity' => $line->quantity, 'total_incl_tax' => $line->total_incl_tax,
+            'customer_return_id' => (int) $line->customer_return_id,
+            'return_number' => $line->customerReturn?->return_number,
+            'received_at' => $line->customerReturn?->received_at?->toIso8601String(),
+            'sales_order_number' => $line->customerReturn?->salesOrder?->order_number,
         ])->values()->all();
     }
 

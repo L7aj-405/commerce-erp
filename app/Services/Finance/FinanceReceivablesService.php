@@ -561,12 +561,13 @@ class FinanceReceivablesService
         }
         $day = $today->toDateString();
         $b1a = $today->copy()->subDays(30)->toDateString();
-        $b1b = $today->copy()->subDays(1)->toDateString();
+        $b1b = $today->toDateString(); // exclusive upper bounds: exact on MySQL DATE and on SQLite datetime text
         $b2a = $today->copy()->subDays(60)->toDateString();
-        $b2b = $today->copy()->subDays(31)->toDateString();
+        $b2b = $today->copy()->subDays(30)->toDateString();
         $b3a = $today->copy()->subDays(90)->toDateString();
-        $b3b = $today->copy()->subDays(61)->toDateString();
-        $b4 = $today->copy()->subDays(91)->toDateString();
+        $b3b = $today->copy()->subDays(60)->toDateString();
+        // 90+ = more than 90 days past due (day 91 onward): due strictly before today - 90, so no day falls between bands.
+        $b4 = $today->copy()->subDays(90)->toDateString();
 
         $netBilled = $this->netBilledSql(true);
         $netCollected = '(COALESCE(paid.paid_amount, 0))';
@@ -588,9 +589,9 @@ class FinanceReceivablesService
             ->selectRaw($sum("{$open} AND invoices.due_date IS NOT NULL AND invoices.due_date < ?").' as overdue', [$day])
             ->selectRaw($sum("{$open} AND invoices.due_date IS NULL").' as undated')
             ->selectRaw($sum("{$open} AND invoices.due_date >= ?").' as not_due', [$day])
-            ->selectRaw($sum("{$open} AND invoices.due_date >= ? AND invoices.due_date <= ?").' as band_1_30', [$b1a, $b1b])
-            ->selectRaw($sum("{$open} AND invoices.due_date >= ? AND invoices.due_date <= ?").' as band_31_60', [$b2a, $b2b])
-            ->selectRaw($sum("{$open} AND invoices.due_date >= ? AND invoices.due_date <= ?").' as band_61_90', [$b3a, $b3b])
+            ->selectRaw($sum("{$open} AND invoices.due_date >= ? AND invoices.due_date < ?").' as band_1_30', [$b1a, $b1b])
+            ->selectRaw($sum("{$open} AND invoices.due_date >= ? AND invoices.due_date < ?").' as band_31_60', [$b2a, $b2b])
+            ->selectRaw($sum("{$open} AND invoices.due_date >= ? AND invoices.due_date < ?").' as band_61_90', [$b3a, $b3b])
             ->selectRaw($sum("{$open} AND invoices.due_date < ?").' as band_90_plus', [$b4])
             ->selectRaw("ROUND(COALESCE(SUM(CASE WHEN {$over} >= ({$threshold}) THEN {$over} ELSE 0 END), 0), 4) as overcollected")
             ->get();
@@ -601,9 +602,9 @@ class FinanceReceivablesService
             ->selectRaw('ROUND(COALESCE(SUM(CASE WHEN due_date IS NOT NULL AND due_date < ? THEN ROUND(outstanding_raw, 4) ELSE 0 END), 0), 4) as unbilled_overdue', [$day])
             ->selectRaw('ROUND(COALESCE(SUM(CASE WHEN due_date IS NULL THEN ROUND(outstanding_raw, 4) ELSE 0 END), 0), 4) as unbilled_undated')
             ->selectRaw('ROUND(COALESCE(SUM(CASE WHEN due_date >= ? THEN ROUND(outstanding_raw, 4) ELSE 0 END), 0), 4) as unbilled_not_due', [$day])
-            ->selectRaw('ROUND(COALESCE(SUM(CASE WHEN due_date >= ? AND due_date <= ? THEN ROUND(outstanding_raw, 4) ELSE 0 END), 0), 4) as unbilled_band_1_30', [$b1a, $b1b])
-            ->selectRaw('ROUND(COALESCE(SUM(CASE WHEN due_date >= ? AND due_date <= ? THEN ROUND(outstanding_raw, 4) ELSE 0 END), 0), 4) as unbilled_band_31_60', [$b2a, $b2b])
-            ->selectRaw('ROUND(COALESCE(SUM(CASE WHEN due_date >= ? AND due_date <= ? THEN ROUND(outstanding_raw, 4) ELSE 0 END), 0), 4) as unbilled_band_61_90', [$b3a, $b3b])
+            ->selectRaw('ROUND(COALESCE(SUM(CASE WHEN due_date >= ? AND due_date < ? THEN ROUND(outstanding_raw, 4) ELSE 0 END), 0), 4) as unbilled_band_1_30', [$b1a, $b1b])
+            ->selectRaw('ROUND(COALESCE(SUM(CASE WHEN due_date >= ? AND due_date < ? THEN ROUND(outstanding_raw, 4) ELSE 0 END), 0), 4) as unbilled_band_31_60', [$b2a, $b2b])
+            ->selectRaw('ROUND(COALESCE(SUM(CASE WHEN due_date >= ? AND due_date < ? THEN ROUND(outstanding_raw, 4) ELSE 0 END), 0), 4) as unbilled_band_61_90', [$b3a, $b3b])
             ->selectRaw('ROUND(COALESCE(SUM(CASE WHEN due_date < ? THEN ROUND(outstanding_raw, 4) ELSE 0 END), 0), 4) as unbilled_band_90_plus', [$b4])
             ->get();
 
@@ -690,16 +691,15 @@ class FinanceReceivablesService
                 return ['not_due'];
             }
             $days = (int) Carbon::parse($due)->diffInDays($today->copy()->startOfDay());
-            // Mirrors the bucket conditions of the position query exactly (it leaves day 91 in no band).
+            // Mirrors the bucket conditions of the position query exactly: every overdue day is in exactly one band.
             $band = match (true) {
                 $days <= 30 => 'band_1_30',
                 $days <= 60 => 'band_31_60',
                 $days <= 90 => 'band_61_90',
-                $days > 91 => 'band_90_plus',
-                default => null,
+                default => 'band_90_plus',
             };
 
-            return $band === null ? ['overdue'] : ['overdue', $band];
+            return ['overdue', $band];
         };
         $move = function (object $row, string $prefix, array $orderParts) use (&$out, $fields): void {
             $base = $row->due_date === null ? null : substr((string) $row->due_date, 0, 10);

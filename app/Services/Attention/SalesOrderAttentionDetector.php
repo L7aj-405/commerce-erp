@@ -12,6 +12,7 @@ use App\Models\AttentionItem;
 use App\Models\FollowUp;
 use App\Models\Organization;
 use App\Models\SalesOrder;
+use App\Services\Finance\ObligationDueDates;
 use App\Services\FollowUps\FollowUpQuery;
 use App\Services\Procurement\SalesOrderProcurementPlanner;
 use App\Services\SalesOrderPaymentCalculator;
@@ -76,6 +77,7 @@ final class SalesOrderAttentionDetector
         private readonly AttentionEpisodes $episodes,
         private readonly SalesOrderPaymentCalculator $payments,
         private readonly SalesOrderProcurementPlanner $procurement,
+        private readonly ObligationDueDates $dueDates,
     ) {}
 
     /** @return array{detected: int, resolved: int, failed: int} */
@@ -163,7 +165,7 @@ final class SalesOrderAttentionDetector
      * follow-up days × 100 + count (backlog), days since the last payment
      * (paid, not invoiced).
      *
-     * @param array<string, mixed> $facts
+     * @param  array<string, mixed>  $facts
      */
     public static function urgency(AttentionType $type, array $facts): int
     {
@@ -177,8 +179,8 @@ final class SalesOrderAttentionDetector
     }
 
     /**
-     * @param array<string, mixed>|null $summary
-     * @param array<int, string> $revisions
+     * @param  array<string, mixed>|null  $summary
+     * @param  array<int, string>  $revisions
      * @return list<array{0: AttentionType, 1: AttentionSeverity, 2: array<string, mixed>}>
      */
     private function orderConditions(SalesOrder $order, ?array $summary, array $revisions, string $today): array
@@ -192,7 +194,8 @@ final class SalesOrderAttentionDetector
             if ($order->due_date === null) {
                 return [];
             }
-            $due = $order->due_date->format('Y-m-d');
+            // R06: the open amount of a complement is due on the complement's own date; the order date is kept as is.
+            $due = $this->dueDates->alertDueDate((int) $order->organization_id, (int) $order->getKey(), $order->due_date->format('Y-m-d'), (string) $summary['remaining'], false);
             if ($due < $today) {
                 $facts = ['date' => $due, 'days' => $days($due, $today)];
                 if (Decimal::compare($summary['paid'], '0') <= 0) {
@@ -251,7 +254,7 @@ final class SalesOrderAttentionDetector
     /**
      * Order-linked overdue follow-up groups meeting the backlog threshold.
      *
-     * @param list<int>|null $orderIds
+     * @param  list<int>|null  $orderIds
      * @return Collection<int, array{sales_order_id: int, count: int, date: string, days: int}>
      */
     private function backlogGroups(Organization $organization, string $today, ?array $orderIds = null): Collection
