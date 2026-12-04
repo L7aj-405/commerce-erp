@@ -43,6 +43,7 @@ use App\Services\Procurement\SalesOrderProcurementPlanner;
 use App\Services\Procurement\SupplierCatalogQuery;
 use App\Services\ProductPriceResolver;
 use App\Services\ReturnPolicyService;
+use App\Services\Returns\ExchangeEligibility;
 use App\Services\Returns\OrderReturnVisibility;
 use App\Services\Returns\ReturnableQuantities;
 use App\Services\Sales\CustomerAssignmentSummary;
@@ -280,6 +281,12 @@ class SalesOrderController extends Controller
             );
         }
 
+        // Why "Exchange" is unavailable although the order was delivered (shown instead of silently hiding the action).
+        $exchangeBlockedReason = $order->fulfillment_status === SalesOrderFulfillmentStatus::Fulfilled
+            && request()->user()->hasPermission($order->organization_id, 'sales_exchanges.create')
+            ? (app(ExchangeEligibility::class)->refusalReason($order)
+                ?? ($returnState !== ReturnableQuantities::AVAILABLE ? __('returns.nothing_returnable_for_exchange') : null))
+            : null;
         $fulfillmentPayload = request()->user()->hasPermission($order->organization_id, 'fulfillment.view')
             && ($order->status === SalesOrderStatus::Confirmed || $order->fulfillments()->exists())
             ? app(FulfillmentQuery::class)->forOrder($order, request()->user())
@@ -297,6 +304,13 @@ class SalesOrderController extends Controller
 
         return Inertia::render('Sales/Orders/Show', [
             'lineReturns' => $lineReturns,
+            'exchangeBlockedReason' => $exchangeBlockedReason,
+            'exchangeDetails' => $returnVisibility->exchanges(
+                $order,
+                $canViewFinancials && request()->user()->hasPermission($order->organization_id, 'sales_exchanges.view'),
+                request()->user()->hasPermission($order->organization_id, 'sales_returns.view'),
+                request()->user()->hasPermission($order->organization_id, 'credit_notes.view'),
+            ),
             'financialRecap' => $canViewFinancials && $returns->isNotEmpty() ? $returnVisibility->financialRecap($order, $returns) : null,
             'customerAssignment' => app(CustomerAssignmentSummary::class)->for(request()->user(), $order),
             'order' => $order,
@@ -416,7 +430,7 @@ class SalesOrderController extends Controller
                     && request()->user()->hasPermission($order->organization_id, 'sales_returns.create'),
                 'createExchange' => $returnState === ReturnableQuantities::AVAILABLE
                     && $order->fulfillment_status === SalesOrderFulfillmentStatus::Fulfilled
-                    && $order->invoices()->where('status', InvoiceStatus::Issued->value)->exists()
+                    && $exchangeBlockedReason === null
                     && request()->user()->can('create', [CustomerExchange::class, $order]),
                 'viewMargin' => $canViewMargin,
                 'reassignSalesperson' => $canReassignSalesperson,

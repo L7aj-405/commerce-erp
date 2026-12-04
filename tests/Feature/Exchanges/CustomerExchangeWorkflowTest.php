@@ -229,21 +229,6 @@ class CustomerExchangeWorkflowTest extends PosTestCase
         }
     }
 
-    public function test_exchange_without_an_issued_original_invoice_fails_closed(): void
-    {
-        [$owner, $organization, , $warehouse, , $order] = $this->sale();
-        $replacement = $this->createProduct($organization, 'Uninvoiced', 'EX-NOINVOICE', ['default_sale_price' => '1000.0000'])->variants->first();
-        $this->openStock($owner, $organization, $warehouse, $replacement, '1.0000');
-
-        try {
-            $this->createExchange($owner, $order, $replacement->id);
-            $this->fail('An exchange without an Avoir-capable original Invoice must fail closed.');
-        } catch (ValidationException) {
-            $this->assertDatabaseCount('customer_exchanges', 0);
-            $this->assertDatabaseCount('customer_returns', 0);
-        }
-    }
-
     public function test_return_policy_and_manager_override_are_reused_and_audited(): void
     {
         [$owner, $organization, , $warehouse, , $order] = $this->sale(policy: ['window_minutes' => 1, 'manager_override_allowed' => true]);

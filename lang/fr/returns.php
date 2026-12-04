@@ -9,4 +9,5 @@ return [
     'destination_inactive' => 'L’entrepôt de réception de :product n’est plus actif. Annulez ce retour et recréez-le avec un autre entrepôt.',
     'select_lines' => 'Sélectionnez au moins un article à retourner, avec une quantité supérieure à zéro.',
     'line_fully_claimed' => 'L’article :product a déjà été entièrement retourné (ou figure sur un retour en cours). Aucun nouveau retour n’est possible.',
+    'nothing_returnable_for_exchange' => 'Toutes les unités livrées ont déjà été retournées ou attendent leur réception.',
 ];
