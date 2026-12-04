@@ -25,6 +25,11 @@ class InvoiceEligibility
      */
     public function refusalReason(SalesOrder $order, bool $lock = false): ?string
     {
+        // An open exchange will change what the customer keeps (return, then replacement): a draft made or issued now would
+        // be stale. The invoice is drafted once the replacement is handed over (or the exchange is cancelled).
+        if ($order->customerExchanges()->whereIn('status', ['awaiting_return_receipt', 'awaiting_replacement'])->exists()) {
+            return __('invoices.exchange_in_progress');
+        }
         $returns = $this->coverage->returns($order, lock: $lock);
         if ($returns['awaiting']->isNotEmpty()) {
             return __('invoices.return_awaiting_credit');

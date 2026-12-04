@@ -13,8 +13,6 @@ use App\Actions\Exchanges\SettleCustomerExchangeRefundAction;
 use App\Enums\InvoiceStatus;
 use App\Models\AuditLog;
 use App\Models\CustomerExchange;
-use App\Models\CustomerReturn;
-use App\Models\InventoryBalance;
 use App\Models\InventoryMovement;
 use App\Models\Payment;
 use App\Models\PaymentRefund;
@@ -25,7 +23,6 @@ use App\Services\Finance\FinanceMonthlyReportService;
 use App\Services\Finance\FinancePeriod;
 use App\Services\SalesOrderPaymentCalculator;
 use App\Support\Decimal;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Tests\Support\PosTestCase;
@@ -112,16 +109,24 @@ class CustomerExchangeWorkflowTest extends PosTestCase
 
     public function test_refund_uses_the_operator_selected_original_payment_capacity(): void
     {
-        $owner = User::factory()->create(); $organization = $this->createOrganization($owner); $store = $this->createStore($organization, $owner); $warehouse = $this->createWarehouse($organization);
-        $organization->settings = ['return_policy' => ['enabled' => true, 'window_minutes' => 10080, 'allow_partial' => true, 'allow_full' => true, 'manager_override_allowed' => false, 'require_reason' => true, 'default_disposition' => 'restock']]; $organization->save();
+        $owner = User::factory()->create();
+        $organization = $this->createOrganization($owner);
+        $store = $this->createStore($organization, $owner);
+        $warehouse = $this->createWarehouse($organization);
+        $organization->settings = ['return_policy' => ['enabled' => true, 'window_minutes' => 10080, 'allow_partial' => true, 'allow_full' => true, 'manager_override_allowed' => false, 'require_reason' => true, 'default_disposition' => 'restock']];
+        $organization->save();
         $old = $this->createProduct($organization, 'Split A', 'EX-SPLIT-A', ['default_sale_price' => '1000.0000'])->variants->first();
         $new = $this->createProduct($organization, 'Split B', 'EX-SPLIT-B', ['default_sale_price' => '700.0000'])->variants->first();
-        $cash = $this->createPosAccount($organization, 'cash', 'EX-CASH'); $card = $this->createPosAccount($organization, 'card_clearing', 'EX-CARD');
-        $this->activate($owner, $organization, $store); $this->openStock($owner, $organization, $warehouse, $old, '1.0000'); $this->openStock($owner, $organization, $warehouse, $new, '1.0000');
+        $cash = $this->createPosAccount($organization, 'cash', 'EX-CASH');
+        $card = $this->createPosAccount($organization, 'card_clearing', 'EX-CARD');
+        $this->activate($owner, $organization, $store);
+        $this->openStock($owner, $organization, $warehouse, $old, '1.0000');
+        $this->openStock($owner, $organization, $warehouse, $new, '1.0000');
         $this->actingAs($owner)->post(route('pos.sales.store'), $this->posPayload($warehouse, [$this->posCatalogLine($old)], ['payments' => [
             $this->posPayment($cash, '600.0000'), $this->posPayment($card, '400.0000', ['method' => 'card', 'cash_received' => null]),
         ]]))->assertRedirect();
-        $order = SalesOrder::query()->where('organization_id', $organization->id)->sole()->fresh(['lines']); $this->issue($owner, $order);
+        $order = SalesOrder::query()->where('organization_id', $organization->id)->sole()->fresh(['lines']);
+        $this->issue($owner, $order);
         $exchange = $this->receiveAndFulfill($owner, $this->createExchange($owner, $order, $new->id));
         $cardPayment = Payment::query()->where('financial_account_id', $card->id)->sole();
         app(SettleCustomerExchangeRefundAction::class)->execute($owner, $exchange, $cardPayment, '300.0000', 'Remboursement carte', (string) Str::uuid());
@@ -147,14 +152,20 @@ class CustomerExchangeWorkflowTest extends PosTestCase
 
     public function test_multiple_returned_and_replacement_lines_need_no_one_to_one_sku_match(): void
     {
-        $owner = User::factory()->create(); $organization = $this->createOrganization($owner); $store = $this->createStore($organization, $owner); $warehouse = $this->createWarehouse($organization);
-        $organization->settings = ['return_policy' => ['enabled' => true, 'window_minutes' => 10080, 'allow_partial' => true, 'allow_full' => true, 'manager_override_allowed' => false, 'require_reason' => true, 'default_disposition' => 'restock']]; $organization->save();
+        $owner = User::factory()->create();
+        $organization = $this->createOrganization($owner);
+        $store = $this->createStore($organization, $owner);
+        $warehouse = $this->createWarehouse($organization);
+        $organization->settings = ['return_policy' => ['enabled' => true, 'window_minutes' => 10080, 'allow_partial' => true, 'allow_full' => true, 'manager_override_allowed' => false, 'require_reason' => true, 'default_disposition' => 'restock']];
+        $organization->save();
         $a = $this->createProduct($organization, 'A', 'EX-MA', ['default_sale_price' => '500.0000'])->variants->first();
         $b = $this->createProduct($organization, 'B', 'EX-MB', ['default_sale_price' => '500.0000'])->variants->first();
         $c = $this->createProduct($organization, 'C', 'EX-MC', ['default_sale_price' => '900.0000'])->variants->first();
         $d = $this->createProduct($organization, 'D', 'EX-MD', ['default_sale_price' => '800.0000'])->variants->first();
         $this->activate($owner, $organization, $store);
-        foreach ([[$a, '1.0000'], [$b, '2.0000'], [$c, '1.0000'], [$d, '1.0000']] as [$variant, $quantity]) $this->openStock($owner, $organization, $warehouse, $variant, $quantity);
+        foreach ([[$a, '1.0000'], [$b, '2.0000'], [$c, '1.0000'], [$d, '1.0000']] as [$variant, $quantity]) {
+            $this->openStock($owner, $organization, $warehouse, $variant, $quantity);
+        }
         $this->actingAs($owner)->post(route('pos.sales.store'), $this->posPayload($warehouse, [
             $this->posCatalogLine($a), $this->posCatalogLine($b, ['quantity' => '2.0000']),
         ]))->assertRedirect();
@@ -229,26 +240,12 @@ class CustomerExchangeWorkflowTest extends PosTestCase
         }
     }
 
-    public function test_exchange_without_an_issued_original_invoice_fails_closed(): void
-    {
-        [$owner, $organization, , $warehouse, , $order] = $this->sale();
-        $replacement = $this->createProduct($organization, 'Uninvoiced', 'EX-NOINVOICE', ['default_sale_price' => '1000.0000'])->variants->first();
-        $this->openStock($owner, $organization, $warehouse, $replacement, '1.0000');
-
-        try {
-            $this->createExchange($owner, $order, $replacement->id);
-            $this->fail('An exchange without an Avoir-capable original Invoice must fail closed.');
-        } catch (ValidationException) {
-            $this->assertDatabaseCount('customer_exchanges', 0);
-            $this->assertDatabaseCount('customer_returns', 0);
-        }
-    }
-
     public function test_return_policy_and_manager_override_are_reused_and_audited(): void
     {
         [$owner, $organization, , $warehouse, , $order] = $this->sale(policy: ['window_minutes' => 1, 'manager_override_allowed' => true]);
         $this->issue($owner, $order);
-        $order->fulfilled_at = now()->subHour(); $order->save();
+        $order->fulfilled_at = now()->subHour();
+        $order->save();
         $replacement = $this->createProduct($organization, 'Override', 'EX-OVR', ['default_sale_price' => '1000.0000'])->variants->first();
         $this->openStock($owner, $organization, $warehouse, $replacement, '1.0000');
         $this->expectException(ValidationException::class);
@@ -258,7 +255,9 @@ class CustomerExchangeWorkflowTest extends PosTestCase
     public function test_authorized_policy_override_and_draft_or_post_receipt_cancellation_preserve_truth(): void
     {
         [$owner, $organization, , $warehouse, , $order] = $this->sale(policy: ['window_minutes' => 1, 'manager_override_allowed' => true]);
-        $this->issue($owner, $order); $order->fulfilled_at = now()->subHour(); $order->save();
+        $this->issue($owner, $order);
+        $order->fulfilled_at = now()->subHour();
+        $order->save();
         $replacement = $this->createProduct($organization, 'Override', 'EX-OVR-2', ['default_sale_price' => '1000.0000'])->variants->first();
         $this->openStock($owner, $organization, $warehouse, $replacement, '2.0000');
         $exchange = $this->createExchange($owner, $order, $replacement->id, override: true);
@@ -288,7 +287,8 @@ class CustomerExchangeWorkflowTest extends PosTestCase
 
         $viewer = User::factory()->create();
         $this->addOrganizationMember($organization, $viewer, ['sales_exchanges.view'], roleName: 'Exchange Viewer');
-        $this->addStoreMember($store, $viewer); $this->activate($viewer, $organization, $store);
+        $this->addStoreMember($store, $viewer);
+        $this->activate($viewer, $organization, $store);
         $this->actingAs($viewer)->get(route('sales.exchanges.show', $first))->assertOk();
         $this->actingAs($viewer)->post(route('sales.exchanges.receive', $first))->assertForbidden();
 
@@ -296,7 +296,9 @@ class CustomerExchangeWorkflowTest extends PosTestCase
         $this->activate($owner, $organization, $otherStoreSameTenant);
         $this->actingAs($owner)->get("/sales/exchanges/{$first->id}")->assertNotFound();
 
-        $attacker = User::factory()->create(); $other = $this->createOrganization($attacker); $otherStore = $this->createStore($other, $attacker);
+        $attacker = User::factory()->create();
+        $other = $this->createOrganization($attacker);
+        $otherStore = $this->createStore($other, $attacker);
         $this->activate($attacker, $other, $otherStore);
         $this->actingAs($attacker)->get("/sales/exchanges/{$first->id}")->assertNotFound();
         $this->assertSame($store->id, $first->store_id);
@@ -305,12 +307,20 @@ class CustomerExchangeWorkflowTest extends PosTestCase
     /** @return array{User,mixed,mixed,mixed,mixed,SalesOrder} */
     private function sale(string $stock = '2.0000', array $policy = [], string $quantity = '1.0000'): array
     {
-        $owner = User::factory()->create(); $organization = $this->createOrganization($owner); $store = $this->createStore($organization, $owner); $warehouse = $this->createWarehouse($organization);
-        $settings = $organization->settings ?? []; $settings['return_policy'] = array_replace(['enabled' => true, 'window_minutes' => 10080, 'allow_partial' => true, 'allow_full' => true, 'manager_override_allowed' => false, 'require_reason' => true, 'default_disposition' => 'restock'], $policy); $organization->settings = $settings; $organization->save();
+        $owner = User::factory()->create();
+        $organization = $this->createOrganization($owner);
+        $store = $this->createStore($organization, $owner);
+        $warehouse = $this->createWarehouse($organization);
+        $settings = $organization->settings ?? [];
+        $settings['return_policy'] = array_replace(['enabled' => true, 'window_minutes' => 10080, 'allow_partial' => true, 'allow_full' => true, 'manager_override_allowed' => false, 'require_reason' => true, 'default_disposition' => 'restock'], $policy);
+        $organization->settings = $settings;
+        $organization->save();
         $variant = $this->createProduct($organization, 'Product A', 'EX-A', ['default_sale_price' => '1000.0000'])->variants->first();
-        $this->activate($owner, $organization, $store); $this->openStock($owner, $organization, $warehouse, $variant, $stock);
+        $this->activate($owner, $organization, $store);
+        $this->openStock($owner, $organization, $warehouse, $variant, $stock);
         $this->actingAs($owner)->post(route('pos.sales.store'), $this->posPayload($warehouse, [$this->posCatalogLine($variant, ['quantity' => $quantity])]))->assertRedirect();
         $order = SalesOrder::query()->where('organization_id', $organization->id)->sole()->fresh(['lines']);
+
         return [$owner, $organization, $store, $warehouse, $variant, $order];
     }
 
@@ -329,6 +339,7 @@ class CustomerExchangeWorkflowTest extends PosTestCase
     private function receiveAndFulfill(User $owner, CustomerExchange $exchange): CustomerExchange
     {
         app(ReceiveCustomerExchangeReturnAction::class)->execute($owner, $exchange);
+
         return app(FulfillCustomerExchangeReplacementAction::class)->execute($owner, $exchange->fresh())->fresh();
     }
 }

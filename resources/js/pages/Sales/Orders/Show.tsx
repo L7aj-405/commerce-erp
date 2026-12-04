@@ -270,6 +270,10 @@ type Props = {
     customerExchanges: CustomerExchange[];
     returnPolicy: any | null;
     returnState: ReturnState | null;
+    lineReturns: Record<number, LineReturn>;
+    exchangeBlockedReason: string | null;
+    exchangeDetails: Record<number, ExchangeDetail>;
+    financialRecap: FinancialRecap | null;
     commercialSummary: { gross: string; returns: string; net: string; state: 'none' | 'partial' | 'full'; fully_returned: boolean };
     marginSummary: { net_revenue_excl_tax: string; covered_revenue_excl_tax: string; cost_total: string; gross_margin_amount: string; gross_margin_rate: string | null; missing_cost_line_count: number } | null;
     salespersons: { id: number; name: string }[];
@@ -306,6 +310,39 @@ const blankPayment = (today: string, remaining = ''): PaymentEntry => ({
     notes: '',
 });
 
+const RETURN_TONE: Record<string, 'danger' | 'warning' | 'info'> = { full: 'danger', partial: 'warning', awaiting_reception: 'info' };
+
+/** Compact, non-colour-only return state of one original line: explicit label + delivered / returned / retained counts. */
+function LineReturnInfo({ info, currency }: { info?: LineReturn; currency: string }) {
+    const { t } = useI18n();
+    if (!info) return null;
+    const originBadge = info.origin === 'original' ? null : (
+        <DocBadge tone="info">{info.origin === 'exchange_replacement' ? `${t('orders.show.originExchange')}${info.origin_exchange ? ` · ${info.origin_exchange}` : ''}` : t('orders.show.originComplement')}</DocBadge>
+    );
+    if (info.status === 'none' && Number(info.pending_return) <= 0) return originBadge ? <div className="mt-1.5">{originBadge}</div> : null;
+    const labelKey = info.status === 'full' ? 'orders.show.lineReturnFull' : info.status === 'partial' ? 'orders.show.lineReturnPartial' : 'orders.show.lineReturnAwaiting';
+    return (
+        <div className="mt-1.5 rounded-field border border-line bg-raised/50 px-2.5 py-1.5 text-xs" data-testid="line-return-info">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <DocBadge tone={RETURN_TONE[info.status] ?? 'info'}>{t(labelKey)}</DocBadge>
+                {originBadge}
+                <span>{t('orders.show.lineDelivered')} : <strong dir="ltr">{formatQuantity(info.delivered)}</strong></span>
+                <span>{t('orders.show.lineReturned')} : <strong dir="ltr">{formatQuantity(info.returned)}</strong></span>
+                <span>{t('orders.show.lineRetained')} : <strong dir="ltr">{formatQuantity(info.retained)}</strong></span>
+                {Number(info.pending_return) > 0 && <span>{t('orders.show.linePendingReturn')} : <strong dir="ltr">{formatQuantity(info.pending_return)}</strong></span>}
+                {info.returned_value !== undefined && Number(info.returned_value) > 0 && <span>{t('orders.show.lineReturnedValue')} : <strong dir="ltr">{formatMoney(info.returned_value, currency)}</strong></span>}
+            </div>
+            <div className="mt-1 flex flex-wrap gap-x-3 text-ink-muted">
+                {info.returns.map((ref) => (
+                    <Link key={`${ref.id}`} href={`/sales/returns/${ref.id}`} className="underline-offset-2 hover:underline">
+                        {ref.number}{ref.exchange_number ? ` · ${ref.exchange_number}` : ''} ({formatQuantity(ref.quantity)})
+                    </Link>
+                ))}
+            </div>
+        </div>
+    );
+}
+
 function Card({ label: l, children }: { label: string; children: ReactNode }) {
     return (
         <div className="surface-card px-4 py-3">
@@ -315,7 +352,30 @@ function Card({ label: l, children }: { label: string; children: ReactNode }) {
     );
 }
 
-export default function ShowOrder({ order, customerAssignment, paymentSummary, payments, refunds, financialAccounts, documents, awaitingReplenishment, fulfillmentRouting, procurement, procurementPlan, fulfillment, transferRequests, revisions, activeCorrection, pendingReplacementInvoice, invoiceBlockedReason, invoiceStaleAfterCompletion, addenda, customerReturns, customerExchanges, returnPolicy, returnState, commercialSummary, marginSummary, salespersons, completionEligibility, posDraft, can }: Props) {
+type LineReturn = {
+    ordered: string; delivered: string; returned: string; pending_return: string; retained: string;
+    status: 'none' | 'awaiting_reception' | 'partial' | 'full';
+    returns: { id: number; number: string; status: string; quantity: string; exchange_number: string | null; value?: string }[];
+    returned_value?: string;
+    origin: 'original' | 'complement' | 'exchange_replacement';
+    origin_exchange: string | null;
+};
+type FinancialRecap = Record<'initial' | 'additions' | 'returns' | 'net_commercial' | 'collected' | 'refunded' | 'net_collected' | 'outstanding_receivable' | 'refund_obligation' | 'pending_treatment' | 'credit_notes_issued', string>;
+
+type ExchangeDetail = {
+    returned_items: { article: string; quantity: string }[];
+    replacement_items: { article: string; quantity: string }[];
+    return_received: boolean;
+    replacement_delivered: boolean;
+    return_id: number | null;
+    return_number: string | null;
+    settlement?: { direction: 'none' | 'payment' | 'refund'; amount: string; balance_due: string; owed_back: string } | null;
+    credit_notes?: { id: number | null; number: string; total: string }[];
+    payments?: { number: string; amount: string }[];
+    refunds?: { number: string; amount: string }[];
+};
+
+export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, lineReturns, financialRecap, order, customerAssignment, paymentSummary, payments, refunds, financialAccounts, documents, awaitingReplenishment, fulfillmentRouting, procurement, procurementPlan, fulfillment, transferRequests, revisions, activeCorrection, pendingReplacementInvoice, invoiceBlockedReason, invoiceStaleAfterCompletion, addenda, customerReturns, customerExchanges, returnPolicy, returnState, commercialSummary, marginSummary, salespersons, completionEligibility, posDraft, can }: Props) {
     const { t } = useI18n();
     const businessToday = useBusinessToday();
     const [confirmCancel, setConfirmCancel] = useState(false);
@@ -524,6 +584,11 @@ export default function ShowOrder({ order, customerAssignment, paymentSummary, p
                             {t('orders.show.exchangeItems')}
                         </ButtonLink>
                     )}
+                    {!can.createExchange && exchangeBlockedReason && (
+                        <p className="basis-full text-xs text-ink-muted" role="note" data-testid="exchange-blocked-reason">
+                            <strong>{t('orders.show.exchangeItems')} :</strong> {exchangeBlockedReason}
+                        </p>
+                    )}
 
                     {showCreateInvoice && (
                         <Button
@@ -650,8 +715,23 @@ export default function ShowOrder({ order, customerAssignment, paymentSummary, p
                 <section className="mb-6 surface-card p-5">
                     <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="font-semibold">{t('orders.show.returns')}</h2>{commercialSummary.state !== 'none' && <span className={`rounded-full px-3 py-1 text-xs font-semibold ${commercialSummary.fully_returned ? 'bg-danger-soft text-danger' : 'bg-warning-soft text-warning'}`}>{commercialSummary.fully_returned ? t('orders.show.fullyReturned') : t('orders.show.partialReturn')}</span>}</div>
                     {returnState && <div className="mt-3"><ReturnAvailabilityNotice state={returnState} /></div>}
-                    <div className="mt-3 grid gap-3 sm:grid-cols-3"><Card label={t('orders.show.initialSale')}>{formatMoney(commercialSummary.gross, order.currency_code)}</Card><Card label={t('orders.show.returns')}>-{formatMoney(commercialSummary.returns, order.currency_code)}</Card><Card label={t('orders.show.commercialNet')}>{formatMoney(commercialSummary.net, order.currency_code)}</Card></div>
-                    <div className="mt-3 divide-y divide-line">{customerReturns.map((item) => <Link key={item.id} href={`/sales/returns/${item.id}`} className="flex justify-between py-2 text-sm"><span>{item.return_number} · {item.status}</span><span>-{formatMoney(item.total_incl_tax, order.currency_code)}</span></Link>)}</div>
+                    {!financialRecap && <div className="mt-3 grid gap-3 sm:grid-cols-3"><Card label={t('orders.show.initialSale')}>{formatMoney(commercialSummary.gross, order.currency_code)}</Card><Card label={t('orders.show.returns')}>-{formatMoney(commercialSummary.returns, order.currency_code)}</Card><Card label={t('orders.show.commercialNet')}>{formatMoney(commercialSummary.net, order.currency_code)}</Card></div>}
+                    {financialRecap && (
+                        <dl className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3" data-testid="financial-recap">
+                            {([
+                                ['recapInitial', financialRecap.initial, true], ['recapAdditions', financialRecap.additions, Number(financialRecap.additions) > 0],
+                                ['recapReturns', financialRecap.returns, true], ['recapNetCommercial', financialRecap.net_commercial, true],
+                                ['recapCollected', financialRecap.collected, true], ['recapRefunded', financialRecap.refunded, true],
+                                ['recapNetCollected', financialRecap.net_collected, true], ['recapReceivable', financialRecap.outstanding_receivable, true],
+                                ['recapRefundObligation', financialRecap.refund_obligation, Number(financialRecap.refund_obligation) > 0],
+                                ['recapPendingTreatment', financialRecap.pending_treatment, Number(financialRecap.pending_treatment) > 0],
+                                ['recapCreditNotes', financialRecap.credit_notes_issued, Number(financialRecap.credit_notes_issued) > 0],
+                            ] as [string, string, boolean][]).filter(([, , show]) => show).map(([key, value]) => (
+                                <div key={key} className="surface-card px-4 py-3"><dt className="text-[13px] font-medium text-ink-muted">{t(`orders.show.${key}` as TranslationKey)}</dt><dd className="mt-1 text-sm font-semibold text-ink" dir="ltr">{formatMoney(value, order.currency_code)}</dd></div>
+                            ))}
+                        </dl>
+                    )}
+                    <div className="mt-3 divide-y divide-line">{customerReturns.map((item) => <Link key={item.id} href={`/sales/returns/${item.id}`} className="flex justify-between py-2 text-sm"><span>{item.return_number} · {item.status}</span><span dir="ltr">-{formatMoney(item.total_incl_tax, order.currency_code)}</span></Link>)}</div>
                     {returnPolicy && returnState === 'available' && <p className="mt-3 text-xs text-ink-muted">{t(returnPolicyKey(returnPolicy.status))} · {t('orders.show.deadline')} {returnPolicy.deadline ? formatDateTime(returnPolicy.deadline) : '—'}</p>}
                 </section>
             )}
@@ -782,6 +862,7 @@ export default function ShowOrder({ order, customerAssignment, paymentSummary, p
                                                     ? t('orders.show.addendumDelivered').replace('{sequence}', String(line.addendum.sequence))
                                                     : t('orders.show.initialDelivered'))}
                                     </div>
+                                    <LineReturnInfo info={lineReturns?.[line.id]} currency={order.currency_code} />
                                     {line.allocations.length > 0 && (
                                         <div className="mt-0.5 text-xs text-ink-faint">
                                             {line.allocations
@@ -912,19 +993,52 @@ export default function ShowOrder({ order, customerAssignment, paymentSummary, p
                 <section className="mb-6 surface-card p-5">
                     <h2 className="text-base font-semibold text-ink">{t('orders.show.exchangeHistory')}</h2>
                     <div className="mt-3 divide-y divide-line">
-                        {customerExchanges.map((exchange) => (
-                            <Link key={exchange.id} href={`/sales/exchanges/${exchange.id}`} className="grid gap-2 py-3 text-sm sm:grid-cols-[1fr_auto]">
-                                <div>
-                                    <p className="font-medium text-ink">{exchange.exchange_number} · {exchange.status}</p>
-                                    <p className="text-xs text-ink-muted">{t('orders.show.return')} <bdi>{exchange.return_number ?? '—'}</bdi>{exchange.addendum_sequence ? ` · ${t('orders.show.addendum')} #${exchange.addendum_sequence}` : ''}</p>
+                        {customerExchanges.map((exchange) => {
+                            const detail = exchangeDetails?.[exchange.id];
+                            const settlement = detail?.settlement;
+                            return (
+                                <div key={exchange.id} className="grid gap-3 py-3 text-sm" data-testid="exchange-card">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <p className="font-medium text-ink">
+                                            <Link href={`/sales/exchanges/${exchange.id}`} className="underline-offset-2 hover:underline"><bdi>{exchange.exchange_number}</bdi></Link>
+                                            {' · '}<DocBadge tone={exchange.status === 'completed' ? 'positive' : exchange.status === 'cancelled' ? 'danger' : 'warning'}>{t(`orders.show.exchangeStatus.${exchange.status}` as TranslationKey)}</DocBadge>
+                                        </p>
+                                        <p className="text-xs text-ink-muted">
+                                            {t('orders.show.return')} {detail?.return_id ? <Link href={`/sales/returns/${detail.return_id}`} className="underline-offset-2 hover:underline"><bdi>{exchange.return_number ?? '—'}</bdi></Link> : <bdi>{exchange.return_number ?? '—'}</bdi>}
+                                            {exchange.addendum_sequence ? ` · ${t('orders.show.addendum')} #${exchange.addendum_sequence}` : ''}
+                                        </p>
+                                    </div>
+                                    {detail && (
+                                        <div className="grid gap-3 sm:grid-cols-2">
+                                            <div className="rounded-field border border-line bg-raised/50 px-3 py-2">
+                                                <p className="text-xs font-medium text-ink-muted">{t('orders.show.exchangeReturned')} · {detail.return_received ? t('orders.show.exchangeReceived') : t('orders.show.linePendingReturn')}</p>
+                                                <ul className="mt-1 space-y-0.5">{detail.returned_items.map((item, index) => <li key={index} dir="auto">{item.article} <span dir="ltr">× {formatQuantity(item.quantity)}</span></li>)}</ul>
+                                            </div>
+                                            <div className="rounded-field border border-line bg-raised/50 px-3 py-2">
+                                                <p className="text-xs font-medium text-ink-muted">{t('orders.show.exchangeReplacement')} · {detail.replacement_delivered ? t('orders.show.exchangeDelivered') : t('orders.show.exchangeNotDelivered')}</p>
+                                                <ul className="mt-1 space-y-0.5">{detail.replacement_items.map((item, index) => <li key={index} dir="auto">{item.article} <span dir="ltr">× {formatQuantity(item.quantity)}</span></li>)}</ul>
+                                            </div>
+                                        </div>
+                                    )}
+                                    <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-ink-muted">
+                                        <span>{t('orders.show.return')} : <strong dir="ltr">{formatMoney(exchange.returned_total, order.currency_code)}</strong></span>
+                                        <span>{t('orders.show.newItems')} : <strong dir="ltr">{formatMoney(exchange.new_items_total, order.currency_code)}</strong></span>
+                                        <span>{t('orders.show.exchangePriceDifference')} : <strong className="text-ink" dir="ltr">{Number(exchange.difference_amount) < 0 ? '−' : ''}{formatMoney(Math.abs(Number(exchange.difference_amount)), order.currency_code)}</strong></span>
+                                    </div>
+                                    {detail?.settlement !== undefined && (
+                                        <div className="space-y-1 text-xs text-ink-muted" data-testid="exchange-settlement">
+                                            {settlement && settlement.direction === 'payment' && <p>{t('orders.show.exchangeToCollect')} : <strong dir="ltr">{formatMoney(settlement.amount, order.currency_code)}</strong></p>}
+                                            {settlement && settlement.direction === 'refund' && <p>{t('orders.show.exchangeToRefund')} : <strong dir="ltr">{formatMoney(settlement.amount, order.currency_code)}</strong></p>}
+                                            {settlement && <p>{t('orders.show.exchangeCustomerBalance')} : <strong dir="ltr">{formatMoney(settlement.balance_due, order.currency_code)}</strong></p>}
+                                            {settlement && <p>{t('orders.show.exchangeOwedBack')} : <strong dir="ltr">{formatMoney(settlement.owed_back, order.currency_code)}</strong></p>}
+                                            {(detail.payments ?? []).map((p) => <p key={p.number}>{t('orders.show.exchangePayment')} <bdi>{p.number}</bdi> : <strong dir="ltr">{formatMoney(p.amount, order.currency_code)}</strong></p>)}
+                                            {(detail.refunds ?? []).map((r) => <p key={r.number}>{t('orders.show.exchangeRefund')} <bdi>{r.number}</bdi> : <strong dir="ltr">{formatMoney(r.amount, order.currency_code)}</strong></p>)}
+                                            {(detail.credit_notes ?? []).map((c) => <p key={c.number}>{t('orders.show.exchangeCreditNote')} {c.id ? <Link href={`/credit-notes/${c.id}`} className="underline-offset-2 hover:underline"><bdi>{c.number}</bdi></Link> : <bdi>{c.number}</bdi>} : <strong dir="ltr">{formatMoney(c.total, order.currency_code)}</strong></p>)}
+                                        </div>
+                                    )}
                                 </div>
-                                <div className="text-end text-xs text-ink-muted">
-                                    <p>{t('orders.show.return')} : {formatMoney(exchange.returned_total, order.currency_code)}</p>
-                                    <p>{t('orders.show.newItems')} : {formatMoney(exchange.new_items_total, order.currency_code)}</p>
-                                    <p className="font-semibold text-ink">{t('orders.show.difference')} : {formatMoney(Math.abs(Number(exchange.difference_amount)), order.currency_code)}</p>
-                                </div>
-                            </Link>
-                        ))}
+                            );
+                        })}
                     </div>
                 </section>
             )}
