@@ -77,6 +77,12 @@ class ExchangeInvoiceLifecycleTest extends PosTestCase
         // Partially paid: 400 paid, the 500 difference is to collect, nothing is owed back.
         $this->assertSame(['direction' => 'payment', 'amount' => '500.0000'], $this->requirement($exchange));
         $this->assertSame('0.0000', app(SalesOrderPaymentCalculator::class)->owedBackAmount($order->fresh()));
+        // Three distinct figures: exchange price difference 500, exchange settlement still to collect 500, and the whole
+        // customer balance 1100 (1500 commercial - 400 paid). The exchange awaits settlement yet an invoice exists.
+        $this->assertSame('awaiting_settlement', $exchange->fresh()->status);
+        $this->assertSame('500.0000', (string) $exchange->fresh()->difference_amount);
+        $this->assertSame('1100.0000', app(ExchangeSettlement::class)->requirement($exchange->fresh())['balance_due']);
+        $this->assertSame('400.0000', app(SalesOrderPaymentCalculator::class)->summary($order->fresh())['paid']);
         $this->assertSame(0, PaymentRefund::query()->count());
     }
 
