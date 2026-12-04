@@ -83,6 +83,7 @@ const ARCHITECTURE: [string, string, [string, string[]][]][] = [
         ['Commandes', ['/sales/orders']],
         ['Documents', ['/invoices', '/delivery-notes']],
         ['Retours', ['/sales/returns']],
+        ['Échanges', ['/sales/exchanges']],
     ]],
     ['contacts', 'Contacts', [
         ['Répertoire', ['/contacts', '/contacts?role=internal', '/contacts?scope=external']],
@@ -163,6 +164,8 @@ const SURFACED: Record<string, string[]> = {
     '/work/attention': ['quotations.view', 'invoices.view', 'sales_orders.view'],
     '/work/recurring': ['follow_ups.view'],
     '/work/templates': ['follow_ups.manage_all'],
+    // FC-03.3: the exchange register is a new, separately authorized destination (not an old Work tab).
+    '/sales/exchanges': ['sales_exchanges.view'],
 };
 
 /** Approved alignments with the server: the page now follows exactly these permissions (all of one inner list). */
@@ -306,7 +309,7 @@ test('isolated profiles: import, own commissions, payments, finance, inventory a
 
 test('store-bound pages disappear without an active store; consolidated finance reporting stays', () => {
     const list = hrefs(full({ store: false }));
-    for (const href of ['/pos', '/sales/orders', '/quotations', '/invoices', '/delivery-notes', '/sales/returns', '/procurement/supplier-requests', '/payments']) {
+    for (const href of ['/pos', '/sales/orders', '/quotations', '/invoices', '/delivery-notes', '/sales/returns', '/sales/exchanges', '/procurement/supplier-requests', '/payments']) {
         assert.ok(!list.includes(href), `${href} must need an active store`);
     }
     assert.ok(list.includes('/finance/clients/encaissements'));
@@ -341,7 +344,7 @@ const shortcuts = (permissions: string[], url: string) => {
 
 test('a tab with several permitted pages opens a submenu of exactly those pages; one page is a direct link', () => {
     const all = everyPermission();
-    assert.deepEqual(menus(all, 'sales'), { POS: [], Devis: [], Commandes: [], Documents: ['/invoices', '/delivery-notes'], Retours: [] });
+    assert.deepEqual(menus(all, 'sales'), { POS: [], Devis: [], Commandes: [], Documents: ['/invoices', '/delivery-notes'], Retours: [], Échanges: [] });
     assert.deepEqual(menus(all, 'dashboard')['Mon travail'], ['/work', '/work/recurring', '/work/templates', '/my-commissions']);
     assert.deepEqual(menus(['delivery_notes.view'], 'sales'), { Documents: [] });
     assert.equal(nav.entryItem(group(visible(['delivery_notes.view']), 'sales').items[0]).href, '/delivery-notes');
@@ -390,7 +393,8 @@ test('record, form, filtered and legacy URLs highlight the right page', () => {
         '/sales/orders/42/edit': 'sales /sales/orders',
         '/sales/orders/42/returns/create': 'sales /sales/orders',
         '/sales/returns/3': 'sales /sales/returns',
-        '/sales/exchanges/8': 'sales /sales/returns',
+        '/sales/exchanges': 'sales /sales/exchanges',
+        '/sales/exchanges/8': 'sales /sales/exchanges',
         '/credit-notes/2': 'sales /invoices',
         '/delivery-notes/5': 'sales /delivery-notes',
         '/quotations/create': 'sales /quotations',
@@ -547,6 +551,14 @@ test('a Test Mode session lists only what Test Mode serves, in menus, shortcuts,
     assert.deepEqual((nav.buildAccountItems(tFor('fr'), tenant([]), true) as Item[]).filter((i) => !i.testMode), []);
     const actions = nav.buildQuickActions(tFor('fr'), tenant(everyPermission()), { supplierInvoicesEnabled: true, sandboxActive: true, restricted: true }) as Item[];
     for (const action of actions) assert.ok(action.testMode, action.href);
+});
+
+test('the Échanges destination needs sales_exchanges.view, and returns permissions do not grant it', () => {
+    assert.ok(hrefs(visible(['sales_exchanges.view'])).includes('/sales/exchanges'));
+    assert.ok(!hrefs(visible(['sales_returns.view'])).includes('/sales/exchanges'), 'return access must not open the exchange register');
+    assert.ok(!hrefs(visible(['sales_orders.view', 'payments.view'])).includes('/sales/exchanges'));
+    assert.ok(!hrefs(visible(['sales_exchanges.view'])).includes('/sales/returns'), 'exchange access must not open returns');
+    assert.ok(!hrefs(full({ store: false })).includes('/sales/exchanges'), 'the exchange register is store-bound');
 });
 
 // The manifest is what tests/Feature/Platform/NavigationDestinationAuthorizationTest.php checks against the server.

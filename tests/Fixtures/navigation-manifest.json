@@ -144,6 +144,17 @@
   },
   {
     "kind": "page",
+    "href": "/sales/exchanges",
+    "anyOf": [
+      "sales_exchanges.view"
+    ],
+    "allOf": [],
+    "needsStore": true,
+    "testMode": true,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
     "href": "/contacts",
     "anyOf": [
       "contacts.view"
