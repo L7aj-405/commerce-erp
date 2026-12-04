@@ -8,6 +8,7 @@ import { Head, Link, router, useForm } from "@inertiajs/react";
 import { newOperationId } from '@/utils/uuid';
 import { accountsFor, choiceProblems, withMethod } from '@/components/payments/paymentChoice';
 import { useState } from "react";
+import { exchangeSettlementKey, exchangeStatusKey } from "@/utils/exchanges";
 
 type Props = {
     exchange: any;
@@ -72,18 +73,23 @@ export default function ShowExchange({
             <Head title={exchange.exchange_number} />
             <div className="mx-auto max-w-5xl space-y-6">
                 <header>
-                    <Link
-                        href={`/sales/orders/${exchange.sales_order_id}`}
-                        className="text-sm text-ink-muted"
-                    >
-                        ← {exchange.sales_order.order_number}
-                    </Link>
+                    <nav aria-label={t("exchanges.breadcrumb")} className="flex flex-wrap gap-x-4 text-sm text-ink-muted">
+                        <Link
+                            href={`/sales/orders/${exchange.sales_order_id}`}
+                            className="hover:text-ink hover:underline"
+                        >
+                            ← {t("exchanges.backToOrder")} <bdi>{exchange.sales_order.order_number}</bdi>
+                        </Link>
+                        <Link href="/sales/exchanges" className="hover:text-ink hover:underline">
+                            {t("exchanges.backToRegister")}
+                        </Link>
+                    </nav>
                     <SandboxReturnsBadge kind="exchange" />
                     <h1 className="mt-1 text-2xl font-semibold">
                         {exchange.exchange_number}
                     </h1>
                     <p className="text-sm text-ink-muted">
-                        {exchange.status} · {exchange.settlement_status}
+                        {t(exchangeStatusKey(exchange.status))} · {t(exchangeSettlementKey(exchange.settlement_status))}
                     </p>
                 </header>
                 {settlementSummary && <section className="surface-card p-5">

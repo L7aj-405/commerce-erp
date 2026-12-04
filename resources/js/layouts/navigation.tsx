@@ -101,7 +101,8 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
                         { href: '/delivery-notes', testMode: true, label: t('nav.deliveryNotes'), permission: 'delivery_notes.view', needsStore: true, icon: <IconTruck /> },
                     ],
                 },
-                { href: '/sales/returns', testMode: true, label: t('nav.ia.returns'), permission: 'sales_returns.view', needsStore: true, aliases: ['/sales/exchanges'], icon: <IconRotateBack /> },
+                { href: '/sales/returns', testMode: true, label: t('nav.ia.returns'), permission: 'sales_returns.view', needsStore: true, icon: <IconRotateBack /> },
+                { href: '/sales/exchanges', testMode: true, label: t('nav.ia.exchanges'), permission: 'sales_exchanges.view', needsStore: true, icon: <IconArrows /> },
             ],
         },
         {
