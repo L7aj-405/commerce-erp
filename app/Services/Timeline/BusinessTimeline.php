@@ -5,7 +5,10 @@ namespace App\Services\Timeline;
 use App\Enums\AttentionStatus;
 use App\Models\AttentionItem;
 use App\Models\AuditLog;
+use App\Models\CreditNote;
 use App\Models\Customer;
+use App\Models\CustomerExchange;
+use App\Models\CustomerReturn;
 use App\Models\DocumentEmailDelivery;
 use App\Models\FollowUp;
 use App\Models\Invoice;
@@ -89,6 +92,13 @@ final class BusinessTimeline
 
     private const ORDER_EVENTS = ['sales_order.created', 'sales_order.confirmed', 'sales_order.fulfilled', 'sales_order.cancelled', 'sales_order.correction_started', 'sales_order.correction_completed', 'sales_order.customer_assigned',
         'sales_order.shipment_shared_email', 'sales_order.shipment_shared_whatsapp'];
+
+    /** Operations linked to an order: recorded lifecycle events only. */
+    private const RETURN_EVENTS = ['sales_return.created', 'sales_return.received', 'sales_return.cancelled', 'sales_return.financials_processed', 'sales_return.policy_overridden'];
+
+    private const EXCHANGE_EVENTS = ['sales_exchange.created', 'sales_exchange.return_received', 'sales_exchange.replacement_fulfilled', 'sales_exchange.settlement_recorded', 'sales_exchange.completed', 'sales_exchange.cancelled'];
+
+    private const CREDIT_NOTE_EVENTS = ['credit_note.issued'];
 
     private const INVOICE_EVENTS = ['invoice.issued', 'invoice.draft_cancelled'];
 
@@ -257,7 +267,10 @@ final class BusinessTimeline
             'quotation' => $scope = [...$scope, 'quotations' => [$id], 'revisions' => $documents(Quotation::class, 'quotations.view', 'revised_from_quotation_id', $id)],
             'sales_order' => $scope = [...$scope, 'orders' => [$id], 'payment_orders' => [$id],
                 'invoices' => $documents(Invoice::class, 'invoices.view', 'sales_order_id', $id),
-                'converted' => $documents(Quotation::class, 'quotations.view', 'converted_sales_order_id', $id)],
+                'converted' => $documents(Quotation::class, 'quotations.view', 'converted_sales_order_id', $id),
+                'returns' => $documents(CustomerReturn::class, 'sales_returns.view', 'sales_order_id', $id),
+                'exchanges' => $documents(CustomerExchange::class, 'sales_exchanges.view', 'sales_order_id', $id),
+                'credit_notes' => $documents(CreditNote::class, 'credit_notes.view', 'sales_order_id', $id)],
             'invoice' => $scope = [...$scope, 'invoices' => [$id], 'corrections' => $documents(Invoice::class, 'invoices.view', 'corrected_invoice_id', $id)],
             'customer' => $scope = [...$scope, 'customers' => [$id],
                 'contacts' => $can('contacts.view') ? $this->ids(OrganizationContact::query()->where('organization_id', $orgId)->where('customer_id', $id)) : [],
@@ -293,6 +306,9 @@ final class BusinessTimeline
             $groups[] = [Quotation::class, $scope['converted'], ['quotation.converted']];
             $groups[] = [SalesOrder::class, $scope['orders'], self::ORDER_EVENTS];
             $groups[] = [Invoice::class, $scope['invoices'], self::INVOICE_EVENTS];
+            $groups[] = [CustomerReturn::class, $scope['returns'] ?? [], self::RETURN_EVENTS];
+            $groups[] = [CustomerExchange::class, $scope['exchanges'] ?? [], self::EXCHANGE_EVENTS];
+            $groups[] = [CreditNote::class, $scope['credit_notes'] ?? [], self::CREDIT_NOTE_EVENTS];
             // A correction issued on the root invoice's behalf: recorded on the correction, it supersedes the root.
             $groups[] = [Invoice::class, $scope['corrections'], ['invoice.correction_issued']];
             $groups[] = [Customer::class, $scope['customers'], self::CUSTOMER_EVENTS];

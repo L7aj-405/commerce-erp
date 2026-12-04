@@ -182,6 +182,8 @@ class OrderReturnVisibility
         return [
             'initial' => Decimal::normalize($initial),
             'additions' => Decimal::normalize($additions),
+            // Initial sale + additions, BEFORE returns: a commercial reference, never an amount payable.
+            'gross' => Decimal::normalize(Decimal::add($initial, $additions)),
             'returns' => Decimal::normalize($summary['returned']),
             'net_commercial' => Decimal::normalize($summary['commercial_total']),
             'collected' => Decimal::normalize($summary['collected']),

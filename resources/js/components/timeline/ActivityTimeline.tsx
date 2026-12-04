@@ -29,7 +29,7 @@ const attentionTypes: Record<string, TranslationKey> = {
     invoice_due_soon: 'attention.typeInvoiceDueSoon', invoice_overdue_unpaid: 'attention.typeInvoiceOverdue', invoice_overdue_partial: 'attention.typeInvoicePartial',
     invoice_payment_followup_backlog: 'attention.typeInvoiceBacklog',
 };
-const documentLabels: Record<string, TranslationKey> = { quotation: 'timeline.docQuotation', sales_order: 'timeline.docOrder', invoice: 'timeline.docInvoice' };
+const documentLabels: Record<string, TranslationKey> = { quotation: 'timeline.docQuotation', sales_order: 'timeline.docOrder', invoice: 'timeline.docInvoice', sales_return: 'timeline.docReturn', sales_exchange: 'timeline.docExchange', credit_note: 'timeline.docCreditNote' };
 
 /**
  * W5 business activity timeline (customer, quotation, sales order, invoice). The server decides what the

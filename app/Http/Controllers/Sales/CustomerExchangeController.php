@@ -21,18 +21,76 @@ use App\Models\Payment;
 use App\Models\ProductVariant;
 use App\Models\SalesOrder;
 use App\Policies\CustomerReturnPolicy;
+use App\Services\ActiveTenantContext;
 use App\Services\ProductPriceResolver;
 use App\Services\ReturnPolicyService;
 use App\Services\Returns\ExchangeSettlement;
+use App\Services\Returns\ExchangeSimulator;
 use App\Support\Decimal;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class CustomerExchangeController extends Controller
 {
+    /** Register of customer exchanges of the active store, with search and filters. Amounts only for authorized viewers. */
+    public function index(Request $request, ActiveTenantContext $context): Response
+    {
+        $organization = $context->organizationOrFail();
+        $store = $context->storeOrFail();
+        abort_unless($request->user()->hasPermission($organization, 'sales_exchanges.view'), 403);
+        $filters = $request->validate([
+            'search' => ['nullable', 'string', 'max:100'],
+            'status' => ['nullable', 'in:awaiting_return_receipt,awaiting_replacement,awaiting_settlement,completed,cancelled'],
+            'from' => ['nullable', 'date'], 'to' => ['nullable', 'date'],
+        ]);
+        $sees = $request->user()->hasPermission($organization->id, 'payments.view');
+        $search = trim((string) ($filters['search'] ?? ''));
+        $settlement = app(ExchangeSettlement::class);
+
+        $exchanges = CustomerExchange::query()->where('organization_id', $organization->id)->where('store_id', $store->id)
+            ->with(['salesOrder:id,order_number,customer_name,currency_code', 'customerReturn:id,return_number', 'customerReturn.lines:id,customer_return_id,product_name,variant_name,quantity', 'salesOrderAddendum.lines:id,sales_order_addendum_id,product_name,variant_name,quantity'])
+            ->when($search !== '', fn ($query) => $query->where(fn ($inner) => $inner->where('exchange_number', 'like', "%{$search}%")
+                ->orWhereHas('salesOrder', fn ($order) => $order->where('order_number', 'like', "%{$search}%")->orWhere('customer_name', 'like', "%{$search}%"))
+                ->orWhereHas('customerReturn', fn ($return) => $return->where('return_number', 'like', "%{$search}%"))))
+            ->when($filters['status'] ?? null, fn ($query, $status) => $query->where('status', $status))
+            ->when($filters['from'] ?? null, fn ($query, $from) => $query->whereDate('created_at', '>=', $from))
+            ->when($filters['to'] ?? null, fn ($query, $to) => $query->whereDate('created_at', '<=', $to))
+            ->latest('id')->paginate(25)->withQueryString()
+            ->through(function (CustomerExchange $exchange) use ($sees, $settlement) {
+                $replacement = $exchange->salesOrderAddendum
+                    ? $exchange->salesOrderAddendum->lines->map(fn ($line) => ['article' => trim($line->product_name.($line->variant_name ? ' — '.$line->variant_name : '')), 'quantity' => Decimal::normalize((string) $line->quantity)])->values()->all()
+                    : $this->plannedReplacement($exchange);
+
+                return [
+                    'id' => $exchange->id,
+                    'exchange_number' => $exchange->exchange_number,
+                    'status' => $exchange->status,
+                    'settlement_status' => $exchange->settlement_status,
+                    'created_at' => $exchange->created_at?->toIso8601String(),
+                    'order' => ['id' => $exchange->salesOrder?->id, 'order_number' => $exchange->salesOrder?->order_number, 'customer_name' => $exchange->salesOrder?->customer_name],
+                    'return_number' => $exchange->customerReturn?->return_number,
+                    'returned_items' => $exchange->customerReturn?->lines->map(fn ($line) => ['article' => trim($line->product_name.($line->variant_name ? ' — '.$line->variant_name : '')), 'quantity' => Decimal::normalize((string) $line->quantity)])->values()->all() ?? [],
+                    'replacement_items' => $replacement,
+                    'currency_code' => $exchange->salesOrder?->currency_code,
+                    ...($sees ? [
+                        'difference_amount' => $exchange->difference_amount,
+                        'remaining_settlement' => $exchange->status === 'awaiting_settlement' ? $settlement->requirement($exchange) : null,
+                    ] : []),
+                ];
+            });
+
+        return Inertia::render('Sales/Exchanges/Index', [
+            'exchanges' => $exchanges,
+            'filters' => ['search' => $search, 'status' => $filters['status'] ?? null, 'from' => $filters['from'] ?? null, 'to' => $filters['to'] ?? null],
+            'storeName' => $store->name,
+            'seesAmounts' => $sees,
+        ]);
+    }
+
     public function create(Request $request, SalesOrder $order, ReturnPolicyService $policies): Response
     {
         $this->authorize('create', [CustomerExchange::class, $order]);
@@ -50,12 +108,50 @@ class CustomerExchangeController extends Controller
                 'returnable' => Decimal::subtract($line->quantity, (string) ($accepted[$line->id] ?? '0.0000')),
             ])->values(),
             'canOverride' => $request->user()->hasPermission($order->organization_id, 'sales_returns.override_policy'),
+            // Financial position and simulation are payment-sensitive: only for users who may see amounts.
+            'position' => $this->canSeeMoney($request, $order) ? app(ExchangeSimulator::class)->position($order) : null,
+            'simulateUrl' => $this->canSeeMoney($request, $order) ? route('sales.orders.exchanges.simulate', $order) : null,
             'searchUrl' => route('sales.orders.exchanges.search', $order),
             'submitUrl' => route('sales.orders.exchanges.store', $order),
         ]);
     }
 
-    public function store(Request $request, SalesOrder $order, CreateCustomerExchangeAction $action): RedirectResponse
+    /** Read-only: the exact figures the server would record for this selection. Creates nothing. */
+    public function simulate(Request $request, SalesOrder $order, ExchangeSimulator $simulator): JsonResponse
+    {
+        $this->authorize('create', [CustomerExchange::class, $order]);
+        abort_unless($this->canSeeMoney($request, $order), 403);
+        $data = $request->validate([
+            'returned_items' => ['present', 'array', 'max:50'],
+            'returned_items.*.sales_order_line_id' => ['required', 'integer', 'distinct'],
+            'returned_items.*.quantity' => ['required', 'decimal:0,4', 'gt:0'],
+            'replacement_items' => ['present', 'array', 'max:50'],
+            'replacement_items.*.product_variant_id' => ['required', 'integer', 'distinct'],
+            'replacement_items.*.quantity' => ['required', 'decimal:0,4', 'gt:0'],
+        ]);
+
+        return response()->json(['data' => $simulator->simulate($order, $data['returned_items'], $data['replacement_items'])]);
+    }
+
+    /** @return list<array{article: string, quantity: string}> Replacement planned but not yet handed over. */
+    private function plannedReplacement(CustomerExchange $exchange): array
+    {
+        $variants = ProductVariant::query()->where('organization_id', $exchange->organization_id)
+            ->whereIn('id', collect($exchange->replacement_items)->pluck('product_variant_id'))->with('product:id,name')->get()->keyBy('id');
+
+        return collect($exchange->replacement_items)->map(fn ($item) => [
+            'article' => ($variant = $variants->get((int) $item['product_variant_id'])) ? trim($variant->product->name.' — '.$variant->label, ' —') : '—',
+            'quantity' => Decimal::normalize((string) $item['quantity']),
+        ])->values()->all();
+    }
+
+    private function canSeeMoney(Request $request, SalesOrder $order): bool
+    {
+        // Same rule as the order page's financial recap.
+        return $request->user()->hasPermission($order->organization_id, 'payments.view');
+    }
+
+    public function store(Request $request, SalesOrder $order, CreateCustomerExchangeAction $action, ExchangeSimulator $simulator): RedirectResponse
     {
         $this->authorize('create', [CustomerExchange::class, $order]);
         $data = $request->validate([
@@ -68,7 +164,15 @@ class CustomerExchangeController extends Controller
             'replacement_items' => ['required', 'array', 'min:1', 'max:50'],
             'replacement_items.*.product_variant_id' => ['required', 'integer', 'distinct'],
             'replacement_items.*.quantity' => ['required', 'decimal:0,4', 'gt:0'],
+            'expected_difference' => ['nullable', 'decimal:0,4'],
         ]);
+        // The amounts shown to the salesperson are re-derived here; a stale screen cannot confirm other figures.
+        if (isset($data['expected_difference'])) {
+            $simulated = $simulator->simulate($order, $data['returned_items'], $data['replacement_items']);
+            if (Decimal::compare($simulated['difference'], $data['expected_difference']) !== 0) {
+                throw ValidationException::withMessages(['expected_difference' => __('returns.exchange_amounts_changed')]);
+            }
+        }
         $exchange = $action->execute($request->user(), $order, $data['client_operation_id'], $data['returned_items'], $data['replacement_items'], $data['reason'], $data['disposition'], (bool) ($data['override_policy'] ?? false), $data['override_reason'] ?? null);
 
         return redirect()->route('sales.exchanges.show', $exchange)->with('success', 'Échange créé. Réceptionnez les articles retournés avant de remettre les nouveaux articles.');

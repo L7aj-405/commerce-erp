@@ -193,7 +193,7 @@ class CreateCustomerReturnAction
     }
 
     /** @return array<string,string> */
-    private function amounts(SalesOrderLine $line, string $quantity, string $remainingQuantity, array $previousAmounts): array
+    public function amounts(SalesOrderLine $line, string $quantity, string $remainingQuantity, array $previousAmounts): array
     {
         // The last accepted partial return absorbs the exact residual for each
         // historical amount. Repeated proportional returns can otherwise leave

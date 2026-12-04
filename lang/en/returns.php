@@ -10,4 +10,5 @@ return [
     'select_lines' => 'Select at least one item to return, with a quantity greater than zero.',
     'line_fully_claimed' => 'The item :product has already been returned in full (or is on a pending return). No further return is possible.',
     'nothing_returnable_for_exchange' => 'Every delivered unit has already been returned or is awaiting reception.',
+    'exchange_amounts_changed' => 'The amounts changed since the simulation. Review the updated figures and confirm again.',
 ];

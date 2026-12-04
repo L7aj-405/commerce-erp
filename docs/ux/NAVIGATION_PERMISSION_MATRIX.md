@@ -38,6 +38,7 @@ No permission, role or assignment was created, renamed, removed or changed, and 
 | Ventes › Documents › Factures clients | `/invoices` | `invoices.view` | `invoices.view` | yes | yes | — | unchanged | — |
 | Ventes › Documents › Bons de livraison | `/delivery-notes` | `delivery_notes.view` | `delivery_notes.view` | yes | yes | — | unchanged | — |
 | Ventes › Retours | `/sales/returns` | `sales_returns.view` | `sales_returns.view` | yes | yes | — | unchanged | — |
+| Ventes › Échanges | `/sales/exchanges` | `sales_exchanges.view` | `sales_exchanges.view` | yes | yes | — | unchanged | — |
 | Contacts › Répertoire › Tous les contacts | `/contacts` | `contacts.view` | `contacts.view` | no | no | — | unchanged | The server also serves this one page, narrowed to their role, to customers-only / suppliers-only members |
 | Contacts › Répertoire › Contacts internes | `/contacts?role=internal` | `contacts.view` | `contacts.view` | no | no | — | unchanged | — |
 | Contacts › Répertoire › Contacts externes | `/contacts?scope=external` | `contacts.view` | `contacts.view` | no | no | — | unchanged | — |
