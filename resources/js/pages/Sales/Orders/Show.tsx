@@ -270,6 +270,8 @@ type Props = {
     customerExchanges: CustomerExchange[];
     returnPolicy: any | null;
     returnState: ReturnState | null;
+    lineReturns: Record<number, LineReturn>;
+    financialRecap: FinancialRecap | null;
     commercialSummary: { gross: string; returns: string; net: string; state: 'none' | 'partial' | 'full'; fully_returned: boolean };
     marginSummary: { net_revenue_excl_tax: string; covered_revenue_excl_tax: string; cost_total: string; gross_margin_amount: string; gross_margin_rate: string | null; missing_cost_line_count: number } | null;
     salespersons: { id: number; name: string }[];
@@ -306,6 +308,34 @@ const blankPayment = (today: string, remaining = ''): PaymentEntry => ({
     notes: '',
 });
 
+const RETURN_TONE: Record<string, 'danger' | 'warning' | 'info'> = { full: 'danger', partial: 'warning', awaiting_reception: 'info' };
+
+/** Compact, non-colour-only return state of one original line: explicit label + delivered / returned / retained counts. */
+function LineReturnInfo({ info, currency }: { info?: LineReturn; currency: string }) {
+    const { t } = useI18n();
+    if (!info || (info.status === 'none' && Number(info.pending_return) <= 0)) return null;
+    const labelKey = info.status === 'full' ? 'orders.show.lineReturnFull' : info.status === 'partial' ? 'orders.show.lineReturnPartial' : 'orders.show.lineReturnAwaiting';
+    return (
+        <div className="mt-1.5 rounded-field border border-line bg-raised/50 px-2.5 py-1.5 text-xs" data-testid="line-return-info">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <DocBadge tone={RETURN_TONE[info.status] ?? 'info'}>{t(labelKey)}</DocBadge>
+                <span dir="ltr">{t('orders.show.lineDelivered')} : <strong>{formatQuantity(info.delivered)}</strong></span>
+                <span dir="ltr">{t('orders.show.lineReturned')} : <strong>{formatQuantity(info.returned)}</strong></span>
+                <span dir="ltr">{t('orders.show.lineRetained')} : <strong>{formatQuantity(info.retained)}</strong></span>
+                {Number(info.pending_return) > 0 && <span dir="ltr">{t('orders.show.linePendingReturn')} : <strong>{formatQuantity(info.pending_return)}</strong></span>}
+                {info.returned_value !== undefined && Number(info.returned_value) > 0 && <span dir="ltr">{t('orders.show.lineReturnedValue')} : <strong>{formatMoney(info.returned_value, currency)}</strong></span>}
+            </div>
+            <div className="mt-1 flex flex-wrap gap-x-3 text-ink-muted">
+                {info.returns.map((ref) => (
+                    <Link key={`${ref.id}`} href={`/sales/returns/${ref.id}`} className="underline-offset-2 hover:underline">
+                        {ref.number}{ref.exchange_number ? ` · ${ref.exchange_number}` : ''} ({formatQuantity(ref.quantity)})
+                    </Link>
+                ))}
+            </div>
+        </div>
+    );
+}
+
 function Card({ label: l, children }: { label: string; children: ReactNode }) {
     return (
         <div className="surface-card px-4 py-3">
@@ -315,7 +345,15 @@ function Card({ label: l, children }: { label: string; children: ReactNode }) {
     );
 }
 
-export default function ShowOrder({ order, customerAssignment, paymentSummary, payments, refunds, financialAccounts, documents, awaitingReplenishment, fulfillmentRouting, procurement, procurementPlan, fulfillment, transferRequests, revisions, activeCorrection, pendingReplacementInvoice, invoiceBlockedReason, invoiceStaleAfterCompletion, addenda, customerReturns, customerExchanges, returnPolicy, returnState, commercialSummary, marginSummary, salespersons, completionEligibility, posDraft, can }: Props) {
+type LineReturn = {
+    ordered: string; delivered: string; returned: string; pending_return: string; retained: string;
+    status: 'none' | 'awaiting_reception' | 'partial' | 'full';
+    returns: { id: number; number: string; status: string; quantity: string; exchange_number: string | null; value?: string }[];
+    returned_value?: string;
+};
+type FinancialRecap = Record<'initial' | 'additions' | 'returns' | 'net_commercial' | 'collected' | 'refunded' | 'net_collected' | 'outstanding_receivable' | 'refund_obligation' | 'pending_treatment' | 'credit_notes_issued', string>;
+
+export default function ShowOrder({ lineReturns, financialRecap, order, customerAssignment, paymentSummary, payments, refunds, financialAccounts, documents, awaitingReplenishment, fulfillmentRouting, procurement, procurementPlan, fulfillment, transferRequests, revisions, activeCorrection, pendingReplacementInvoice, invoiceBlockedReason, invoiceStaleAfterCompletion, addenda, customerReturns, customerExchanges, returnPolicy, returnState, commercialSummary, marginSummary, salespersons, completionEligibility, posDraft, can }: Props) {
     const { t } = useI18n();
     const businessToday = useBusinessToday();
     const [confirmCancel, setConfirmCancel] = useState(false);
@@ -651,6 +689,21 @@ export default function ShowOrder({ order, customerAssignment, paymentSummary, p
                     <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="font-semibold">{t('orders.show.returns')}</h2>{commercialSummary.state !== 'none' && <span className={`rounded-full px-3 py-1 text-xs font-semibold ${commercialSummary.fully_returned ? 'bg-danger-soft text-danger' : 'bg-warning-soft text-warning'}`}>{commercialSummary.fully_returned ? t('orders.show.fullyReturned') : t('orders.show.partialReturn')}</span>}</div>
                     {returnState && <div className="mt-3"><ReturnAvailabilityNotice state={returnState} /></div>}
                     <div className="mt-3 grid gap-3 sm:grid-cols-3"><Card label={t('orders.show.initialSale')}>{formatMoney(commercialSummary.gross, order.currency_code)}</Card><Card label={t('orders.show.returns')}>-{formatMoney(commercialSummary.returns, order.currency_code)}</Card><Card label={t('orders.show.commercialNet')}>{formatMoney(commercialSummary.net, order.currency_code)}</Card></div>
+                    {financialRecap && (
+                        <dl className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3" data-testid="financial-recap">
+                            {([
+                                ['recapInitial', financialRecap.initial, true], ['recapAdditions', financialRecap.additions, Number(financialRecap.additions) > 0],
+                                ['recapReturns', financialRecap.returns, true], ['recapNetCommercial', financialRecap.net_commercial, true],
+                                ['recapCollected', financialRecap.collected, true], ['recapRefunded', financialRecap.refunded, true],
+                                ['recapNetCollected', financialRecap.net_collected, true], ['recapReceivable', financialRecap.outstanding_receivable, true],
+                                ['recapRefundObligation', financialRecap.refund_obligation, Number(financialRecap.refund_obligation) > 0],
+                                ['recapPendingTreatment', financialRecap.pending_treatment, Number(financialRecap.pending_treatment) > 0],
+                                ['recapCreditNotes', financialRecap.credit_notes_issued, Number(financialRecap.credit_notes_issued) > 0],
+                            ] as [string, string, boolean][]).filter(([, , show]) => show).map(([key, value]) => (
+                                <div key={key} className="surface-card px-4 py-3"><dt className="text-[13px] font-medium text-ink-muted">{t(`orders.show.${key}` as TranslationKey)}</dt><dd className="mt-1 text-sm font-semibold text-ink" dir="ltr">{formatMoney(value, order.currency_code)}</dd></div>
+                            ))}
+                        </dl>
+                    )}
                     <div className="mt-3 divide-y divide-line">{customerReturns.map((item) => <Link key={item.id} href={`/sales/returns/${item.id}`} className="flex justify-between py-2 text-sm"><span>{item.return_number} · {item.status}</span><span>-{formatMoney(item.total_incl_tax, order.currency_code)}</span></Link>)}</div>
                     {returnPolicy && returnState === 'available' && <p className="mt-3 text-xs text-ink-muted">{t(returnPolicyKey(returnPolicy.status))} · {t('orders.show.deadline')} {returnPolicy.deadline ? formatDateTime(returnPolicy.deadline) : '—'}</p>}
                 </section>
@@ -782,6 +835,7 @@ export default function ShowOrder({ order, customerAssignment, paymentSummary, p
                                                     ? t('orders.show.addendumDelivered').replace('{sequence}', String(line.addendum.sequence))
                                                     : t('orders.show.initialDelivered'))}
                                     </div>
+                                    <LineReturnInfo info={lineReturns?.[line.id]} currency={order.currency_code} />
                                     {line.allocations.length > 0 && (
                                         <div className="mt-0.5 text-xs text-ink-faint">
                                             {line.allocations
