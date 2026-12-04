@@ -157,10 +157,10 @@ export default function ExchangesIndex({ exchanges, filters, storeName, seesAmou
                 {exchanges.data.length === 0 ? (
                     <EmptyState compact title={chips.length > 0 ? t('exchanges.emptyFiltered') : t('exchanges.empty')} description={chips.length > 0 ? t('exchanges.emptyFilteredHelp') : t('exchanges.emptyHelp')} />
                 ) : (
-                    <ul className="grid gap-3 sm:grid-cols-2">
+                    <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         {exchanges.data.map((row) => (
-                            <li key={row.id} className="surface-card flex flex-col gap-2 p-4">
-                                <div className="flex items-start justify-between gap-3">
+                            <li key={row.id} className="surface-card flex min-w-0 flex-col gap-2 p-4">
+                                <div className="flex flex-wrap items-start justify-between gap-3">
                                     <div className="min-w-0">
                                         <Link href={`/sales/exchanges/${row.id}`} className="block truncate text-base font-semibold text-ink hover:underline"><bdi>{row.exchange_number}</bdi></Link>
                                         <p className="truncate text-[13px] text-ink-muted">{orderRef(row)} · {customer(row)}</p>
