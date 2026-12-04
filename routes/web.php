@@ -732,7 +732,9 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::post('/orders/{order}/completion', [PosOrderCompletionController::class, 'store'])->name('orders.completion.store');
         Route::get('/orders/{order}/exchanges/create', [CustomerExchangeController::class, 'create'])->name('orders.exchanges.create');
         Route::get('/orders/{order}/exchanges/search', [CustomerExchangeController::class, 'search'])->name('orders.exchanges.search');
+        Route::post('/orders/{order}/exchanges/simulate', [CustomerExchangeController::class, 'simulate'])->name('orders.exchanges.simulate');
         Route::post('/orders/{order}/exchanges', [CustomerExchangeController::class, 'store'])->name('orders.exchanges.store');
+        Route::get('/exchanges', [CustomerExchangeController::class, 'index'])->name('exchanges.index');
         Route::get('/exchanges/{exchange}', [CustomerExchangeController::class, 'show'])->name('exchanges.show');
         Route::post('/exchanges/{exchange}/receive', [CustomerExchangeController::class, 'receive'])->name('exchanges.receive');
         Route::post('/exchanges/{exchange}/fulfill', [CustomerExchangeController::class, 'fulfill'])->name('exchanges.fulfill');

@@ -4,6 +4,9 @@ namespace App\Services\Timeline;
 
 use App\Models\AttentionItem;
 use App\Models\AuditLog;
+use App\Models\CreditNote;
+use App\Models\CustomerExchange;
+use App\Models\CustomerReturn;
 use App\Models\DocumentEmailDelivery;
 use App\Models\FollowUp;
 use App\Models\Invoice;
@@ -26,6 +29,13 @@ use Illuminate\Support\Str;
  */
 final class TimelinePresenter
 {
+    /** Related operations shown on the order history: auditable class => [subject type, path, view permission]. */
+    public const OPERATIONS = [
+        CustomerReturn::class => ['sales_return', '/sales/returns', 'sales_returns.view'],
+        CustomerExchange::class => ['sales_exchange', '/sales/exchanges', 'sales_exchanges.view'],
+        CreditNote::class => ['credit_note', '/credit-notes', 'credit_notes.view'],
+    ];
+
     private const DOCUMENTS = [Quotation::class => 'quotation', SalesOrder::class => 'sales_order', Invoice::class => 'invoice'];
 
     /** @var array<string, array<int, string|null>> document numbers by type */
@@ -42,6 +52,9 @@ final class TimelinePresenter
 
     /** @var array<int, string> */
     private array $contacts = [];
+
+    /** @var array<string, array<int, string>> number per return / exchange / credit note id, by auditable class */
+    private array $operations = [];
 
     public function __construct(
         private readonly FollowUpAccess $access,
@@ -125,6 +138,15 @@ final class TimelinePresenter
             };
         } elseif ($log->auditable_type === OrganizationContact::class) {
             $params['name'] = $this->contacts[$id] ?? null;
+        } elseif (isset(self::OPERATIONS[$log->auditable_type])) {
+            // Returns, exchanges and credit notes of the order: only recorded audit events, linked per permission.
+            [$type, $path, $permission] = self::OPERATIONS[$log->auditable_type];
+            $number = $this->operations[$log->auditable_type][$id] ?? null;
+            $params['number'] = $number;
+            if (isset($values['settlement'])) {
+                $params['settlement'] = (string) $values['settlement'];
+            }
+            $subject = ['type' => $type, 'id' => $id, 'label' => $number, 'link' => $this->allows($permission) ? ['method' => 'get', 'href' => "{$path}/{$id}"] : null];
         }
 
         // A converted quotation leads to its sales order (opened through the same safe store switch).
@@ -300,6 +322,7 @@ final class TimelinePresenter
         $followUps = [];
         $attention = [];
         $contacts = [];
+        $operations = [];
         foreach ($rows as $row) {
             $model = $row['model'];
             if ($model instanceof AuditLog) {
@@ -313,6 +336,7 @@ final class TimelinePresenter
                     $model->auditable_type === FollowUp::class => $followUps[] = $id,
                     $model->auditable_type === AttentionItem::class => $attention[] = $id,
                     $model->auditable_type === OrganizationContact::class => $contacts[] = $id,
+                    isset(self::OPERATIONS[$model->auditable_type]) => $operations[$model->auditable_type][] = $id,
                     default => null,
                 };
             } elseif ($model instanceof DocumentEmailDelivery) {
@@ -343,6 +367,10 @@ final class TimelinePresenter
         foreach ([['quotation', Quotation::class, 'quotation_number'], ['sales_order', SalesOrder::class, 'order_number'], ['invoice', Invoice::class, 'invoice_number']] as [$type, $model, $column]) {
             $ids = array_values(array_unique(array_filter($documents[$type])));
             $this->numbers[$type] = $ids === [] ? [] : $model::query()->where('organization_id', $orgId)->whereIn('id', $ids)->pluck($column, 'id')->all();
+        }
+        foreach ($operations as $class => $ids) {
+            $column = ['customer_returns' => 'return_number', 'customer_exchanges' => 'exchange_number', 'credit_notes' => 'credit_note_number'][(new $class)->getTable()];
+            $this->operations[$class] = $class::query()->where('organization_id', $orgId)->whereIn('id', array_unique($ids))->pluck($column, 'id')->all();
         }
         $users = array_values(array_unique(array_filter(array_map(fn ($id) => $id === null ? null : (int) $id, $users))));
         $this->users = $users === [] ? [] : User::query()->whereIn('id', $users)->pluck('name', 'id')->all();
