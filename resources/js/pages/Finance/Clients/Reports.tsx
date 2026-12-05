@@ -63,6 +63,11 @@ export default function FinanceClientsReports({ organization, period, periodLabe
             { label: 'CSV', href: `/finance/clients/rapports/rentabilite/export/csv?${query}` }, { label: 'Excel', href: `/finance/clients/rapports/rentabilite/export/xlsx?${query}` }] },
     ];
 
+    // Same destination as Trésorerie → Clôture mensuelle → Dossier comptable (shown only to members who may export).
+    if (can.export) {
+        cards.push({ key: 'package', title: 'finance.pkg.reportsCard', help: 'finance.pkg.reportsCardHelp', href: `/finance/dossier-comptable?${query}` });
+    }
+
     return (
         <ApplicationShell wide>
             <Head title={`${t('fc.reports.title')} — Finance`} />

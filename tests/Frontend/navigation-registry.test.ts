@@ -112,18 +112,18 @@ const ARCHITECTURE: [string, string, [string, string[]][]][] = [
     ]],
     ['finance-clients', 'Finance clients', [
         ['Synthèse', ['/finance/clients']],
-        ['Comptes', ['/finance/clients/comptes']],
+        ['Comptes clients', ['/finance/clients/comptes']],
         ['Facturation', ['/finance/clients/facturation']],
         ['Encaissements', ['/finance/clients/encaissements']],
         ['Recouvrement', ['/finance/clients/creances']],
-        ['Rapports', ['/finance/clients/rapports']],
+        ['Rapports clients', ['/finance/clients/rapports']],
     ]],
-    ['finance', 'Finance & Trésorerie', [
+    ['finance', 'Trésorerie', [
         ['Synthèse', ['/finance']],
-        ['Trésorerie', ['/financial-accounts']],
+        ['Banques & Caisses', ['/financial-accounts']],
         ['Fournisseurs', ['/finance/factures-fournisseurs', '/finance/situation-fin-de-mois/echeanciers-fournisseurs']],
-        ['Clôture', ['/finance/situation-fin-de-mois', '/finance/situation-fin-de-mois/charges-recurrentes']],
-        ['Commissions', ['/finance/commissions', '/finance/commissions/ledger', '/finance/commissions/rules']],
+        ['Charges & Commissions', ['/finance/situation-fin-de-mois/charges-recurrentes', '/finance/commissions', '/finance/commissions/ledger', '/finance/commissions/rules']],
+        ['Clôture mensuelle', ['/finance/situation-fin-de-mois', '/finance/dossier-comptable']],
     ]],
     ['settings', 'Paramètres', [
         ['Organisation', ['/document-profile', '/settings/stores', '/contacts/settings']],
@@ -166,6 +166,8 @@ const SURFACED: Record<string, string[]> = {
     '/work/templates': ['follow_ups.manage_all'],
     // FC-03.3: the exchange register is a new, separately authorized destination (not an old Work tab).
     '/sales/exchanges': ['sales_exchanges.view'],
+    // FC-03.3-F: the accounting package page is a new destination, authorized by finance.export only.
+    '/finance/dossier-comptable': ['finance.export'],
 };
 
 /** Approved alignments with the server: the page now follows exactly these permissions (all of one inner list). */
@@ -299,7 +301,7 @@ test('isolated profiles: import, own commissions, payments, finance, inventory a
     assert.ok(!hrefs(visible(['payments.view', 'finance.view'])).includes('/payments'));
 
     const finance = visible(['finance.view']);
-    assert.deepEqual(group(finance, 'finance-clients').items.map((e) => e.label), ['Synthèse', 'Facturation', 'Encaissements', 'Recouvrement', 'Rapports']);
+    assert.deepEqual(group(finance, 'finance-clients').items.map((e) => e.label), ['Synthèse', 'Facturation', 'Encaissements', 'Recouvrement', 'Rapports clients']);
     assert.deepEqual(shape(finance, 'finance'), [['Synthèse', ['/finance']]]);
 
     assert.deepEqual(keys(['inventory.view']), ['dashboard', 'inventory']);
@@ -457,7 +459,7 @@ test('breadcrumbs name group, section and page without repeating a label', () =>
     assert.deepEqual(labels('/sales/customers/7/edit'), ['Contacts', 'Clients', 'Modification']);
     assert.deepEqual(labels('/catalog/products/create'), ['Catalogue', 'Produits', 'Création']);
     assert.deepEqual(labels('/payments/7'), ['Finance clients', 'Encaissements', 'Détail']);
-    assert.deepEqual(labels('/finance/factures-fournisseurs/nouvelle'), ['Finance & Trésorerie', 'Fournisseurs', 'Factures fournisseurs', 'Création']);
+    assert.deepEqual(labels('/finance/factures-fournisseurs/nouvelle'), ['Trésorerie', 'Fournisseurs', 'Factures fournisseurs', 'Création']);
     assert.deepEqual(labels('/finance/encaissements'), ['Finance clients', 'Encaissements']);
     assert.deepEqual(labels('/return-policy'), ['Paramètres', 'Règles commerciales', 'Politique de retour']);
     const detail = nav.buildBreadcrumbs(groups, '/procurement/purchase-orders/5', tFor('fr')) as { href?: string }[];

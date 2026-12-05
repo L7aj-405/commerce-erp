@@ -14,6 +14,7 @@ use App\Models\SalesOrder;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Finance\FinanceClosedPeriodGuard;
+use App\Services\Finance\RefundDestinationResolver;
 use App\Services\PaymentRefundNumberGenerator;
 use App\Services\SalesOrderPaymentCalculator;
 use App\Support\BusinessTime;
@@ -39,7 +40,7 @@ class RefundPaymentAction
         private readonly FinanceClosedPeriodGuard $periods,
     ) {}
 
-    public function execute(User $actor, Payment $payment, SalesOrder $order, string $reason): PaymentRefund
+    public function execute(User $actor, Payment $payment, SalesOrder $order, string $reason, ?int $financialAccountId = null, ?string $method = null): PaymentRefund
     {
         $this->authorizePayment($actor, $order, 'payments.refund');
 
@@ -47,7 +48,7 @@ class RefundPaymentAction
             throw ValidationException::withMessages(['reason' => 'Un motif de remboursement est obligatoire.']);
         }
 
-        return DB::transaction(function () use ($actor, $payment, $order, $reason) {
+        return DB::transaction(function () use ($actor, $payment, $order, $reason, $financialAccountId, $method) {
             $order = SalesOrder::query()
                 ->where('organization_id', $order->organization_id)
                 ->where('store_id', $order->store_id)
@@ -98,14 +99,16 @@ class RefundPaymentAction
             $refundDate = BusinessTime::today($order->organization);
             $this->periods->assertOpen($order->organization, $refundDate, 'refund_date');
 
+            $destination = app(RefundDestinationResolver::class)->resolve($payment, $financialAccountId, $method);
+
             $refund = new PaymentRefund;
             $refund->organization_id = $order->organization_id;
             $refund->store_id = $order->store_id;
             $refund->payment_id = $payment->getKey();
             $refund->sales_order_id = $order->getKey();
-            $refund->financial_account_id = $payment->financial_account_id;
+            $refund->financial_account_id = $destination['account']->getKey();
             $refund->refund_number = $this->numbers->next($order->organization);
-            $refund->method = $payment->method;
+            $refund->method = $destination['method'];
             $refund->status = 'posted';
             $refund->amount = $allocation->amount;
             $refund->currency_code = $payment->currency_code;
@@ -120,8 +123,10 @@ class RefundPaymentAction
                 'original_payment_id' => $payment->getKey(),
                 'original_payment_number' => $payment->payment_number,
                 'order_number' => $order->order_number,
-                'method' => $payment->method->value,
-                'financial_account_id' => $payment->financial_account_id,
+                'method' => $destination['method']->value,
+                'financial_account_id' => $destination['account']->getKey(),
+                'original_method' => $payment->method->value,
+                'original_financial_account_id' => $payment->financial_account_id,
                 'amount' => $refund->amount,
                 'refund_date' => $refund->refund_date->toDateString(),
                 'reason' => $refund->reason,

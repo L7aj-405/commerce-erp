@@ -14,7 +14,9 @@ use App\Services\Finance\CustomerReminderTemplates;
 use App\Services\Finance\Export\InvoiceRegisterColumns;
 use App\Services\Finance\Export\UnbilledOrderColumns;
 use App\Services\Finance\FinanceAccessGuard;
+use App\Enums\PaymentMethod;
 use App\Services\Finance\FinanceCaEncaisseService;
+use App\Services\Finance\FinanceCustomerMovementRegister;
 use App\Services\Finance\FinanceInvoiceReadModel;
 use App\Services\Finance\FinanceInvoiceRegister;
 use App\Services\Finance\FinanceMonthlyReportService;
@@ -221,13 +223,22 @@ class FinanceDashboardController extends Controller
         ActiveTenantContext $context,
         FinanceAccessGuard $guard,
         FinanceCaEncaisseService $caEncaisse,
+        FinanceCustomerMovementRegister $register,
     ): Response {
         $organization = $context->organizationOrFail();
         $guard->authorizeView($request->user(), $organization);
         $period = $this->period($request);
         $store = $guard->resolveStore($organization, $request->query('store_id'));
+        $filters = $register->filters($request->query());
 
         return Inertia::render('Finance/CaEncaisse', [
+            // FC-03.3-F: transaction-grain movement register (payments in, refunds out) + separate concepts.
+            'movements' => $register->page($organization, $period, $store, $filters),
+            'summary' => $register->totals($organization, $period, $store, $filters) + ['corrected_count' => $register->correctedCount($organization, $period, $store)],
+            'filters' => $filters,
+            'accounts' => DB::table('financial_accounts')->where('organization_id', $organization->getKey())->orderBy('name')->get(['id', 'name'])
+                ->map(fn ($a) => ['id' => (int) $a->id, 'name' => $a->name])->all(),
+            'methods' => collect(PaymentMethod::cases())->map(fn ($m) => ['value' => $m->value, 'label' => $m->operationalLabel()])->all(),
             'organization' => $organization->only(['id', 'name']),
             'period' => $period->month,
             'periodLabel' => $period->label(),

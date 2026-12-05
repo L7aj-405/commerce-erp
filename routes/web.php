@@ -44,6 +44,7 @@ use App\Http\Controllers\Finance\CustomerCreditController;
 use App\Http\Controllers\Finance\CustomerInstrumentsController;
 use App\Http\Controllers\Finance\CustomerRemindersController;
 use App\Http\Controllers\Finance\FinanceClientsController;
+use App\Http\Controllers\Finance\FinanceAccountingPackageController;
 use App\Http\Controllers\Finance\FinanceDashboardController;
 use App\Http\Controllers\Finance\FinanceExpectedCollectionController;
 use App\Http\Controllers\Finance\FinanceExportController;
@@ -878,6 +879,8 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         });
         Route::get('/personnel', [FinanceClientsController::class, 'planned'])->defaults('page', 'personnel')->name('personnel');
         Route::get('/ca-encaisse', [FinanceDashboardController::class, 'caEncaisse'])->name('ca-encaisse');
+        Route::get('/dossier-comptable', [FinanceAccountingPackageController::class, 'index'])->name('accounting-package');
+        Route::get('/dossier-comptable/export', [FinanceAccountingPackageController::class, 'export'])->middleware('throttle:10,1')->name('accounting-package.export');
         Route::get('/situation-fin-de-mois', [FinanceMonthlySituationController::class, 'index'])->name('monthly-situation.index');
         Route::get('/situation-fin-de-mois/export/xlsx', [FinanceMonthReviewController::class, 'export'])
             ->middleware('throttle:10,1')->name('monthly-situation.export.xlsx');
@@ -950,6 +953,7 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
             Route::get('/facturation/export/unbilled-xlsx', [FinanceExportController::class, 'unbilledOrdersXlsx'])->name('invoices.unbilled.export.xlsx');
             Route::get('/facturation/export/unbilled-pdf', [FinanceExportController::class, 'unbilledOrdersPdf'])->name('invoices.unbilled.export.pdf');
             Route::get('/ca-encaisse/export/xlsx', [FinanceExportController::class, 'caEncaisseXlsx'])->name('ca-encaisse.export.xlsx');
+            Route::get('/ca-encaisse/export/dossier', [FinanceExportController::class, 'caEncaisseDossier'])->name('ca-encaisse.export.dossier');
             Route::get('/ca-encaisse/export/pdf', [FinanceExportController::class, 'caEncaissePdf'])->name('ca-encaisse.export.pdf');
             Route::get('/ca-encaisse/export/invoices-zip', [FinanceExportController::class, 'caEncaisseInvoicesZip'])->name('ca-encaisse.export.invoices-zip');
             Route::get('/ca-encaisse/export/full-package', [FinanceExportController::class, 'caEncaisseFullPackage'])->name('ca-encaisse.export.full-package');

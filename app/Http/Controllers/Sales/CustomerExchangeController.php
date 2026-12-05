@@ -10,6 +10,7 @@ use App\Actions\Exchanges\ReceiveCustomerExchangeReturnAction;
 use App\Actions\Exchanges\SettleCustomerExchangePaymentAction;
 use App\Actions\Exchanges\SettleCustomerExchangeRefundAction;
 use App\Enums\CatalogStatus;
+use App\Enums\PaymentMethod;
 use App\Enums\PaymentStatus;
 use App\Enums\WarehouseStatus;
 use App\Http\Controllers\Controller;
@@ -30,6 +31,7 @@ use App\Support\Decimal;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -294,9 +296,9 @@ class CustomerExchangeController extends Controller
     public function refund(Request $request, CustomerExchange $exchange, SettleCustomerExchangeRefundAction $action): RedirectResponse
     {
         $this->authorize('process', $exchange);
-        $data = $request->validate(['client_operation_id' => ['required', 'uuid'], 'payment_id' => ['required', 'integer'], 'amount' => ['required', 'decimal:0,4', 'gt:0'], 'reason' => ['required', 'string', 'max:2000']]);
+        $data = $request->validate(['client_operation_id' => ['required', 'uuid'], 'payment_id' => ['required', 'integer'], 'amount' => ['required', 'decimal:0,4', 'gt:0'], 'reason' => ['required', 'string', 'max:2000'], 'financial_account_id' => ['nullable', 'integer'], 'method' => ['nullable', Rule::enum(PaymentMethod::class)]]);
         $payment = Payment::query()->where('organization_id', $exchange->organization_id)->where('store_id', $exchange->store_id)->whereKey($data['payment_id'])->firstOrFail();
-        $action->execute($request->user(), $exchange, $payment, $data['amount'], $data['reason'], $data['client_operation_id']);
+        $action->execute($request->user(), $exchange, $payment, $data['amount'], $data['reason'], $data['client_operation_id'], isset($data['financial_account_id']) ? (int) $data['financial_account_id'] : null, $data['method'] ?? null);
 
         return back()->with('success', 'Remboursement enregistré.');
     }

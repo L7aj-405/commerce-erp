@@ -8,6 +8,7 @@ use App\Actions\Returns\ProcessCustomerReturnFinancialsAction;
 use App\Actions\Returns\ReceiveCustomerReturnAction;
 use App\Actions\Returns\RefundCustomerReturnAction;
 use App\Enums\InvoiceStatus;
+use App\Enums\PaymentMethod;
 use App\Http\Controllers\Controller;
 use App\Models\CustomerReturn;
 use App\Models\Payment;
@@ -23,6 +24,7 @@ use App\Support\Decimal;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -236,10 +238,10 @@ class CustomerReturnController extends Controller
 
     public function refund(Request $request, CustomerReturn $customerReturn, RefundCustomerReturnAction $action): RedirectResponse
     {
-        $data = $request->validate(['payment_id' => ['required', 'integer'], 'amount' => ['required', 'numeric', 'gt:0'], 'reason' => ['required', 'string', 'max:2000'], 'client_operation_id' => ['required', 'uuid']]);
+        $data = $request->validate(['payment_id' => ['required', 'integer'], 'amount' => ['required', 'numeric', 'gt:0'], 'reason' => ['required', 'string', 'max:2000'], 'client_operation_id' => ['required', 'uuid'], 'financial_account_id' => ['nullable', 'integer'], 'method' => ['nullable', Rule::enum(PaymentMethod::class)]]);
         $this->authorize('refund', $customerReturn);
         $payment = Payment::query()->findOrFail($data['payment_id']);
-        $action->execute($request->user(), $customerReturn, $payment, (string) $data['amount'], $data['reason'], $data['client_operation_id']);
+        $action->execute($request->user(), $customerReturn, $payment, (string) $data['amount'], $data['reason'], $data['client_operation_id'], isset($data['financial_account_id']) ? (int) $data['financial_account_id'] : null, $data['method'] ?? null);
 
         return back()->with('success', 'Remboursement enregistré.');
     }

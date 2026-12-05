@@ -537,17 +537,6 @@
   },
   {
     "kind": "page",
-    "href": "/finance/situation-fin-de-mois",
-    "anyOf": [
-      "finance.monthly_situation.view"
-    ],
-    "allOf": [],
-    "needsStore": false,
-    "testMode": false,
-    "organizationAdmin": false
-  },
-  {
-    "kind": "page",
     "href": "/finance/situation-fin-de-mois/charges-recurrentes",
     "anyOf": [
       "finance.monthly_situation.view"
@@ -584,6 +573,28 @@
     "href": "/finance/commissions/rules",
     "anyOf": [
       "commissions.rules.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/finance/situation-fin-de-mois",
+    "anyOf": [
+      "finance.monthly_situation.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/finance/dossier-comptable",
+    "anyOf": [
+      "finance.export"
     ],
     "allOf": [],
     "needsStore": false,
