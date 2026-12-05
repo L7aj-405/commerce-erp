@@ -27,3 +27,23 @@ No charting dependency: bars are plain elements with `role="progressbar"` / `rol
 6. **Colour is never the only signal** (labels, icons, text). Use semantic tokens only (`success`, `warning`, `danger`, `info`), which have light and dark values.
 7. **Nothing restricted in the payload.** A figure the viewer may not see is not sent; charts and tooltips use the same props as the visible numbers.
 8. **RTL.** Amounts are `dir="ltr"` islands; layout uses logical properties (`start`/`end`, `ms`/`me`).
+
+## Report catalog (UX-18 — Finance clients → Rapports)
+
+Components in `resources/js/components/finance/ReportCatalog.tsx`; presentation only, every row points at the page or export route that owns the report.
+
+| Component | Use |
+| --- | --- |
+| `FeaturedShortcut` | The single primary shortcut of a hub (here: Dossier comptable mensuel). One per page, tinted band, one primary button, month + store restated in its context line. |
+| `ReportGroup` | A functional category: icon tile (blue = sales, green = collections, amber = accounts) + title, reports as a divided list inside one surface — not a grid of identical cards. |
+| `ReportRow` | Icon, title, one-line help, `ScopeTag`, then `[export chips][Consulter]`. Exports sit in a fixed-width slot so every "Consulter" shares the same edge. |
+| `ExportChips` | Always-visible compact download chips (Excel / PDF / CSV), accessible name "Télécharger {format} — {report}". Primary export actions are never hidden in a menu. |
+| `ScopeTag` | Text tag telling what the report reads: **Période** (selected month), **Fin de mois** (position at month end), **Situation actuelle** (live, ignores the month). |
+
+Rules:
+
+1. A section that has its own tab (Rentabilité, Journal) is never repeated as a catalog card.
+2. Label an export by what the file really contains. The "Rapport des ventes" Excel/PDF are the multi-sheet *Situation mensuelle*; the row says so (`exportNote`).
+3. Scope tags must be verified against the controller (balance âgée is computed at month end; forecast, balances, credit and the instrument portfolio ignore the month).
+4. Exports are rendered only when `can.export`; routes still re-check `finance.export`.
+5. The explanation of the tags is progressive disclosure (`<details>`), not permanent small print.
