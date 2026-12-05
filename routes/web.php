@@ -827,7 +827,7 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
     // finance.receivables.view via FinanceAccessGuard), never
     // InvoicePolicy/PaymentPolicy — see FinanceAccessGuard for why. The store
     // filter here is independent of the user's active-store switcher.
-    Route::prefix('finance')->name('finance.')->group(function () {
+    Route::prefix('finance')->name('finance.')->middleware(\App\Http\Middleware\PersistFinanceContext::class)->group(function () {
         Route::get('/', [FinanceDashboardController::class, 'index'])->name('index');
         Route::get('/ventes', [FinanceDashboardController::class, 'ventes'])->name('ventes');
         Route::get('/facturation', [FinanceDashboardController::class, 'facturation'])->name('facturation');

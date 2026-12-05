@@ -19,9 +19,10 @@ use Illuminate\Support\Facades\DB;
  *   - sales_ht, sales_ttc_net  : SalesMarginReportService net HT of confirmed sales minus received returns / situation `ventes_nettes`
  *   - billing_net_ttc          : situation `facturation` (issued invoices minus credit notes)
  *   - collections_gross / refunds / collections_net : situation `encaissements` / `remboursements` / `net_encaisse`
- *  BALANCES (position at the END of the period, per currency - never added across currencies)
- *   - receivable, overdue, unbilled, undated : CustomerAgingReport totals (same as "Balance âgée")
- *   - refund_obligations : situation `obligations_remboursement`
+ *  BALANCES (position on ONE day = FinancePositionDate: today by default, or an explicit cutoff; NEVER the end of the reporting month;
+ *            per currency - never added across currencies)
+ *   - receivable, overdue, unbilled, undated : CustomerAgingReport totals (same as "Balance âgée") evaluated at that date
+ *   - refund_obligations : FinanceReceivablesService::refundObligationAsOf at that date
  *   - advances, pending_instruments : current unallocated customer advances / instruments not yet cleared (not date-based)
  *  FORWARD LOOK
  *   - expected_collections : CustomerCollectionForecast windows w1..w4 (each balance counted once)
@@ -36,14 +37,18 @@ final class CustomerFinanceDashboard
         private readonly CustomerCollectionForecast $forecast,
         private readonly CustomerCreditGuard $credit,
         private readonly SalesMarginReportService $margin,
+        private readonly FinanceReceivablesService $receivables,
     ) {}
 
     /** @return array<string, mixed> */
-    public function build(Organization $organization, FinancePeriod $period, ?Store $store): array
+    public function build(Organization $organization, FinancePeriod $period, ?Store $store, ?FinancePositionDate $position = null): array
     {
+        // BALANCES are a position on ONE day, independent of the reporting month: today unless an explicit cutoff was chosen.
+        $position ??= FinancePositionDate::resolve($organization, null);
         $orgId = $organization->getKey();
         $situation = $this->report->situation($organization, $period, $store);
-        $aging = $this->aging->build($organization, $store, $period->end);
+        $aging = $this->aging->build($organization, $store, $position->date);
+        $refundObligations = $this->receivables->refundObligationAsOf($organization, $position->date, $store);
         // Operational forecast: anchored on the organization's current business date (shown on the page), never on a reporting month.
         $today = BusinessTime::today($organization);
         $forecast = $this->forecast->build($organization, $store, Carbon::parse($today));
@@ -89,7 +94,7 @@ final class CustomerFinanceDashboard
                 'sales_ttc_net' => $situation['ventes_nettes'], 'billing_net_ttc' => $situation['facturation'], 'collections_gross' => $situation['encaissements'],
                 'refunds' => $situation['remboursements'], 'collections_net' => $situation['net_encaisse'],
             ],
-            'balances' => ['as_of' => $period->end->toDateString(), 'by_currency' => $balances, 'refund_obligations' => $situation['obligations_remboursement'], 'advances' => $advances, 'pending_instruments' => $instruments],
+            'balances' => ['as_of' => $position->date->toDateString(), 'kind' => $position->kind, 'by_currency' => $balances, 'refund_obligations' => $refundObligations, 'advances' => $advances, 'pending_instruments' => $instruments],
             'expected_collections' => ['by_currency' => $expected, 'window' => '28 jours', 'reference_date' => $today],
             'credit_alerts' => ['over_limit' => $over, 'blocked' => $blocked, 'with_overdue' => $withOverdue],
             'trend' => $trend,

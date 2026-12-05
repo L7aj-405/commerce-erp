@@ -16,6 +16,7 @@ use App\Services\Finance\CustomerProfitabilityReport;
 use App\Services\Finance\Export\TabularExport;
 use App\Services\Finance\FinanceAccessGuard;
 use App\Services\Finance\FinancePeriod;
+use App\Services\Finance\FinancePositionDate;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
@@ -47,10 +48,12 @@ class FinanceClientsController extends Controller
     public function overview(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard, CustomerFinanceDashboard $dashboard): Response
     {
         [$organization, $period, $store] = $this->scope($request, $context, $guard);
-        $data = $dashboard->build($organization, $period, $store);
+        $position = FinancePositionDate::fromRequest($request, $organization);
+        $data = $dashboard->build($organization, $period, $store, $position);
         $situation = $data['situation'];
 
         return Inertia::render('Finance/Clients/Overview', $this->base($organization, $period, $store) + [
+            'position' => $position->toArray(),
             'metrics' => [
                 'sales' => $situation['ventes_nettes'],
                 'billing' => $situation['facturation'],
@@ -118,7 +121,8 @@ class FinanceClientsController extends Controller
         [$organization, $period, $store] = $this->scope($request, $context, $guard);
         $guard->authorizeExport($request->user(), $organization);
         abort_unless(in_array($format, ['csv', 'xlsx'], true), 404);
-        $report = $aging->build($organization, $store, $period->end);
+        // Same effective date as the aging page: explicit `as_of`, otherwise the business today (never the month end).
+        $report = $aging->build($organization, $store, FinancePositionDate::fromRequest($request, $organization)->date);
         $audit->record('finance_clients.aging_exported', $request->user(), $organization, $store, null, newValues: ['format' => $format, 'as_of' => $report['as_of'], 'rows' => count($report['rows'])]);
         $headers = ['Client', 'Devise', 'Créance sur factures', 'Exposition non facturée', 'Total', 'Dont en retard', 'Non échu', '1-30 j', '31-60 j', '61-90 j', '> 90 j', 'Sans échéance'];
         $lines = (function () use ($report) {

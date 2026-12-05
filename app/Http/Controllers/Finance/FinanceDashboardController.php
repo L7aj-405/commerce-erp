@@ -21,6 +21,7 @@ use App\Services\Finance\FinanceInvoiceReadModel;
 use App\Services\Finance\FinanceInvoiceRegister;
 use App\Services\Finance\FinanceMonthlyReportService;
 use App\Services\Finance\FinancePeriod;
+use App\Services\Finance\FinancePositionDate;
 use App\Services\Finance\FinanceReceivablesService;
 use App\Services\Finance\InvoiceRegisterFilters;
 use App\Services\Finance\UnbilledOrderFilters;
@@ -191,21 +192,24 @@ class FinanceDashboardController extends Controller
         $guard->authorizeReceivables($request->user(), $organization);
         $period = $this->period($request);
         $store = $guard->resolveStore($organization, $request->query('store_id'));
-        $receivableData = $receivables->salesOrderReceivablesAsOf($organization, $period->end, $store);
+        // Operational position: today by default or an explicit `as_of` cutoff — independent of the reporting month.
+        $position = FinancePositionDate::fromRequest($request, $organization);
+        $receivableData = $receivables->salesOrderReceivablesAsOf($organization, $position->date, $store, 30, $position->date);
         $section = in_array($request->query('section'), ['dues', 'aging', 'reminders', 'forecasts'], true) ? $request->query('section') : 'receivables';
-        $plan = in_array($section, ['dues', 'forecasts'], true) ? $forecast->build($organization, $store, Carbon::now()) : null;
+        $plan = in_array($section, ['dues', 'forecasts'], true) ? $forecast->build($organization, $store, $position->today) : null;
 
         return Inertia::render('Finance/Creances', [
             'organization' => $organization->only(['id', 'name']),
             'period' => $period->month,
             'periodLabel' => $period->label(),
-            'asOf' => $period->end->toDateString(),
+            'asOf' => $position->date->toDateString(),
+            'position' => $position->toArray(),
             'storeId' => $store?->id,
             'stores' => $this->stores($organization),
             'total' => $receivableData['total'],
             'orders' => $receivableData['orders'],
             // Section data is computed only for the requested tab.
-            'aging' => $section === 'aging' ? $aging->build($organization, $store, $period->end, max(1, (int) $request->query('page', 1))) : null,
+            'aging' => $section === 'aging' ? $aging->build($organization, $store, $position->date, max(1, (int) $request->query('page', 1))) : null,
             'forecast' => $plan,
             'reminders' => $section === 'reminders' ? $this->reminders($organization, $aging, Carbon::parse(BusinessTime::today($organization)), $request->user()->hasPermission($organization, 'finance.customers.schedules.manage')) : null,
             'can' => ['export' => $request->user()->hasPermission($organization, 'finance.export'), 'monthEnd' => $request->user()->hasPermission($organization, 'finance.monthly_situation.view')],

@@ -2,7 +2,7 @@ import { withFinanceReturn } from '@/components/shell/FinanceReturnLink';
 import { ParentTabs, useCurrentPath, useSection } from '@/components/finance/FinanceClientsKit';
 import { AgingSection, DuesSection, ForecastSection, RemindersSection } from '@/components/finance/ReceivableSections';
 import type { Aging, Forecast, Reminders } from '@/components/finance/ReceivableSections';
-import FinanceFilters, { type FinanceStore } from '@/components/finance/FinanceFilters';
+import FinanceFilters, { type FinancePosition, type FinanceStore } from '@/components/finance/FinanceFilters';
 import PageHeader from '@/components/ui/PageHeader';
 import EmptyState from '@/components/ui/EmptyState';
 import InfoTip from '@/components/ui/InfoTip';
@@ -33,6 +33,7 @@ type Props = {
     period: string;
     periodLabel: string;
     asOf: string;
+    position: FinancePosition;
     storeId: number | null;
     stores: FinanceStore[];
     total: string;
@@ -43,7 +44,7 @@ type Props = {
     can?: { export: boolean; monthEnd: boolean };
 };
 
-export default function FinanceCreances({ organization, period, periodLabel, asOf, storeId, stores, total, orders, aging, forecast, reminders, can }: Props) {
+export default function FinanceCreances({ organization, period, asOf, position, storeId, stores, total, orders, aging, forecast, reminders, can }: Props) {
     const { t } = useI18n();
     const path = useCurrentPath();
     const current = usePage().url;
@@ -53,14 +54,14 @@ export default function FinanceCreances({ organization, period, periodLabel, asO
             <Head title={`${t('finance.receivables.title')} — Finance`} />
             <PageHeader
                 title={t('finance.receivables.title')}
-                description={`${organization.name} · ${t('finance.receivables.balanceAt')} ${asOf} (${periodLabel}) · ${t('common.total')} : ${formatMoney(total)}`}
+                description={`${organization.name} · ${t(`ctx.position.${position.kind}` as const)} ${formatBusinessDate(asOf)} · ${t('common.total')} : ${formatMoney(total)}`}
             />
             <p className="mb-3 flex flex-wrap items-center gap-1 text-sm text-ink-muted">
                 {t('finance.receivables.title')} : <strong className="text-ink" dir="ltr">{formatMoney(total)}</strong>
                 <InfoTip label={t('finance.receivables.totalDefinitionLabel')}>{t('finance.receivables.totalDefinition')}</InfoTip>
             </p>
             <ParentTabs group="receivables" active={section} />
-            <FinanceFilters path={path} extra={{ section }} period={period} storeId={storeId} stores={stores} />
+            <FinanceFilters path={path} extra={{ section }} period={period} storeId={storeId} stores={stores} position={position} showMonth={false} />
 
             {section === 'receivables' && (
                 <>
@@ -160,7 +161,7 @@ export default function FinanceCreances({ organization, period, periodLabel, asO
             )}
             {/* Future: due dates (no payment-terms field exists), aged balance, reminders (no automation), customer forecasts. */}
             {section === 'dues' && <DuesSection forecast={forecast ?? null} />}
-            {section === 'aging' && <AgingSection aging={aging ?? null} canExport={Boolean(can?.export)} query={new URLSearchParams({ month: period, ...(storeId ? { store_id: String(storeId) } : {}) }).toString()} />}
+            {section === 'aging' && <AgingSection aging={aging ?? null} canExport={Boolean(can?.export)} query={new URLSearchParams({ month: period, ...(storeId ? { store_id: String(storeId) } : {}), ...(position.explicit ? { as_of: position.date } : {}) }).toString()} />}
             {section === 'reminders' && <RemindersSection reminders={reminders ?? null} />}
             {section === 'forecasts' && <ForecastSection forecast={forecast ?? null} monthEnd={Boolean(can?.monthEnd)} />}
         </ApplicationShell>
