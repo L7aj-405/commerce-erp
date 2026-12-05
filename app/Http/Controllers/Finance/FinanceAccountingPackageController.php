@@ -19,6 +19,7 @@ use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /**
  * Trésorerie → Clôture mensuelle → Dossier comptable: the ONE entry point of the accountant package.
@@ -83,9 +84,20 @@ class FinanceAccountingPackageController extends Controller
             }
             if (in_array('invoice_register', $selected, true)) {
                 [$filters] = InvoiceRegisterFilters::fromInput($period, $store, []);
-                $built = $register->build($organization, $filters);
-                $files['Registre_factures_'.$period->month.'.xlsx'] = (string) file_get_contents($built['path']);
-                @unlink($built['path']);
+                try {
+                    $built = $register->build($organization, $filters);
+                    $files['Registre_factures_'.$period->month.'.xlsx'] = (string) file_get_contents($built['path']);
+                    @unlink($built['path']);
+                } catch (HttpException $e) {
+                    // The standalone register refuses an empty selection (422). In a package that must never break the other
+                    // parts: the absence is documented explicitly instead.
+                    if ($e->getStatusCode() !== 422) {
+                        throw $e;
+                    }
+                    $files['Registre_factures_'.$period->month.'_VIDE.txt'] = 'Aucune facture émise pour '.$period->month.($store ? ' — '.$store->name : ' — tous les magasins')."
+Le registre de facturation est vide pour ce périmètre ; aucun document n'a été créé.
+";
+                }
             }
 
             return $files;

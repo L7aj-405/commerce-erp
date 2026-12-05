@@ -19,6 +19,7 @@ use App\Services\Finance\Export\FinanceCaEncaisseFullPackageExport;
 use App\Services\Finance\FinanceCustomerMovementRegister;
 use App\Services\Finance\FinanceMonthlyReportService;
 use App\Services\Finance\FinancePeriod;
+use App\Services\PdfGenerator;
 use App\Support\Decimal;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -26,13 +27,13 @@ use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Testing\AssertableInertia as Assert;
 use OpenSpout\Reader\XLSX\Reader;
-use Tests\Support\PaymentTestCase;
+use Tests\Support\DocumentTestCase;
 use ZipArchive;
 
 /**
  * FC-03.3-F: monthly customer movement register, refund destination override and the accountant package.
  */
-class FinanceMonthlyAccountingPackageTest extends PaymentTestCase
+class FinanceMonthlyAccountingPackageTest extends DocumentTestCase
 {
     private User $owner;
 
@@ -336,5 +337,113 @@ class FinanceMonthlyAccountingPackageTest extends PaymentTestCase
         $this->activate($exporter, $this->org, $this->store);
         $this->actingAs($exporter)->get(route('finance.accounting-package'))->assertOk()->assertInertia(fn (Assert $page) => $page->where('can.situation', false));
         $this->actingAs($exporter)->get(route('finance.accounting-package.export', ['parts' => ['situation']]))->assertForbidden();
+    }
+
+    /** @return list<string> entry names of the downloaded ZIP */
+    private function zipEntries($response): array
+    {
+        $zip = new ZipArchive;
+        $this->assertTrue($zip->open($response->baseResponse->getFile()->getPathname()));
+        $names = collect(range(0, $zip->numFiles - 1))->map(fn ($i) => $zip->getNameIndex($i))->all();
+        $zip->close();
+
+        return $names;
+    }
+
+    public function test_every_personalized_part_succeeds_on_a_completely_empty_month_and_documents_the_empty_register(): void
+    {
+        foreach (FinanceCaEncaisseFullPackageExport::PARTS as $part) {
+            $names = $this->zipEntries($this->get(route('finance.accounting-package.export', ['month' => '2027-02', 'parts' => [$part]]))->assertOk());
+            $this->assertContains('Package_CA_2027-02/Perimetre.json', $names, $part);
+        }
+        $all = $this->zipEntries($this->get(route('finance.accounting-package.export', ['month' => '2027-02', 'parts' => FinanceCaEncaisseFullPackageExport::PARTS]))->assertOk());
+        $this->assertContains('Package_CA_2027-02/Registre_factures_2027-02_VIDE.txt', $all);
+        $this->assertContains('Package_CA_2027-02/Dossier_Comptable_2027-02.xlsx', $all);
+        $this->assertContains('Package_CA_2027-02/Situation_fin_de_mois_2027-02.xlsx', $all);
+        $this->assertEmpty(array_filter($all, fn ($n) => str_ends_with($n, '.pdf')));
+
+        $this->get(route('finance.accounting-package', ['month' => '2027-02']))->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('summary.gross', '0.0000')->where('summary.net', '0.0000')->where('documents.referenced', 0));
+        $this->get(route('finance.accounting-package.export', ['month' => '2027-02', 'parts' => ['dossier', 'invoice_register']]))->assertOk();
+        $full = app(FinanceCaEncaisseFullPackageExport::class)->build($this->org, FinancePeriod::fromMonth('2027-02'), null);
+        $this->assertFileExists($full['path']);
+        @unlink($full['path']);
+    }
+
+    public function test_invoice_register_part_is_a_workbook_when_populated_and_never_breaks_other_parts_when_empty(): void
+    {
+        $generator = \Mockery::mock(PdfGenerator::class);
+        $generator->shouldReceive('generate')->andReturn('%PDF-1.4 fake');
+        $this->app->instance(PdfGenerator::class, $generator);
+
+        $order = $this->order('800.0000');
+        $this->recordPayment($this->owner, $order, $this->bank, '800.0000', ['payment_date' => '2026-11-04', 'method' => 'bank_transfer']);
+        $invoice = $this->issueInvoice($this->owner, $this->createInvoice($this->owner, $order, ['invoice_date' => '2026-11-04']));
+
+        $populated = $this->zipEntries($this->get(route('finance.accounting-package.export', ['month' => '2026-11', 'parts' => ['invoice_register', 'invoices_pdf', 'dossier']]))->assertOk());
+        $this->assertContains('Package_CA_2026-11/Registre_factures_2026-11.xlsx', $populated);
+        $this->assertNotContains('Package_CA_2026-11/Registre_factures_2026-11_VIDE.txt', $populated);
+        $this->assertNotEmpty(array_filter($populated, fn ($n) => str_ends_with($n, '.pdf')), $invoice->invoice_number);
+
+        $empty = $this->zipEntries($this->get(route('finance.accounting-package.export', ['month' => '2026-10', 'parts' => ['invoice_register', 'dossier']]))->assertOk());
+        $this->assertContains('Package_CA_2026-10/Registre_factures_2026-10_VIDE.txt', $empty);
+        $this->assertContains('Package_CA_2026-10/Dossier_Comptable_2026-10.xlsx', $empty);
+    }
+
+    public function test_refund_only_month_and_store_scope_are_honoured_by_the_personalized_export(): void
+    {
+        $order = $this->order('600.0000');
+        $payment = $this->recordPayment($this->owner, $order, $this->bank, '600.0000', ['payment_date' => '2026-10-10', 'method' => 'bank_transfer']);
+        $this->travelTo(Carbon::parse('2026-11-12 10:00:00', 'Africa/Casablanca'));
+        app(RefundPaymentAction::class)->execute($this->owner, $payment, $order, 'Annulation', $this->cash->id, 'cash');
+        $otherStore = $this->createStore($this->org, $this->owner, 'Rabat');
+
+        $this->get(route('finance.accounting-package', ['month' => '2026-11']))->assertInertia(fn (Assert $page) => $page
+            ->where('summary.gross', '0.0000')->where('summary.refunds', '600.0000')->where('summary.net', '-600.0000'));
+        $names = $this->zipEntries($this->get(route('finance.accounting-package.export', ['month' => '2026-11', 'parts' => ['dossier']]))->assertOk());
+        $this->assertContains('Package_CA_2026-11/Dossier_Comptable_2026-11.xlsx', $names);
+
+        // The selected store scopes the page; another store of the same organization sees nothing.
+        $this->get(route('finance.accounting-package', ['month' => '2026-11', 'store_id' => $otherStore->id]))->assertInertia(fn (Assert $page) => $page
+            ->where('summary.refunds', '0.0000')->where('storeId', $otherStore->id)->where('period', '2026-11'));
+        $this->get(route('finance.accounting-package.export', ['month' => '2026-11', 'store_id' => 999999, 'parts' => ['dossier']]))->assertNotFound();
+    }
+
+    public function test_package_page_previews_and_every_individual_download_follow_their_existing_permissions(): void
+    {
+        $links = [
+            'finance.accounting-package' => [],
+            'finance.ca-encaisse.export.dossier' => [],
+            'finance.ca-encaisse.export.xlsx' => [],
+            'finance.ca-encaisse.export.pdf' => ['orientation' => 'landscape'],
+            'finance.ca-encaisse.export.full-package' => [],
+            'finance.invoices.export.xlsx' => [],
+            'finance.invoices.export.pdf' => [],
+            'finance.invoices.export.zip' => [],
+        ];
+        $member = function (array $permissions) {
+            $user = User::factory()->create();
+            $this->addOrganizationMember($this->org, $user, $permissions, 'active', 'R'.Str::random(6));
+            $this->addStoreMember($this->store, $user);
+            $this->activate($user, $this->org, $this->store);
+
+            return $user;
+        };
+        $viewOnly = $member(['finance.view']);
+        $exportOnly = $member(['finance.export']);
+        $none = $member(['sales_orders.view']);
+        foreach ($links as $name => $extra) {
+            foreach ([$viewOnly, $none] as $user) {
+                $this->actingAs($user)->get(route($name, ['month' => '2026-11'] + $extra))->assertForbidden();
+            }
+        }
+        // finance.export alone: the package page and the package exports; registers keep requiring finance.view too.
+        foreach (['finance.accounting-package', 'finance.ca-encaisse.export.dossier', 'finance.ca-encaisse.export.xlsx'] as $name) {
+            $this->assertNotSame(403, $this->actingAs($exportOnly)->get(route($name, ['month' => '2026-11']))->getStatusCode(), $name);
+        }
+        foreach (['finance.invoices.export.xlsx', 'finance.invoices.export.pdf', 'finance.invoices.export.zip'] as $name) {
+            $this->actingAs($exportOnly)->get(route($name, ['month' => '2026-11']))->assertForbidden();
+        }
+        $this->actingAs($exportOnly)->get(route('finance.accounting-package.export', ['month' => '2026-11', 'parts' => ['invoice_register']]))->assertForbidden();
     }
 }
