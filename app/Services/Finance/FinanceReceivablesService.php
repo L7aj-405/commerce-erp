@@ -83,7 +83,7 @@ class FinanceReceivablesService
      *
      * @return array{total: string, orders: LengthAwarePaginator, status_counts: array{unpaid:int,partially_paid:int}, status_amounts: array{unpaid:string,partially_paid:string}}
      */
-    public function salesOrderReceivablesAsOf(Organization $organization, Carbon $asOf, ?Store $store, int $perPage = 30): array
+    public function salesOrderReceivablesAsOf(Organization $organization, Carbon $asOf, ?Store $store, int $perPage = 30, ?Carbon $overdueBasis = null): array
     {
         $summary = $this->orderExposureSummaryAsOf($organization, $asOf, $store);
 
@@ -93,7 +93,7 @@ class FinanceReceivablesService
             ->paginate($perPage)
             ->withQueryString();
         $parts = $this->dueDates->parts((int) $organization->getKey(), $page->getCollection()->modelKeys());
-        $page->setCollection($page->getCollection()->map(fn (SalesOrder $order) => $this->exposureRow($order, $parts[(int) $order->getKey()] ?? [])));
+        $page->setCollection($page->getCollection()->map(fn (SalesOrder $order) => $this->exposureRow($order, $parts[(int) $order->getKey()] ?? [], $overdueBasis)));
 
         return [
             'total' => $summary['total'],
@@ -407,7 +407,7 @@ class FinanceReceivablesService
      *
      * @return array<string,mixed>
      */
-    private function exposureRow(SalesOrder $order, array $parts): array
+    private function exposureRow(SalesOrder $order, array $parts, ?Carbon $overdueBasis = null): array
     {
         $summary = $this->payments->summaryFromAmounts(
             $order,
@@ -420,7 +420,7 @@ class FinanceReceivablesService
         );
 
         // R06: overdue when any open portion is past ITS due date (a recent complement is not overdue with the order).
-        $today = Carbon::now()->toDateString();
+        $today = ($overdueBasis ?? Carbon::now())->toDateString();
         $overdue = collect($this->dueDates->split($summary['remaining'], $order->due_date?->toDateString(), $parts))
             ->contains(fn (array $portion) => $portion['due'] !== null && $portion['due'] < $today);
 

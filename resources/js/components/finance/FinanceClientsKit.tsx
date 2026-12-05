@@ -116,7 +116,7 @@ export function ParentTabs({ group, active }: { group: ParentGroup; active: stri
     const { tenant } = usePage<SharedPageProps>().props;
     const sections: SectionDef[] = parentTabsFor(group, tenant.permissions).map((tab) => {
         const next = new URLSearchParams();
-        for (const carried of ['month', 'store_id']) {
+        for (const carried of group === 'receivables' ? ['month', 'store_id', 'as_of'] : ['month', 'store_id']) {
             const value = params.get(carried);
             if (value) next.set(carried, value);
         }

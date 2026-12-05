@@ -89,9 +89,9 @@ class CustomerFinanceDashboardReportsTest extends PaymentTestCase
         $this->assertSame('350.0000', $d['flows']['collections_gross'], 'allocated 300 + advance 50: cash received in the month');
         $this->assertSame($aging['totals']['MAD']['unbilled'], $d['balances']['by_currency']['MAD']['unbilled']);
         $this->assertSame('1100.0000', $d['balances']['by_currency']['MAD']['unbilled'], '700 + 400: balances of orders, advance not deducted');
-        $this->assertSame(['MAD' => '50.0000'], $d['balances']['advances']);
-        $this->assertSame(1, $d['credit_alerts']['over_limit']);
-        $this->assertSame(1, $d['credit_alerts']['blocked']);
+        $this->assertSame(['MAD' => '50.0000'], $d['current_state']['advances']);
+        $this->assertSame(1, $d['current_state']['credit_alerts']['over_limit']);
+        $this->assertSame(1, $d['current_state']['credit_alerts']['blocked']);
         // The dashboard unbilled total equals the sum of the per-customer positions the accounts page shows.
         $positions = app(CustomerFinancialPositionService::class)->forCustomers($this->org, [$this->a->id, $this->b->id], $this->owner);
         $this->assertSame($d['balances']['by_currency']['MAD']['unbilled'], Decimal::add($positions[$this->a->id]['unbilled'], $positions[$this->b->id]['unbilled']));
