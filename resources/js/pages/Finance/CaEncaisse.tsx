@@ -11,7 +11,11 @@ import { useToast } from '@/components/ui/toast';
 import ApplicationShell from '@/layouts/ApplicationShell';
 import { useI18n } from '@/i18n';
 import { formatDate, formatMoney } from '@/utils/format';
-import { Head, Link } from '@inertiajs/react';
+import { ChoiceFilter } from '@/components/ui/AdvancedFilterBar';
+import { SectionHeading } from '@/components/ui/FinanceVisuals';
+import { MetricCard } from '@/components/ui/MetricCard';
+import { BanknoteIcon, LandmarkIcon, UndoIcon, WalletIcon } from '@/components/ui/icons';
+import { Head, Link, router } from '@inertiajs/react';
 import { useState } from 'react';
 
 type CaEncaisseRow = {
@@ -38,6 +42,33 @@ type CaEncaisseGroup = Omit<CaEncaisseRow, 'id' | 'payment_number' | 'payment_da
     status_label: string;
     payments: PaymentLine[];
 };
+type Movement = {
+    id: string;
+    source_type: 'payment' | 'refund';
+    payment_id: number;
+    reference: string;
+    date: string;
+    type: 'collection' | 'advance' | 'refund';
+    type_label: string;
+    direction: 'in' | 'out';
+    customer: string;
+    store: string;
+    order_numbers: string[];
+    invoice_numbers: string[];
+    credit_note_numbers: string[];
+    original_payment_reference: string | null;
+    method_label: string;
+    account: string;
+    incoming: string;
+    outgoing: string;
+    status_label: string;
+    reason: string | null;
+    external_reference: string | null;
+    unallocated: string | null;
+    instrument_note: string | null;
+};
+type MovementFilters = { financial_account_id: number | null; method: string | null; direction: string | null; type: string | null };
+type Summary = { gross: string; refunds: string; net: string; in_count: number; out_count: number; corrected_count: number };
 type LinkData = { url: string | null; label: string; active: boolean };
 type Props = {
     organization: { id: number; name: string };
@@ -46,6 +77,11 @@ type Props = {
     storeId: number | null;
     stores: FinanceStore[];
     total: string;
+    movements: { data: Movement[]; links: LinkData[]; total: number; from?: number | null; to?: number | null };
+    summary: Summary;
+    filters: MovementFilters;
+    accounts: { id: number; name: string }[];
+    methods: { value: string; label: string }[];
     rows: { data: CaEncaisseRow[]; links: LinkData[]; total: number; from?: number | null; to?: number | null };
     can: { export: boolean };
 };
@@ -122,7 +158,7 @@ function groupRows(rows: CaEncaisseRow[]): CaEncaisseGroup[] {
     }));
 }
 
-export default function FinanceCaEncaisse({ organization, period, periodLabel, storeId, stores, total, rows, can }: Props) {
+export default function FinanceCaEncaisse({ organization, period, periodLabel, storeId, stores, total, rows, movements, summary, filters, accounts, methods, can }: Props) {
     const { t } = useI18n();
     const q = new URLSearchParams({ month: period, store_id: storeId ? String(storeId) : '' }).toString();
     const groups = groupRows(rows.data);
@@ -133,6 +169,21 @@ export default function FinanceCaEncaisse({ organization, period, periodLabel, s
         'Solde / Reliquat': t('finance.cash.balance'),
     };
     const natureLabels: Record<string, string> = { Avance: t('finance.cash.advance'), 'Règlement facture': t('finance.cash.invoiceSettlement') };
+    const filterParams = (next: Partial<Record<keyof MovementFilters, string | undefined>> = {}) => {
+        const merged: Record<string, string | undefined> = {
+            financial_account_id: filters.financial_account_id ? String(filters.financial_account_id) : undefined,
+            method: filters.method ?? undefined,
+            direction: filters.direction ?? undefined,
+            type: filters.type ?? undefined,
+            ...next,
+        };
+        return Object.fromEntries(Object.entries(merged).filter(([, v]) => v)) as Record<string, string>;
+    };
+    const applyFilter = (next: Partial<Record<keyof MovementFilters, string | undefined>>) =>
+        router.get('/finance/ca-encaisse', { month: period, store_id: storeId ? String(storeId) : '', ...filterParams(next) }, { preserveState: true, preserveScroll: true });
+    const typeLabels: Record<string, string> = { collection: t('finance.cash.typeCollection'), advance: t('finance.cash.typeAdvance'), refund: t('finance.cash.typeRefund') };
+    const netNegative = summary.net.startsWith('-');
+    const documents = (m: Movement) => [...m.invoice_numbers, ...m.credit_note_numbers].join(', ');
 
     return (
         <ApplicationShell wide>
@@ -144,6 +195,7 @@ export default function FinanceCaEncaisse({ organization, period, periodLabel, s
                     can.export ? (
                         <ExportMenu
                             xlsxHref={`/finance/ca-encaisse/export/xlsx?${q}`}
+                            dossierHref={`/finance/ca-encaisse/export/dossier?${q}`}
                             pdfHrefBase={`/finance/ca-encaisse/export/pdf?${q}`}
                             zipHref={`/finance/ca-encaisse/export/invoices-zip?${q}`}
                             packageHref={`/finance/ca-encaisse/export/full-package?${q}`}
@@ -153,7 +205,136 @@ export default function FinanceCaEncaisse({ organization, period, periodLabel, s
                     ) : undefined
                 }
             />
-            <FinanceFilters path="/finance/ca-encaisse" period={period} storeId={storeId} stores={stores} />
+            <FinanceFilters path="/finance/ca-encaisse" period={period} storeId={storeId} stores={stores} extra={() => filterParams()} resetExtra={{}}>
+                <ChoiceFilter
+                    label={t('finance.cash.filterAccount')}
+                    allLabel={t('finance.cash.allAccounts')}
+                    options={accounts.map((a) => ({ value: String(a.id), label: a.name }))}
+                    value={filters.financial_account_id ? String(filters.financial_account_id) : undefined}
+                    onChange={(value) => applyFilter({ financial_account_id: value })}
+                />
+                <ChoiceFilter
+                    label={t('finance.cash.filterMethod')}
+                    allLabel={t('finance.cash.allMethods')}
+                    options={methods.map((m) => ({ value: m.value, label: m.label }))}
+                    value={filters.method ?? undefined}
+                    onChange={(value) => applyFilter({ method: value })}
+                />
+                <ChoiceFilter
+                    label={t('finance.cash.filterDirection')}
+                    allLabel={t('finance.cash.allDirections')}
+                    options={[{ value: 'in', label: t('finance.cash.directionIn') }, { value: 'out', label: t('finance.cash.directionOut') }]}
+                    value={filters.direction ?? undefined}
+                    onChange={(value) => applyFilter({ direction: value })}
+                />
+                <ChoiceFilter
+                    label={t('finance.cash.filterType')}
+                    allLabel={t('finance.cash.allTypes')}
+                    options={Object.entries(typeLabels).map(([value, label]) => ({ value, label }))}
+                    value={filters.type ?? undefined}
+                    onChange={(value) => applyFilter({ type: value })}
+                />
+            </FinanceFilters>
+
+            <section aria-label={t('finance.cash.movements')} className="mb-6">
+                <div className="mb-4 grid gap-3 sm:grid-cols-3">
+                    <MetricCard icon={<WalletIcon size={18} />} tone="positive" label={t('finance.cash.gross')} value={<bdi>{formatMoney(summary.gross)}</bdi>} helper={t('finance.cash.grossHelp')} />
+                    <MetricCard icon={<UndoIcon size={18} />} tone="warning" label={t('finance.cash.refunds')} value={<bdi>{formatMoney(summary.refunds)}</bdi>} helper={t('finance.cash.refundsHelp')} />
+                    <MetricCard icon={<LandmarkIcon size={18} />} tone={netNegative ? 'negative' : 'neutral'} label={t('finance.cash.net')} value={<bdi>{formatMoney(summary.net)}</bdi>} helper={t('finance.cash.netHelp')} />
+                </div>
+                {summary.corrected_count > 0 && (
+                    <p className="mb-3 text-[13px] text-ink-muted">{summary.corrected_count} {t('finance.cash.correctedNote')}</p>
+                )}
+                <SectionHeading icon={<BanknoteIcon size={18} />} title={t('finance.cash.movements')} />
+                <p className="mb-3 text-[13px] text-ink-muted">{t('finance.cash.movementsHint')}</p>
+
+                <TableShell
+                    label={t('finance.cash.movements')}
+                    state={movements.data.length === 0 ? 'empty' : 'ready'}
+                    emptyTitle={t('finance.cash.movementsEmpty')}
+                    className="hidden md:block"
+                    footer={movements.data.length === 0 ? undefined : <TablePager links={movements.links} from={movements.from} to={movements.to} total={movements.total} />}
+                >
+                    <table className="erp-table min-w-[1100px] text-sm">
+                        <thead>
+                            <tr>
+                                <th className="px-3 py-2.5">{t('common.date')}</th>
+                                <th className="px-3 py-2.5">{t('common.reference')}</th>
+                                <th className="px-3 py-2.5">{t('common.type')}</th>
+                                <th className="px-3 py-2.5">{t('common.customer')}</th>
+                                <th className="px-3 py-2.5">{t('finance.cash.colOrders')}</th>
+                                <th className="px-3 py-2.5">{t('finance.cash.colDocuments')}</th>
+                                <th className="px-3 py-2.5">{t('finance.cash.filterMethod')}</th>
+                                <th className="px-3 py-2.5">{t('finance.cash.colAccount')}</th>
+                                <th className="num px-3 py-2.5">{t('finance.cash.colIn')}</th>
+                                <th className="num px-3 py-2.5">{t('finance.cash.colOut')}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {movements.data.map((m) => (
+                                <tr key={m.id} className="align-top">
+                                    <td className="px-3 py-2.5 whitespace-nowrap text-ink-muted">{formatDate(m.date)}</td>
+                                    <td className="px-3 py-2.5">
+                                        <bdi className="font-medium text-ink">{m.reference}</bdi>
+                                        {m.original_payment_reference && <p className="text-[11px] text-ink-faint">{t('finance.cash.originalPayment')} <bdi>{m.original_payment_reference}</bdi></p>}
+                                        {m.reason && <p className="max-w-[16rem] truncate text-[11px] text-ink-faint" title={m.reason}>{m.reason}</p>}
+                                    </td>
+                                    <td className="px-3 py-2.5">
+                                        <Badge variant={m.direction === 'out' ? 'warning' : m.type === 'advance' ? 'info' : 'neutral'}>{typeLabels[m.type] ?? m.type_label}</Badge>
+                                        {m.unallocated && m.unallocated !== '0.0000' && <p className="mt-1 text-[11px] text-ink-faint">{t('finance.cash.unallocated')} <bdi>{formatMoney(m.unallocated)}</bdi></p>}
+                                    </td>
+                                    <td className="px-3 py-2.5">{m.customer}</td>
+                                    <td className="px-3 py-2.5 text-ink-muted"><bdi>{m.order_numbers.join(', ') || '—'}</bdi></td>
+                                    <td className="px-3 py-2.5 text-ink-muted"><bdi>{documents(m) || '—'}</bdi></td>
+                                    <td className="px-3 py-2.5 text-ink-muted">
+                                        {m.method_label}
+                                        {m.instrument_note && <p className="text-[11px] text-ink-faint">{m.instrument_note}</p>}
+                                    </td>
+                                    <td className="px-3 py-2.5 text-ink-muted">{m.account}</td>
+                                    <td className="num px-3 py-2.5 font-semibold finance-inflow" dir="ltr">{m.direction === 'in' ? formatMoney(m.incoming) : ''}</td>
+                                    <td className="num px-3 py-2.5 font-semibold finance-outflow" dir="ltr">{m.direction === 'out' ? formatMoney(m.outgoing) : ''}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </TableShell>
+
+                <div className="space-y-3 md:hidden">
+                    {movements.data.length === 0 ? (
+                        <EmptyState compact title={t('finance.cash.movementsEmpty')} />
+                    ) : (
+                        <>
+                            <ul className="space-y-3">
+                                {movements.data.map((m) => (
+                                    <li key={m.id} className="surface-card p-4">
+                                        <div className="flex items-start justify-between gap-3">
+                                            <p className="min-w-0 truncate text-sm font-semibold text-ink"><bdi>{m.reference}</bdi></p>
+                                            <Badge variant={m.direction === 'out' ? 'warning' : m.type === 'advance' ? 'info' : 'neutral'} className="shrink-0">{typeLabels[m.type] ?? m.type_label}</Badge>
+                                        </div>
+                                        <p className={`mt-2 text-lg font-semibold tabular-nums ${m.direction === 'out' ? 'finance-outflow' : 'finance-inflow'}`} dir="ltr">
+                                            {m.direction === 'out' ? '−' : '+'}{formatMoney(m.direction === 'out' ? m.outgoing : m.incoming)}
+                                        </p>
+                                        <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[13px]">
+                                            <div className="min-w-0"><dt className="text-ink-faint">{t('common.date')}</dt><dd className="text-ink-muted">{formatDate(m.date)}</dd></div>
+                                            <div className="min-w-0"><dt className="text-ink-faint">{t('common.customer')}</dt><dd className="truncate text-ink-muted">{m.customer}</dd></div>
+                                            <div className="min-w-0"><dt className="text-ink-faint">{t('finance.cash.filterMethod')}</dt><dd className="text-ink-muted">{m.method_label}</dd></div>
+                                            <div className="min-w-0"><dt className="text-ink-faint">{t('finance.cash.colAccount')}</dt><dd className="truncate text-ink-muted">{m.account}</dd></div>
+                                            <div className="min-w-0"><dt className="text-ink-faint">{t('finance.cash.colOrders')}</dt><dd className="truncate text-ink-muted"><bdi>{m.order_numbers.join(', ') || '—'}</bdi></dd></div>
+                                            <div className="min-w-0"><dt className="text-ink-faint">{t('finance.cash.colDocuments')}</dt><dd className="truncate text-ink-muted"><bdi>{documents(m) || '—'}</bdi></dd></div>
+                                        </dl>
+                                        {m.original_payment_reference && <p className="mt-2 text-[12px] text-ink-faint">{t('finance.cash.originalPayment')} <bdi>{m.original_payment_reference}</bdi></p>}
+                                        {m.instrument_note && <p className="mt-1 text-[12px] text-ink-faint">{m.instrument_note}</p>}
+                                    </li>
+                                ))}
+                            </ul>
+                            <TablePager links={movements.links} from={movements.from} to={movements.to} total={movements.total} />
+                        </>
+                    )}
+                </div>
+            </section>
+
+            <SectionHeading title={t('finance.cash.productsTitle')} />
+            <p className="mb-3 text-[13px] text-ink-muted">{t('finance.cash.productsHint')}</p>
 
             <section className="surface-card mb-4 p-5" aria-label={t('finance.cash.monthTotal')}>
                 <p className="text-[13px] font-medium text-ink-muted">{t('finance.cash.monthTotal')}</p>
@@ -324,6 +505,7 @@ export default function FinanceCaEncaisse({ organization, period, periodLabel, s
  */
 function ExportMenu({
     xlsxHref,
+    dossierHref,
     pdfHrefBase,
     zipHref,
     packageHref,
@@ -331,6 +513,7 @@ function ExportMenu({
     packageFilename,
 }: {
     xlsxHref: string;
+    dossierHref: string;
     pdfHrefBase: string;
     zipHref: string;
     packageHref: string;
@@ -371,14 +554,27 @@ function ExportMenu({
 
     return (
         <Dropdown
-            label={zipBusy ? t('finance.cash.generatingZip') : t('finance.cash.export')}
+            label={zipBusy ? t('finance.cash.generatingZip') : t('finance.cash.exportDossier')}
             icon={zipBusy ? <Spinner size="xs" /> : undefined}
             align="end"
             width="w-64"
             buttonClassName="inline-flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-field border border-line-strong bg-surface px-3.5 text-sm font-medium text-ink transition-soft hover:bg-raised"
         >
+            <button
+                type="button"
+                onClick={() => downloadZip(packageHref, packageFilename, t('finance.cash.packageExportFailed'))}
+                disabled={zipBusy}
+                aria-busy={zipBusy || undefined}
+                className={`${itemClass} font-semibold`}
+            >
+                {t('finance.cash.dossierZip')}
+            </button>
+            <a href={dossierHref} className={itemClass}>
+                {t('finance.cash.dossierXlsx')}
+            </a>
+            <div className="my-1 border-t border-line" role="separator" />
             <a href={xlsxHref} className={itemClass}>
-                Excel (.xlsx)
+                Excel (.xlsx) — {t('finance.cash.title')}
             </a>
             <a href={`${pdfHrefBase}&orientation=landscape`} className={itemClass}>
                 {t('finance.cash.pdfLandscape')}

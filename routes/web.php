@@ -950,6 +950,7 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
             Route::get('/facturation/export/unbilled-xlsx', [FinanceExportController::class, 'unbilledOrdersXlsx'])->name('invoices.unbilled.export.xlsx');
             Route::get('/facturation/export/unbilled-pdf', [FinanceExportController::class, 'unbilledOrdersPdf'])->name('invoices.unbilled.export.pdf');
             Route::get('/ca-encaisse/export/xlsx', [FinanceExportController::class, 'caEncaisseXlsx'])->name('ca-encaisse.export.xlsx');
+            Route::get('/ca-encaisse/export/dossier', [FinanceExportController::class, 'caEncaisseDossier'])->name('ca-encaisse.export.dossier');
             Route::get('/ca-encaisse/export/pdf', [FinanceExportController::class, 'caEncaissePdf'])->name('ca-encaisse.export.pdf');
             Route::get('/ca-encaisse/export/invoices-zip', [FinanceExportController::class, 'caEncaisseInvoicesZip'])->name('ca-encaisse.export.invoices-zip');
             Route::get('/ca-encaisse/export/full-package', [FinanceExportController::class, 'caEncaisseFullPackage'])->name('ca-encaisse.export.full-package');

@@ -18,7 +18,7 @@ class SettleCustomerExchangeRefundAction
 {
     public function __construct(private readonly RefundCustomerReturnAction $refunds, private readonly AuditLogger $audit, private readonly ExchangeSettlement $settlement) {}
 
-    public function execute(User $actor, CustomerExchange $exchange, Payment $payment, string $amount, string $reason, string $operationId): CustomerExchange
+    public function execute(User $actor, CustomerExchange $exchange, Payment $payment, string $amount, string $reason, string $operationId, ?int $financialAccountId = null, ?string $method = null): CustomerExchange
     {
         app(SandboxContext::class)->assertSameEnvironment($exchange->sandbox_id);
         abort_unless($actor->active_organization_id === $exchange->organization_id && $actor->active_store_id === $exchange->store_id, 404);
@@ -29,7 +29,7 @@ class SettleCustomerExchangeRefundAction
         // Step 5: ONE transaction. Lock order: exchange -> customer return -> payment -> allocation. The exchange
         // refund target (returned - new) is enforced under the exchange lock: RefundCustomerReturnAction only
         // caps at the whole return total, so two concurrent partial refunds could otherwise exceed the target.
-        return DB::transaction(function () use ($actor, $exchange, $payment, $amount, $reason, $operationId) {
+        return DB::transaction(function () use ($actor, $exchange, $payment, $amount, $reason, $operationId, $financialAccountId, $method) {
             $exchange = CustomerExchange::query()->where('organization_id', $exchange->organization_id)->where('store_id', $exchange->store_id)
                 ->whereKey($exchange->id)->lockForUpdate()->firstOrFail();
             // Lock order: exchange -> sales order -> return -> payment. Taken before any plain read.
@@ -45,7 +45,7 @@ class SettleCustomerExchangeRefundAction
                 }
             }
 
-            $refund = $this->refunds->execute($actor, $exchange->customerReturn, $payment, $amount, $reason, $operationId);
+            $refund = $this->refunds->execute($actor, $exchange->customerReturn, $payment, $amount, $reason, $operationId, $financialAccountId, $method);
             if ($replay) {
                 return $exchange->fresh(['payments', 'customerReturn.refunds']);
             }

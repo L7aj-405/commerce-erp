@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Organization;
 use App\Services\ActiveTenantContext;
 use App\Services\AuditLogger;
+use App\Services\Finance\Export\FinanceAccountantWorkbookExport;
 use App\Services\Finance\Export\FinanceCaEncaisseExcelExport;
 use App\Services\Finance\Export\FinanceCaEncaisseFullPackageExport;
 use App\Services\Finance\Export\FinanceCaEncaisseInvoiceZipExport;
@@ -110,6 +111,22 @@ class FinanceExportController extends Controller
         return $this->download(
             $bytes,
             "CA-encaisse-{$period->month}.xlsx",
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        );
+    }
+
+    /** Accountant workbook alone (5 sheets: résumé, mouvements, factures/avoirs, avances/instruments, comptes/modes). */
+    public function caEncaisseDossier(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard, FinanceAccountantWorkbookExport $export): Response
+    {
+        $organization = $context->organizationOrFail();
+        $guard->authorizeExport($request->user(), $organization);
+
+        $period = $this->period($request);
+        $store = $guard->resolveStore($organization, $request->query('store_id'));
+
+        return $this->download(
+            $export->build($organization, $period, $store),
+            "Dossier-comptable-{$period->month}.xlsx",
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         );
     }

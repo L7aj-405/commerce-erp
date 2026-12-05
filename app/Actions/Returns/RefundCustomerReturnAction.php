@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Documents\InvoiceCoverage;
 use App\Services\Finance\FinanceClosedPeriodGuard;
+use App\Services\Finance\RefundDestinationResolver;
 use App\Services\PaymentRefundNumberGenerator;
 use App\Services\SalesOrderPaymentCalculator;
 use App\Services\Sandbox\SandboxContext;
@@ -30,7 +31,7 @@ class RefundCustomerReturnAction
         private readonly InvoiceCoverage $coverage,
     ) {}
 
-    public function execute(User $actor, CustomerReturn $customerReturn, Payment $payment, string $amount, string $reason, string $operationId): PaymentRefund
+    public function execute(User $actor, CustomerReturn $customerReturn, Payment $payment, string $amount, string $reason, string $operationId, ?int $financialAccountId = null, ?string $method = null): PaymentRefund
     {
         app(SandboxContext::class)->assertSameEnvironment($customerReturn->sandbox_id);
         abort_unless($actor->active_organization_id === $customerReturn->organization_id && $actor->active_store_id === $customerReturn->store_id, 404);
@@ -43,7 +44,7 @@ class RefundCustomerReturnAction
             throw ValidationException::withMessages(['reason' => 'Le motif du remboursement est obligatoire.']);
         }
 
-        return DB::transaction(function () use ($actor, $customerReturn, $payment, $amount, $reason, $operationId) {
+        return DB::transaction(function () use ($actor, $customerReturn, $payment, $amount, $reason, $operationId, $financialAccountId, $method) {
             // The Sales Order is locked FIRST (same order as reception): two refunds of one order, even of different
             // returns or payments, are serialized and each sees what the other already paid back.
             $order = SalesOrder::query()->where('organization_id', $customerReturn->organization_id)
@@ -55,7 +56,9 @@ class RefundCustomerReturnAction
             }
             $existing = PaymentRefund::query()->where('organization_id', $customerReturn->organization_id)->where('store_id', $customerReturn->store_id)->where('client_operation_id', $operationId)->first();
             if ($existing) {
-                if ($existing->customer_return_id !== $customerReturn->id || $existing->payment_id !== $payment->id || Decimal::compare($existing->amount, $amount) !== 0 || $existing->reason !== trim($reason)) {
+                if ($existing->customer_return_id !== $customerReturn->id || $existing->payment_id !== $payment->id || Decimal::compare($existing->amount, $amount) !== 0 || $existing->reason !== trim($reason)
+                    || ($financialAccountId !== null && (int) $existing->financial_account_id !== $financialAccountId)
+                    || ($method !== null && $method !== '' && $existing->method->value !== $method)) {
                     throw ValidationException::withMessages(['client_operation_id' => 'Cet identifiant d’opération a déjà été utilisé avec un autre remboursement.']);
                 }
 
@@ -85,6 +88,8 @@ class RefundCustomerReturnAction
             }
             $refundDate = BusinessTime::today($customerReturn->organization);
             $this->periods->assertOpen($customerReturn->organization, $refundDate, 'refund_date');
+            // Real outgoing account/method: defaults to the original payment's, or an authorized alternative.
+            $destination = app(RefundDestinationResolver::class)->resolve($payment, $financialAccountId, $method);
             $refund = new PaymentRefund;
             $refund->organization_id = $customerReturn->organization_id;
             $refund->store_id = $customerReturn->store_id;
@@ -92,9 +97,9 @@ class RefundCustomerReturnAction
             $refund->sales_order_id = $customerReturn->sales_order_id;
             $refund->customer_return_id = $customerReturn->id;
             $refund->client_operation_id = $operationId;
-            $refund->financial_account_id = $payment->financial_account_id;
+            $refund->financial_account_id = $destination['account']->getKey();
             $refund->refund_number = $this->numbers->next($customerReturn->organization);
-            $refund->method = $payment->method;
+            $refund->method = $destination['method'];
             $refund->status = 'posted';
             $refund->amount = $amount;
             $refund->currency_code = $payment->currency_code;
@@ -110,8 +115,10 @@ class RefundCustomerReturnAction
                 'return_number' => $customerReturn->return_number,
                 'credit_note_numbers' => $customerReturn->creditNotes->where('status', 'issued')->pluck('credit_note_number')->values()->all(),
                 'payment_number' => $payment->payment_number,
-                'method' => $payment->method->value,
-                'financial_account_id' => $payment->financial_account_id,
+                'method' => $destination['method']->value,
+                'financial_account_id' => $destination['account']->getKey(),
+                'original_method' => $payment->method->value,
+                'original_financial_account_id' => $payment->financial_account_id,
                 'amount' => $refund->amount,
                 'reason' => $refund->reason,
             ]);

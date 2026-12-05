@@ -17,6 +17,10 @@ type Props = {
     extra?: Record<string, string | number | undefined> | ((month: string) => Record<string, string | number | undefined>);
     /** Page-level actions (exports…) rendered at the end of the bar. */
     actions?: ReactNode;
+    /** Page-specific filter controls rendered after the store filter. */
+    children?: ReactNode;
+    /** Called by « Réinitialiser » so the page can drop its own filters too. */
+    resetExtra?: Record<string, string | number | undefined>;
 };
 
 /** Localised "novembre 2026" / Arabic month label for the period chip. */
@@ -32,18 +36,18 @@ const monthLabel = (month: string, intlLocale: string) => {
  * `extra` carries page-specific params. Navigating keeps the user's global
  * active store untouched — this is Finance's own, independent filter.
  */
-export default function FinanceFilters({ path, period, storeId, stores, extra, actions }: Props) {
+export default function FinanceFilters({ path, period, storeId, stores, extra, actions, children, resetExtra }: Props) {
     const { t, locale } = useI18n();
     const [loading, setLoading] = useState(false);
     useEffect(() => () => setLoading(false), []);
 
-    const go = (next: { month?: string; store_id?: string }) => {
+    const go = (next: { month?: string; store_id?: string }, reset = false) => {
         router.get(
             path,
             {
                 month: next.month ?? period,
                 store_id: next.store_id ?? (storeId ? String(storeId) : ''),
-                ...(typeof extra === 'function' ? extra(next.month ?? period) : extra),
+                ...(reset ? resetExtra : typeof extra === 'function' ? extra(next.month ?? period) : extra),
             },
             {
                 preserveState: true,
@@ -71,7 +75,7 @@ export default function FinanceFilters({ path, period, storeId, stores, extra, a
                 chips={chips}
                 activeCount={chips.length}
                 loading={loading}
-                onReset={() => go({ month: current, store_id: '' })}
+                onReset={() => go({ month: current, store_id: '' }, true)}
                 actions={actions}
             >
                 <MonthPicker label={t('common.period')} value={period} onChange={(month) => month && go({ month })} />
@@ -83,6 +87,7 @@ export default function FinanceFilters({ path, period, storeId, stores, extra, a
                     value={storeId ? String(storeId) : undefined}
                     onChange={(value) => go({ store_id: value ?? '' })}
                 />
+                {children}
             </AdvancedFilterBar>
         </div>
     );
