@@ -18,8 +18,9 @@ use Symfony\Component\HttpFoundation\Response;
  *  - When a page that supports the filter is opened WITHOUT it (sidebar, tab, shortcut, return link), the remembered value is
  *    restored by redirecting to the same URL with the parameter added, so the URL always states the effective scope and every
  *    link / export built from it stays consistent. Only GET page requests are touched.
- *  - This middleware never grants anything: the remembered store must still belong to the organization (otherwise it is dropped)
- *    and every controller re-authorizes through FinanceAccessGuard exactly as before.
+ *  - This middleware never grants or masks anything. It does nothing (the request goes straight to the controller) when the member lacks
+ *    the page's permission, or when an explicit value is invalid (malformed month, store of another organization): 403 / 404 / 422 stay
+ *    exactly the controller's answer, never a restoration redirect. A remembered store must still be an active store of the organization.
  *  - The operational `as_of` date is NOT remembered: current-position pages always default to today.
  */
 final class PersistFinanceContext
@@ -28,6 +29,16 @@ final class PersistFinanceContext
     private const MONTH_ROUTES = [
         'finance.index', 'finance.ventes', 'finance.facturation', 'finance.encaissements', 'finance.creances', 'finance.journal', 'finance.ca-encaisse',
         'finance.clients.overview', 'finance.clients.invoicing', 'finance.clients.collections', 'finance.clients.receivables', 'finance.clients.journal', 'finance.clients.reports', 'finance.accounting-package',
+    ];
+
+    /**
+     * Permission(s) a member needs for the page itself (any of); default finance.view. The accounting package is authorized by
+     * finance.export alone (FinanceAccountingPackageController), not finance.view.
+     */
+    private const REQUIRED = [
+        'finance.accounting-package' => ['finance.export'],
+        'finance.creances' => ['finance.view', 'finance.receivables.view'],
+        'finance.clients.receivables' => ['finance.view', 'finance.receivables.view'],
     ];
 
     public function __construct(private readonly ActiveTenantContext $context) {}
@@ -40,32 +51,46 @@ final class PersistFinanceContext
         }
         $organization = $this->context->organization();
         $user = $request->user();
-        // Nothing is remembered or restored for a member who cannot open Finance (permission revoked): the controllers answer 403 as before.
-        if ($organization === null || $user === null || ! $request->hasSession() || ! ($user->hasPermission($organization, 'finance.view') || $user->hasPermission($organization, 'finance.receivables.view'))) {
+        if ($organization === null || $user === null || ! $request->hasSession()) {
             return $next($request);
         }
-        $key = 'finance_context.'.$organization->getKey();
-        $saved = (array) $request->session()->get($key, []);
-
-        $month = $request->query('month');
-        if (is_string($month) && $month !== '') {
-            if (preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month)) {
-                $current = FinancePeriod::current($organization)->month;
-                $month === $current ? $request->session()->forget("{$key}.month") : $request->session()->put("{$key}.month", $month);
-                $saved['month'] = $month === $current ? null : $month;
-            }
+        $allowed = false;
+        foreach (self::REQUIRED[$name] ?? ['finance.view'] as $permission) {
+            $allowed = $allowed || $user->hasPermission($organization, $permission);
         }
-        if ($request->query->has('store_id')) {
-            $store = $request->query('store_id');
-            is_string($store) && ctype_digit($store) ? $request->session()->put("{$key}.store_id", (int) $store) : $request->session()->forget("{$key}.store_id");
-            $saved['store_id'] = is_string($store) && ctype_digit($store) ? (int) $store : null;
+        if (! $allowed) {
+            return $next($request);
+        }
+
+        $key = 'finance_context.'.$organization->getKey();
+        $hasMonth = $request->query->has('month');
+        $hasStore = $request->query->has('store_id');
+        // The global middleware turns an empty string into null: both mean "no value" (for the store: all stores).
+        $month = $request->query('month') ?? '';
+        $store = $request->query('store_id') ?? '';
+        if ($hasMonth && (! is_string($month) || ($month !== '' && ! preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month)))) {
+            return $next($request);
+        }
+        if ($hasStore && (! is_string($store) || ($store !== '' && (! ctype_digit($store) || ! Store::query()->where('organization_id', $organization->getKey())->whereKey((int) $store)->exists())))) {
+            return $next($request);
+        }
+
+        $saved = (array) $request->session()->get($key, []);
+        if ($hasMonth && $month !== '') {
+            $current = FinancePeriod::current($organization)->month;
+            $saved['month'] = $month === $current ? null : $month;
+            $request->session()->put("{$key}.month", $saved['month']);
+        }
+        if ($hasStore) {
+            $saved['store_id'] = $store === '' ? null : (int) $store;
+            $request->session()->put("{$key}.store_id", $saved['store_id']);
         }
 
         $add = [];
-        if (! $request->query->has('month') && ! empty($saved['month'])) {
+        if (! $hasMonth && ! empty($saved['month'])) {
             $add['month'] = $saved['month'];
         }
-        if (! $request->query->has('store_id') && ! empty($saved['store_id'])) {
+        if (! $hasStore && ! empty($saved['store_id'])) {
             if (Store::query()->where('organization_id', $organization->getKey())->where('status', 'active')->whereKey($saved['store_id'])->exists()) {
                 $add['store_id'] = (string) $saved['store_id'];
             } else {

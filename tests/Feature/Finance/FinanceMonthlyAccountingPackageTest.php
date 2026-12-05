@@ -335,6 +335,7 @@ class FinanceMonthlyAccountingPackageTest extends DocumentTestCase
         $this->addOrganizationMember($this->org, $exporter, ['finance.export'], 'active', 'Exporter');
         $this->addStoreMember($this->store, $exporter);
         $this->activate($exporter, $this->org, $this->store);
+        $this->flushSession(); // a different member signs in: new session, nothing remembered from the owner's
         $this->actingAs($exporter)->get(route('finance.accounting-package'))->assertOk()->assertInertia(fn (Assert $page) => $page->where('can.situation', false));
         $this->actingAs($exporter)->get(route('finance.accounting-package.export', ['parts' => ['situation']]))->assertForbidden();
     }

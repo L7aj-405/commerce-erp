@@ -222,4 +222,37 @@ class FinancialContextTest extends PaymentTestCase
         $this->assertFalse($response->isRedirect() && str_contains((string) $response->headers->get('Location'), 'store_id='));
         $this->assertNotSame(200, $response->getStatusCode());
     }
+
+    public function test_a_finance_export_only_member_gets_the_accounting_package_context_while_a_view_only_member_gets_403_not_a_redirect(): void
+    {
+        $exporter = User::factory()->create();
+        $this->addOrganizationMember($this->org, $exporter, ['finance.export'], 'active', 'Exporter');
+        $this->addStoreMember($this->store, $exporter);
+        $this->activate($exporter, $this->org, $this->store);
+        $this->flushSession();
+
+        $this->actingAs($exporter)->get('/finance/dossier-comptable?month=2026-11&store_id='.$this->store->id)->assertOk();
+        $this->actingAs($exporter)->get('/finance/dossier-comptable')->assertRedirect('/finance/dossier-comptable?month=2026-11&store_id='.$this->store->id);
+
+        $viewer = User::factory()->create();
+        $this->addOrganizationMember($this->org, $viewer, ['finance.view'], 'active', 'Viewer');
+        $this->addStoreMember($this->store, $viewer);
+        $this->activate($viewer, $this->org, $this->store);
+        $this->flushSession();
+        $this->actingAs($viewer)->get('/finance/clients/facturation?month=2026-11')->assertOk();
+        // Remembered context exists, yet the unauthorized page answers 403 — never a restoration redirect.
+        $this->actingAs($viewer)->get('/finance/dossier-comptable')->assertForbidden();
+    }
+
+    public function test_invalid_explicit_filters_are_never_masked_by_a_restoration_redirect(): void
+    {
+        $this->get('/finance/clients/facturation?month=2026-11')->assertOk();
+        $otherOwner = User::factory()->create();
+        $foreign = $this->createStore($this->createOrganization($otherOwner, 'Other'), $otherOwner, 'Foreign');
+
+        $this->get('/finance/clients/journal?store_id='.$foreign->id)->assertNotFound();
+        $this->get('/finance/clients/journal?month=2026-13')->assertSessionHasErrors('month');
+        // The invalid store was not remembered.
+        $this->get('/finance/clients/journal?month=2026-11')->assertOk();
+    }
 }

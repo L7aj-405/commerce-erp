@@ -21,7 +21,7 @@ class InvoiceRegisterFiltersTest extends InvoiceRegisterTestCase
      */
     private function numbers(array $input = []): array
     {
-        $props = $this->get(route('finance.clients.invoicing', $input + ['month' => '2026-11']))->assertOk()->viewData('page')['props'];
+        $props = $this->get(route('finance.clients.invoicing', $input + ['month' => '2026-11', 'store_id' => '']))->assertOk()->viewData('page')['props'];
 
         return array_column($props['invoices']['data'], 'invoice_number');
     }
