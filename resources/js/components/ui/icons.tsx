@@ -72,3 +72,6 @@ export const BanknoteIcon = make(['M3 7h18v10H3z', 'M12 14a2 2 0 1 0 0-4 2 2 0 0
 export const ArrowsIcon = make(['M7 4L3 8l4 4', 'M3 8h14', 'M17 20l4-4-4-4', 'M21 16H7']);
 export const TriangleAlertIcon = make(['M10.3 3.9L2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0', 'M12 9v4', 'M12 17h.01']);
 export const ChevronDownIcon = make(['M6 9l6 6 6-6']);
+export const DownloadIcon = make(['M12 4v11', 'M7 11l5 5 5-5', 'M5 20h14']);
+export const ArrowRightIcon = make(['M5 12h14', 'M13 6l6 6-6 6']);
+export const FolderIcon = make(['M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', 'M3 10h18']);
