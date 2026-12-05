@@ -210,7 +210,7 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
             items: [
                 // /finance/personnel is a not-yet-built page: the route stays, it is no longer a menu destination.
                 { href: '/finance', label: t('nav.ia.summary'), permission: 'finance.view', aliases: ['/finance/personnel'], icon: <IconChart /> },
-                { href: '/financial-accounts', label: t('nav.treasury'), permission: 'financial_accounts.view', icon: <IconBank /> },
+                { href: '/financial-accounts', label: t('nav.banksCash'), permission: 'financial_accounts.view', icon: <IconBank /> },
                 {
                     key: 'finance-suppliers',
                     label: t('nav.contacts.suppliers'),
@@ -221,24 +221,25 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
                     ],
                 },
                 {
-                    key: 'finance-closing',
-                    label: t('nav.ia.closing'),
-                    icon: <IconCalendarChart />,
-                    items: [
-                        // The only existing entry point for outgoing supplier payments (and month closing): there is
-                        // no dedicated list of supplier payments, so the label names the page honestly.
-                        { href: '/finance/situation-fin-de-mois', label: t('nav.supplierPaymentsMonthEnd'), permission: 'finance.monthly_situation.view', icon: <IconCalendarChart /> },
-                        { href: '/finance/situation-fin-de-mois/charges-recurrentes', label: t('nav.recurringCharges'), permission: 'finance.monthly_situation.view', icon: <IconSync /> },
-                    ],
-                },
-                {
-                    key: 'finance-commissions',
-                    label: t('nav.commissions'),
+                    key: 'finance-charges-commissions',
+                    label: t('nav.chargesCommissions'),
                     icon: <IconPercent />,
                     items: [
+                        { href: '/finance/situation-fin-de-mois/charges-recurrentes', label: t('nav.recurringCharges'), permission: 'finance.monthly_situation.view', icon: <IconSync /> },
                         { href: '/finance/commissions', label: t('nav.commissionDashboard'), permission: 'commissions.ledger.view', icon: <IconChart /> },
                         { href: '/finance/commissions/ledger', label: t('nav.ledger'), permission: 'commissions.ledger.view', icon: <IconList /> },
                         { href: '/finance/commissions/rules', label: t('nav.rules'), permission: 'commissions.rules.view', icon: <IconSettings /> },
+                    ],
+                },
+                {
+                    key: 'finance-closing',
+                    label: t('nav.monthlyClosing'),
+                    icon: <IconCalendarChart />,
+                    items: [
+                        // The month-end situation (supplier payments, month review and closing) keeps its own page and exports.
+                        { href: '/finance/situation-fin-de-mois', label: t('nav.monthEndSituation'), permission: 'finance.monthly_situation.view', icon: <IconCalendarChart /> },
+                        // Central entry point of the accountant package (movement register, workbook, documents, ZIP).
+                        { href: '/finance/dossier-comptable', label: t('nav.accountingPackage'), permission: 'finance.export', icon: <IconInvoice /> },
                     ],
                 },
             ],

@@ -301,4 +301,40 @@ class FinanceMonthlyAccountingPackageTest extends PaymentTestCase
         $this->get(route('finance.ca-encaisse.export.dossier', ['month' => '2026-11']))->assertOk()
             ->assertHeader('content-type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     }
+
+    public function test_accounting_package_page_and_personalized_export_respect_permissions_and_parts(): void
+    {
+        $order = $this->order('300.0000');
+        $this->recordPayment($this->owner, $order, $this->bank, '300.0000', ['payment_date' => '2026-11-03', 'method' => 'bank_transfer']);
+
+        $this->get(route('finance.accounting-package', ['month' => '2026-11']))->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->component('Finance/AccountingPackage')->where('summary.gross', '300.0000')->where('can.situation', true));
+
+        // Only the checked parts are packaged; the month-end situation is a separate, unchanged export.
+        $response = $this->get(route('finance.accounting-package.export', ['month' => '2026-11', 'parts' => ['dossier', 'situation']]))->assertOk();
+        $zip = new ZipArchive;
+        $this->assertTrue($zip->open($response->baseResponse->getFile()->getPathname()));
+        $names = collect(range(0, $zip->numFiles - 1))->map(fn ($i) => $zip->getNameIndex($i))->all();
+        $zip->close();
+        $this->assertContains('Package_CA_2026-11/Dossier_Comptable_2026-11.xlsx', $names);
+        $this->assertContains('Package_CA_2026-11/Situation_fin_de_mois_2026-11.xlsx', $names);
+        $this->assertNotContains('Package_CA_2026-11/CA_Encaisse_2026-11.xlsx', $names);
+
+        $this->get(route('finance.accounting-package.export', ['month' => '2026-11', 'parts' => ['nope']]))->assertSessionHasErrors('parts.0');
+        $this->get(route('finance.accounting-package.export', ['month' => '2026-11']))->assertSessionHasErrors('parts');
+
+        $viewer = User::factory()->create();
+        $this->addOrganizationMember($this->org, $viewer, ['finance.view'], 'active', 'Viewer');
+        $this->addStoreMember($this->store, $viewer);
+        $this->activate($viewer, $this->org, $this->store);
+        $this->actingAs($viewer)->get(route('finance.accounting-package'))->assertForbidden();
+        $this->actingAs($viewer)->get(route('finance.accounting-package.export', ['parts' => ['dossier']]))->assertForbidden();
+
+        $exporter = User::factory()->create();
+        $this->addOrganizationMember($this->org, $exporter, ['finance.export'], 'active', 'Exporter');
+        $this->addStoreMember($this->store, $exporter);
+        $this->activate($exporter, $this->org, $this->store);
+        $this->actingAs($exporter)->get(route('finance.accounting-package'))->assertOk()->assertInertia(fn (Assert $page) => $page->where('can.situation', false));
+        $this->actingAs($exporter)->get(route('finance.accounting-package.export', ['parts' => ['situation']]))->assertForbidden();
+    }
 }
