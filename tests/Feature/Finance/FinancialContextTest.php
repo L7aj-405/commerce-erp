@@ -170,4 +170,56 @@ class FinancialContextTest extends PaymentTestCase
         $this->get('/finance/clients/comptes')->assertOk();
         $this->get('/finance/clients/credit')->assertOk();
     }
+
+    public function test_current_state_indicators_are_dated_to_today_whatever_cutoff_is_selected(): void
+    {
+        $this->orderDueOn('2026-12-10');
+
+        $props = $this->overviewProps('?as_of=2026-12-31');
+
+        $this->assertSame('2026-12-05', $props['dashboard']['current_state']['as_of']);
+        $this->assertSame('2026-12-31', $props['dashboard']['balances']['as_of']);
+        $this->assertArrayNotHasKey('advances', $props['dashboard']['balances']);
+        $this->assertArrayNotHasKey('pending_instruments', $props['dashboard']['balances']);
+        $this->assertArrayNotHasKey('credit_alerts', $props['dashboard']);
+    }
+
+    public function test_refund_obligations_default_to_today_and_accept_an_explicit_cutoff(): void
+    {
+        $today = $this->get('/finance/clients/encaissements?section=refunds&view=obligations')->assertOk()->viewData('page')['props'];
+        $later = $this->get('/finance/clients/encaissements?section=refunds&view=obligations&as_of=2026-12-31')->assertOk()->viewData('page')['props'];
+
+        $this->assertSame('2026-12-05', $today['asOf']);
+        $this->assertSame('today', $today['position']['kind']);
+        $this->assertSame('2026-12-31', $later['asOf']);
+        $this->assertSame('projection', $later['position']['kind']);
+    }
+
+    public function test_accounting_package_keeps_the_remembered_context_but_an_explicit_url_wins(): void
+    {
+        $this->get('/finance/clients/facturation?month=2026-11&store_id='.$this->store->id)->assertOk();
+
+        $this->get('/finance/dossier-comptable')->assertRedirect('/finance/dossier-comptable?month=2026-11&store_id='.$this->store->id);
+        $page = $this->get('/finance/dossier-comptable?month=2026-11&store_id='.$this->store->id)->assertOk()->viewData('page')['props'];
+        $this->assertSame('2026-11', $page['period']);
+        $this->assertSame($this->store->id, $page['storeId']);
+        $this->get('/finance/dossier-comptable?month=2026-10&store_id=')->assertOk();
+        $this->get('/finance/clients/journal')->assertRedirect('/finance/clients/journal?month=2026-10');
+    }
+
+    public function test_a_remembered_store_that_was_deactivated_or_lost_finance_access_is_not_restored(): void
+    {
+        $this->get('/finance/clients/facturation?store_id='.$this->store->id)->assertOk();
+        DB::table('stores')->where('id', $this->store->id)->update(['status' => 'inactive']);
+        $this->get('/finance/dossier-comptable')->assertOk();
+
+        DB::table('stores')->where('id', $this->store->id)->update(['status' => 'active']);
+        $this->get('/finance/clients/facturation?store_id='.$this->store->id)->assertOk();
+        $member = User::factory()->create();
+        $this->actingAs($member)->withSession(['finance_context.'.$this->org->id => ['store_id' => $this->store->id, 'month' => '2026-11']]);
+        // No Finance access: nothing is restored (no redirect carrying the remembered scope) and the page is never served.
+        $response = $this->get('/finance/dossier-comptable');
+        $this->assertFalse($response->isRedirect() && str_contains((string) $response->headers->get('Location'), 'store_id='));
+        $this->assertNotSame(200, $response->getStatusCode());
+    }
 }

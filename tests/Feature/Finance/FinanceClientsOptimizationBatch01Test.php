@@ -276,7 +276,7 @@ class FinanceClientsOptimizationBatch01Test extends PaymentTestCase
         $actions->settleOpeningBalance($this->owner, $advance->fresh(), $opening, $left);
 
         $this->assertSame('0.0000', $this->position($customer)['advances_available']);
-        $this->assertSame('0.0000', app(CustomerFinanceDashboard::class)->build($this->org, FinancePeriod::current($this->org), null)['balances']['advances']['MAD'] ?? '0.0000');
+        $this->assertSame('0.0000', app(CustomerFinanceDashboard::class)->build($this->org, FinancePeriod::current($this->org), null)['current_state']['advances']['MAD'] ?? '0.0000');
         $payments = $this->get(route('finance.clients.accounts.show', [$customer, 'section' => 'payments']))->assertOk()->viewData('page')['props']['payments'];
         $row = collect($payments)->firstWhere('id', $advance->id);
         $this->assertSame('0.0000', $row['advance_left'], 'Règlements shows the same exhausted advance');

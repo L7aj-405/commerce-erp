@@ -27,7 +27,7 @@ final class PersistFinanceContext
     /** Routes whose month is the reporting month (monthly flows). */
     private const MONTH_ROUTES = [
         'finance.index', 'finance.ventes', 'finance.facturation', 'finance.encaissements', 'finance.creances', 'finance.journal', 'finance.ca-encaisse',
-        'finance.clients.overview', 'finance.clients.invoicing', 'finance.clients.collections', 'finance.clients.receivables', 'finance.clients.journal', 'finance.clients.reports',
+        'finance.clients.overview', 'finance.clients.invoicing', 'finance.clients.collections', 'finance.clients.receivables', 'finance.clients.journal', 'finance.clients.reports', 'finance.accounting-package',
     ];
 
     public function __construct(private readonly ActiveTenantContext $context) {}
@@ -39,7 +39,9 @@ final class PersistFinanceContext
             return $next($request);
         }
         $organization = $this->context->organization();
-        if ($organization === null || ! $request->hasSession()) {
+        $user = $request->user();
+        // Nothing is remembered or restored for a member who cannot open Finance (permission revoked): the controllers answer 403 as before.
+        if ($organization === null || $user === null || ! $request->hasSession() || ! ($user->hasPermission($organization, 'finance.view') || $user->hasPermission($organization, 'finance.receivables.view'))) {
             return $next($request);
         }
         $key = 'finance_context.'.$organization->getKey();
@@ -64,7 +66,7 @@ final class PersistFinanceContext
             $add['month'] = $saved['month'];
         }
         if (! $request->query->has('store_id') && ! empty($saved['store_id'])) {
-            if (Store::query()->where('organization_id', $organization->getKey())->whereKey($saved['store_id'])->exists()) {
+            if (Store::query()->where('organization_id', $organization->getKey())->where('status', 'active')->whereKey($saved['store_id'])->exists()) {
                 $add['store_id'] = (string) $saved['store_id'];
             } else {
                 $request->session()->forget("{$key}.store_id");

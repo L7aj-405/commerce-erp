@@ -153,6 +153,8 @@ class FinanceDashboardController extends Controller
         if ($request->query('section') === 'advances') {
             return redirect()->route('finance.clients.advances', array_filter($request->only(['month', 'store_id'])));
         }
+        // Outstanding refund obligations are an OPERATIONAL position: today unless an explicit `as_of` is chosen (month-end accounting reports keep their own dates).
+        $position = FinancePositionDate::fromRequest($request, $organization);
         $user = $request->user();
         $payments = $report->encaissementsBreakdown($organization, $period, $store);
         $gross = $report->encaissementsTotal($organization, $period, $store);
@@ -170,9 +172,10 @@ class FinanceDashboardController extends Controller
             'refunds' => $report->refundsBreakdown($organization, $period, $store),
             // Outstanding refund obligations (as of the period end, same service as the dashboard figure); loaded only for that view.
             'obligations' => $request->query('section') === 'refunds' && $request->query('view') === 'obligations'
-                ? $receivables->refundObligationsBreakdownAsOf($organization, $period->end, $store) : null,
-            'obligationsTotal' => $request->query('section') === 'refunds' ? $receivables->refundObligationAsOf($organization, $period->end, $store) : null,
-            'asOf' => $period->end->toDateString(),
+                ? $receivables->refundObligationsBreakdownAsOf($organization, $position->date, $store) : null,
+            'obligationsTotal' => $request->query('section') === 'refunds' ? $receivables->refundObligationAsOf($organization, $position->date, $store) : null,
+            'asOf' => $position->date->toDateString(),
+            'position' => $position->toArray(),
             // Same period and store scope as the register below (one authoritative payment register + its summary).
             'summary' => ['gross' => $gross, 'refunds' => $refunded, 'net' => Decimal::subtract($gross, $refunded), 'count' => $payments->total()],
             'settlementCustomers' => $canSettle ? Customer::query()->where('organization_id', $organization->getKey())->orderBy('display_name')->limit(300)->get(['id', 'display_name']) : [],

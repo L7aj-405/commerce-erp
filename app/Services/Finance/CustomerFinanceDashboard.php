@@ -23,7 +23,7 @@ use Illuminate\Support\Facades\DB;
  *            per currency - never added across currencies)
  *   - receivable, overdue, unbilled, undated : CustomerAgingReport totals (same as "Balance âgée") evaluated at that date
  *   - refund_obligations : FinanceReceivablesService::refundObligationAsOf at that date
- *   - advances, pending_instruments : current unallocated customer advances / instruments not yet cleared (not date-based)
+ *   - (moved to `current_state`, dated to today) advances, pending_instruments : current unallocated customer advances / instruments not yet cleared
  *  FORWARD LOOK
  *   - expected_collections : CustomerCollectionForecast windows w1..w4 (each balance counted once)
  *   - credit alerts : CustomerCreditGuard::exposures() for customers that have financial terms
@@ -94,9 +94,10 @@ final class CustomerFinanceDashboard
                 'sales_ttc_net' => $situation['ventes_nettes'], 'billing_net_ttc' => $situation['facturation'], 'collections_gross' => $situation['encaissements'],
                 'refunds' => $situation['remboursements'], 'collections_net' => $situation['net_encaisse'],
             ],
-            'balances' => ['as_of' => $position->date->toDateString(), 'kind' => $position->kind, 'by_currency' => $balances, 'refund_obligations' => $refundObligations, 'advances' => $advances, 'pending_instruments' => $instruments],
+            'balances' => ['as_of' => $position->date->toDateString(), 'kind' => $position->kind, 'by_currency' => $balances, 'refund_obligations' => $refundObligations],
+            // CURRENT-STATE indicators: they have no as-of reconstruction, so they are always dated to the business today and never shown as a historical / projected balance.
+            'current_state' => ['as_of' => $position->today->toDateString(), 'advances' => $advances, 'pending_instruments' => $instruments, 'credit_alerts' => ['over_limit' => $over, 'blocked' => $blocked, 'with_overdue' => $withOverdue]],
             'expected_collections' => ['by_currency' => $expected, 'window' => '28 jours', 'reference_date' => $today],
-            'credit_alerts' => ['over_limit' => $over, 'blocked' => $blocked, 'with_overdue' => $withOverdue],
             'trend' => $trend,
             'truncated' => $aging['truncated'] || $forecast['truncated'],
         ];

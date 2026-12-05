@@ -15,10 +15,10 @@ type Dashboard = {
     flows: { sales_ht: string; sales_ttc_net: string; billing_net_ttc: string; collections_gross: string; refunds: string; collections_net: string };
     balances: {
         as_of: string; kind: FinancePosition['kind']; by_currency: Record<string, { receivable: string; unbilled: string; overdue: string; undated: string; total: string }>;
-        refund_obligations: string; advances: Record<string, string>; pending_instruments: Record<string, string>;
+        refund_obligations: string;
     };
     expected_collections: { by_currency: Record<string, string>; window: string; reference_date: string };
-    credit_alerts: { over_limit: number; blocked: number; with_overdue: number };
+    current_state: { as_of: string; advances: Record<string, string>; pending_instruments: Record<string, string>; credit_alerts: { over_limit: number; blocked: number; with_overdue: number } };
     trend: { month: string; sales: string; collections: string }[];
     truncated: boolean;
 };
@@ -93,20 +93,26 @@ export default function FinanceClientsOverview({ organization, period, periodLab
                     );
                 })}
                 <div className="mt-2 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                    <MetricCard level="secondary" label={t('fc2.col.advances')} value={Object.keys(dashboard.balances.advances).length ? Object.entries(dashboard.balances.advances).map(([c, v]) => money(v, c)).join(' · ') : money('0.0000')} helper={t('fc2.help.advances')} />
                     <MetricCard level="secondary" label={t('fc.m.refundObligations')} value={money(dashboard.balances.refund_obligations)} helper={t('ctx.refundObligations.help')} />
-                    <MetricCard level="secondary" label={t('fc2.col.instruments')} value={Object.keys(dashboard.balances.pending_instruments).length ? Object.entries(dashboard.balances.pending_instruments).map(([c, v]) => money(v, c)).join(' · ') : money('0.0000')} helper={t('fc2.help.instruments')} />
+                </div>
+            </section>
+
+            <section aria-labelledby="fc-current" className="mb-6">
+                <h2 id="fc-current" className="mb-1 text-base font-semibold text-ink">{t('ctx.current.title').replace('{date}', formatBusinessDate(dashboard.current_state.as_of))}</h2>
+                <p className="mb-3 text-[13px] text-ink-muted">{position.kind === 'today' ? t('ctx.current.help') : t('ctx.current.notAsOf').replace('{asOf}', formatBusinessDate(position.date))}</p>
+                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                    <MetricCard level="secondary" label={t('fc2.col.advances')} value={Object.keys(dashboard.current_state.advances).length ? Object.entries(dashboard.current_state.advances).map(([c, v]) => money(v, c)).join(' · ') : money('0.0000')} helper={t('fc2.help.advances')} />
+                    <MetricCard level="secondary" label={t('fc2.col.instruments')} value={Object.keys(dashboard.current_state.pending_instruments).length ? Object.entries(dashboard.current_state.pending_instruments).map(([c, v]) => money(v, c)).join(' · ') : money('0.0000')} helper={t('fc2.help.instruments')} />
                     <MetricCard level="secondary" label={t('fc5.dash.expected')} value={Object.keys(dashboard.expected_collections.by_currency).length ? Object.entries(dashboard.expected_collections.by_currency).map(([c, v]) => money(v, c)).join(' · ') : money('0.0000')} helper={t('fc5.dash.expected.help')} tone="forecast" />
                 </div>
             </section>
 
             <section aria-labelledby="fc-alerts" className="mb-6">
-                <h2 id="fc-alerts" className="mb-3 text-base font-semibold text-ink">{t('fc5.dash.alerts')}</h2>
+                <h2 id="fc-alerts" className="mb-3 text-base font-semibold text-ink">{t('fc5.dash.alerts')} · {formatBusinessDate(dashboard.current_state.as_of)}</h2>
                 <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                    <MetricCard level="secondary" label={t('fc5.dash.overLimit')} value={String(dashboard.credit_alerts.over_limit)} href="/finance/clients/credit?section=overruns" tone={dashboard.credit_alerts.over_limit > 0 ? 'negative' : 'neutral'} />
-                    <MetricCard level="secondary" label={t('fc5.dash.blocked')} value={String(dashboard.credit_alerts.blocked)} href="/finance/clients/credit?section=blocked" tone={dashboard.credit_alerts.blocked > 0 ? 'warning' : 'neutral'} />
-                    <MetricCard level="secondary" label={t('fc5.dash.withOverdue')} value={String(dashboard.credit_alerts.with_overdue)} href="/finance/clients/credit?section=exposure" tone={dashboard.credit_alerts.with_overdue > 0 ? 'warning' : 'neutral'} />
-                                    <MetricCard level="secondary" label={t('p3.dash.upcoming')} value={Object.keys(dashboard.expected_collections.by_currency).length ? Object.entries(dashboard.expected_collections.by_currency).map(([c, v]) => money(v, c)).join(' · ') : money('0')} href={`/finance/clients/creances?section=forecasts&${month}`} />
+                    <MetricCard level="secondary" label={t('fc5.dash.overLimit')} value={String(dashboard.current_state.credit_alerts.over_limit)} href="/finance/clients/credit?section=overruns" tone={dashboard.current_state.credit_alerts.over_limit > 0 ? 'negative' : 'neutral'} />
+                    <MetricCard level="secondary" label={t('fc5.dash.blocked')} value={String(dashboard.current_state.credit_alerts.blocked)} href="/finance/clients/credit?section=blocked" tone={dashboard.current_state.credit_alerts.blocked > 0 ? 'warning' : 'neutral'} />
+                    <MetricCard level="secondary" label={t('fc5.dash.withOverdue')} value={String(dashboard.current_state.credit_alerts.with_overdue)} href="/finance/clients/credit?section=exposure" tone={dashboard.current_state.credit_alerts.with_overdue > 0 ? 'warning' : 'neutral'} />
                 </div>
             </section>
 

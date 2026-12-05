@@ -1,6 +1,6 @@
 import { withFinanceReturn } from '@/components/shell/FinanceReturnLink';
 import { ParentTabs, useCurrentPath, useQueryParams, useSection } from '@/components/finance/FinanceClientsKit';
-import FinanceFilters, { type FinanceStore } from '@/components/finance/FinanceFilters';
+import FinanceFilters, { type FinancePosition, type FinanceStore } from '@/components/finance/FinanceFilters';
 import PageHeader from '@/components/ui/PageHeader';
 import EmptyState from '@/components/ui/EmptyState';
 import { TablePager, TableShell } from '@/components/ui/TableShell';
@@ -47,12 +47,13 @@ type Props = {
     obligations: { data: Obligation[]; links: LinkData[]; total: number; from?: number | null; to?: number | null } | null;
     obligationsTotal: string | null;
     asOf: string;
+    position: FinancePosition;
     summary: { gross: string; refunds: string; net: string; count: number };
     settlementCustomers: { id: number; display_name: string }[];
     can: { newSettlement: boolean; accounts: boolean };
 };
 
-export default function FinanceEncaissements({ organization, period, periodLabel, storeId, stores, payments, refunds, obligations, obligationsTotal, asOf, summary, settlementCustomers, can }: Props) {
+export default function FinanceEncaissements({ organization, period, periodLabel, storeId, stores, payments, refunds, obligations, obligationsTotal, asOf, position, summary, settlementCustomers, can }: Props) {
     const { t } = useI18n();
     const path = useCurrentPath();
     const page = usePage<SharedPageProps>();
@@ -84,7 +85,7 @@ export default function FinanceEncaissements({ organization, period, periodLabel
                     <Button type="submit" size="sm" disabled={!customerId}>{t('p3.col.continue')}</Button>
                 </form>
             )}
-            <FinanceFilters path={path} extra={{ section }} period={period} storeId={storeId} stores={stores} />
+            <FinanceFilters path={path} extra={{ section, ...(section === 'refunds' && refundView === 'obligations' ? { view: 'obligations' } : {}) }} period={period} storeId={storeId} stores={stores} position={section === 'refunds' && refundView === 'obligations' ? position : undefined} />
             <section className="mb-4" aria-label={t('p3.col.sum.scope')}>
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                     <MetricCard level="secondary" label={t('p3.col.sum.gross')} value={formatMoney(summary.gross)} tone="positive" />
