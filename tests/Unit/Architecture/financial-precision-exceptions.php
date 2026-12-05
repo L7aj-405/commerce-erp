@@ -32,6 +32,7 @@ return [
     'app/Services/Finance/Export/FinanceCaEncaisseExcelExport.php::App\\Services\\Finance\\Export\\FinanceCaEncaisseExcelExport::quantity::float-cast' => $xlsx,
     'app/Services/Finance/Export/FinanceInvoiceExcelExport.php::App\\Services\\Finance\\Export\\FinanceInvoiceExcelExport::number::float-cast' => $xlsx,
     'app/Services/Finance/Export/FinanceInvoiceExcelExport.php::App\\Services\\Finance\\Export\\FinanceInvoiceExcelExport::number::round' => $xlsx,
+    'app/Services/Finance/Export/FinanceAccountantWorkbookExport.php::App\Services\Finance\Export\FinanceAccountantWorkbookExport::money::float-cast' => $xlsx,
     'app/Services/Finance/Export/FinanceMonthlySituationExcelExport.php::App\\Services\\Finance\\Export\\FinanceMonthlySituationExcelExport::money::float-cast' => $xlsx,
     'app/Services/Finance/Export/FinanceMonthlySituationExcelExport.php::App\\Services\\Finance\\Export\\FinanceMonthlySituationExcelExport::money::round' => $xlsx,
     'app/Services/Finance/Export/FinanceSituationExcelExport.php::App\\Services\\Finance\\Export\\FinanceSituationExcelExport::amount::float-cast' => $xlsx,

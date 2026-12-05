@@ -326,7 +326,8 @@ class FinanceAccountantWorkbookExport
             $style->setFontBold();
         }
 
-        // Stored as an IEEE double by the file format; totals are always summed in decimals beforehand.
+        // Output boundary only (reviewed exception in financial-precision-exceptions.php): the exact decimal string is converted once
+        // because an XLSX numeric cell stores a double; totals are summed in decimals beforehand and the float is never read back.
         return new NumericCell((float) $decimal, $style);
     }
 

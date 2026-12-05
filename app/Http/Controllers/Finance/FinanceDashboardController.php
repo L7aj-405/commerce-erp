@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Finance;
 
+use App\Enums\PaymentMethod;
 use App\Http\Controllers\Controller;
 use App\Models\Customer;
 use App\Models\Organization;
@@ -14,7 +15,6 @@ use App\Services\Finance\CustomerReminderTemplates;
 use App\Services\Finance\Export\InvoiceRegisterColumns;
 use App\Services\Finance\Export\UnbilledOrderColumns;
 use App\Services\Finance\FinanceAccessGuard;
-use App\Enums\PaymentMethod;
 use App\Services\Finance\FinanceCaEncaisseService;
 use App\Services\Finance\FinanceCustomerMovementRegister;
 use App\Services\Finance\FinanceInvoiceReadModel;
