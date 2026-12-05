@@ -38,7 +38,7 @@ export function SectionTabs({ sections, active, label }: { sections: SectionDef[
         return `${path}?${next.toString()}`;
     };
     return (
-        <nav aria-label={label} className="mb-4 overflow-x-auto border-b border-line">
+        <nav aria-label={label} className="mb-4 overflow-x-auto overflow-y-hidden border-b border-line">
             <ul className="flex min-w-max gap-1">
                 {sections.map((section) => {
                     const isActive = section.key === active;

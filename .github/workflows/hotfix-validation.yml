@@ -27,7 +27,7 @@ concurrency:
 jobs:
   mysql-full:
     name: MySQL 8.4 tests (complete suite)
-    if: contains(fromJSON('["hotfix/pos-transaction-integrity", "fix/fc-03-3-r-financial-integrity", "feat/fc-03-3-so-return-visibility", "feat/fc-03-3-sales-ux-finalization"]'), github.head_ref)
+    if: contains(fromJSON('["hotfix/pos-transaction-integrity", "fix/fc-03-3-r-financial-integrity", "feat/fc-03-3-so-return-visibility", "feat/fc-03-3-sales-ux-finalization", "feat/fc-03-3-financial-visual-refinement"]'), github.head_ref)
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
