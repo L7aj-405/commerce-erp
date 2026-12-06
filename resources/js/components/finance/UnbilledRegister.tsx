@@ -48,6 +48,8 @@ export type UnbilledData = {
     orders: { data: OrderRow[]; links: { url: string | null; label: string; active: boolean }[]; total: number; from?: number | null; to?: number | null };
     counts: Record<UnbilledFilters['category'], number>;
     indicators: Indicator[];
+    /** UX-21: the FULL register (all periods, no filter) so filtered figures are never read as global ones. */
+    register: { counts: Record<UnbilledFilters['category'], number>; indicators: Indicator[] };
     asOf: string;
 };
 
@@ -65,6 +67,8 @@ export default function UnbilledRegister({ path, period, monthText, filters, dat
     const { orders, indicators } = data;
     const empty = orders.data.length === 0;
     const narrowed = unbilledNarrowed(filters);
+    // « Filtered » = anything that makes this result differ from the full register (a category, a search, a period, a status…).
+    const isFiltered = narrowed || filters.category !== 'all';
     const reset = () => {
         const params = Object.fromEntries(new URLSearchParams(window.location.search));
         const kept = Object.entries(params).filter(([name]) => name !== 'page' && (!name.startsWith('u_') || name === 'u_category'));
@@ -181,33 +185,40 @@ export default function UnbilledRegister({ path, period, monthText, filters, dat
             <Badge size="sm" variant={DELIVERY_TONE[order.delivery_status]}>{t(key(`fur.delivery.${order.delivery_status}`))}</Badge>
             <Badge size="sm" variant={PAYMENT_TONE[order.payment_status]}>{t(key(`fur.payment.${order.payment_status}`))}</Badge>
             {order.invoice_status === 'draft' && <Badge size="sm" variant="info">{t('fur.invoice.draft')}</Badge>}
-            {order.invoice_status === 'complement' && <Badge size="sm" variant="info">{t('fur.invoice.complement')}</Badge>}
+            {order.invoice_status === 'complement' && <Badge size="sm" variant="info">{t('ux21.unb.complement')}</Badge>}
         </>
     );
     const pager = empty ? undefined : <TablePager links={orders.links} from={orders.from} to={orders.to} total={orders.total} />;
 
     return (
         <>
-            <p className="mb-3 text-[13px] text-ink-muted">
+            <p className="mb-2 text-[12px] text-ink-muted">
                 {t('fur.note')} <span className="font-medium text-ink">{t('fur.scope').replace('{period}', filters.period === 'all' ? t('fur.period.all') : monthText).replace('{date}', formatBusinessDate(data.asOf))}</span>
             </p>
             <UnbilledRegisterToolbar path={path} period={period} filters={filters} counts={data.counts} />
 
+            <p className="mb-2 text-[12px] text-ink-muted" data-testid="unbilled-scope">
+                {isFiltered ? <span className="font-medium text-ink">{t('ux21.unb.filtered').replace('{n}', String(orders.total)).replace('{total}', String(data.register.counts.all))} </span> : null}
+                {t('ux21.unb.full').replace('{n}', String(data.register.counts.all)).replace('{amount}', data.register.indicators.length === 0 ? money('0', 'MAD') : data.register.indicators.map((i) => money(i.net, i.currency_code)).join(' · '))}
+            </p>
             {indicators.map((total) => (
-                <section key={total.currency_code} aria-label={`${t('fur.indicators')} ${total.currency_code}`} className="mb-4">
+                <section key={total.currency_code} aria-label={`${t('ux21.unb.filteredTotals')} ${total.currency_code}`} className="mb-4">
                     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
                         <MetricCard level="secondary" label={indicators.length > 1 ? `${t('fur.m.count')} (${total.currency_code})` : t('fur.m.count')} value={total.count} />
                         <MetricCard level="secondary" label={t('fur.m.net')} value={money(total.net, total.currency_code)} />
                         <MetricCard level="secondary" label={t('fur.m.collected')} value={money(total.collected, total.currency_code)} tone="positive" />
                         <MetricCard level="secondary" label={t('fur.m.outstanding')} value={money(total.outstanding, total.currency_code)} tone="warning" />
                     </div>
-                    <p className="mt-1.5 text-[12px] text-ink-muted">
-                        {t('fur.m.breakdown')
-                            .replace('{gross}', money(total.total_incl_tax, total.currency_code))
-                            .replace('{returns}', money(total.returned, total.currency_code))
-                            .replace('{collections}', money(total.collections, total.currency_code))
-                            .replace('{refunds}', money(total.refunds, total.currency_code))}
-                    </p>
+                    <details className="mt-1.5 text-[12px] text-ink-muted">
+                        <summary className="cursor-pointer select-none hover:text-ink">{t('ux21.unb.decomp')}</summary>
+                        <p className="mt-1">
+                            {t('fur.m.breakdown')
+                                .replace('{gross}', money(total.total_incl_tax, total.currency_code))
+                                .replace('{returns}', money(total.returned, total.currency_code))
+                                .replace('{collections}', money(total.collections, total.currency_code))
+                                .replace('{refunds}', money(total.refunds, total.currency_code))}
+                        </p>
+                    </details>
                 </section>
             ))}
 

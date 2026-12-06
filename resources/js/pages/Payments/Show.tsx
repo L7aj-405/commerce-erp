@@ -5,7 +5,7 @@ import SandboxPaymentBadge from '@/components/SandboxPaymentBadge';
 import { useI18n } from "@/i18n";
 import { formatDate, formatDateTime, formatMoney } from "@/utils/format";
 import { Head, Link, useForm, usePage } from "@inertiajs/react";
-import { safeFinanceReturn } from "@/utils/financeReturn";
+import { carryFinanceReturn, safeFinanceReturn } from "@/utils/financeReturn";
 import type { FormEvent } from "react";
 
 type Payment = {
@@ -148,7 +148,7 @@ export default function PaymentShow({ payment, can, correction }: Props) {
                     >
                         <div>
                             <Link
-                                href={`/sales/orders/${allocation.sales_order.id}`}
+                                href={carryFinanceReturn(`/sales/orders/${allocation.sales_order.id}`, url)}
                                 className="font-medium underline"
                             >
                                 <bdi>{allocation.sales_order.order_number}</bdi>

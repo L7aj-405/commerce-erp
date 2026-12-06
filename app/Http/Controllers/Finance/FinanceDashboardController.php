@@ -15,6 +15,7 @@ use App\Services\Finance\CustomerReminderTemplates;
 use App\Services\Finance\Export\InvoiceRegisterColumns;
 use App\Services\Finance\Export\UnbilledOrderColumns;
 use App\Services\Finance\FinanceAccessGuard;
+use App\Services\Finance\FinanceBillingReconciliation;
 use App\Services\Finance\FinanceCaEncaisseService;
 use App\Services\Finance\FinanceCustomerMovementRegister;
 use App\Services\Finance\FinanceInvoiceReadModel;
@@ -105,12 +106,16 @@ class FinanceDashboardController extends Controller
         FinanceInvoiceRegister $register,
         FinanceMonthlyReportService $report,
         UnbilledOrderPage $unbilled,
+        FinanceBillingReconciliation $reconciliation,
     ): Response {
         $organization = $context->organizationOrFail();
         $guard->authorizeView($request->user(), $organization);
         $period = $this->period($request);
         $store = $guard->resolveStore($organization, $request->query('store_id'));
-        $section = in_array($request->query('section'), ['credit_notes', 'unbilled', 'summary'], true) ? $request->query('section') : 'invoices';
+        // UX-21: the former « Synthèse » tab is gone; its legacy URL (and the report catalog entry « Facturation nette, HT et TVA ») opens the
+        // invoice register with the HT / TVA / TTC reconciliation expanded.
+        $reconciliationOpen = $request->query('section') === 'summary' || $request->boolean('recon');
+        $section = in_array($request->query('section'), ['credit_notes', 'unbilled'], true) ? $request->query('section') : 'invoices';
         // An unusable filter value is ignored here (the page echoes what it really applied); the exports refuse it instead.
         [$filters] = InvoiceRegisterFilters::fromInput($period, $store, $request->query());
         [$unbilledFilters] = UnbilledOrderFilters::fromInput($period, $store, $request->query());
@@ -132,6 +137,8 @@ class FinanceDashboardController extends Controller
             'unbilledPdfLayout' => UnbilledOrderColumns::layout(),
             // Additive, read-only (Finance clients "Synthèse"): the same two totals the monthly situation already uses.
             'summary' => $this->invoicingSummary($report, $organization, $period, $store),
+            'reconciliation' => $reconciliation->build($organization, $period, $store),
+            'reconciliationOpen' => $reconciliationOpen,
             // Global period counts, independent of the active tab (the tab only loads its own rows).
             'counts' => ['invoices' => $invoices->countIssuedDuring($organization, $period, $store), 'credit_notes' => $invoices->countCreditNotesDuring($organization, $period, $store)],
         ]);
