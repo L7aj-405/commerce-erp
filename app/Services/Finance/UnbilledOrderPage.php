@@ -29,7 +29,7 @@ class UnbilledOrderPage
         // UX-21: the FULL register (every period, every category, no other filter; same store scope) so filtered figures are never mistaken for it.
         $isFull = $filters->period === null && $filters->category === 'all' && $filters->search === null && $filters->payment === null && $filters->delivery === null
             && $filters->dateFrom === null && $filters->dateTo === null && $filters->age === null;
-        $full = $isFull ? $selection : $this->register->selection($organization, new UnbilledOrderFilters(null, $filters->store, 'all'));
+        $full = $isFull ? $selection : $this->register->register($organization, $filters->store);
         $page = LengthAwarePaginator::resolveCurrentPage();
         $paginator = (new LengthAwarePaginator($selection['rows']->forPage($page, self::PER_PAGE)->values(), $selection['rows']->count(), self::PER_PAGE, $page,
             ['path' => LengthAwarePaginator::resolveCurrentPath()]))->withQueryString();

@@ -118,6 +118,42 @@ class BillingReconciliationTest extends InvoiceRegisterTestCase
         $this->assertSame('500.0000', $this->build()['gross']['ttc']);
     }
 
+    public function test_opposite_gross_and_credit_note_gaps_are_reported_per_side_and_never_cancel_in_the_net(): void
+    {
+        $invoice = $this->returnableInvoice('FAC-2026-0500');
+        $this->creditUnits($invoice, '1.0000');
+        // Corrupt both stored totals by the same +10 (HT and TVA untouched): each side is off by 10, the net looks fine.
+        DB::table('invoices')->where('id', $invoice->id)->increment('total_incl_tax', 10);
+        DB::table('credit_notes')->where('status', 'issued')->increment('total_incl_tax', 10);
+
+        $r = $this->build();
+
+        $this->assertSame('10.0000', $r['gross']['gap']);
+        $this->assertSame('10.0000', $r['credit_notes']['gap']);
+        $this->assertSame('0.0000', $r['net']['gap'], 'the net alone would hide both discrepancies');
+        $this->assertSame('0.0000', $r['lines_gap']['ttc'], 'net lines gap cancels too');
+        $this->assertSame('10.0000', $r['lines_gap_sides']['gross']['ttc']);
+        $this->assertSame('10.0000', $r['lines_gap_sides']['credit_notes']['ttc']);
+        $this->assertSame('0.0000', $r['lines_gap_sides']['gross']['ht']);
+    }
+
+    public function test_the_reconciliation_follows_the_selected_store_and_month_not_the_register_filters(): void
+    {
+        $other = $this->createStore($this->org, $this->owner, 'Boutique B');
+        $this->invoice(['invoice_number' => 'FAC-2026-0600'], '100.0000');
+        $this->invoice(['invoice_number' => 'FAC-2026-0601'], '40.0000', $other);
+
+        $period = FinancePeriod::fromMonth('2026-11');
+        $service = app(FinanceBillingReconciliation::class);
+        $this->assertSame('140.0000', $service->build($this->org, $period, null)['gross']['ttc']);
+        $this->assertSame('100.0000', $service->build($this->org, $period, $this->store)['gross']['ttc']);
+        $this->assertSame('40.0000', $service->build($this->org, $period, $other)['gross']['ttc']);
+
+        // Register search / settlement status narrow the register, never the reconciliation of the month.
+        $props = $this->get('/finance/clients/facturation?month=2026-11&search=introuvable&status=paid')->assertOk()->viewData('page')['props'];
+        $this->assertSame('140.0000', $props['reconciliation']['gross']['ttc']);
+    }
+
     public function test_a_member_without_finance_view_cannot_read_the_reconciliation(): void
     {
         $this->invoice([], '100.0000');

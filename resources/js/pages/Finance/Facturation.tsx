@@ -33,6 +33,7 @@ type InvoiceRow = {
     outstanding: string;
     fully_paid_at: string | null;
     status: 'unpaid' | 'partial' | 'paid';
+    order_invoice_count?: number;
     settlement_status?: 'unpaid' | 'partial' | 'paid' | 'settled_by_credit_note' | 'settled_mixed';
     discount_total?: string;
     net_excl_tax?: string;
@@ -95,6 +96,7 @@ export default function FinanceFacturation({ organization, period, periodLabel, 
     const deduction = (value: string) => (Number(value) === 0 ? formatMoney(0) : `−${formatMoney(value)}`);
     // The same labels as the status filter and the exports.
     const statusLabel = (status: NonNullable<InvoiceRow['settlement_status']>) => t(`fir.status.${status}`);
+    const multi = (invoice: InvoiceRow) => (invoice.order_invoice_count ?? 1) > 1;
     const settlement = (invoice: InvoiceRow) => invoice.settlement_status ?? invoice.status;
     const badge = (invoice: InvoiceRow) => (settlement(invoice) === 'settled_by_credit_note' || settlement(invoice) === 'settled_mixed' ? 'paid' : invoice.status);
     const htTitle = (invoice: InvoiceRow) => (invoice.subtotal_excl_tax && invoice.discount_total !== undefined ? t('p3.inv.htDetail').replace('{gross}', formatMoney(invoice.subtotal_excl_tax)).replace('{discount}', formatMoney(invoice.discount_total)) : undefined);
@@ -128,7 +130,7 @@ export default function FinanceFacturation({ organization, period, periodLabel, 
             {/* Each register's own filters follow every navigation (tabs, month, store, pages, return from a document). */}
             <FinanceFilters path={path} extra={(next) => ({ section, ...filterParams(filters, next !== period), ...unbilledParams(unbilledFilters, next !== period) })} period={period} storeId={storeId} stores={stores} />
 
-            {section !== 'unbilled' && <BillingReconciliation data={reconciliation} monthText={monthText} initiallyOpen={reconciliationOpen} />}
+            {section !== 'unbilled' && <BillingReconciliation data={reconciliation} monthText={monthText} storeText={store?.name ?? t('ux21.scope.allStores')} initiallyOpen={reconciliationOpen} />}
             {section === 'invoices' && (
                 <>
             <InvoiceRegisterToolbar path={path} period={period} filters={filters} />
@@ -159,7 +161,7 @@ export default function FinanceFacturation({ organization, period, periodLabel, 
                             {show('credits') && <th className="num px-3 py-2.5">{t('ux21.col.credits')}</th>}
                             <th className="num px-3 py-2.5">{t('ux21.col.netTtc')}</th>
                             {show('collected') && <th className="num px-3 py-2.5" title={t('ux21.col.collectedHelp')}>{t('ux21.col.collected')}</th>}
-                            <th className="num px-3 py-2.5">{t('ux21.col.remaining')}</th>
+                            <th className="num px-3 py-2.5" title={t('ux21.col.remainingHelp')}>{t('ux21.col.remaining')}</th>
                             <th className="px-3 py-2.5">{t('common.status')}</th>
                         </tr>
                     </thead>
@@ -178,7 +180,7 @@ export default function FinanceFacturation({ organization, period, periodLabel, 
                                 {show('credits') && <td className="num px-3 py-2.5 text-danger" dir="ltr">{deduction(invoice.credited_amount)}</td>}
                                 <td className="num px-3 py-2.5 font-medium" dir="ltr">{formatMoney(invoice.net_total_incl_tax)}</td>
                                 {show('collected') && <td className="num px-3 py-2.5 text-ink-muted" dir="ltr">{formatMoney(invoice.paid_amount)}</td>}
-                                <td className={`num px-3 py-2.5 font-semibold ${Number(invoice.outstanding) > 0 ? 'text-ink' : 'text-ink-faint'}`} dir="ltr">{formatMoney(invoice.outstanding)}</td>
+                                <td className={`num px-3 py-2.5 font-semibold ${Number(invoice.outstanding) > 0 ? 'text-ink' : 'text-ink-faint'}`} dir="ltr">{formatMoney(invoice.outstanding)}{multi(invoice) && <span className="block text-[11px] font-normal text-warning" title={t('ux21.col.multiHelp')}>{t('ux21.col.multi')}</span>}</td>
                                 <td className="px-3 py-2.5 text-ink-muted">
                                     <StatusBadge status={badge(invoice)}>{statusLabel(settlement(invoice))}</StatusBadge>
                                     {invoice.status === 'paid' && invoice.fully_paid_at && (
@@ -190,6 +192,7 @@ export default function FinanceFacturation({ organization, period, periodLabel, 
                     </tbody>
                 </table>
             </TableShell>
+            {invoices.data.some(multi) && <p className="mt-2 hidden text-[12px] text-ink-muted md:block" data-testid="order-level-note">{t('ux21.col.orderLevelNote')}</p>}
 
             {/* Mobile: stacked cards */}
             <div className="space-y-3 md:hidden">
@@ -229,7 +232,7 @@ export default function FinanceFacturation({ organization, period, periodLabel, 
                                     </div>
                                     <div className="min-w-0">
                                         <dt className="text-ink-faint">{t('ux21.col.remaining')}</dt>
-                                        <dd className="font-medium text-ink">{formatMoney(invoice.outstanding)}</dd>
+                                        <dd className="font-medium text-ink">{formatMoney(invoice.outstanding)}{multi(invoice) && <span className="block text-[11px] font-normal text-warning">{t('ux21.col.multi')}</span>}</dd>
                                     </div>
                                 </dl>
                             </li>

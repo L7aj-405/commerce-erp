@@ -29,7 +29,7 @@ class FinanceBillingReconciliation
     /**
      * @return array{
      *   gross: array<string, string|int>, credit_notes: array<string, string|int>, net: array<string, string>,
-     *   by_rate: list<array<string, string>>, lines_gap: array<string, string>
+     *   by_rate: list<array<string, string>>, lines_gap: array<string, string>, lines_gap_sides: array<string, array<string, string>>
      * }
      */
     public function build(Organization $organization, FinancePeriod $period, ?Store $store): array
@@ -76,12 +76,20 @@ class FinanceBillingReconciliation
 
         $sum = fn (string $field) => array_reduce($byRate, fn (string $carry, array $r) => Decimal::add($carry, $r[$field]), '0.0000');
 
+        // Per side, so a gross gap and an opposite credit-note gap can never cancel inside the net figure.
+        $sideGap = fn (array $totals, string $prefix) => [
+            'ht' => Decimal::subtract($totals['ht'], $sum("{$prefix}_ht")),
+            'tva' => Decimal::subtract($totals['tva'], $sum("{$prefix}_tva")),
+            'ttc' => Decimal::subtract($totals['ttc'], $sum("{$prefix}_ttc")),
+        ];
+
         return [
             'gross' => $gross,
             'credit_notes' => $credit,
             'net' => $net,
             'by_rate' => $byRate,
             // Document totals minus the sum of their lines, per measure (net of credit notes). Non-zero = rounding / discount held outside the lines.
+            'lines_gap_sides' => ['gross' => $sideGap($gross, 'gross'), 'credit_notes' => $sideGap($credit, 'credit')],
             'lines_gap' => [
                 'ht' => Decimal::subtract($net['ht'], $sum('net_ht')),
                 'tva' => Decimal::subtract($net['tva'], $sum('net_tva')),

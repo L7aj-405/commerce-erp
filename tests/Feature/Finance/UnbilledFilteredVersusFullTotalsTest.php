@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Finance;
 
+use App\Services\Finance\FinanceUnbilledOrderRegister;
 use Tests\Support\UnbilledRegisterTestCase;
 
 /**
@@ -43,5 +44,24 @@ class UnbilledFilteredVersusFullTotalsTest extends UnbilledRegisterTestCase
         $this->assertSame(0, $narrow['orders']['total']);
         $this->assertSame($base['register'], $narrow['register']);
         $this->assertSame(2, $narrow['register']['counts']['all']);
+    }
+
+    public function test_the_streamed_full_register_equals_the_full_selection_whatever_the_batch_size(): void
+    {
+        $ready = $this->sale('640.0000');
+        $this->payOrder($ready, '640.0000');
+        $this->handOver($ready);
+        foreach (['100.0000', '250.0000', '75.5000', '300.0000'] as $i => $total) {
+            $this->sale($total, ['sale_date' => $i % 2 === 0 ? '2026-10-05' : '2026-11-05']);
+        }
+        $register = app(FinanceUnbilledOrderRegister::class);
+
+        $selection = $register->selection($this->org, $this->filters(['u_period' => 'all', 'u_category' => 'all']));
+        foreach ([1, 2, 500] as $batch) {
+            $streamed = $register->register($this->org, null, $batch);
+            $this->assertSame($selection['counts'], $streamed['counts'], "batch {$batch}");
+            $this->assertSame($selection['indicators'], $streamed['indicators'], "batch {$batch}");
+        }
+        $this->assertSame(5, $selection['counts']['all']);
     }
 }

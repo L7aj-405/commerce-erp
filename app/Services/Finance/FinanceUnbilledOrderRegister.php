@@ -5,6 +5,7 @@ namespace App\Services\Finance;
 use App\Enums\InvoiceStatus;
 use App\Models\Organization;
 use App\Models\SalesOrder;
+use App\Models\Store;
 use App\Services\SalesOrderPaymentCalculator;
 use App\Support\BusinessTime;
 use App\Support\Decimal;
@@ -64,6 +65,50 @@ class FinanceUnbilledOrderRegister
         $rows = $filters->category === 'all' ? $matching : $matching->where('category', $filters->category)->values();
 
         return ['rows' => $rows, 'counts' => $counts, 'indicators' => $this->indicators($rows), 'as_of' => $asOf];
+    }
+
+    /**
+     * UX-21 — counts and totals of the FULL register (every period, every category, no other filter), accumulated batch by
+     * batch so that the whole register is never held in memory at once (the page already holds the filtered selection).
+     * Equals `selection()` with the no-filter `all` category, row for row; only the memory profile differs.
+     *
+     * @return array{counts: array<string, int>, indicators: list<array<string, mixed>>}
+     */
+    public function register(Organization $organization, ?Store $store, int $batchSize = self::BATCH): array
+    {
+        $asOf = BusinessTime::today($organization);
+        $filters = new UnbilledOrderFilters(null, $store, 'all');
+        $fields = ['total_incl_tax', 'returned', 'net', 'collections', 'refunds', 'collected', 'outstanding'];
+        $counts = ['all' => 0, 'finalized' => 0, 'to_collect' => 0, 'to_finalize' => 0];
+        $totals = [];
+        $accumulate = function (Collection $rows) use (&$counts, &$totals, $fields): void {
+            foreach ($rows as $row) {
+                $counts['all']++;
+                $counts[$row['category']] = ($counts[$row['category']] ?? 0) + 1;
+                $currency = (string) $row['currency_code'];
+                $totals[$currency] ??= ['currency_code' => $currency, 'count' => 0] + array_fill_keys($fields, '0.0000');
+                $totals[$currency]['count']++;
+                foreach ($fields as $field) {
+                    $totals[$currency][$field] = Decimal::add($totals[$currency][$field], $row[$field]);
+                }
+            }
+        };
+
+        $query = $this->query($organization, $filters, $asOf);
+        for ($page = 1; ; $page++) {
+            $batch = (clone $query)->forPage($page, $batchSize)->get();
+            if ($batch->isEmpty()) {
+                break;
+            }
+            $accumulate($this->describe($organization, $batch->values(), $asOf));
+            if ($batch->count() < $batchSize) {
+                break;
+            }
+        }
+        $accumulate($this->uncoveredRows($organization, $filters, $asOf));
+        ksort($totals);
+
+        return ['counts' => $counts, 'indicators' => array_values($totals)];
     }
 
     /**

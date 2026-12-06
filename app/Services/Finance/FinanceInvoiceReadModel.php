@@ -97,12 +97,18 @@ class FinanceInvoiceReadModel
         $credits = DB::table('credit_notes')->whereNull('credit_notes.sandbox_id')->whereIn('sales_order_id', $salesOrderIds)->where('status', 'issued')->whereDate('credit_note_date', '<=', $asOf->toDateString())
             ->groupBy('sales_order_id')->select('sales_order_id', DB::raw('SUM(total_incl_tax) as amount'))->pluck('amount', 'sales_order_id');
 
+        // UX-21 (presentation only): receipts and credit notes are ORDER-level. How many effective invoices share the order tells the
+        // register when "Encaissé / Reste à régler" cannot be read as invoice-specific (billed complements). No amount is changed.
+        $organizationIds = $invoices->pluck('organization_id')->filter()->unique()->values()->all();
+        $invoiceCounts = $organizationIds === [] ? collect() : DB::table('invoices')->whereIn('organization_id', $organizationIds)->whereNull('sandbox_id')->where('status', InvoiceStatus::Issued->value)->whereIn('sales_order_id', $salesOrderIds)
+            ->groupBy('sales_order_id')->select('sales_order_id', DB::raw('COUNT(*) as n'))->pluck('n', 'sales_order_id');
+
         return $invoices->map(fn (Invoice $invoice) => $this->summaryRow(
             $invoice,
             $paidTotals[$invoice->sales_order_id] ?? '0.0000',
             $orderedAllocations[$invoice->sales_order_id] ?? [],
             Decimal::normalize((string) ($credits[$invoice->sales_order_id] ?? '0.0000')),
-        ));
+        ) + ['order_invoice_count' => (int) ($invoiceCounts[$invoice->sales_order_id] ?? 1)]);
     }
 
     /** Mode 1 — Factures émises durant le mois. */

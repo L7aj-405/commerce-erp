@@ -23,7 +23,7 @@ class FinanceInvoiceRegister
     private const BATCH = 500;
 
     /** Only what a summary row needs: never the (large, logo-embedding) seller snapshot. */
-    private const COLUMNS = ['id', 'store_id', 'sales_order_id', 'invoice_number', 'version', 'invoice_date', 'due_date', 'currency_code',
+    private const COLUMNS = ['id', 'organization_id', 'store_id', 'sales_order_id', 'invoice_number', 'version', 'invoice_date', 'due_date', 'currency_code',
         'customer_name', 'customer_company', 'subtotal_excl_tax', 'discount_total', 'tax_total', 'total_incl_tax'];
 
     public function __construct(private readonly FinanceInvoiceReadModel $invoices) {}
