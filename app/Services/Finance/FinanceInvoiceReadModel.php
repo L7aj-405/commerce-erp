@@ -94,15 +94,29 @@ class FinanceInvoiceReadModel
         $salesOrderIds = $invoices->pluck('sales_order_id')->unique()->values()->all();
         $paidTotals = $this->receivables->paidAmountsBySalesOrder($salesOrderIds, $asOf);
         $orderedAllocations = $this->receivables->orderedAllocationsBySalesOrder($salesOrderIds, $asOf);
-        $credits = DB::table('credit_notes')->whereNull('credit_notes.sandbox_id')->whereIn('sales_order_id', $salesOrderIds)->where('status', 'issued')->whereDate('credit_note_date', '<=', $asOf->toDateString())
-            ->groupBy('sales_order_id')->select('sales_order_id', DB::raw('SUM(total_incl_tax) as amount'))->pluck('amount', 'sales_order_id');
+        // Issued credit-note totals and (UX-21, presentation only) the number of effective invoices per order share ONE aggregate query
+        // (UNION ALL): receipts and credit notes are ORDER-level, so the register needs to know when an order carries several issued
+        // invoices (billed complements). No amount is changed, and the query count does not depend on the number of invoices.
+        $organizationIds = $invoices->pluck('organization_id')->filter()->unique()->values()->all();
+        // Tenant scope is mandatory: a caller must load organization_id, otherwise credits would silently read as zero.
+        if ($invoices->isNotEmpty() && $organizationIds === []) {
+            throw new \LogicException('withPaymentSummaries() needs invoices loaded with organization_id.');
+        }
+        $perOrder = DB::table('credit_notes')->whereIn('organization_id', $organizationIds)->whereNull('credit_notes.sandbox_id')->whereIn('sales_order_id', $salesOrderIds)->where('status', 'issued')->whereDate('credit_note_date', '<=', $asOf->toDateString())
+            ->groupBy('sales_order_id')->select('sales_order_id', DB::raw("'credit' as kind"), DB::raw('SUM(total_incl_tax) as amount'))
+            ->unionAll(
+                DB::table('invoices')->whereIn('organization_id', $organizationIds)->whereNull('sandbox_id')->where('status', InvoiceStatus::Issued->value)->whereIn('sales_order_id', $salesOrderIds)
+                    ->groupBy('sales_order_id')->select('sales_order_id', DB::raw("'invoices' as kind"), DB::raw('COUNT(*) as amount'))
+            )->get();
+        $credits = $perOrder->where('kind', 'credit')->pluck('amount', 'sales_order_id');
+        $invoiceCounts = $perOrder->where('kind', 'invoices')->pluck('amount', 'sales_order_id');
 
         return $invoices->map(fn (Invoice $invoice) => $this->summaryRow(
             $invoice,
             $paidTotals[$invoice->sales_order_id] ?? '0.0000',
             $orderedAllocations[$invoice->sales_order_id] ?? [],
             Decimal::normalize((string) ($credits[$invoice->sales_order_id] ?? '0.0000')),
-        ));
+        ) + ['order_invoice_count' => (int) ($invoiceCounts[$invoice->sales_order_id] ?? 1)]);
     }
 
     /** Mode 1 — Factures émises durant le mois. */

@@ -22,7 +22,8 @@ export default function UnbilledRegisterToolbar({ path, period, filters, counts 
     const { t } = useI18n();
     const key = (value: string) => value as TranslationKey;
     const panelId = useId();
-    const [expanded, setExpanded] = useState(false);
+    // UX-21: secondary filters are progressive disclosure at every width; they open by themselves when one of them is active.
+    const [expanded, setExpanded] = useState(() => Boolean(filters.period === 'all' || filters.payment || filters.delivery || filters.date_from || filters.date_to || filters.age));
     const query = useQueryFilters(
         path,
         {
@@ -106,12 +107,12 @@ export default function UnbilledRegisterToolbar({ path, period, filters, counts 
                     aria-expanded={expanded}
                     aria-controls={panelId}
                     onClick={() => setExpanded((value) => !value)}
-                    className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-field border border-line-strong bg-surface px-3 text-sm font-medium text-ink transition-soft hover:bg-raised sm:hidden"
+                    className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-field border border-line-strong bg-surface px-3 text-sm font-medium text-ink transition-soft hover:bg-raised"
                 >
-                    {t('fur.moreFilters')}
+                    {t('ux21.unb.moreFilters')}
                     {hidden > 0 && <span className="rounded-md bg-accent-soft px-1.5 text-[12px] font-semibold text-accent">{hidden}</span>}
                 </button>
-                <div id={panelId} className={`${expanded ? 'grid' : 'hidden'} w-full min-w-0 grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center`}>
+                <div id={panelId} className={`${expanded ? 'grid sm:flex sm:flex-wrap sm:items-center' : 'hidden'} w-full min-w-0 grid-cols-1 gap-2`}>
                     <FilterSelect
                         aria-label={t('fur.period')}
                         value={filters.period}

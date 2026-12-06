@@ -93,7 +93,7 @@ export default function FinanceClientsReports({ organization, period, periodLabe
                             <ReportGroup id="rep-sales" icon={TrendUpIcon} accent="blue" title={t('rep.cat.sales')}>
                                 <ReportRow icon={TrendUpIcon} scope="month" title={t('nav.salesReport')} help={t('fc.reports.sales.help')} href={`/finance/ventes?${query}`}
                                     exports={ex(xl(`/finance/export/xlsx?${query}`), pdf(`/finance/export/pdf?${query}`))} exportNote={t('rep.sales.exportNote')} />
-                                <ReportRow icon={ReceiptIcon} scope="month" title={t('fc5.rep.vat')} help={t('fc5.rep.vat.help')} href={`/finance/clients/facturation?section=summary&${query}`} />
+                                <ReportRow icon={ReceiptIcon} scope="month" title={t('fc5.rep.vat')} help={t('fc5.rep.vat.help')} href={`/finance/clients/facturation?section=invoices&recon=1&${query}`} />
                             </ReportGroup>
                             <ReportGroup id="rep-cash" icon={BanknoteIcon} accent="mint" title={t('rep.cat.cash')}>
                                 <ReportRow icon={BanknoteIcon} scope="month" title={t('rep.cash.title')} help={t('fc.reports.cash.help')} href={`/finance/ca-encaisse?${query}`}
