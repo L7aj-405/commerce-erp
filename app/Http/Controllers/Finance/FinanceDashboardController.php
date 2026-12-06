@@ -289,7 +289,7 @@ class FinanceDashboardController extends Controller
             'openingByCurrency' => $section === 'aging' ? app(CustomerFinancialPositionService::class)->openingDebtByCurrency($organization, $position->date) : [],
             'aging' => $section === 'aging' ? $aging->build($organization, $store, $position->date, max(1, (int) $request->query('page', 1))) : null,
             'forecast' => $plan,
-            'reminders' => $section === 'reminders' ? $this->reminders($organization, $aging, Carbon::parse(BusinessTime::today($organization)), $request->user()->hasPermission($organization, 'finance.customers.schedules.manage')) : null,
+            'reminders' => $section === 'reminders' ? $this->reminders($organization, $aging, Carbon::parse(BusinessTime::today($organization)), $request->user()->hasPermission($organization, 'finance.customers.schedules.manage'), $store) : null,
             'can' => ['export' => $request->user()->hasPermission($organization, 'finance.export'), 'monthEnd' => $request->user()->hasPermission($organization, 'finance.monthly_situation.view')],
         ]);
     }
@@ -347,7 +347,7 @@ class FinanceDashboardController extends Controller
      *
      * @return array{followUps: list<mixed>, promises: list<mixed>}
      */
-    private function reminders(Organization $organization, ?CustomerAgingReport $aging = null, ?Carbon $asOf = null, bool $canManage = false): array
+    private function reminders(Organization $organization, ?CustomerAgingReport $aging = null, ?Carbon $asOf = null, bool $canManage = false, ?Store $store = null): array
     {
         // Customers with overdue balances (invoices + unbilled orders): the targets of a manual reminder. The whole report is evaluated.
         $overdue = $aging ? collect($aging->build($organization, null, $asOf ?? Carbon::now())['rows'])
@@ -363,6 +363,9 @@ class FinanceDashboardController extends Controller
             'followUps' => DB::table('follow_ups as f')->join('customers as c', 'c.id', '=', 'f.customer_id')->where('f.organization_id', $organization->getKey())
                 ->where('f.status', 'open')->orderBy('f.due_date')->limit(100)->get(['f.id', 'f.title', 'f.due_date', 'f.priority', 'c.display_name as customer', 'f.customer_id'])->all(),
             'promises' => DB::table('customer_payment_promises as p')->join('customers as c', 'c.id', '=', 'p.customer_id')->where('p.organization_id', $organization->getKey())
+                // Same store attribution as the Accueil count; a promise without an order has no store and stays listed.
+                ->when($store, fn ($q) => $q->where(fn ($w) => $w->whereNull('p.sales_order_id')
+                    ->orWhereIn('p.sales_order_id', DB::table('sales_orders')->select('id')->where('organization_id', $organization->getKey())->where('store_id', $store->getKey()))))
                 ->where('p.status', 'open')->orderBy('p.promised_date')->limit(100)->get(['p.id', 'p.promised_date', 'p.amount', 'p.currency_code', 'p.note', 'c.display_name as customer', 'p.customer_id'])->all(),
         ];
     }

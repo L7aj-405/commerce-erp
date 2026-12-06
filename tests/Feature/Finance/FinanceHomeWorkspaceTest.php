@@ -221,6 +221,11 @@ class FinanceHomeWorkspaceTest extends PaymentTestCase
             'amount' => '50.0000', 'currency_code' => 'MAD', 'status' => 'open', 'created_at' => now(), 'updated_at' => now()]);
         $this->assertSame(['open' => 4, 'due' => 3, 'without_order' => 0], $this->dashboard()['work']['promises'], 'all stores: counted');
         $this->assertSame(['open' => 3, 'due' => 2, 'without_order' => 1], $this->dashboard($this->store)['work']['promises'], 'store filter: the order-less promise is declared, not lost');
+
+        // The reminders list follows the same attribution and keeps the order-less promise visible.
+        $listed = fn (int $storeId) => count($this->get('/finance/clients/creances?section=reminders&store_id='.$storeId)->assertOk()->viewData('page')['props']['reminders']['promises']);
+        $this->assertSame(4, $listed($this->store->id));
+        $this->assertSame(1, $listed($this->createStore($this->org, $this->owner)->id), 'only the order-less promise belongs to no store');
     }
 
     public function test_another_organizations_balances_never_reach_this_dashboard(): void

@@ -175,11 +175,14 @@ function MixedSummary({ byCurrency }: { byCurrency: NonNullable<Position['by_cur
                                 ]}
                             />
                         </div>
-                        <dl className="mt-4 divide-y divide-line border-t border-line">
-                            <BreakdownRow label={t('fc2.col.advances')} value={m(c.advances_available)} />
-                            <BreakdownRow label={t('fc2.col.refundObligation')} value={m(c.refund_obligation)} tone={Number(c.refund_obligation) > 0 ? 'warning' : undefined} />
-                            <BreakdownRow label={t('fc2.col.instruments')} value={m(c.pending_instruments)} />
-                        </dl>
+                        {/* Only what exists in this currency: columns of zero rows bury the real figures. */}
+                        {[c.advances_available, c.refund_obligation, c.pending_instruments].some((v) => Number(v) !== 0) && (
+                            <dl className="mt-4 divide-y divide-line border-t border-line">
+                                {Number(c.advances_available) !== 0 && <BreakdownRow label={t('fc2.col.advances')} value={m(c.advances_available)} />}
+                                {Number(c.refund_obligation) !== 0 && <BreakdownRow label={t('fc2.col.refundObligation')} value={m(c.refund_obligation)} tone={Number(c.refund_obligation) > 0 ? 'warning' : undefined} />}
+                                {Number(c.pending_instruments) !== 0 && <BreakdownRow label={t('fc2.col.instruments')} value={m(c.pending_instruments)} />}
+                            </dl>
+                        )}
                     </section>
                 );
             })}
