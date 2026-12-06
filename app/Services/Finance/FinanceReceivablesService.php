@@ -668,7 +668,8 @@ class FinanceReceivablesService
             $mixed = count($currencies) > 1;
             $figures = $mixed ? array_fill_keys($zero, null) : $data['by_currency'][$currencies[0]];
             $figures['net_invoiced'] = $mixed ? null : Decimal::subtract($figures['invoiced_gross'], $figures['credited']);
-            $result[$id] = $figures + ['currency_code' => $mixed ? null : $currencies[0], 'mixed_currency' => $mixed];
+            // `by_currency` is additive: the scalar figures stay null for a multi-currency customer (never summed), the per-currency ones are reliable.
+            $result[$id] = $figures + ['currency_code' => $mixed ? null : $currencies[0], 'mixed_currency' => $mixed, 'by_currency' => $data['by_currency']];
         }
 
         return $result;

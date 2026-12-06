@@ -27,9 +27,10 @@ use Illuminate\Support\Facades\DB;
  *  UX-R05 additions (all read from the same services, nothing recomputed):
  *   - balances.upcoming       : the aging `not_due` band (dated, not yet due) so overdue + upcoming + undated = the headline total
  *   - balances.refund_by_currency : refundObligationAsOf() split by currency (the scalar adds currencies; only valid for one currency)
- *   - balances.excluded_multi_currency_customers : customers holding several currencies. The aging report lists them WITHOUT amounts
- *     and keeps them out of its totals (a customer-level figure would add currencies), so the headline understates by their balances:
- *     the page must say so instead of presenting the total as complete.
+ *   - balances.multi_currency_customers : customers holding several currencies. They ARE in the totals: each currency is its own line, from the
+ *     engine's per-currency figures (never summed across currencies); the page only tells the reader that these customers appear in more than one currency.
+ *   - balances.opening_by_currency : remaining opening-balance debt (organization-wide: opening balances carry no store), shown beside the
+ *     headline and never merged into it; headline + opening = the register's « Total à encaisser ».
  *   - work : who to chase / what to review today, ranked WITHIN each currency (never across currencies).
  *  FORWARD LOOK
  *   - expected_collections : CustomerCollectionForecast windows w1..w4 (each balance counted once)
@@ -41,6 +42,7 @@ final class CustomerFinanceDashboard
     public function __construct(
         private readonly FinanceMonthlyReportService $report,
         private readonly CustomerAgingReport $aging,
+        private readonly CustomerFinancialPositionService $positions,
         private readonly CustomerCollectionForecast $forecast,
         private readonly CustomerCreditGuard $credit,
         private readonly SalesMarginReportService $margin,
@@ -65,7 +67,7 @@ final class CustomerFinanceDashboard
             $balances[$currency] = ['receivable' => $t['receivable'], 'unbilled' => $t['unbilled'], 'overdue' => $t['overdue'], 'upcoming' => $t['not_due'], 'undated' => $t['undated'], 'total' => $t['total']];
         }
         $refundByCurrency = $this->receivables->refundObligationByCurrencyAsOf($organization, $position->date, $store);
-        $excludedMixed = count(array_filter($aging['rows'], fn (array $row) => $row['mixed_currency']));
+        $multiCurrency = count(array_unique(array_column(array_filter($aging['rows'], fn (array $row) => $row['multi_currency'] ?? false), 'customer_id')));
         $expected = [];
         foreach ($forecast['by_currency'] as $currency => $buckets) {
             $expected[$currency] = Decimal::add(Decimal::add(Decimal::add($buckets['w1'], $buckets['w2']), $buckets['w3']), $buckets['w4']);
@@ -104,7 +106,9 @@ final class CustomerFinanceDashboard
                 'refunds' => $situation['remboursements'], 'collections_net' => $situation['net_encaisse'],
             ],
             'balances' => ['as_of' => $position->date->toDateString(), 'kind' => $position->kind, 'by_currency' => $balances, 'refund_obligations' => $refundObligations,
-                'refund_by_currency' => $refundByCurrency, 'excluded_multi_currency_customers' => $excludedMixed],
+                'refund_by_currency' => $refundByCurrency, 'multi_currency_customers' => $multiCurrency,
+                // Historical debt: part of a customer's « Total à encaisser » but NOT of invoices / orders, so it is never in the aging buckets; shown apart.
+                'opening_by_currency' => $this->positions->openingDebtByCurrency($organization, $position->date)],
             'work' => $this->work($organization, $store, $aging['rows'], $today),
             // CURRENT-STATE indicators: they have no as-of reconstruction, so they are always dated to the business today and never shown as a historical / projected balance.
             'current_state' => ['as_of' => $position->today->toDateString(), 'advances' => $advances, 'pending_instruments' => $instruments, 'credit_alerts' => ['over_limit' => $over, 'blocked' => $blocked, 'with_overdue' => $withOverdue]],
@@ -126,9 +130,6 @@ final class CustomerFinanceDashboard
         $overdue = [];
         $undated = [];
         foreach ($rows as $row) {
-            if ($row['mixed_currency']) {
-                continue;
-            }
             $currency = (string) $row['currency_code'];
             if (Decimal::compare($row['overdue'], '0') > 0) {
                 $overdue[$currency][] = ['customer_id' => (int) $row['customer_id'], 'customer' => $row['customer'], 'overdue' => $row['overdue'], 'total' => $row['total']];
@@ -149,7 +150,12 @@ final class CustomerFinanceDashboard
             ->when($store, fn ($q) => $q->join('sales_orders as promised_order', 'promised_order.id', '=', 'promise.sales_order_id')->where('promised_order.store_id', $store->getKey()))
             ->selectRaw('COUNT(*) as open_count, COALESCE(SUM(CASE WHEN promise.promised_date <= ? THEN 1 ELSE 0 END), 0) as due_count', [$today])->first();
 
-        return ['overdue_customers' => $overdueCustomers, 'undated_customers' => $undated, 'promises' => ['open' => (int) ($promises->open_count ?? 0), 'due' => (int) ($promises->due_count ?? 0)]];
+        // A promise may have no order, hence no store: under a store filter it cannot be attributed to that store and is NOT counted in
+        // `open` / `due`; it is reported apart so the page can say so instead of silently losing it.
+        $withoutOrder = $store ? (int) DB::table('customer_payment_promises')->where('organization_id', $organization->getKey())->where('status', 'open')->whereNull('sales_order_id')->count() : 0;
+
+        return ['overdue_customers' => $overdueCustomers, 'undated_customers' => $undated,
+            'promises' => ['open' => (int) ($promises->open_count ?? 0), 'due' => (int) ($promises->due_count ?? 0), 'without_order' => $withoutOrder]];
     }
 
     /** @param Collection<int, object> $rows @return array<string, string> */

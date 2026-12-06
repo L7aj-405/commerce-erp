@@ -3,7 +3,7 @@ import type { FinAccount, OpenOrder } from '@/components/finance/CustomerAccount
 import { InstallmentsTable, PromisesPanel, ScheduleEditor } from '@/components/finance/CustomerCollectionPlan';
 import type { PlanInstallment, Promise_ } from '@/components/finance/CustomerCollectionPlan';
 import { SectionTabs, UNAVAILABLE, useQueryParams, useSection } from '@/components/finance/FinanceClientsKit';
-import { SubTabs } from '@/components/finance/FinanceUi';
+import { SegmentedBar, SubTabs } from '@/components/finance/FinanceUi';
 import { Alert } from '@/components/ui/Alert';
 import { BreakdownRow, Disclosure, partsEqualWhole, ProgressBar, SectionHeading, StackedBar, StatusPill, validShare } from '@/components/ui/FinanceVisuals';
 import InfoTip from '@/components/ui/InfoTip';
@@ -32,6 +32,7 @@ type Position = {
     credit_enabled: boolean; credit_limit: string | null; credit_exposure: string | null; available_credit: string | null; payment_term_days: number | null;
     financial_status: string;
     bands: Record<string, string | null> | null; unbilled_bands: Record<string, string | null> | null;
+    by_currency: Record<string, { receivable: string; unbilled: string; overdue: string; opening_balance: string; total_to_collect: string; refund_obligation: string; advances_available: string; pending_instruments: string }> | null;
 };
 type InvoiceRow = { id: number; invoice_number: string; version: number; invoice_date: string; due_date: string | null; status: string; subtotal_excl_tax: string; tax_total: string; total_incl_tax: string };
 type PaymentRow = { id: number; payment_number: string; payment_date: string; method: string; status: string; amount: string; customer_id: number | null; allocated: string; advance_left: string };
@@ -123,7 +124,7 @@ export default function FinanceClientsAccountShow(props: Props) {
                 <SubTabs label={t('fin.acct.tabs')} active={section} items={SUBSECTIONS[TAB_OF[section] as 'movements' | 'followup'].map((key) => ({ key, label: t(SECTION_LABEL[key]), href: `${tabPath}?${withSection(key)}` }))} />
             )}
 
-            {section === 'summary' && <Summary position={position} money={money} />}
+            {section === 'summary' && (position.mixed_currency && position.by_currency ? <MixedSummary byCurrency={position.by_currency} /> : <Summary position={position} money={money} />)}
             {section === 'invoices' && <Invoices rows={props.invoices ?? []} count={props.invoicesCount ?? 0} currency={cur} />}
             {section === 'payments' && <Payments {...props} currency={cur} />}
             {section === 'schedule' && <Schedule customerId={customer.id} orders={props.openOrders ?? []} position={position} currency={cur} installments={props.forecast?.installments ?? []} promises={props.promises ?? []} canManage={Boolean(can.schedules)} />}
@@ -149,6 +150,44 @@ function Group({ icon, title, children }: { icon: ReactNode; title: string; chil
     );
 }
 
+/** Several currencies: one independent block per currency (its own total, composition and outside-debt amounts); nothing is added across blocks. */
+function MixedSummary({ byCurrency }: { byCurrency: NonNullable<Position['by_currency']> }) {
+    const { t } = useI18n();
+    return (
+        <div className="space-y-5">
+            {Object.entries(byCurrency).map(([currency, c]) => {
+                const m = (v: string) => formatMoney(v, currency);
+                return (
+                    <section key={currency} aria-label={`${t('fin.acct.perCurrency')} ${currency}`} className="surface-card p-5">
+                        <p className="text-[13px] text-ink-muted">{t('fin.acct.owed')} · {currency}</p>
+                        <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-1">
+                            <p className="text-3xl font-semibold tracking-tight text-ink tabular-nums" dir="ltr">{m(c.total_to_collect)}</p>
+                            <p className="text-[13px] text-ink-muted">{t('fc2.col.overdue')} : <strong className={Number(c.overdue) > 0 ? 'text-danger' : 'text-ink'} dir="ltr">{m(c.overdue)}</strong></p>
+                        </div>
+                        <div className="mt-4">
+                            <StackedBar
+                                label={`${t('fc.vis.composition')} ${currency}`}
+                                total={c.total_to_collect}
+                                segments={[
+                                    { key: 'receivable', label: t('fc2.col.receivable'), value: c.receivable, tone: 'warning', display: m(c.receivable) },
+                                    { key: 'unbilled', label: t('fc2.col.unbilled'), value: c.unbilled, tone: 'info', display: m(c.unbilled) },
+                                    { key: 'opening', label: t('fc2.summary.opening'), value: Number(c.opening_balance) > 0 ? c.opening_balance : '0.0000', tone: 'neutral', display: m(c.opening_balance) },
+                                ]}
+                            />
+                        </div>
+                        <dl className="mt-4 divide-y divide-line border-t border-line">
+                            <BreakdownRow label={t('fc2.col.advances')} value={m(c.advances_available)} />
+                            <BreakdownRow label={t('fc2.col.refundObligation')} value={m(c.refund_obligation)} tone={Number(c.refund_obligation) > 0 ? 'warning' : undefined} />
+                            <BreakdownRow label={t('fc2.col.instruments')} value={m(c.pending_instruments)} />
+                        </dl>
+                    </section>
+                );
+            })}
+            <p className="text-[13px] text-ink-muted">{t('fin.acct.outside.help')}</p>
+        </div>
+    );
+}
+
 function Summary({ position, money }: { position: Position; money: (v: string | null | undefined) => string }) {
     const { t } = useI18n();
     const positive = (v: string | null | undefined) => v != null && Number(v) > 0;
@@ -156,6 +195,7 @@ function Summary({ position, money }: { position: Position; money: (v: string | 
     const creditExceeded = credit && Number(position.credit_exposure) > Number(position.credit_limit);
     const tip = (key: TranslationKey) => <InfoTip label={t(key)}>{t(key)}</InfoTip>;
     const collectionShare = validShare(position.net_collected, position.net_sales);
+    const coverageShare = validShare(position.net_invoiced, position.net_sales);
     const collectionNote =
         position.net_sales == null || position.net_collected == null ? t('fc.vis.notComputable')
         : Number(position.net_sales) <= 0 ? t('fc.vis.noSales')
@@ -184,10 +224,10 @@ function Summary({ position, money }: { position: Position; money: (v: string | 
                         label={t('fc.vis.composition')}
                         total={position.total_to_collect}
                         segments={[
-                            { key: 'receivable', label: t('fc2.col.receivable'), value: position.receivable, tone: 'warning', display: money(position.receivable) },
-                            { key: 'unbilled', label: t('fc2.col.unbilled'), value: position.unbilled, tone: 'info', display: money(position.unbilled) },
-                            { key: 'opening', label: t('fc2.summary.opening'), value: position.opening_balance, tone: 'neutral', display: money(position.opening_balance) },
-                        ]}
+                            { key: 'receivable', label: t('fc2.col.receivable'), value: position.receivable, tone: 'warning' as const, display: money(position.receivable) },
+                            { key: 'unbilled', label: t('fc2.col.unbilled'), value: position.unbilled, tone: 'info' as const, display: money(position.unbilled) },
+                            { key: 'opening', label: t('fc2.summary.opening'), value: position.opening_balance, tone: 'neutral' as const, display: money(position.opening_balance) },
+                        ].filter((part) => part.value === null || Number(part.value) !== 0)}
                     />
                     {!partsEqualWhole([position.receivable, position.unbilled, position.opening_balance], position.total_to_collect) && position.total_to_collect != null && (
                         <p className="mt-2 text-[12px] text-ink-muted">{t('fc.vis.compositionPartial')}</p>
@@ -202,7 +242,7 @@ function Summary({ position, money }: { position: Position; money: (v: string | 
                 )}
             </section>
 
-            {/* 2. Two gauges, each drawn only when its relationship is valid. */}
+            {/* 2. Collection and invoicing progress, separately; each drawn only when its relationship is valid. */}
             <section className="grid gap-4 md:grid-cols-2" data-testid="finance-visuals">
                 <div className="surface-card p-4">
                     <SectionHeading icon={<WalletIcon size={15} />} title={t('fc.vis.collection')} />
@@ -211,26 +251,36 @@ function Summary({ position, money }: { position: Position; money: (v: string | 
                     ) : <p className="text-[13px] text-ink-muted">{collectionNote}</p>}
                 </div>
                 <div className="surface-card p-4">
-                    <SectionHeading icon={<ShieldCheckIcon size={15} />} title={t('fc.vis.creditUse')} />
-                    {credit ? (
-                        <>
-                            <ProgressBar value={creditExceeded ? position.credit_limit : position.credit_exposure} max={position.credit_limit} label={t('fc.vis.creditUseOf')} tone={creditExceeded || Number(position.credit_exposure) / Number(position.credit_limit) >= 0.9 ? 'danger' : 'info'} caption={`${money(position.credit_exposure)} / ${money(position.credit_limit)}`} />
-                            {creditExceeded && <p role="alert" className="mt-1 text-[13px] font-medium text-danger">{t('fc.vis.creditExceeded')}</p>}
-                        </>
-                    ) : <p className="text-[13px] text-ink-muted">{position.credit_enabled ? t('fc.vis.creditNone') : t('fin.acct.creditOff')}</p>}
+                    <SectionHeading icon={<FileTextIcon size={15} />} title={t('fc.vis.coverage')} />
+                    {coverageShare !== null ? (
+                        <ProgressBar value={position.net_invoiced} max={position.net_sales} label={t('fc.vis.coverageOf')} caption={`${money(position.net_invoiced)} / ${money(position.net_sales)}`} tone="info" />
+                    ) : <p className="text-[13px] text-ink-muted">{position.net_sales != null && position.net_invoiced != null && Number(position.net_sales) <= 0 ? t('fc.vis.noSales') : t('fc.vis.notComputable')}</p>}
                 </div>
             </section>
+            {credit ? (
+                <div className="surface-card p-4">
+                    <SectionHeading icon={<ShieldCheckIcon size={15} />} title={t('fc.vis.creditUse')} />
+                    <ProgressBar value={creditExceeded ? position.credit_limit : position.credit_exposure} max={position.credit_limit} label={t('fc.vis.creditUseOf')} tone={creditExceeded || Number(position.credit_exposure) / Number(position.credit_limit) >= 0.9 ? 'danger' : 'info'} caption={`${money(position.credit_exposure)} / ${money(position.credit_limit)}`} />
+                    {creditExceeded && <p role="alert" className="mt-1 text-[13px] font-medium text-danger">{t('fc.vis.creditExceeded')}</p>}
+                </div>
+            ) : (
+                <p className="flex items-center gap-2 px-1 text-[13px] text-ink-muted"><ShieldCheckIcon size={15} aria-hidden="true" />{position.credit_enabled ? t('fc.vis.creditNone') : t('fin.acct.creditOff')}</p>
+            )}
 
-            {/* 3. Money that sits OUTSIDE the debt: never deducted from it. */}
-            <section className="surface-card p-4">
-                <SectionHeading icon={<BanknoteIcon size={15} />} title={t('fin.acct.outside')} />
-                <p className="-mt-1 mb-2 text-[13px] text-ink-muted">{t('fin.acct.outside.help')}</p>
-                <dl className="divide-y divide-line">
-                    <BreakdownRow label={t('fc2.col.advances')} value={money(position.advances_available)} hint={tip('fc2.help.advances')} />
-                    <BreakdownRow label={t('fc2.col.refundObligation')} value={money(position.refund_obligation)} tone={positive(position.refund_obligation) ? 'warning' : undefined} />
-                    <BreakdownRow label={t('fc2.col.instruments')} value={money(position.pending_instruments)} hint={tip('fc2.help.instruments')} />
-                </dl>
-            </section>
+            {/* 3. Money that sits OUTSIDE the debt: never deducted from it. Only the amounts that exist. */}
+            {[position.advances_available, position.refund_obligation, position.pending_instruments].every((v) => v !== null && v !== undefined && Number(v) === 0) ? (
+                <p className="flex items-center gap-2 px-1 text-[13px] text-ink-muted"><BanknoteIcon size={15} aria-hidden="true" />{t('fin.acct.outside.none')}</p>
+            ) : (
+                <section className="surface-card p-4">
+                    <SectionHeading icon={<BanknoteIcon size={15} />} title={t('fin.acct.outside')} />
+                    <p className="-mt-1 mb-2 text-[13px] text-ink-muted">{t('fin.acct.outside.help')}</p>
+                    <dl className="divide-y divide-line">
+                        {(position.advances_available === null || Number(position.advances_available) !== 0) && <BreakdownRow label={t('fc2.col.advances')} value={money(position.advances_available)} hint={tip('fc2.help.advances')} />}
+                        {(position.refund_obligation === null || Number(position.refund_obligation) !== 0) && <BreakdownRow label={t('fc2.col.refundObligation')} value={money(position.refund_obligation)} tone={positive(position.refund_obligation) ? 'warning' : undefined} />}
+                        {(position.pending_instruments === null || Number(position.pending_instruments) !== 0) && <BreakdownRow label={t('fc2.col.instruments')} value={money(position.pending_instruments)} hint={tip('fc2.help.instruments')} />}
+                    </dl>
+                </section>
+            )}
 
             {/* 4. Every other existing indicator stays reachable, one click away. */}
             <Disclosure summary={t('fin.acct.more')}>
@@ -259,6 +309,23 @@ function Summary({ position, money }: { position: Position; money: (v: string | 
             </Disclosure>
             <p className="text-[13px] text-ink-muted">{t('fc.acct.scopeNote')}</p>
         </div>
+    );
+}
+
+/** Unbilled balance by age as ONE bar; only the bands that hold money are listed. */
+function UnbilledAging({ bands, currency }: { bands: Record<string, string | null>; currency: string }) {
+    const { t } = useI18n();
+    const held = Object.entries(bands).filter(([, value]) => value !== null && Number(value) > 0);
+    if (held.length === 0) return null;
+    return (
+        <section className="surface-card mt-4 p-4" aria-label={t('fin.acct.agingTitle')}>
+            <h3 className="mb-3 text-sm font-semibold text-ink">{t('fin.acct.agingTitle')}</h3>
+            <SegmentedBar
+                currency={currency}
+                label={t('fin.acct.agingTitle')}
+                segments={held.map(([band, value]) => ({ key: band, label: t(`fc2.band.${band}` as TranslationKey), value, tone: band === 'not_due' ? 'info' : band === 'undated' ? 'muted' : 'danger' }))}
+            />
+        </section>
     );
 }
 
@@ -368,14 +435,12 @@ function Schedule({ customerId, orders, position, currency, installments, promis
                 </table>
             </TableShell>
             <p className="mt-3 text-[13px] text-ink-muted">{t('fc2.schedule.note')}</p>
-            <div className="mt-5"><InstallmentsTable rows={installments} /></div>
-            {position.bands && (
-                <div className="mt-4 grid gap-3 sm:grid-cols-3 xl:grid-cols-6">
-                    {Object.entries(position.unbilled_bands ?? position.bands).map(([band, value]) => (
-                        <MetricCard key={band} level="secondary" label={t(`fc2.band.${band}` as TranslationKey)} value={value === null ? UNAVAILABLE : formatMoney(value, currency)} unconfigured={value === null} />
-                    ))}
-                </div>
+            {installments.length > 0 ? (
+                <div className="mt-5"><InstallmentsTable rows={installments} /></div>
+            ) : (
+                <p className="mt-3 text-[13px] text-ink-muted">{t('fin.acct.noInstallments')}</p>
             )}
+            {position.bands && <UnbilledAging bands={position.unbilled_bands ?? position.bands} currency={currency} />}
             <PromisesPanel customerId={customerId} promises={promises} orders={orders} canManage={canManage} currency={currency} />
         </>
     );

@@ -1,5 +1,5 @@
 import { parentTabsFor, UNAVAILABLE } from '@/components/finance/FinanceClientsKit';
-import { ContextLinks, SubTabs } from '@/components/finance/FinanceUi';
+import { ContextLinks, Disclosure, MoneyLines, SubTabs } from '@/components/finance/FinanceUi';
 import type { SharedPageProps } from '@/types/app';
 import { AdvancedFilterBar, ChoiceFilter, FilterSearch } from '@/components/ui/AdvancedFilterBar';
 import type { FilterChip } from '@/components/ui/AdvancedFilterBar';
@@ -36,6 +36,7 @@ type Position = {
     credit_limit: string | null;
     available_credit: string | null;
     financial_status: 'normal' | 'watch' | 'overdue' | 'over_limit' | 'blocked';
+    by_currency: Record<string, { total_to_collect: string; overdue: string; advances_available: string; refund_obligation: string }> | null;
 };
 type Customer = { id: number; display_name: string; company_name: string | null; type: string; email: string | null; phone: string | null; status: string; position: Position };
 type PageLink = { url: string | null; label: string; active: boolean };
@@ -96,13 +97,17 @@ export default function FinanceClientsAccounts({ customers, filters, can, financ
     };
     const query = new URLSearchParams(Object.entries(filters).filter(([, v]) => v) as [string, string][]).toString();
     const money = (value: string | null, currency: string | null) => (value === null ? UNAVAILABLE : formatMoney(value, currency ?? 'MAD'));
+    // A multi-currency customer has no single figure (never summed, never zero): its reliable per-currency lines are shown instead.
+    // A real zero is shown but quietly, so the amounts that matter stand out (a missing figure stays a dash).
+    const quiet = (value: string | null) => (value !== null && Number(value) === 0 ? 'text-ink-faint' : '');
+    const cell = (p: Position, key: 'total_to_collect' | 'overdue' | 'advances_available' | 'refund_obligation') =>
+        p.mixed_currency && p.by_currency ? <MoneyLines amounts={Object.entries(p.by_currency).map(([currency, c]) => ({ currency, value: c[key] }))} hideZero={false} /> : money(p[key], p.currency_code);
 
     return (
         <ApplicationShell wide>
             <Head title={`${t('nav.fin.clients')} — Finance`} />
             <PageHeader
                 title={t('nav.fin.clients')}
-                description={t('fc2.accounts.description')}
                 actions={
                     can.export ? (
                         <div className="flex gap-2">
@@ -158,12 +163,12 @@ export default function FinanceClientsAccounts({ customers, filters, can, financ
                                     </span>
                                     <span className="mt-2 flex items-baseline justify-between gap-3 text-[13px]">
                                         <span className="text-ink-muted">{t('fin.reg.mobileTotal')}</span>
-                                        <span className="font-semibold text-ink" dir="ltr">{money(p.total_to_collect, p.currency_code)}</span>
+                                        <span className="font-semibold text-ink" dir="ltr">{cell(p, 'total_to_collect')}</span>
                                     </span>
-                                    {p.overdue !== null && Number(p.overdue) > 0 && (
+                                    {(p.mixed_currency ? Object.values(p.by_currency ?? {}).some((c) => Number(c.overdue) > 0) : p.overdue !== null && Number(p.overdue) > 0) && (
                                         <span className="mt-1 flex items-baseline justify-between gap-3 text-[13px]">
                                             <span className="text-ink-muted">{t('fin.reg.mobileOverdue')}</span>
-                                            <span className="text-danger" dir="ltr">{money(p.overdue, p.currency_code)}</span>
+                                            <span className="text-danger" dir="ltr">{cell(p, 'overdue')}</span>
                                         </span>
                                     )}
                                 </Link>
@@ -218,14 +223,14 @@ export default function FinanceClientsAccounts({ customers, filters, can, financ
                                                 .join(' · ')}
                                         </span>
                                     </td>
-                                    {show('total') && <td className="num px-4 py-3 font-semibold" dir="ltr">{money(p.total_to_collect, p.currency_code)}</td>}
+                                    {show('total') && <td className="num px-4 py-3 font-semibold" dir="ltr">{cell(p, 'total_to_collect')}</td>}
                                     {show('overdue') && (
-                                        <td className={`num px-4 py-3 ${p.overdue !== null && Number(p.overdue) > 0 ? 'text-danger' : ''}`} dir="ltr">
-                                            {money(p.overdue, p.currency_code)}
+                                        <td className={`num px-4 py-3 ${p.overdue !== null && Number(p.overdue) > 0 ? 'text-danger' : quiet(p.overdue)}`} dir="ltr">
+                                            {cell(p, 'overdue')}
                                         </td>
                                     )}
-                                    {show('advances') && <td className="num px-4 py-3" dir="ltr">{money(p.advances_available, p.currency_code)}</td>}
-                                    {show('refund') && <td className="num px-4 py-3" dir="ltr">{money(p.refund_obligation, p.currency_code)}</td>}
+                                    {show('advances') && <td className={`num px-4 py-3 ${quiet(p.advances_available)}`} dir="ltr">{cell(p, 'advances_available')}</td>}
+                                    {show('refund') && <td className={`num px-4 py-3 ${quiet(p.refund_obligation)}`} dir="ltr">{cell(p, 'refund_obligation')}</td>}
                                     {show('status') && (
                                         <td className="px-4 py-3">
                                             <DocBadge tone={STATUS_TONE[p.financial_status] ?? 'neutral'}>{fin(p.financial_status)}</DocBadge>
@@ -255,8 +260,12 @@ export default function FinanceClientsAccounts({ customers, filters, can, financ
             </TableShell>
             </div>
             {customers.data.length > 0 && customers.links.length > 3 && <div className="md:hidden"><TablePager links={customers.links} from={customers.from} to={customers.to} total={customers.total} /></div>}
-            <p className="mt-3 text-[13px] text-ink-muted">{t('fc2.accounts.legend')}</p>
-            <p className="mt-1 text-[13px] text-ink-muted">{t('fc2.accounts.legend2')}</p>
+            <div className="mt-3">
+                <Disclosure summary={t('fin.reg.legend')}>
+                    <p className="mt-2 text-[13px] text-ink-muted">{t('fc2.accounts.legend')}</p>
+                    <p className="mt-1 text-[13px] text-ink-muted">{t('fc2.accounts.legend2')}</p>
+                </Disclosure>
+            </div>
         </ApplicationShell>
     );
 }

@@ -318,7 +318,8 @@ class FinanceDashboardController extends Controller
     {
         // Customers with overdue balances (invoices + unbilled orders): the targets of a manual reminder. The whole report is evaluated.
         $overdue = $aging ? collect($aging->build($organization, null, $asOf ?? Carbon::now())['rows'])
-            ->filter(fn ($r) => ! $r['mixed_currency'] && Decimal::compare((string) $r['overdue'], '0') > 0)->take(200)
+            // A customer holding several currencies is not a manual-reminder target here (one reminder cannot carry two currencies): unchanged behaviour.
+            ->filter(fn ($r) => ! ($r['multi_currency'] ?? false) && Decimal::compare((string) $r['overdue'], '0') > 0)->take(200)
             ->map(fn ($r) => ['customer_id' => $r['customer_id'], 'customer' => $r['customer'], 'overdue' => $r['overdue'], 'currency_code' => $r['currency_code']])->values()->all() : [];
 
         return [

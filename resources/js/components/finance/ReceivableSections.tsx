@@ -13,7 +13,7 @@ import { useState } from 'react';
 
 export type Aging = {
     as_of: string;
-    rows: { customer_id: number; customer: string; currency_code: string | null; mixed_currency: boolean; receivable: string | null; unbilled: string | null; total: string | null; overdue: string | null; bands: Record<string, string> | null }[];
+    rows: { customer_id: number; customer: string; currency_code: string | null; mixed_currency: boolean; multi_currency?: boolean; receivable: string | null; unbilled: string | null; total: string | null; overdue: string | null; bands: Record<string, string> | null }[];
     totals: Record<string, Record<string, string>>;
     truncated: boolean;
     total_rows: number; page: number; pages: number; per_page: number;
@@ -65,8 +65,8 @@ export function AgingSection({ aging, canExport, query }: { aging: Aging | null;
                     </tr></thead>
                     <tbody>
                         {aging.rows.map((row) => (
-                            <tr key={row.customer_id}>
-                                <td className="px-3 py-2.5 font-medium"><Link href={`/finance/clients/comptes/${row.customer_id}?section=schedule`}>{row.customer}</Link></td>
+                            <tr key={`${row.customer_id}-${row.currency_code}`}>
+                                <td className="px-3 py-2.5 font-medium"><Link href={`/finance/clients/comptes/${row.customer_id}?section=schedule`}>{row.customer}</Link>{row.multi_currency && <span className="ms-2 rounded-full bg-sage px-2 py-0.5 text-[11px] font-normal text-ink-muted">{t('fin.ui.multiTag')} · {row.currency_code}</span>}</td>
                                 {row.mixed_currency || !row.bands ? <td colSpan={9} className="px-3 py-2.5 text-ink-muted">{t('fc2.mixedCurrency')}</td> : (
                                     <>
                                         <td className="num px-3 py-2.5" dir="ltr">{formatMoney(row.receivable, row.currency_code ?? 'MAD')}</td>

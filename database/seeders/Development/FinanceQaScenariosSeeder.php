@@ -3,6 +3,7 @@
 namespace Database\Seeders\Development;
 
 use App\Actions\Finance\Customers\ManageCustomerInstrumentAction;
+use App\Actions\Finance\Customers\ManageCustomerOpeningBalanceAction;
 use App\Actions\Finance\Customers\RecordCustomerSettlementAction;
 use App\Actions\Sales\ConfirmSalesOrderAction;
 use App\Actions\Sales\CreateSalesOrderAction;
@@ -37,6 +38,10 @@ use RuntimeException;
  *  - Gulf Trading LLC         : EUR only: overdue + upcoming, in its own currency.
  *  - Sahara Import            : MAD and EUR orders (a multi-currency customer: outside the headline totals, declared as such).
  *  - Client à nom très long…  : long-name layout check.
+ *  - Samia Avance             : also owes an order (debt AND an unallocated advance at the same time).
+ *  - Héritage Atlas           : an opening balance (historical debt, not a sale).
+ *  - Chèques Sahli            : one cheque cleared, one rejected (the rejected one never counts as cash).
+ * Returns, credit notes, refund obligations and reversed payments are covered by the automated suites (see CAPABILITY / FINAL_ACCEPTANCE docs).
  */
 class FinanceQaScenariosSeeder extends Seeder
 {
@@ -62,6 +67,14 @@ class FinanceQaScenariosSeeder extends Seeder
         $this->mad = $this->account('Banque MAD QA', 'BQ-MAD', 'MAD');
         $this->eur = $this->account('Banque EUR QA', 'BQ-EUR', 'EUR');
 
+        if (! Customer::query()->where('display_name', 'Gulf Trading LLC')->exists()) {
+            $this->base();
+        }
+        $this->extension();
+    }
+
+    private function base(): void
+    {
         $atlas = $this->customer('Atlas Distribution SARL', 'company');
         $this->order($atlas, '8000', -26);
         $this->order($atlas, '3500', 20);
@@ -97,8 +110,42 @@ class FinanceQaScenariosSeeder extends Seeder
         $this->order($this->customer('Client à nom très long pour vérifier la mise en page des listes financières SARL AU', 'company'), '1850', -40);
     }
 
+    /** Resumable: each block runs only when its own customer is missing / incomplete. */
+    private function extension(): void
+    {
+        if (! Customer::query()->where('display_name', 'Héritage Atlas')->exists()) {
+            $samia = Customer::query()->where('display_name', 'Samia Avance')->firstOrFail();
+            $this->order($samia, '1500', 10);
+            $heritage = $this->customer('Héritage Atlas', 'company');
+            app(ManageCustomerOpeningBalanceAction::class)->record($this->owner, $heritage, [
+                'effective_date' => now()->subMonths(2)->toDateString(), 'amount' => '2200.0000', 'currency_code' => 'MAD', 'reference' => 'OUV-QA-001', 'reason' => 'Reprise de la dette historique (QA)',
+            ]);
+        }
+
+        $sahli = Customer::query()->where('display_name', 'Chèques Sahli')->first() ?? $this->customer('Chèques Sahli', 'individual');
+        $instruments = app(ManageCustomerInstrumentAction::class);
+        $existing = DB::table('customer_payment_instruments')->where('customer_id', $sahli->id)->pluck('state', 'instrument_number')->all();
+        foreach (['CHQ-QA-OK' => 'cleared', 'CHQ-QA-KO' => 'rejected'] as $number => $final) {
+            if (($existing[$number] ?? null) === $final) {
+                continue;
+            }
+            $id = DB::table('customer_payment_instruments')->where('customer_id', $sahli->id)->where('instrument_number', $number)->value('id')
+                ?? $instruments->receive($this->owner, $sahli, [
+                    'type' => 'cheque', 'instrument_number' => $number, 'issuing_bank' => 'CIH', 'amount' => '900.0000',
+                    'received_date' => now()->toDateString(), 'due_date' => now()->addDays(3)->toDateString(), 'financial_account_id' => $this->mad->id,
+                ], (string) Str::uuid());
+            foreach (['submitted', $final] as $state) {
+                $instruments->transition($this->owner, (int) $id, $state, now()->toDateString(), null);
+            }
+        }
+    }
+
     private function account(string $name, string $code, string $currency): FinancialAccount
     {
+        $existing = FinancialAccount::query()->where('organization_id', $this->org->id)->where('code', $code)->first();
+        if ($existing) {
+            return $existing;
+        }
         $account = new FinancialAccount;
         $account->organization_id = $this->org->id;
         $account->name = $name;
@@ -172,9 +219,6 @@ class FinanceQaScenariosSeeder extends Seeder
         }
         if ($connection->getDriverName() !== 'sqlite' && ! in_array((string) $connection->getConfig('host'), ['127.0.0.1', 'localhost', '::1'], true)) {
             throw new RuntimeException('FinanceQaScenariosSeeder refuses a non-local database host.');
-        }
-        if (Customer::query()->where('display_name', 'Gulf Trading LLC')->exists()) {
-            throw new RuntimeException('Finance QA scenarios are already seeded in this database.');
         }
     }
 }

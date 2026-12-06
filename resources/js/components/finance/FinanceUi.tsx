@@ -243,11 +243,11 @@ export function SegmentedBar({ segments, currency, label }: { segments: BarSegme
             <ul className="mt-2.5 grid gap-x-4 gap-y-1.5 text-[13px] sm:grid-cols-3">
                 {parts.map((p) => {
                     const body = (
-                        <>
+                        <span className={`flex w-full items-center gap-2 ${p.n === 0 ? 'opacity-55' : ''}`}>
                             <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${SEGMENT_TONE[p.tone]}`} />
                             <span className="text-ink-muted">{p.label}</span>
-                            <Amount value={p.value} currency={currency} strong className="ms-auto sm:ms-1" />
-                        </>
+                            <Amount value={p.value} currency={currency} strong={p.n > 0} className="ms-auto sm:ms-1" />
+                        </span>
                     );
                     return (
                         <li key={p.key}>

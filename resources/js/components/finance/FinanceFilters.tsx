@@ -31,6 +31,8 @@ type Props = {
     children?: ReactNode;
     /** Called by « Réinitialiser » so the page can drop its own filters too. */
     resetExtra?: Record<string, string | number | undefined>;
+    /** The controls below already show the month and the store: the summary chips would only repeat them (only the position chip stays). */
+    compact?: boolean;
 };
 
 /** Localised "novembre 2026" / Arabic month label for the period chip. */
@@ -46,7 +48,7 @@ const monthLabel = (month: string, intlLocale: string) => {
  * `extra` carries page-specific params. Navigating keeps the user's global
  * active store untouched — this is Finance's own, independent filter.
  */
-export default function FinanceFilters({ path, period, storeId, stores, extra, actions, children, resetExtra, position, showMonth = true }: Props) {
+export default function FinanceFilters({ path, period, storeId, stores, extra, actions, children, resetExtra, position, showMonth = true, compact = false }: Props) {
     const { t, locale } = useI18n();
     const [loading, setLoading] = useState(false);
     useEffect(() => () => setLoading(false), []);
@@ -79,7 +81,7 @@ export default function FinanceFilters({ path, period, storeId, stores, extra, a
 
     return (
         <div className="mb-6">
-            <FinanceContextStrip period={period} storeLabel={store ? `${store.name} · ${store.code}` : null} position={position} showMonth={showMonth} onToday={() => go({ as_of: '' })} />
+            <FinanceContextStrip compact={compact} period={period} storeLabel={store ? `${store.name} · ${store.code}` : null} position={position} showMonth={showMonth} onToday={() => go({ as_of: '' })} />
             <AdvancedFilterBar
                 label={t('filters.title')}
                 chips={chips}
@@ -121,21 +123,21 @@ const icon = { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke
  * Compact financial context: WHICH month (activity), WHICH store and — on position pages — WHICH day the figures describe.
  * Reporting month and operational as-of date are independent; the strip never mixes them in one sentence.
  */
-export function FinanceContextStrip({ period, storeLabel, position, showMonth, onToday }: { period: string; storeLabel: string | null; position?: FinancePosition; showMonth: boolean; onToday: () => void }) {
+export function FinanceContextStrip({ period, storeLabel, position, showMonth, onToday, compact = false }: { period: string; storeLabel: string | null; position?: FinancePosition; showMonth: boolean; onToday: () => void; compact?: boolean }) {
     const { t, locale } = useI18n();
     return (
         <div role="group" aria-label={t('ctx.label')} className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-2 text-[13px]">
-            {showMonth && (
+            {showMonth && !compact && (
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-ink">
                     <svg {...icon}><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M7 3v4M17 3v4M3 10h18" /></svg>
                     <span className="text-ink-muted">{t('ctx.month.label')}</span>
                     <strong className="font-semibold">{monthLabel(period, locale === 'ar' ? 'ar-MA' : 'fr-FR')}</strong>
                 </span>
             )}
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-ink">
+            {!compact && <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 text-ink">
                 <svg {...icon}><path d="M4 9h16l-1-5H5L4 9ZM5 9v11h14V9M9 20v-6h6v6" /></svg>
                 <strong className="font-semibold">{storeLabel ?? t('common.allStores')}</strong>
-            </span>
+            </span>}
             {position && (
                 <span className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 ${TONE[position.kind]}`} data-position-kind={position.kind}>
                     <svg {...icon}>{position.kind === 'today' ? <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></> : position.kind === 'historical' ? <path d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5M12 8v4l3 2" /> : <path d="M3 17l6-6 4 4 8-8M15 7h6v6" />}</svg>

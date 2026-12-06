@@ -345,11 +345,13 @@ class CustomerAccountsController extends Controller
     private function inView(array $p, string $view): bool
     {
         $positive = fn ($v) => $v !== null && Decimal::compare((string) $v, '0') > 0;
+        // A multi-currency customer is judged on its reliable per-currency figures (any currency counts), never on a summed or zero-filled scalar.
+        $any = fn (string $key) => $positive($p[$key]) || collect($p['by_currency'] ?? [])->contains(fn ($c) => $positive($c[$key]));
 
         return match ($view) {
-            'overdue' => $positive($p['overdue']),
-            'credits' => $positive($p['advances_available']) || $positive($p['refund_obligation']),
-            'todo' => $p['overdue'] === null || $positive($p['overdue']) || $positive($p['advances_available']) || $positive($p['refund_obligation'])
+            'overdue' => $any('overdue'),
+            'credits' => $any('advances_available') || $any('refund_obligation'),
+            'todo' => ($p['overdue'] === null && $p['by_currency'] === null) || $any('overdue') || $any('advances_available') || $any('refund_obligation')
                 || in_array($p['financial_status'], ['watch', 'over_limit', 'blocked'], true),
             default => true,
         };

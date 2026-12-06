@@ -85,7 +85,8 @@ class CustomerRegisterViewsTest extends PaymentTestCase
     {
         $this->scenario();
 
-        $this->assertSame(['Gros retard', 'Retard'], $this->names('?view=overdue'), 'multi-currency customers have no single overdue figure: not counted as zero nor as overdue here');
+        $this->assertEqualsCanonicalizing(['Gros retard', 'Retard', 'Multi devises'], $this->names('?view=overdue'), 'a multi-currency customer is judged on its per-currency figures: overdue in MAD counts');
+        $this->assertSame('Gros retard', $this->names('?view=overdue')[0], 'largest overdue first');
     }
 
     public function test_credits_view_lists_money_held_for_the_customer_never_netted_with_debt(): void
