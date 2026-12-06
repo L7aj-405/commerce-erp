@@ -1,4 +1,5 @@
 import FinanceFilters, { type FinanceStore } from '@/components/finance/FinanceFilters';
+import { ParentTabs } from '@/components/finance/FinanceClientsKit';
 import SoldLines, { type SoldLine } from '@/components/finance/SoldLines';
 import PageHeader from '@/components/ui/PageHeader';
 import EmptyState from '@/components/ui/EmptyState';
@@ -205,6 +206,7 @@ export default function FinanceCaEncaisse({ organization, period, periodLabel, s
                     ) : undefined
                 }
             />
+            <ParentTabs group="collections" active="analysis" />
             <FinanceFilters path="/finance/ca-encaisse" period={period} storeId={storeId} stores={stores} extra={() => filterParams()} resetExtra={{}}>
                 <ChoiceFilter
                     label={t('finance.cash.filterAccount')}
@@ -333,7 +335,12 @@ export default function FinanceCaEncaisse({ organization, period, periodLabel, s
                 </div>
             </section>
 
-            <SectionHeading title={t('finance.cash.productsTitle')} />
+            <details className="surface-card mb-4 p-0">
+                <summary className="flex min-h-11 cursor-pointer items-center gap-2 px-4 py-2 text-sm font-semibold text-ink">
+                    {t('finance.cash.productsTitle')}
+                    <span className="text-[13px] font-normal text-ink-muted">· {t('ux20.products.note')}</span>
+                </summary>
+                <div className="px-4 pb-4">
             <p className="mb-3 text-[13px] text-ink-muted">{t('finance.cash.productsHint')}</p>
 
             <section className="surface-card mb-4 p-5" aria-label={t('finance.cash.monthTotal')}>
@@ -489,6 +496,8 @@ export default function FinanceCaEncaisse({ organization, period, periodLabel, s
                     </>
                 )}
             </div>
+                </div>
+            </details>
         </ApplicationShell>
     );
 }

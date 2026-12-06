@@ -896,6 +896,17 @@
   },
   {
     "kind": "tab",
+    "href": "/finance/ca-encaisse",
+    "anyOf": [
+      "finance.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "tab",
     "href": "/finance/clients/creances?section=receivables",
     "anyOf": [
       "finance.view",

@@ -143,6 +143,7 @@ class FinanceDashboardController extends Controller
         FinanceAccessGuard $guard,
         FinanceMonthlyReportService $report,
         FinanceReceivablesService $receivables,
+        FinanceCustomerMovementRegister $movements,
     ): Response|RedirectResponse {
         $organization = $context->organizationOrFail();
         $guard->authorizeView($request->user(), $organization);
@@ -162,7 +163,22 @@ class FinanceDashboardController extends Controller
         $canSettle = $user->hasPermission($organization, 'finance.customers.settlements.manage') && $user->hasPermission($organization, 'payments.create')
             && $user->hasPermission($organization, 'customers.view') && $user->active_store_id !== null;
 
+        // UX-20: the « Règlements » tab is the authoritative customer movement register (same service as the monthly analysis), receipts only.
+        $isSettlements = ! in_array($request->query('section'), ['refunds'], true);
+        $registerFilters = $movements->filters(['direction' => 'in'] + $request->only(['search', 'method', 'financial_account_id', 'type', 'status']));
+        $registerFilters['direction'] = 'in';
+        $registerTotals = $isSettlements ? $movements->totals($organization, $period, $store, $registerFilters) : null;
+
         return Inertia::render('Finance/Encaissements', [
+            'register' => $isSettlements ? ($registerFilters['status'] === 'reversed' ? $movements->reversedPage($organization, $period, $store, $registerFilters) : $movements->page($organization, $period, $store, $registerFilters)) : null,
+            'registerFilters' => array_filter($registerFilters, fn ($v, $k) => $v !== null && $k !== 'direction', ARRAY_FILTER_USE_BOTH),
+            'registerTotals' => $registerTotals === null ? null : [
+                'gross' => $registerTotals['gross'], 'count' => $registerTotals['in_count'],
+                'advances' => $movements->totals($organization, $period, $store, ['direction' => 'in', 'type' => 'advance'] + $registerFilters)['gross'],
+                'reversed_count' => $movements->correctedCount($organization, $period, $store),
+            ],
+            'accounts' => DB::table('financial_accounts')->where('organization_id', $organization->getKey())->orderBy('name')->get(['id', 'name'])->map(fn ($a) => ['id' => (int) $a->id, 'name' => $a->name])->all(),
+            'methods' => collect(PaymentMethod::cases())->map(fn ($m) => ['value' => $m->value, 'label' => $m->operationalLabel()])->all(),
             'organization' => $organization->only(['id', 'name']),
             'period' => $period->month,
             'periodLabel' => $period->label(),

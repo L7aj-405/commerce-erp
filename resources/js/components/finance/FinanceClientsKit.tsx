@@ -89,7 +89,8 @@ export const PARENT_TABS: Record<ParentGroup, ParentTab[]> = {
         { key: 'settlements', label: 'p3.tab.settlements', path: '/finance/clients/encaissements', section: 'settlements', permission: VIEW },
         { key: 'advances', label: 'p3.tab.advances', path: '/finance/clients/avances', permission: VIEW, alsoRequires: 'payments.view' },
         { key: 'refunds', label: 'p3.tab.refunds', path: '/finance/clients/encaissements', section: 'refunds', permission: VIEW },
-        { key: 'instruments', label: 'p3.tab.instruments', path: '/finance/clients/instruments', permission: VIEW },
+        { key: 'instruments', label: 'ux20.tab.instruments', path: '/finance/clients/instruments', permission: VIEW },
+        { key: 'analysis', label: 'ux20.tab.analysis', path: '/finance/ca-encaisse', permission: VIEW },
     ],
     receivables: [
         { key: 'receivables', label: 'p3.tab.receivables', path: '/finance/clients/creances', section: 'receivables', permission: RECEIVABLES },

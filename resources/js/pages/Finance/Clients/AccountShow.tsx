@@ -276,7 +276,9 @@ function Payments(props: Props & { currency: string }) {
     const { customer, can, currency } = props;
     const rows = props.payments ?? [];
     const orders = props.openOrders ?? [];
-    const [drawer, setDrawer] = useState(false);
+    // UX-20: arriving from « Nouveau règlement » (?new=1) opens the settlement form straight away: no second start action.
+    const query = useQueryParams();
+    const [drawer, setDrawer] = useState(() => query.get('new') === '1' && Boolean(can.settlements));
     // A server-side validation error keeps the drawer open (it is only closed on success), so the user can correct and resubmit.
     return (
         <>

@@ -3,7 +3,7 @@
  * `fc_return` query parameter and is only honoured when it is a same-site Finance clients path: anything else is ignored.
  */
 export function safeFinanceReturn(raw: string | null | undefined): string | null {
-    if (!raw || !raw.startsWith('/finance/clients/') || raw.startsWith('//') || raw.includes(String.fromCharCode(92)) || /[\r\n]/u.test(raw)) return null;
+    if (!raw || !(raw.startsWith('/finance/clients/') || raw.startsWith('/finance/ca-encaisse')) || raw.startsWith('//') || raw.includes(String.fromCharCode(92)) || /[\r\n]/u.test(raw)) return null;
 
     return raw;
 }
