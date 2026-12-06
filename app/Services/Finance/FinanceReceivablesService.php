@@ -864,6 +864,19 @@ class FinanceReceivablesService
         return $out;
     }
 
+    /**
+     * The same rows grouped by order, for a bounded set of orders (document context only).
+     *
+     * @param  list<int>  $orderIds
+     * @return array<int, string> sales order id => amount owed back
+     */
+    public function refundObligationByOrderAsOf(Organization $organization, array $orderIds, Carbon $asOf): array
+    {
+        return DB::query()->fromSub($this->refundObligationRows($organization, $asOf, null), 'by_order')->whereIn('sales_order_id', $orderIds)
+            ->groupBy('sales_order_id')->select('sales_order_id')->selectRaw('ROUND(COALESCE(SUM(obligation), 0), 4) as total')->get()
+            ->mapWithKeys(fn ($row) => [(int) $row->sales_order_id => Decimal::normalize((string) $row->total)])->all();
+    }
+
     /** One row per source document owing money back (invoiced, or paid before any invoice). Shared by the breakdown and the per-currency total. */
     private function refundObligationRows(Organization $organization, Carbon $asOf, ?Store $store): \Illuminate\Database\Query\Builder
     {

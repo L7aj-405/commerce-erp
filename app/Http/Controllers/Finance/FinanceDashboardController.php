@@ -18,6 +18,7 @@ use App\Services\Finance\FinanceAccessGuard;
 use App\Services\Finance\FinanceBillingReconciliation;
 use App\Services\Finance\FinanceCaEncaisseService;
 use App\Services\Finance\FinanceCustomerMovementRegister;
+use App\Services\Finance\FinanceDocumentContext;
 use App\Services\Finance\FinanceInvoiceReadModel;
 use App\Services\Finance\FinanceInvoiceRegister;
 use App\Services\Finance\FinanceMonthlyReportService;
@@ -110,6 +111,7 @@ class FinanceDashboardController extends Controller
         FinanceMonthlyReportService $report,
         UnbilledOrderPage $unbilled,
         FinanceBillingReconciliation $reconciliation,
+        FinanceDocumentContext $documents,
     ): Response {
         $organization = $context->organizationOrFail();
         $guard->authorizeView($request->user(), $organization);
@@ -122,6 +124,15 @@ class FinanceDashboardController extends Controller
         // An unusable filter value is ignored here (the page echoes what it really applied); the exports refuse it instead.
         [$filters] = InvoiceRegisterFilters::fromInput($period, $store, $request->query());
         [$unbilledFilters] = UnbilledOrderFilters::fromInput($period, $store, $request->query());
+        $today = FinancePeriod::businessToday($organization);
+
+        $creditNotes = $section === 'credit_notes' ? $invoices->creditNotesDuring($organization, $period, $store) : null;
+        if ($creditNotes !== null) {
+            $facts = $documents->refundFacts($organization, collect($creditNotes->items())->pluck('sales_order_id')->unique()->values()->all(), $today);
+            $creditNotes->through(fn (array $row) => $row + $facts[$row['sales_order_id']]);
+        }
+        $queue = $section === 'unbilled' ? $unbilled->build($request->user(), $context, $organization, $unbilledFilters) : null;
+        $blockers = $queue === null ? [] : $documents->invoiceBlockers($organization, collect($queue['orders']->items())->pluck('id')->all());
 
         return Inertia::render('Finance/Facturation', [
             'organization' => $organization->only(['id', 'name']),
@@ -134,8 +145,11 @@ class FinanceDashboardController extends Controller
             'filters' => $filters->toQuery(),
             'can' => ['export' => $request->user()->hasPermission($organization, 'finance.export')],
             'pdfLayout' => InvoiceRegisterColumns::layout(),
-            'creditNotes' => $section === 'credit_notes' ? $invoices->creditNotesDuring($organization, $period, $store) : null,
-            'unbilled' => $section === 'unbilled' ? $unbilled->build($request->user(), $context, $organization, $unbilledFilters) : null,
+            'creditNotes' => $creditNotes,
+            'unbilled' => $queue,
+            'invoiceBlockers' => (object) $blockers,
+            // Position of today: received returns awaiting their credit note (never part of the month's invoicing).
+            'pendingCredit' => $documents->pendingCreditByCurrency($organization, $today, $store),
             'unbilledFilters' => $unbilledFilters->toQuery(),
             'unbilledPdfLayout' => UnbilledOrderColumns::layout(),
             // Additive, read-only (Finance clients "Synthèse"): the same two totals the monthly situation already uses.

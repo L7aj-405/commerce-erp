@@ -181,6 +181,26 @@ class RefundObligationTest extends SalesLifecycleUatTestCase
         $this->assertPosition('0', '0');
     }
 
+    public function test_the_credit_note_register_separates_the_document_from_the_money_owed_back(): void
+    {
+        $order = $this->order('10000');
+        $this->issue($this->draft($order));
+        $return = $this->receive($this->createReturn($order->fresh(), '3'));
+
+        $props = $this->get('/finance/facturation?section=credit_notes&month='.now()->format('Y-m'))->assertOk()->viewData('page')['props'];
+        $issued = $props['creditNotes']['data'];
+
+        $this->assertCount(1, $issued, 'receiving a return of an invoiced order issues its credit note');
+        $this->assertSame($return->return_number, $issued[0]['return_number']);
+        $this->assertSame('3000.0000', $issued[0]['refund_due']);
+        $this->assertSame('0.0000', $issued[0]['refunded']);
+
+        $this->refundHttp($return, '3000')->assertSessionHasNoErrors();
+        $after = $this->get('/finance/facturation?section=credit_notes&month='.now()->format('Y-m'))->viewData('page')['props']['creditNotes']['data'][0];
+        $this->assertSame('0.0000', $after['refund_due']);
+        $this->assertSame('3000.0000', $after['refunded']);
+    }
+
     public function test_a_refund_can_never_exceed_what_is_owed_back(): void
     {
         $return = $this->receive($this->createReturn($this->order('5000'), '3'));

@@ -12,7 +12,9 @@ import { useColumnVisibility, type ColumnDef } from '@/hooks/useColumnVisibility
 import PageHeader from '@/components/ui/PageHeader';
 import EmptyState from '@/components/ui/EmptyState';
 import { TablePager, TableShell } from '@/components/ui/TableShell';
-import StatusBadge from '@/components/ui/StatusBadge';
+import StatusBadge, { Badge } from '@/components/ui/StatusBadge';
+import { MoneyLines } from '@/components/finance/FinanceUi';
+import { ProgressBar } from '@/components/ui/FinanceVisuals';
 import { useI18n } from '@/i18n';
 import ApplicationShell from '@/layouts/ApplicationShell';
 import { formatBusinessDate, formatMoney } from '@/utils/format';
@@ -62,10 +64,12 @@ type Props = {
     unbilled?: UnbilledData | null;
     unbilledFilters: UnbilledFilters;
     unbilledPdfLayout: PdfLayout;
+    invoiceBlockers: Record<string, string>;
+    pendingCredit: Record<string, string>;
 };
-type CreditNoteRow = { id: number; credit_note_number: string | null; date: string; subtotal_excl_tax: string; discount_total: string; net_excl_tax: string; tax_total: string; total_incl_tax: string; reason: string; invoice_id: number; invoice_number: string | null; customer: string };
+type CreditNoteRow = { id: number; credit_note_number: string | null; date: string; subtotal_excl_tax: string; discount_total: string; net_excl_tax: string; tax_total: string; total_incl_tax: string; reason: string; invoice_id: number; invoice_number: string | null; customer: string; currency_code: string; sales_order_id: number; order_number: string | null; return_id: number | null; return_number: string | null; refund_due: string; refunded: string };
 
-export default function FinanceFacturation({ organization, period, periodLabel, storeId, stores, invoices, reconciliation, reconciliationOpen, counts, creditNotes, unbilled, unbilledFilters, unbilledPdfLayout, filters, can, pdfLayout }: Props) {
+export default function FinanceFacturation({ organization, period, periodLabel, storeId, stores, invoices, reconciliation, reconciliationOpen, counts, creditNotes, unbilled, unbilledFilters, unbilledPdfLayout, filters, can, pdfLayout, invoiceBlockers, pendingCredit }: Props) {
     const { t, locale } = useI18n();
     const path = useCurrentPath();
     const current = usePage().url;
@@ -93,10 +97,29 @@ export default function FinanceFacturation({ organization, period, periodLabel, 
     const cols = useColumnVisibility('finance.invoices.register', columns);
     const show = cols.isVisible;
     // A deduction never shows "-0,00": zero is shown as a plain zero.
-    const deduction = (value: string) => (Number(value) === 0 ? formatMoney(0) : `−${formatMoney(value)}`);
+    const deduction = (value: string, currency?: string) => (Number(value) === 0 ? formatMoney(0, currency) : `−${formatMoney(value, currency)}`);
     // The same labels as the status filter and the exports.
     const statusLabel = (status: NonNullable<InvoiceRow['settlement_status']>) => t(`fir.status.${status}`);
     const multi = (invoice: InvoiceRow) => (invoice.order_invoice_count ?? 1) > 1;
+    // Receipts are ORDER-level: a progress bar is only drawn when the order carries this single invoice, so its scope is exact.
+    const progress = (invoice: InvoiceRow) => !multi(invoice) && Number(invoice.net_total_incl_tax) > 0 && Number(invoice.outstanding) > 0 && Number(invoice.paid_amount) > 0
+        ? <ProgressBar value={invoice.paid_amount} max={invoice.net_total_incl_tax} label={t('ux08.inv.paidShare')} tone="positive" />
+        : null;
+    const origin = (note: CreditNoteRow) => (
+        <>
+            <Link className="hover:underline" href={withFinanceReturn(`/invoices/${note.invoice_id}`, current)}><bdi dir="ltr">{note.invoice_number ?? '—'}</bdi></Link>
+            {note.order_number && <> · <Link className="text-ink-muted hover:underline" href={withFinanceReturn(`/sales/orders/${note.sales_order_id}`, current)}><bdi dir="ltr">{note.order_number}</bdi></Link></>}
+            {note.return_id && <> · <Link className="text-ink-muted hover:underline" href={withFinanceReturn(`/sales/returns/${note.return_id}`, current)}><bdi dir="ltr">{note.return_number}</bdi></Link></>}
+        </>
+    );
+    /** A credit note reduces what is billed; money goes back only when an order-level obligation exists. */
+    const effect = (note: CreditNoteRow) => (
+        <span className="flex flex-col items-start gap-1">
+            {Number(note.refund_due) > 0 && <Badge size="sm" variant="warning">{t('ux08.cn.due')} <bdi dir="ltr">{formatMoney(note.refund_due, note.currency_code)}</bdi></Badge>}
+            {Number(note.refunded) > 0 && <Badge size="sm" variant="neutral">{t('ux08.cn.refunded')} <bdi dir="ltr">{formatMoney(note.refunded, note.currency_code)}</bdi></Badge>}
+            {Number(note.refund_due) <= 0 && Number(note.refunded) <= 0 && <Badge size="sm" variant="success">{t('ux08.cn.noRefund')}</Badge>}
+        </span>
+    );
     const settlement = (invoice: InvoiceRow) => invoice.settlement_status ?? invoice.status;
     const badge = (invoice: InvoiceRow) => (settlement(invoice) === 'settled_by_credit_note' || settlement(invoice) === 'settled_mixed' ? 'paid' : invoice.status);
     const htTitle = (invoice: InvoiceRow) => (invoice.subtotal_excl_tax && invoice.discount_total !== undefined ? t('p3.inv.htDetail').replace('{gross}', formatMoney(invoice.subtotal_excl_tax)).replace('{discount}', formatMoney(invoice.discount_total)) : undefined);
@@ -117,7 +140,7 @@ export default function FinanceFacturation({ organization, period, periodLabel, 
             <Head title={`${t('finance.billing.title')} — Finance`} />
             <PageHeader
                 title={t('finance.billing.title')}
-                description={`${organization.name} · ${periodLabel} · ${counts.invoices} ${t('p3.inv.countIssued')} · ${counts.credit_notes} ${t('p3.inv.countCredit')} — ${t('finance.billing.currentDocumentHelp')}`}
+                description={`${organization.name} · ${periodLabel}`}
                 actions={
                     section === 'invoices' && can.export ? (
                         <InvoiceRegisterExport period={period} monthText={monthText} storeId={storeId} storeName={store?.name ?? null} filters={filters} total={invoices.total} layout={pdfLayout} />
@@ -131,6 +154,13 @@ export default function FinanceFacturation({ organization, period, periodLabel, 
             <FinanceFilters path={path} extra={(next) => ({ section, ...filterParams(filters, next !== period), ...unbilledParams(unbilledFilters, next !== period) })} period={period} storeId={storeId} stores={stores} />
 
             {section !== 'unbilled' && <BillingReconciliation data={reconciliation} monthText={monthText} storeText={store?.name ?? t('ux21.scope.allStores')} initiallyOpen={reconciliationOpen} />}
+            {section !== 'unbilled' && Object.keys(pendingCredit).length > 0 && (
+                <p className="-mt-2 mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-field border border-warning/30 bg-warning-soft px-3 py-2 text-[13px] text-warning" data-testid="pending-credit">
+                    <span>{t('ux08.pending')}</span>
+                    <MoneyLines strong amounts={Object.entries(pendingCredit).map(([currency, value]) => ({ currency, value }))} />
+                    <Link href="/sales/returns?financial=pending" className="underline underline-offset-4">{t('ux08.pending.open')}</Link>
+                </p>
+            )}
             {section === 'invoices' && (
                 <>
             <InvoiceRegisterToolbar path={path} period={period} filters={filters} />
@@ -163,6 +193,7 @@ export default function FinanceFacturation({ organization, period, periodLabel, 
                             {show('collected') && <th className="num px-3 py-2.5" title={t('ux21.col.collectedHelp')}>{t('ux21.col.collected')}</th>}
                             <th className="num px-3 py-2.5" title={t('ux21.col.remainingHelp')}>{t('ux21.col.remaining')}</th>
                             <th className="px-3 py-2.5">{t('common.status')}</th>
+                            <th className="px-3 py-2.5"><span className="sr-only">{t('common.actions')}</span></th>
                         </tr>
                     </thead>
                     <tbody>
@@ -180,12 +211,15 @@ export default function FinanceFacturation({ organization, period, periodLabel, 
                                 {show('credits') && <td className="num px-3 py-2.5 text-danger" dir="ltr">{deduction(invoice.credited_amount)}</td>}
                                 <td className="num px-3 py-2.5 font-medium" dir="ltr">{formatMoney(invoice.net_total_incl_tax)}</td>
                                 {show('collected') && <td className="num px-3 py-2.5 text-ink-muted" dir="ltr">{formatMoney(invoice.paid_amount)}</td>}
-                                <td className={`num px-3 py-2.5 font-semibold ${Number(invoice.outstanding) > 0 ? 'text-ink' : 'text-ink-faint'}`} dir="ltr">{formatMoney(invoice.outstanding)}{multi(invoice) && <span className="block text-[11px] font-normal text-warning" title={t('ux21.col.multiHelp')}>{t('ux21.col.multi')}</span>}</td>
+                                <td className={`num px-3 py-2.5 font-semibold ${Number(invoice.outstanding) > 0 ? 'text-ink' : 'text-ink-faint'}`} dir="ltr">{formatMoney(invoice.outstanding)}{multi(invoice) && <span className="block text-[11px] font-normal text-warning" title={t('ux21.col.multiHelp')}>{t('ux21.col.multi')}</span>}<span className="mt-1 block w-36 text-start font-normal">{progress(invoice)}</span></td>
                                 <td className="px-3 py-2.5 text-ink-muted">
                                     <StatusBadge status={badge(invoice)}>{statusLabel(settlement(invoice))}</StatusBadge>
                                     {invoice.status === 'paid' && invoice.fully_paid_at && (
                                         <span className="block text-[11px] text-ink-faint">{formatBusinessDate(invoice.fully_paid_at)}</span>
                                     )}
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-2.5 text-end">
+                                    <a href={`/invoices/${invoice.id}/pdf`} target="_blank" rel="noreferrer" className="text-[13px] font-medium underline underline-offset-4" aria-label={`PDF ${invoice.invoice_number}`}>PDF</a>
                                 </td>
                             </tr>
                         ))}
@@ -250,35 +284,53 @@ export default function FinanceFacturation({ organization, period, periodLabel, 
                     <p className="mb-2 text-[13px] font-medium text-ink">{t('ux21.scope.creditNotes').replace('{month}', monthText)}</p>
                     <TableShell
                         label={t('fc.inv.s.creditNotes')}
+                        className="hidden md:block"
                         state={!creditNotes || creditNotes.data.length === 0 ? 'empty' : 'ready'}
                         emptyTitle={t('fc2.inv.noCreditNotes')}
                         footer={creditNotes && creditNotes.data.length > 0 ? <TablePager links={creditNotes.links} from={creditNotes.from} to={creditNotes.to} total={creditNotes.total} /> : undefined}
                     >
-                        <table className="erp-table min-w-[960px]">
+                        <table className="erp-table min-w-[820px]">
                             <thead>
                                 <tr>
-                                    <th className="px-4 py-2.5">{t('fc2.inv.creditNoteNumber')}</th><th className="px-4 py-2.5">{t('common.date')}</th><th className="px-4 py-2.5">{t('common.customer')}</th>
-                                    <th className="px-4 py-2.5">{t('finance.billing.invoiceNumber')}</th><th className="num px-4 py-2.5">{t('p3.inv.htNet')}</th><th className="num px-4 py-2.5">{t('fc2.tva')}</th><th className="num px-4 py-2.5">{t('fc.acct.ttc')}</th>
+                                    <th className="px-3 py-2.5">{t('fc2.inv.creditNoteNumber')}</th><th className="px-3 py-2.5">{t('common.customer')}</th><th className="px-3 py-2.5">{t('ux08.cn.origin')}</th>
+                                    <th className="px-3 py-2.5">{t('creditNotes.reason')}</th><th className="num px-3 py-2.5">{t('fc.acct.ttc')}</th><th className="px-3 py-2.5">{t('ux08.cn.effect')}</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {(creditNotes?.data ?? []).map((note) => (
                                     <tr key={note.id}>
-                                        <td className="px-4 py-2.5 font-medium"><Link className="bidi-isolate hover:underline" dir="ltr" href={withFinanceReturn(`/credit-notes/${note.id}`, current)}>{note.credit_note_number ?? '—'}</Link></td>
-                                        <td className="px-4 py-2.5 text-ink-muted">{formatBusinessDate(note.date)}</td>
-                                        <td className="px-4 py-2.5">{note.customer}</td>
-                                        <td className="px-4 py-2.5"><Link href={withFinanceReturn(`/invoices/${note.invoice_id}`, current)}>{note.invoice_number ?? '—'}</Link></td>
-                                        <td className="num px-4 py-2.5" dir="ltr">{formatMoney(note.net_excl_tax)}</td>
-                                        <td className="num px-4 py-2.5" dir="ltr">{formatMoney(note.tax_total)}</td>
-                                        <td className="num px-4 py-2.5 text-danger" dir="ltr">{deduction(note.total_incl_tax)}</td>
+                                        <td className="whitespace-nowrap px-3 py-2.5"><Link className="bidi-isolate font-medium hover:underline" dir="ltr" href={withFinanceReturn(`/credit-notes/${note.id}`, current)}>{note.credit_note_number ?? '—'}</Link><span className="block text-[12px] text-ink-faint">{formatBusinessDate(note.date)}</span></td>
+                                        <td className="max-w-48 px-3 py-2.5"><bdi className="block truncate">{note.customer}</bdi></td>
+                                        <td className="whitespace-nowrap px-3 py-2.5 text-[13px]">{origin(note)}</td>
+                                        <td className="max-w-56 px-3 py-2.5 text-[13px] text-ink-muted"><span className="block truncate" title={note.reason}>{note.reason}</span></td>
+                                        <td className="num whitespace-nowrap px-3 py-2.5 font-medium" dir="ltr" title={`${t('p3.inv.htNet')} ${formatMoney(note.net_excl_tax, note.currency_code)} · ${t('fc2.tva')} ${formatMoney(note.tax_total, note.currency_code)}`}>{deduction(note.total_incl_tax, note.currency_code)}</td>
+                                        <td className="px-3 py-2.5">{effect(note)}</td>
                                     </tr>
                                 ))}
                             </tbody>
                         </table>
                     </TableShell>
+                    <ul className="space-y-2 md:hidden">
+                        {(creditNotes?.data ?? []).length === 0 && <EmptyState compact title={t('fc2.inv.noCreditNotes')} />}
+                        {(creditNotes?.data ?? []).map((note) => (
+                            <li key={note.id} className="surface-card p-3">
+                                <div className="flex items-start justify-between gap-3">
+                                    <div className="min-w-0">
+                                        <Link className="bidi-isolate text-sm font-semibold" dir="ltr" href={withFinanceReturn(`/credit-notes/${note.id}`, current)}>{note.credit_note_number ?? '—'}</Link>
+                                        <p className="truncate text-[13px] text-ink-muted">{note.customer} · {formatBusinessDate(note.date)}</p>
+                                    </div>
+                                    <p className="shrink-0 text-sm font-semibold" dir="ltr">{deduction(note.total_incl_tax, note.currency_code)}</p>
+                                </div>
+                                <p className="mt-1 text-[13px]">{origin(note)}</p>
+                                <p className="truncate text-[12px] text-ink-muted">{note.reason}</p>
+                                <div className="mt-2">{effect(note)}</div>
+                            </li>
+                        ))}
+                    </ul>
+                    {creditNotes && creditNotes.data.length > 0 && <div className="md:hidden"><TablePager links={creditNotes.links} from={creditNotes.from} to={creditNotes.to} total={creditNotes.total} /></div>}
                 </>
             )}
-            {section === 'unbilled' && unbilled && <UnbilledRegister path={path} period={period} monthText={monthText} filters={unbilledFilters} data={unbilled} />}
+            {section === 'unbilled' && unbilled && <UnbilledRegister path={path} period={period} monthText={monthText} filters={unbilledFilters} data={unbilled} blockers={invoiceBlockers} />}
         </ApplicationShell>
     );
 }
