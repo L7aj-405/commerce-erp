@@ -86,9 +86,9 @@ export default function FinanceClientsAccounts({ customers, filters, can, financ
 
     return (
         <ApplicationShell wide>
-            <Head title={`${t('fc.accounts.title')} — Finance`} />
+            <Head title={`${t('nav.fin.clients')} — Finance`} />
             <PageHeader
-                title={t('fc.accounts.title')}
+                title={t('nav.fin.clients')}
                 description={t('fc2.accounts.description')}
                 actions={
                     can.export ? (

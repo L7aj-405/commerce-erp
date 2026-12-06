@@ -6,6 +6,7 @@ import FinanceReturnLink from '@/components/shell/FinanceReturnLink';
 import HeaderTabs from '@/components/shell/HeaderTabs';
 import MobileNav from '@/components/shell/MobileNav';
 import PageShortcuts from '@/components/shell/PageShortcuts';
+import PhoneGroupTabs from '@/components/shell/PhoneGroupTabs';
 import { headerMode, SINGLE_ROW_MIN } from '@/components/shell/shellLogic';
 import type { HeaderMode } from '@/components/shell/shellLogic';
 import CommandPalette from '@/components/shell/CommandPalette';
@@ -437,6 +438,7 @@ export default function ApplicationShell({
                             <div className="max-md:hidden">
                                 <Breadcrumbs crumbs={breadcrumbs} />
                             </div>
+                            {phone && activeGroup?.key === 'finance-clients' && <PhoneGroupTabs group={activeGroup} activeHref={activeMatch?.item.href} />}
                             <PageShortcuts items={shortcuts} />
                             {children}
                         </main>

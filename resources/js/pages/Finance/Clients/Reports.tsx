@@ -64,8 +64,8 @@ export default function FinanceClientsReports({ organization, period, periodLabe
 
     return (
         <ApplicationShell wide>
-            <Head title={`${t('fc.reports.title')} — Finance`} />
-            <PageHeader title={t('fc.reports.title')} description={`${organization.name} · ${periodLabel} — ${t('fc.reports.description')}`} />
+            <Head title={`${t('nav.fin.reports')} — Finance`} />
+            <PageHeader title={t('nav.fin.reports')} description={`${organization.name} · ${periodLabel} — ${t('fc.reports.description')}`} />
             <ParentTabs group="reports" active={section} />
             <FinanceFilters path="/finance/clients/rapports" extra={{ section }} period={period} storeId={storeId} stores={stores} />
 

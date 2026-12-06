@@ -132,8 +132,8 @@ export default function FinanceEncaissements({ organization, period, periodLabel
 
     return (
         <ApplicationShell wide>
-            <Head title={`${t('finance.collections.title')} — Finance`} />
-            <PageHeader title={t('finance.collections.title')} description={`${organization.name} · ${periodLabel}`} actions={<>{canListPayments && <ButtonLink href="/payments" size="sm" variant="outline">{t('nav.customerPayments')}</ButtonLink>}{can.newSettlement && <NewPayment customers={settlementCustomers} />}</>} />
+            <Head title={`${t('nav.fin.payments')} — Finance`} />
+            <PageHeader title={t('nav.fin.payments')} description={`${organization.name} · ${periodLabel}`} actions={<>{canListPayments && <ButtonLink href="/payments" size="sm" variant="outline">{t('nav.customerPayments')}</ButtonLink>}{can.newSettlement && <NewPayment customers={settlementCustomers} />}</>} />
             <ParentTabs group="collections" active={section} />
             <FinanceFilters path={path} extra={section === 'refunds' ? { section, ...(refundView === 'obligations' ? { view: 'obligations' } : {}) } : filterExtra} period={period} storeId={storeId} stores={stores}
                 position={section === 'refunds' && refundView === 'obligations' ? position : undefined}>

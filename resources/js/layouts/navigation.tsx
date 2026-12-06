@@ -21,8 +21,8 @@ export type NavItem = {
     permission?: string | string[];
     /** Extra permissions that must ALL be held too (the server enforces the same AND). */
     alsoRequires?: string | string[];
-    /** Hidden when the user holds this permission (a narrower entry superseded by a richer one). */
-    hideWith?: string;
+    /** Hidden when the user holds this permission (a narrower entry superseded by a richer one); a list means "holds ALL of them". */
+    hideWith?: string | string[];
     /** Legacy / sibling URLs that belong to this entry: active-state, breadcrumbs and deep links only (never listed twice). */
     aliases?: string[];
     needsStore?: boolean;
@@ -189,17 +189,19 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
             shortLabel: t('nav.ia.financeClientsShort'),
             icon: <IconWallet />,
             items: [
-                // Relocated pages (advances, instruments, credit, journal) stay reachable under their own URLs through the
-                // page tabs of their parent; they are aliases so the active state and breadcrumbs follow.
-                { href: '/finance/clients', label: t('nav.ia.summary'), permission: 'finance.view', icon: <IconChart /> },
-                { href: '/finance/clients/comptes', label: t('nav.ia.accounts'), permission: 'finance.view', alsoRequires: 'customers.view', icon: <IconUsers /> },
-                { href: '/finance/clients/facturation', aliases: ['/finance/facturation'], label: t('nav.ia.invoicing'), permission: 'finance.view', icon: <IconInvoice /> },
-                { href: '/finance/clients/encaissements', aliases: ['/finance/encaissements', '/payments', '/finance/clients/avances', '/finance/clients/instruments', '/finance/ca-encaisse'], label: t('nav.collections'), permission: 'finance.view', icon: <IconCoinsIn /> },
+                // UX-R04: five destinations. Relocated pages (advances, instruments, credit, journal, receivables, reminders)
+                // stay reachable under their own URLs; they are aliases so the active state and breadcrumbs follow.
+                { href: '/finance/clients', label: t('nav.fin.home'), permission: 'finance.view', icon: <IconChart /> },
+                // Clients = customer accounts + collection (receivables). Members without customers.view keep the receivables
+                // entry under the same label; the controllers still authorize every page independently.
+                { href: '/finance/clients/comptes', aliases: ['/finance/clients/creances', '/finance/creances', '/finance/clients/credit'], label: t('nav.fin.clients'), permission: 'finance.view', alsoRequires: 'customers.view', icon: <IconUsers /> },
+                { href: '/finance/clients/creances', aliases: ['/finance/creances', '/finance/clients/credit'], label: t('nav.fin.clients'), permission: ['finance.view', 'finance.receivables.view'], hideWith: ['finance.view', 'customers.view'], icon: <IconClockCoins /> },
+                { href: '/finance/clients/encaissements', aliases: ['/finance/encaissements', '/payments', '/finance/clients/avances', '/finance/clients/instruments', '/finance/ca-encaisse'], label: t('nav.fin.payments'), permission: 'finance.view', icon: <IconCoinsIn /> },
                 // A cashier-level user (payments.view, no finance.view) keeps their direct entry to the
-                // store-scoped payments list; Finance users reach it from "Encaissements".
+                // store-scoped payments list; Finance users reach it from "Paiements".
                 { href: '/payments', testMode: true, label: t('nav.customerPayments'), permission: 'payments.view', hideWith: 'finance.view', needsStore: true, icon: <IconWallet /> },
-                { href: '/finance/clients/creances', aliases: ['/finance/creances', '/finance/clients/credit'], label: t('nav.ia.receivables'), permission: ['finance.view', 'finance.receivables.view'], icon: <IconClockCoins /> },
-                { href: '/finance/clients/rapports', aliases: ['/finance/ventes', '/finance/clients/journal', '/finance/journal'], label: t('nav.ia.reports'), permission: 'finance.view', icon: <IconTrending /> },
+                { href: '/finance/clients/facturation', aliases: ['/finance/facturation'], label: t('nav.ia.invoicing'), permission: 'finance.view', icon: <IconInvoice /> },
+                { href: '/finance/clients/rapports', aliases: ['/finance/ventes', '/finance/clients/journal', '/finance/journal'], label: t('nav.fin.reports'), permission: 'finance.view', icon: <IconTrending /> },
             ],
         },
         {
@@ -345,7 +347,7 @@ export function visibleNavGroups(groups: NavGroup[], tenant: Tenant, restricted 
         hasPermission(tenant, item.permission) &&
         [item.alsoRequires ?? []].flat().every(holds) &&
         // The richer entry supersedes it only where that entry is served: Test Mode closes Finance reporting.
-        (!item.hideWith || restricted || !holds(item.hideWith)) &&
+        (!item.hideWith || restricted || ![item.hideWith].flat().every(holds)) &&
         (!item.needsStore || tenant.store !== null) &&
         (!item.organizationAdmin || Boolean(tenant.administers_mcp)) &&
         (!restricted || Boolean(item.testMode));

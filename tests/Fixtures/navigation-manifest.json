@@ -437,9 +437,10 @@
   },
   {
     "kind": "page",
-    "href": "/finance/clients/facturation",
+    "href": "/finance/clients/creances",
     "anyOf": [
-      "finance.view"
+      "finance.view",
+      "finance.receivables.view"
     ],
     "allOf": [],
     "needsStore": false,
@@ -470,10 +471,9 @@
   },
   {
     "kind": "page",
-    "href": "/finance/clients/creances",
+    "href": "/finance/clients/facturation",
     "anyOf": [
-      "finance.view",
-      "finance.receivables.view"
+      "finance.view"
     ],
     "allOf": [],
     "needsStore": false,
