@@ -69,6 +69,7 @@ export default function FinanceClientsAdvances({ organization, advances, helpers
                 }
             />
             <ParentTabs group="collections" active="advances" />
+            <p className="mb-2 inline-flex items-center gap-2 rounded-field border border-line bg-raised px-2.5 py-1 text-[12px] text-ink-muted">{t('ux20.adv.scope')}</p>
             <details className="mb-3 text-[13px] text-ink-muted">
                 <summary className="cursor-pointer select-none font-medium text-ink">{t('ux20.adv.legendTitle')}</summary>
                 <ul className="mt-2 list-disc space-y-1 ps-5">

@@ -123,6 +123,9 @@ class FinanceCustomerMovementRegister
             ->when($store, fn ($q) => $q->where('p.store_id', $store->getKey()))
             ->whereDate('p.payment_date', '>=', $period->start->toDateString())->whereDate('p.payment_date', '<=', $period->end->toDateString())
             ->when($f['method'], fn ($q, $m) => $q->where('p.method', $m))->when($f['financial_account_id'], fn ($q, $a) => $q->where('p.financial_account_id', $a))
+            // Same classification as the posted register: a payment without customer is an order collection, with a customer a customer settlement (« avance »).
+            ->when($f['type'] === 'collection', fn ($q) => $q->whereNull('p.customer_id'))->when($f['type'] === 'advance', fn ($q) => $q->whereNotNull('p.customer_id'))
+            ->when($f['type'] === 'refund', fn ($q) => $q->whereRaw('1 = 0'))
             ->when($like, fn ($q) => $q->where(fn ($w) => $w->where('p.payment_number', 'like', $like)->orWhere('p.external_reference', 'like', $like)
                 ->orWhereIn('p.customer_id', DB::table('customers')->where('organization_id', $organization->getKey())->where('display_name', 'like', $like)->select('id'))
                 ->orWhereIn('p.id', DB::table('payment_allocations as pa')->join('sales_orders as so', 'so.id', '=', 'pa.sales_order_id')->where('pa.organization_id', $organization->getKey())
@@ -395,6 +398,13 @@ class FinanceCustomerMovementRegister
                 'status_label' => 'Comptabilisé',
                 'reason' => $row->reason ?: null,
                 'external_reference' => $row->external_reference ?: null,
+                // UX-20 acceptance: ORIGINAL NATURE (how it was received) is kept apart from the CURRENT ALLOCATION STATE (what it settles today).
+                // `type` / `type_label` keep their historical meaning (accounting exports); these keys are additive and display-only.
+                'nature' => $isPayment ? ($row->movement_type === 'advance' ? 'customer_settlement' : 'order_payment') : null,
+                'allocation_state' => $isPayment ? (Decimal::compare($allocated, '0.0000') <= 0 ? 'unallocated' : (Decimal::compare($allocated, $amount) >= 0 ? 'allocated' : 'partial')) : null,
+                'allocated' => $isPayment ? $allocated : null,
+                // Received before any issued invoice exists on the settled order(s): still an order receipt, not an advance.
+                'pre_invoice' => $isPayment && $alloc->isNotEmpty() && collect($orderIds)->every(fn ($id) => ($invoices->get((int) $id) ?? collect())->isEmpty()),
                 'unallocated' => $row->movement_type === 'advance' ? Decimal::subtract($amount, $allocated) : null,
                 // A cheque booked straight as a Payment skips the cheque lifecycle (see docs): flagged, never reclassified.
                 'instrument_note' => $isPayment && $row->method === 'cheque'

@@ -20,6 +20,7 @@ type Movement = {
     id: string; reference: string; date: string; type: 'collection' | 'advance'; type_label: string; customer: string; customer_id: number | null; payment_id: number;
     orders: { id: number; number: string }[]; invoices: { id: number; number: string }[]; method_label: string; account: string; incoming: string; currency_code: string;
     external_reference: string | null; unallocated: string | null; instrument_note: string | null;
+    nature: 'order_payment' | 'customer_settlement' | null; allocation_state: 'allocated' | 'partial' | 'unallocated' | null; allocated: string | null; pre_invoice: boolean;
 };
 type Reversed = { id: number; reference: string; date: string; method_label: string; amount: string; currency_code: string; account: string; customer: string; customer_id: number | null; reversed_at: string | null; reason: string | null };
 type RefundRow = {
@@ -57,6 +58,22 @@ type Props = {
     settlementCustomers: { id: number; display_name: string }[];
     can: { newSettlement: boolean; accounts: boolean };
 };
+
+/** Original nature (how the money arrived) and current allocation state (what it settles today) are two separate facts. */
+function NatureCell({ m }: { m: Movement }) {
+    const { t } = useI18n();
+    const rest = Number(m.unallocated ?? 0) > 0 ? m.unallocated! : String(Math.max(0, Number(m.incoming) - Number(m.allocated ?? 0)).toFixed(4));
+    const alloc = m.allocation_state === 'allocated' ? t('ux20.reg.alloc.allocated')
+        : m.allocation_state === 'partial' ? t('ux20.reg.alloc.partial').replace('{amount}', formatMoney(rest, m.currency_code))
+            : t('ux20.reg.alloc.unallocated').replace('{amount}', formatMoney(m.incoming, m.currency_code));
+    const tone = m.allocation_state === 'allocated' ? 'positive' : m.allocation_state === 'partial' ? 'warning' : 'info';
+    return (
+        <div className="flex flex-col items-start gap-1">
+            <DocBadge tone={m.nature === 'customer_settlement' ? 'info' : 'neutral'}>{m.nature === 'customer_settlement' ? t('ux20.reg.type.advance') : t('ux20.reg.type.collection')}</DocBadge>
+            <span className={`text-[12px] ${tone === 'positive' ? 'text-success' : tone === 'warning' ? 'text-warning' : 'text-ink-muted'}`}>{alloc}{m.pre_invoice ? ` · ${t('ux20.reg.preInvoice')}` : ''}</span>
+        </div>
+    );
+}
 
 /** One start action: pick the customer and land directly on the (already open) settlement form of their account. */
 function NewPayment({ customers }: { customers: { id: number; display_name: string }[] }) {
@@ -136,13 +153,12 @@ export default function FinanceEncaissements({ organization, period, periodLabel
             </FinanceFilters>
 
             {section === 'settlements' && registerTotals && (
-                <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                     {reversedView ? (
                         <MetricCard level="secondary" label={t('ux20.reg.kpi.reversed')} value={String(registerTotals.reversed_count)} helper={t('ux20.reg.kpi.reversedHelp')} tone="warning" />
                     ) : (
                         <>
-                            <MetricCard level="secondary" label={t('ux20.reg.kpi.gross')} value={formatMoney(registerTotals.gross)} tone="positive" />
-                            <MetricCard level="secondary" label={t('ux20.reg.kpi.count')} value={String(registerTotals.count)} />
+                            <MetricCard level="secondary" label={t('ux20.reg.kpi.gross')} value={formatMoney(registerTotals.gross)} helper={`${registerTotals.count} ${t('ux20.reg.kpi.count').toLowerCase()}`} tone="positive" />
                             <MetricCard level="secondary" label={t('ux20.reg.kpi.advances')} value={formatMoney(registerTotals.advances)} tone="forecast" />
                             <MetricCard level="secondary" label={t('ux20.reg.kpi.reversed')} value={String(registerTotals.reversed_count)} helper={t('ux20.reg.kpi.reversedHelp')} href={`${path}?${new URLSearchParams({ ...scope, status: 'reversed' }).toString()}`} />
                         </>
@@ -178,7 +194,7 @@ export default function FinanceEncaissements({ organization, period, periodLabel
                             </table>
                         ) : (
                             <table className="erp-table min-w-[960px] text-sm">
-                                <thead><tr><th className="px-3 py-2.5">{t('common.date')}</th><th className="px-3 py-2.5">{t('common.reference')}</th><th className="px-3 py-2.5">{t('common.customer')}</th><th className="px-3 py-2.5">{t('ux20.reg.type')}</th>
+                                <thead><tr><th className="px-3 py-2.5">{t('common.date')}</th><th className="px-3 py-2.5">{t('common.reference')}</th><th className="px-3 py-2.5">{t('common.customer')}</th><th className="px-3 py-2.5" title={t('ux20.reg.natureHelp')}>{t('ux20.reg.type')} · {t('ux20.reg.alloc')}</th>
                                     <th className="px-3 py-2.5">{t('finance.collections.order')}</th><th className="px-3 py-2.5">{t('finance.collections.methodAccount')}</th><th className="num px-3 py-2.5">{t('common.amount')}</th></tr></thead>
                                 <tbody>{(rows as Movement[]).map((m) => (
                                     <tr key={m.id}>
@@ -187,8 +203,7 @@ export default function FinanceEncaissements({ organization, period, periodLabel
                                             {m.external_reference && <p className="text-[12px] text-ink-faint" dir="ltr">{m.external_reference}</p>}
                                             {m.instrument_note && <p className="text-[12px] text-ink-faint">{m.instrument_note}</p>}</td>
                                         <td className="px-3 py-2">{customerLink(m.customer, m.customer_id)}</td>
-                                        <td className="px-3 py-2"><DocBadge tone={m.type === 'advance' ? 'info' : 'positive'}>{m.type === 'advance' ? t('ux20.reg.type.advance') : t('ux20.reg.type.collection')}</DocBadge>
-                                            {m.type === 'advance' && m.unallocated !== null && <p className="mt-0.5 text-[12px] text-ink-muted">{Number(m.unallocated) > 0 ? t('ux20.reg.unallocated').replace('{amount}', formatMoney(m.unallocated, m.currency_code)) : t('ux20.reg.fullyAllocated')}</p>}</td>
+                                        <td className="px-3 py-2"><NatureCell m={m} /></td>
                                         <td className="px-3 py-2 text-[13px]">
                                             {m.orders.length === 0 && m.invoices.length === 0 ? <span className="text-ink-faint">—</span> : <>
                                                 {m.orders.map((o) => <Link key={o.id} className="me-2 hover:underline" href={withFinanceReturn(`/sales/orders/${o.id}`, current)}>{o.number}</Link>)}
@@ -216,7 +231,7 @@ export default function FinanceEncaissements({ organization, period, periodLabel
                                                 <p className="metric-value shrink-0 text-sm font-semibold" dir="ltr">{formatMoney(reversedView ? rev.amount : m.incoming, r.currency_code)}</p>
                                             </div>
                                             <p className="mt-1 text-[12px] text-ink-muted">{formatBusinessDate(r.date)} · {r.method_label}{!reversedView && <> · {m.account}</>}</p>
-                                            {!reversedView && <p className="mt-1"><DocBadge tone={m.type === 'advance' ? 'info' : 'positive'}>{m.type === 'advance' ? t('ux20.reg.type.advance') : t('ux20.reg.type.collection')}</DocBadge></p>}
+                                            {!reversedView && <div className="mt-1"><NatureCell m={m} /></div>}
                                         </li>
                                     );
                                 })}</ul>
@@ -286,7 +301,7 @@ export default function FinanceEncaissements({ organization, period, periodLabel
                                     <tr key={refund.id}>
                                         <td className="bidi-isolate px-4 py-2.5 font-medium text-ink" dir="ltr">{refund.refund_number}</td>
                                         <td className="px-4 py-2.5 text-ink-muted">{formatBusinessDate(refund.refund_date)}</td>
-                                        <td className="px-4 py-2.5 text-ink-muted">{refund.original_payment?.payment_number ?? '—'}</td>
+                                        <td className="px-4 py-2.5">{refund.original_payment ? <Link className="bidi-isolate hover:underline" dir="ltr" href={withFinanceReturn(`/payments/${refund.original_payment.id}`, current)}>{refund.original_payment.payment_number}</Link> : '—'}</td>
                                         <td className="px-4 py-2.5 text-ink-muted">{label(paymentMethodLabel, refund.method)} · {refund.financial_account?.name ?? '—'}</td>
                                         <td className="px-4 py-2.5">{refund.order ? <Link href={withFinanceReturn(`/sales/orders/${refund.order.id}`, current)}>{refund.order.order_number}</Link> : '—'}</td>
                                         <td className="px-4 py-2.5 text-ink-muted">{refund.reason}</td>
