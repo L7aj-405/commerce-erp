@@ -28,7 +28,7 @@ export function useSection<T extends string>(keys: readonly T[], fallback: T): T
 export type SectionDef = { key: string; label: string; /** Explicit destination when the section is a different page. */ href?: string };
 
 /** Compact tab strip: each tab is a real link (keyboard + middle-click friendly) that keeps month / store filters. */
-export function SectionTabs({ sections, active, label }: { sections: SectionDef[]; active: string; label: string }) {
+export function SectionTabs({ sections, active, label, fit = false }: { sections: SectionDef[]; active: string; label: string; /** Few short tabs: share the width instead of scrolling sideways. */ fit?: boolean }) {
     const path = useCurrentPath();
     const params = useQueryParams();
     const hrefFor = (key: string) => {
@@ -38,18 +38,18 @@ export function SectionTabs({ sections, active, label }: { sections: SectionDef[
         return `${path}?${next.toString()}`;
     };
     return (
-        <nav aria-label={label} className="mb-4 overflow-x-auto overflow-y-hidden border-b border-line">
-            <ul className="flex min-w-max gap-1">
+        <nav aria-label={label} className={`mb-4 border-b border-line ${fit ? '' : 'overflow-x-auto overflow-y-hidden'}`}>
+            <ul className={fit ? 'flex gap-0.5 sm:gap-1' : 'flex min-w-max gap-1'}>
                 {sections.map((section) => {
                     const isActive = section.key === active;
                     return (
-                        <li key={section.key}>
+                        <li key={section.key} className={fit ? 'min-w-0 flex-1 sm:flex-none' : undefined}>
                             <Link
                                 href={section.href ?? hrefFor(section.key)}
                                 preserveState
                                 preserveScroll
                                 aria-current={isActive ? 'page' : undefined}
-                                className={`-mb-px inline-flex h-10 items-center border-b-2 px-3.5 text-sm font-medium transition-soft ${
+                                className={`-mb-px inline-flex h-10 items-center justify-center border-b-2 text-sm font-medium transition-soft ${fit ? 'w-full px-1.5 text-[13px] sm:w-auto sm:px-3.5 sm:text-sm' : 'px-3.5'} ${
                                     isActive ? 'border-ink text-ink' : 'border-transparent text-ink-muted hover:text-ink'
                                 }`}
                             >

@@ -38,10 +38,10 @@ class CustomerRemindersController extends Controller
         $vars = $this->variables($organization, $customer, $request, $positions);
         // Operational reminders always use the organization's CURRENT business date (never the historical reporting month).
         if (! $this->hasOverdue($vars)) {
-            return response()->json(['message' => 'Aucun montant échu à la date du '.$vars['business_date'].' : aucune relance de retard à générer.', 'business_date' => $vars['business_date']], 422);
+            return response()->json(['message' => 'Aucun montant échu à la date du '.CustomerReminderTemplates::formatDate((string) $vars['business_date']).' : aucune relance de retard à générer.', 'business_date' => $vars['business_date']], 422);
         }
 
-        return response()->json(['message' => $templates->render($organization, $data['template'], $data['language'], $vars), 'business_date' => $vars['business_date'], 'amount' => $vars['amount'], 'currency' => $vars['currency']]);
+        return response()->json(['message' => $templates->render($organization, $data['template'], $data['language'], $vars), 'business_date' => $vars['business_date'], 'amount' => $vars['amount'], 'amount_formatted' => CustomerReminderTemplates::formatAmount((string) $vars['amount']), 'currency' => $vars['currency']]);
     }
 
     public function followUp(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard, CustomerReminderTemplates $templates, CustomerFinancialPositionService $positions, SaveFollowUpAction $followUps, AuditLogger $audit): RedirectResponse
@@ -55,7 +55,7 @@ class CustomerRemindersController extends Controller
         $this->authorize('view', $customer);
         $vars = $this->variables($organization, $customer, $request, $positions);
         if (! $this->hasOverdue($vars)) {
-            throw ValidationException::withMessages(['customer_id' => 'Aucun montant échu à la date du '.$vars['business_date'].' : aucune relance de retard à enregistrer.']);
+            throw ValidationException::withMessages(['customer_id' => 'Aucun montant échu à la date du '.CustomerReminderTemplates::formatDate((string) $vars['business_date']).' : aucune relance de retard à enregistrer.']);
         }
         $message = $templates->render($organization, $data['template'], $data['language'], $vars);
         $due = Carbon::parse(BusinessTime::today($organization))->addDays((int) ($data['due_in_days'] ?? 0))->toDateString();

@@ -33,7 +33,7 @@ final class CustomerCollectionForecast
     /**
      * @return array{today:string, by_currency:array<string,array<string,string>>, installments:list<array<string,mixed>>, instruments:list<array<string,mixed>>, truncated:bool}
      */
-    public function build(Organization $organization, ?Store $store, Carbon $today, ?int $customerId = null): array
+    public function build(Organization $organization, ?Store $store, Carbon $today, ?int $customerId = null, bool $withDetails = false): array
     {
         $organizationId = (int) $organization->getKey();
         $query = $this->receivables->orderExposureQuery($organization, Carbon::parse('2999-12-31'), $store)->reorder()->orderBy('sales_orders.id');
@@ -54,6 +54,12 @@ final class CustomerCollectionForecast
 
         $by = [];
         $rows = [];
+        $details = [];
+        // UX-22: every amount added to a bucket is recorded ONCE here, in the same statement, so the detail rows always add up to the bucket totals.
+        $detail = function (string $currency, string $bucket, string $source, string $date, string $amount, object $order) use (&$details, $names): void {
+            $details[] = ['bucket' => $bucket, 'source' => $source, 'customer_id' => $order->customer_id, 'customer' => $names[$order->customer_id] ?? '—', 'order_id' => $order->id,
+                'order_number' => $order->order_number, 'date' => $date, 'amount' => $amount, 'currency_code' => $currency];
+        };
         foreach ($orders as $order) {
             $currency = (string) $order->currency_code;
             $remaining = $this->money($order->outstanding_raw);
@@ -74,6 +80,7 @@ final class CustomerCollectionForecast
                     if (Decimal::compare($outstanding, '0') > 0) {
                         $date = substr((string) $installment->due_date, 0, 10);
                         $by[$currency][$this->bucket($date, $today)] = Decimal::add($by[$currency][$this->bucket($date, $today)], $outstanding);
+                        $detail($currency, $this->bucket($date, $today), 'installment', $date, $outstanding, $order);
                         $left = Decimal::subtract($left, $outstanding);
                         $rows[] = ['customer_id' => $order->customer_id, 'customer' => $names[$order->customer_id] ?? '—', 'order_id' => $order->id, 'order_number' => $order->order_number,
                             'sequence' => (int) $installment->sequence, 'due_date' => $date, 'amount' => $amount, 'outstanding' => $outstanding, 'currency_code' => $currency, 'is_overdue' => $date < $today->toDateString()];
@@ -87,6 +94,7 @@ final class CustomerCollectionForecast
                     $take = Decimal::compare(Decimal::normalize((string) $promise->amount), $left) < 0 ? Decimal::normalize((string) $promise->amount) : $left;
                     $date = substr((string) $promise->promised_date, 0, 10);
                     $by[$currency][$this->bucket($date, $today)] = Decimal::add($by[$currency][$this->bucket($date, $today)], $take);
+                    $detail($currency, $this->bucket($date, $today), 'promise', $date, $take, $order);
                     $left = Decimal::subtract($left, $take);
                 }
             }
@@ -96,6 +104,7 @@ final class CustomerCollectionForecast
                 foreach ($this->dueDates->split($left, $base, $parts[(int) $order->id] ?? []) as $portion) {
                     $bucket = $portion['due'] === null ? 'undated' : $this->bucket($portion['due'], $today);
                     $by[$currency][$bucket] = Decimal::add($by[$currency][$bucket], $portion['amount']);
+                    $detail($currency, $bucket, $portion['due'] === null ? 'undated' : 'due_date', (string) ($portion['due'] ?? ''), $portion['amount'], $order);
                 }
             }
         }
@@ -105,8 +114,15 @@ final class CustomerCollectionForecast
             ->when($customerId, fn ($q) => $q->where('i.customer_id', $customerId))->orderBy('i.expected_collection_date')->limit(200)
             ->get(['i.id', 'i.type', 'i.instrument_number', 'i.amount', 'i.currency_code', 'i.expected_collection_date', 'i.maturity_date', 'i.state', 'c.display_name']);
 
+        // Information only (never added to a bucket): the pending instruments describe money already counted on its orders.
+        $instrumentTotals = DB::table('customer_payment_instruments as i')->where('i.organization_id', $organizationId)->whereIn('i.state', ['received', 'in_portfolio', 'submitted'])
+            ->when($store, fn ($q) => $q->where('i.store_id', $store->getKey()))->when($customerId, fn ($q) => $q->where('i.customer_id', $customerId))
+            ->groupBy('i.currency_code')->selectRaw('i.currency_code, COUNT(*) as n, SUM(i.amount) as total')->get()
+            ->mapWithKeys(fn ($r) => [$r->currency_code => ['count' => (int) $r->n, 'amount' => Decimal::normalize((string) $r->total)]])->all();
+
         return [
             'today' => $today->toDateString(), 'by_currency' => $by, 'truncated' => $truncated,
+            'details' => $withDetails ? $details : [], 'instrument_totals' => $instrumentTotals,
             'installments' => $rows,
             'instruments' => $instrumentQuery->map(fn ($i) => ['id' => $i->id, 'customer' => $i->display_name, 'type' => $i->type, 'number' => $i->instrument_number, 'amount' => Decimal::normalize((string) $i->amount),
                 'currency_code' => $i->currency_code, 'expected_date' => $i->expected_collection_date, 'maturity_date' => $i->maturity_date, 'state' => $i->state])->all(),

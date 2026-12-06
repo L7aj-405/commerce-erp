@@ -25,12 +25,14 @@ use App\Services\Finance\FinancePeriod;
 use App\Services\Finance\FinancePositionDate;
 use App\Services\Finance\FinanceReceivablesService;
 use App\Services\Finance\InvoiceRegisterFilters;
+use App\Services\Finance\ReceivablesWorkQueue;
 use App\Services\Finance\UnbilledOrderFilters;
 use App\Services\Finance\UnbilledOrderPage;
 use App\Support\BusinessTime;
 use App\Support\Decimal;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
@@ -213,6 +215,7 @@ class FinanceDashboardController extends Controller
         FinanceReceivablesService $receivables,
         CustomerAgingReport $aging,
         CustomerCollectionForecast $forecast,
+        ReceivablesWorkQueue $workQueue,
     ): Response {
         $organization = $context->organizationOrFail();
         $guard->authorizeReceivables($request->user(), $organization);
@@ -220,9 +223,22 @@ class FinanceDashboardController extends Controller
         $store = $guard->resolveStore($organization, $request->query('store_id'));
         // Operational position: today by default or an explicit `as_of` cutoff — independent of the reporting month.
         $position = FinancePositionDate::fromRequest($request, $organization);
-        $receivableData = $receivables->salesOrderReceivablesAsOf($organization, $position->date, $store, 30, $position->date);
         $section = in_array($request->query('section'), ['dues', 'aging', 'reminders', 'forecasts'], true) ? $request->query('section') : 'receivables';
-        $plan = in_array($section, ['dues', 'forecasts'], true) ? $forecast->build($organization, $store, $position->today) : null;
+        // The authoritative total (one aggregate query); the register below is only a page of the same exposure.
+        $total = $receivables->orderExposureSummaryAsOf($organization, $position->date, $store)['total'];
+        $queue = $section === 'receivables' ? $workQueue->build($organization, $store, $position->date, $position->date, $request->only(['search', 'status', 'sort', 'dir', 'view', 'page'])) : null;
+        $bucket = in_array($request->query('bucket'), CustomerCollectionForecast::BUCKETS, true) ? (string) $request->query('bucket') : null;
+        $plan = in_array($section, ['dues', 'forecasts'], true) ? $forecast->build($organization, $store, $position->today, null, $section === 'forecasts' && $bucket !== null) : null;
+        if ($plan !== null) {
+            // UX-22: drill-down of ONE bucket (the rows recorded while the bucket total was built, so they always add up to it).
+            $rows = $bucket === null ? [] : array_values(array_filter($plan['details'], fn (array $d) => $d['bucket'] === $bucket));
+            $sums = [];
+            foreach ($rows as $d) {
+                $sums[$d['currency_code']] = Decimal::add($sums[$d['currency_code']] ?? '0.0000', $d['amount']);
+            }
+            usort($rows, fn (array $x, array $y) => [$x['date'] === '', $x['date'], $x['customer']] <=> [$y['date'] === '', $y['date'], $y['customer']]);
+            $plan['details'] = ['bucket' => $bucket, 'total_rows' => count($rows), 'sums' => $sums, 'rows' => array_slice($rows, 0, 300)];
+        }
 
         return Inertia::render('Finance/Creances', [
             'organization' => $organization->only(['id', 'name']),
@@ -232,8 +248,11 @@ class FinanceDashboardController extends Controller
             'position' => $position->toArray(),
             'storeId' => $store?->id,
             'stores' => $this->stores($organization),
-            'total' => $receivableData['total'],
-            'orders' => $receivableData['orders'],
+            'total' => $total,
+            'orders' => $queue !== null ? $queue['orders']->appends($request->query()) : new LengthAwarePaginator([], 0, 25, 1, ['path' => $request->url()]),
+            'queue' => $queue === null ? null : ['view' => $queue['view'], 'filters' => $queue['filters'], 'counts' => $queue['counts'], 'kpis' => $queue['kpis'], 'truncated' => $queue['truncated'], 'cap' => ReceivablesWorkQueue::CAP,
+                'customers' => $queue['customers']->appends($request->query())],
+            'reminderCustomerId' => $section === 'reminders' && ctype_digit((string) $request->query('customer_id')) ? (int) $request->query('customer_id') : null,
             // Section data is computed only for the requested tab.
             'aging' => $section === 'aging' ? $aging->build($organization, $store, $position->date, max(1, (int) $request->query('page', 1))) : null,
             'forecast' => $plan,

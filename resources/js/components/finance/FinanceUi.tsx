@@ -294,3 +294,25 @@ export function MiniBars({ points, labelA, labelB, label, format }: { points: Tr
         </figure>
     );
 }
+
+/** Second-level switch inside a tab (pills, visually lighter than the tab strip so a page never shows two competing tab bars). */
+export function SubTabs({ items, active, label }: { items: { key: string; label: string; href: string }[]; active: string; label: string }) {
+    return (
+        <nav aria-label={label} className="mb-4 flex flex-wrap gap-1.5">
+            {items.map((item) => (
+                <Link
+                    key={item.key}
+                    href={item.href}
+                    preserveState
+                    preserveScroll
+                    aria-current={item.key === active ? 'page' : undefined}
+                    className={`inline-flex h-8 items-center rounded-full px-3 text-[13px] font-medium transition-soft focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${
+                        item.key === active ? 'bg-ink text-surface' : 'bg-sage text-ink-muted hover:text-ink'
+                    }`}
+                >
+                    {item.label}
+                </Link>
+            ))}
+        </nav>
+    );
+}

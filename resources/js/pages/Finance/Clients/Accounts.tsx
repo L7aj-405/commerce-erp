@@ -1,4 +1,6 @@
-import { UNAVAILABLE } from '@/components/finance/FinanceClientsKit';
+import { parentTabsFor, UNAVAILABLE } from '@/components/finance/FinanceClientsKit';
+import { ContextLinks, SubTabs } from '@/components/finance/FinanceUi';
+import type { SharedPageProps } from '@/types/app';
 import { AdvancedFilterBar, ChoiceFilter, FilterSearch } from '@/components/ui/AdvancedFilterBar';
 import type { FilterChip } from '@/components/ui/AdvancedFilterBar';
 import { Alert } from '@/components/ui/Alert';
@@ -37,7 +39,7 @@ type Position = {
 };
 type Customer = { id: number; display_name: string; company_name: string | null; type: string; email: string | null; phone: string | null; status: string; position: Position };
 type PageLink = { url: string | null; label: string; active: boolean };
-type Filters = { search?: string; status?: string; financial_status?: string; sort?: string; dir?: string };
+type Filters = { search?: string; status?: string; financial_status?: string; sort?: string; dir?: string; view?: string };
 type Props = {
     customers: { data: Customer[]; links: PageLink[]; from?: number | null; to?: number | null; total?: number };
     filters: Filters;
@@ -45,7 +47,8 @@ type Props = {
     financialSortLimited: boolean;
 };
 
-const FILTER_KEYS = ['search', 'status', 'financial_status', 'sort', 'dir'] as const;
+const FILTER_KEYS = ['search', 'status', 'financial_status', 'sort', 'dir', 'view'] as const;
+const VIEWS = ['todo', 'all', 'overdue', 'credits'] as const;
 const STATUSES = ['normal', 'watch', 'overdue', 'over_limit', 'blocked'] as const;
 const SORTS = ['name', 'total_to_collect', 'receivable', 'overdue', 'unbilled', 'net_invoiced', 'advances_available', 'available_credit'] as const;
 const STATUS_TONE: Record<string, 'positive' | 'neutral' | 'warning' | 'danger'> = { normal: 'positive', watch: 'warning', overdue: 'warning', over_limit: 'danger', blocked: 'danger' };
@@ -57,7 +60,10 @@ const STATUS_TONE: Record<string, 'positive' | 'neutral' | 'warning' | 'danger'>
  */
 export default function FinanceClientsAccounts({ customers, filters, can, financialSortLimited }: Props) {
     const { t } = useI18n();
-    const errors = usePage<{ errors?: Record<string, string> }>().props.errors;
+    const page = usePage<SharedPageProps & { errors?: Record<string, string> }>();
+    const errors = page.props.errors;
+    // Collection tools (receivables, schedules, aging, reminders, forecasts, credit risk) stay one click away, from the same registry the tabs use.
+    const collectionLinks = parentTabsFor('receivables', page.props.tenant.permissions).map((tab) => ({ key: tab.key, label: t(tab.label), href: tab.section ? `${tab.path}?section=${tab.section}` : tab.path }));
     const columns: ColumnDef[] = [
         { key: 'client', label: t('customers.name'), defaultVisible: true, locked: true },
         { key: 'total', label: t('fc2.col.totalToCollect'), defaultVisible: true },
@@ -81,6 +87,13 @@ export default function FinanceClientsAccounts({ customers, filters, can, financ
     if (filters.search) chips.push({ key: 'search', label: t('filters.search'), value: filters.search, onRemove: () => f.remove('search') });
     if (filters.status) chips.push({ key: 'status', label: t('common.status'), value: statusLabel(filters.status), onRemove: () => f.remove('status') });
     if (filters.financial_status) chips.push({ key: 'financial_status', label: t('fc2.col.financialStatus'), value: fin(filters.financial_status), onRemove: () => f.remove('financial_status') });
+    const view = (VIEWS as readonly string[]).includes(filters.view ?? '') ? (filters.view as (typeof VIEWS)[number]) : 'all';
+    const viewHref = (key: string) => {
+        const next = new URLSearchParams(Object.entries(filters).filter(([name, v]) => v && name !== 'view' && name !== 'sort' && name !== 'dir') as [string, string][]);
+        if (key !== 'all') next.set('view', key);
+        const q = next.toString();
+        return q ? `/finance/clients/comptes?${q}` : '/finance/clients/comptes';
+    };
     const query = new URLSearchParams(Object.entries(filters).filter(([, v]) => v) as [string, string][]).toString();
     const money = (value: string | null, currency: string | null) => (value === null ? UNAVAILABLE : formatMoney(value, currency ?? 'MAD'));
 
@@ -114,6 +127,9 @@ export default function FinanceClientsAccounts({ customers, filters, can, financ
                 </div>
             )}
 
+            <div className="mb-3"><ContextLinks label={t('fin.reg.collection')} links={collectionLinks} /></div>
+            <SubTabs label={t('fin.reg.views')} active={view} items={VIEWS.map((key) => ({ key, label: t(`fin.reg.view.${key}` as TranslationKey), href: viewHref(key) }))} />
+            {view !== 'all' && <p className="-mt-2 mb-4 text-[13px] text-ink-muted">{t(`fin.reg.view.hint.${view}` as TranslationKey)}</p>}
             <div className="mb-4">
                 <AdvancedFilterBar
                     search={<FilterSearch value={f.search} onChange={f.setSearch} loading={f.searching} label={t('common.search')} placeholder={t('customers.searchPlaceholder')} />}
@@ -129,9 +145,37 @@ export default function FinanceClientsAccounts({ customers, filters, can, financ
                 </AdvancedFilterBar>
             </div>
 
-            <div className="mb-2 flex justify-end">
+            {customers.data.length > 0 && (
+                <ul className="mb-4 space-y-2 md:hidden" aria-label={t('fc.accounts.title')}>
+                    {customers.data.map((customer) => {
+                        const p = customer.position;
+                        return (
+                            <li key={customer.id}>
+                                <Link href={`/finance/clients/comptes/${customer.id}`} className="surface-card block p-3.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+                                    <span className="flex items-start justify-between gap-3">
+                                        <span className="min-w-0 break-words text-sm font-semibold text-ink">{customer.display_name}</span>
+                                        <DocBadge tone={STATUS_TONE[p.financial_status] ?? 'neutral'}>{fin(p.financial_status)}</DocBadge>
+                                    </span>
+                                    <span className="mt-2 flex items-baseline justify-between gap-3 text-[13px]">
+                                        <span className="text-ink-muted">{t('fin.reg.mobileTotal')}</span>
+                                        <span className="font-semibold text-ink" dir="ltr">{money(p.total_to_collect, p.currency_code)}</span>
+                                    </span>
+                                    {p.overdue !== null && Number(p.overdue) > 0 && (
+                                        <span className="mt-1 flex items-baseline justify-between gap-3 text-[13px]">
+                                            <span className="text-ink-muted">{t('fin.reg.mobileOverdue')}</span>
+                                            <span className="text-danger" dir="ltr">{money(p.overdue, p.currency_code)}</span>
+                                        </span>
+                                    )}
+                                </Link>
+                            </li>
+                        );
+                    })}
+                </ul>
+            )}
+            <div className="mb-2 hidden justify-end md:flex">
                 <ColumnVisibilityMenu columns={columns} isVisible={show} onToggle={cols.toggle} onReset={cols.reset} isDefault={cols.isDefault} />
             </div>
+            <div className={customers.data.length === 0 ? undefined : 'hidden md:block'}>
             <TableShell
                 label={t('fc.accounts.title')}
                 state={customers.data.length === 0 ? 'empty' : 'ready'}
@@ -209,6 +253,8 @@ export default function FinanceClientsAccounts({ customers, filters, can, financ
                     </tbody>
                 </table>
             </TableShell>
+            </div>
+            {customers.data.length > 0 && customers.links.length > 3 && <div className="md:hidden"><TablePager links={customers.links} from={customers.from} to={customers.to} total={customers.total} /></div>}
             <p className="mt-3 text-[13px] text-ink-muted">{t('fc2.accounts.legend')}</p>
             <p className="mt-1 text-[13px] text-ink-muted">{t('fc2.accounts.legend2')}</p>
         </ApplicationShell>

@@ -442,6 +442,26 @@ class FinanceReceivablesService
         ];
     }
 
+    /**
+     * UX-22 — exposure rows (exactly the rows of the receivables register) enriched with the dated portions of each open balance
+     * (R06 split of the order due date and its complements' own dates), so a work queue can age, bucket and sort them without any
+     * second calculation. Batched: one parts query per 500 orders. `$orders` come from orderExposureQuery().
+     *
+     * @param  Collection<int, SalesOrder>  $orders
+     * @return Collection<int, array<string, mixed>>
+     */
+    public function exposureRowsWithPortions(Organization $organization, Collection $orders, ?Carbon $overdueBasis = null): Collection
+    {
+        $parts = $this->dueDates->parts((int) $organization->getKey(), $orders->modelKeys());
+
+        return $orders->map(function (SalesOrder $order) use ($parts, $overdueBasis) {
+            $orderParts = $parts[(int) $order->getKey()] ?? [];
+            $row = $this->exposureRow($order, $orderParts, $overdueBasis);
+
+            return $row + ['currency_code' => (string) $order->currency_code, 'portions' => $this->dueDates->split($row['outstanding'], $row['due_date'], $orderParts)];
+        })->values();
+    }
+
     /** The organization-wide (or one-store) outstanding total as of a date — a single aggregate query. */
     public function totalAsOf(Organization $organization, Carbon $asOf, ?Store $store, bool $includePendingCredits = false): string
     {

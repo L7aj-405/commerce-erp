@@ -3,10 +3,11 @@ import type { FinAccount, OpenOrder } from '@/components/finance/CustomerAccount
 import { InstallmentsTable, PromisesPanel, ScheduleEditor } from '@/components/finance/CustomerCollectionPlan';
 import type { PlanInstallment, Promise_ } from '@/components/finance/CustomerCollectionPlan';
 import { SectionTabs, UNAVAILABLE, useQueryParams, useSection } from '@/components/finance/FinanceClientsKit';
+import { SubTabs } from '@/components/finance/FinanceUi';
 import { Alert } from '@/components/ui/Alert';
 import { BreakdownRow, Disclosure, partsEqualWhole, ProgressBar, SectionHeading, StackedBar, StatusPill, validShare } from '@/components/ui/FinanceVisuals';
 import InfoTip from '@/components/ui/InfoTip';
-import { BanknoteIcon, ClockAlertIcon, FileTextIcon, LandmarkIcon, ReceiptIcon, ShieldCheckIcon, TrendUpIcon, TriangleAlertIcon, UndoIcon, WalletIcon } from '@/components/ui/icons';
+import { BanknoteIcon, FileTextIcon, ShieldCheckIcon, TriangleAlertIcon, WalletIcon } from '@/components/ui/icons';
 import { Button, ButtonLink, DownloadLink } from '@/components/ui/Button';
 import { Sheet } from '@/components/ui/Sheet';
 import DocBadge from '@/components/ui/DocBadge';
@@ -63,6 +64,10 @@ const SECTION_LABEL: Record<Section, TranslationKey> = {
     summary: 'fc.acct.tab.summary', invoices: 'fc.acct.tab.invoices', payments: 'fc.acct.tab.payments',
     schedule: 'fc.acct.tab.schedule', statement: 'fc.acct.tab.statement', terms: 'fc.acct.tab.terms',
 };
+/** UX-R06: three tabs over the same six sections (so every legacy `?section=` link and its data loading keep working). */
+const TAB_OF: Record<Section, 'situation' | 'movements' | 'followup'> = { summary: 'situation', statement: 'movements', invoices: 'movements', payments: 'movements', schedule: 'followup', terms: 'followup' };
+const TAB_ENTRY: Record<'situation' | 'movements' | 'followup', Section> = { situation: 'summary', movements: 'statement', followup: 'schedule' };
+const SUBSECTIONS: Record<'movements' | 'followup', Section[]> = { movements: ['statement', 'invoices', 'payments'], followup: ['schedule', 'terms'] };
 const STATUS_TONE: Record<string, 'positive' | 'neutral' | 'warning' | 'danger'> = { normal: 'positive', watch: 'warning', overdue: 'warning', over_limit: 'danger', blocked: 'danger' };
 
 /** FC-02 — customer account: six tabs, all figures from the shared viewer-scoped position service. */
@@ -73,6 +78,24 @@ export default function FinanceClientsAccountShow(props: Props) {
     const cur = position.currency_code ?? 'MAD';
     const money = (value: string | null | undefined) => (value === null || value === undefined ? UNAVAILABLE : formatMoney(value, cur));
     const flash = usePage<{ errors?: Record<string, string> }>().props.errors ?? {};
+    const query = useQueryParams();
+    const tabPath = `/finance/clients/comptes/${customer.id}`;
+    // Tab links keep the return context and dates the member arrived with; only the section changes and the page resets.
+    const withSection = (key: Section) => {
+        const next = new URLSearchParams(query);
+        next.set('section', key);
+        next.delete('page');
+        return next.toString();
+    };
+
+    // Contextual links carry the customer's id; on a phone they fold into one disclosure instead of taking three rows of the screen.
+    const links = (
+        <>
+            {can.commercialProfile && <ButtonLink href={`/sales/customers/${customer.id}`} variant="outline" size="sm">{t('fc.acct.commercialProfile')}</ButtonLink>}
+            <ButtonLink href={`/finance/clients/avances?customer_id=${customer.id}`} variant="outline" size="sm">{t('p3.acct.advances')}</ButtonLink>
+            <ButtonLink href="/finance/clients/credit" variant="outline" size="sm">{t('p3.acct.risk')}</ButtonLink>
+        </>
+    );
 
     return (
         <ApplicationShell wide>
@@ -83,16 +106,22 @@ export default function FinanceClientsAccountShow(props: Props) {
                 actions={
                     <div className="flex flex-wrap items-center gap-2">
                         <DocBadge tone={STATUS_TONE[position.financial_status] ?? 'neutral'}>{t(`fc2.status.${position.financial_status}` as TranslationKey)}</DocBadge>
-                        <ButtonLink href="/finance/clients/comptes" variant="secondary" size="sm">{t('fc.accounts.title')}</ButtonLink>
-                        {can.commercialProfile && <ButtonLink href={`/sales/customers/${customer.id}`} variant="outline" size="sm">{t('fc.acct.commercialProfile')}</ButtonLink>}
-                        <ButtonLink href={`/finance/clients/avances?customer_id=${customer.id}`} variant="outline" size="sm">{t('p3.acct.advances')}</ButtonLink>
-                        <ButtonLink href="/finance/clients/credit" variant="outline" size="sm">{t('p3.acct.risk')}</ButtonLink>
+                        <div className="hidden items-center gap-2 sm:flex">{links}</div>
                     </div>
                 }
             />
             {position.mixed_currency && <div className="mb-4"><Alert tone="warning">{t('fc2.mixedCurrency')}</Alert></div>}
             {flash.reason && <div className="mb-4"><Alert tone="danger">{flash.reason}</Alert></div>}
-            <SectionTabs sections={SECTIONS.map((key) => ({ key, label: t(SECTION_LABEL[key]) }))} active={section} label={t('fc.accounts.title')} />
+            <div className="mb-3 sm:hidden"><Disclosure summary={t('fin.acct.links')}><div className="mt-2 flex flex-wrap gap-2">{links}</div></Disclosure></div>
+            <SectionTabs
+                fit
+                sections={(['situation', 'movements', 'followup'] as const).map((key) => ({ key, label: t(`fin.acct.tab.${key}` as TranslationKey), href: `${tabPath}?${withSection(TAB_ENTRY[key])}` }))}
+                active={TAB_OF[section]}
+                label={t('fin.acct.tabs')}
+            />
+            {TAB_OF[section] !== 'situation' && (
+                <SubTabs label={t('fin.acct.tabs')} active={section} items={SUBSECTIONS[TAB_OF[section] as 'movements' | 'followup'].map((key) => ({ key, label: t(SECTION_LABEL[key]), href: `${tabPath}?${withSection(key)}` }))} />
+            )}
 
             {section === 'summary' && <Summary position={position} money={money} />}
             {section === 'invoices' && <Invoices rows={props.invoices ?? []} count={props.invoicesCount ?? 0} currency={cur} />}
@@ -131,7 +160,6 @@ function Summary({ position, money }: { position: Position; money: (v: string | 
         position.net_sales == null || position.net_collected == null ? t('fc.vis.notComputable')
         : Number(position.net_sales) <= 0 ? t('fc.vis.noSales')
         : collectionShare === null ? t('fc.vis.overCollected') : null;
-    const coverageShare = validShare(position.net_invoiced, position.net_sales);
 
     const warnings = [
         positive(position.overdue) && { key: 'overdue', tone: 'danger' as const, label: t('fc.vis.alertOverdue'), amount: money(position.overdue) },
@@ -142,48 +170,16 @@ function Summary({ position, money }: { position: Position; money: (v: string | 
 
     return (
         <div className="space-y-5">
-            {/* 1. Primary overview: four figures only. */}
-            <section aria-label={t('fc.vis.overview')}>
-                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                    <MetricCard icon={<TrendUpIcon size={18} />} label={t('fc2.summary.netSales')} value={money(position.net_sales)} helper={tip('fc2.help.netSales')} unconfigured={position.net_sales == null} />
-                    <MetricCard icon={<WalletIcon size={18} />} label={t('fc2.summary.netCollected')} value={money(position.net_collected)} helper={tip('fc2.help.netCollected')} tone="positive" unconfigured={position.net_collected == null} />
-                    <MetricCard icon={<ReceiptIcon size={18} />} label={t('fc2.col.totalToCollect')} value={money(position.total_to_collect)} helper={tip('fc2.help.totalToCollect')} tone="warning" unconfigured={position.total_to_collect == null} />
-                    <MetricCard icon={<ClockAlertIcon size={18} />} label={t('fc2.col.overdue')} value={money(position.overdue)} tone={positive(position.overdue) ? 'negative' : 'neutral'} unconfigured={position.overdue === null} />
+            {/* 1. One answer first: what is still to collect, how it breaks down, and the warnings that matter. */}
+            <section aria-label={t('fc.vis.overview')} className="surface-card p-5">
+                <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+                    <div>
+                        <p className="text-[13px] text-ink-muted">{t('fin.acct.owed')}</p>
+                        <p className="text-3xl font-semibold tracking-tight text-ink tabular-nums" dir="ltr">{money(position.total_to_collect)}</p>
+                    </div>
+                    <p className="text-[13px] text-ink-muted">{t('fc2.col.overdue')} : <strong className={positive(position.overdue) ? 'text-danger' : 'text-ink'} dir="ltr">{money(position.overdue)}</strong></p>
                 </div>
-                {warnings.length > 0 && (
-                    <ul className="mt-3 flex flex-wrap gap-2" aria-label={t('fc.vis.alertOverdue')} data-testid="finance-warnings">
-                        {warnings.map((w) => (
-                            <li key={w.key}><StatusPill tone={w.tone} icon={<TriangleAlertIcon size={13} />}>{w.label}{w.amount && <> · <bdi dir="ltr">{w.amount}</bdi></>}</StatusPill></li>
-                        ))}
-                    </ul>
-                )}
-            </section>
-
-            {/* 2. Visualisations: each is drawn only when its relationship is valid. */}
-            <section className="grid gap-4 lg:grid-cols-3" data-testid="finance-visuals">
-                <div className="surface-card p-4">
-                    <SectionHeading icon={<WalletIcon size={15} />} title={t('fc.vis.collection')} />
-                    {collectionShare !== null ? (
-                        <ProgressBar value={position.net_collected} max={position.net_sales} label={t('fc.vis.collectionOf')} caption={`${money(position.net_collected)} / ${money(position.net_sales)}`} tone="positive" />
-                    ) : <p className="text-[13px] text-ink-muted">{collectionNote}</p>}
-                </div>
-                <div className="surface-card p-4">
-                    <SectionHeading icon={<FileTextIcon size={15} />} title={t('fc.vis.coverage')} />
-                    {coverageShare !== null ? (
-                        <ProgressBar value={position.net_invoiced} max={position.net_sales} label={t('fc.vis.coverageOf')} caption={t('fc.vis.coverageNote')} tone="info" />
-                    ) : <p className="text-[13px] text-ink-muted">{position.net_sales == null || position.net_invoiced == null ? t('fc.vis.notComputable') : Number(position.net_sales) <= 0 ? t('fc.vis.noSales') : t('fc.vis.notComputable')}</p>}
-                </div>
-                <div className="surface-card p-4">
-                    <SectionHeading icon={<ShieldCheckIcon size={15} />} title={t('fc.vis.creditUse')} />
-                    {credit ? (
-                        <>
-                            <ProgressBar value={creditExceeded ? position.credit_limit : position.credit_exposure} max={position.credit_limit} label={t('fc.vis.creditUseOf')} tone={creditExceeded || Number(position.credit_exposure) / Number(position.credit_limit) >= 0.9 ? 'danger' : 'info'} caption={`${money(position.credit_exposure)} / ${money(position.credit_limit)}`} />
-                            {creditExceeded && <p role="alert" className="mt-1 text-[13px] font-medium text-danger">{t('fc.vis.creditExceeded')}</p>}
-                        </>
-                    ) : <p className="text-[13px] text-ink-muted">{t('fc.vis.creditNone')}</p>}
-                </div>
-                <div className="surface-card p-4 lg:col-span-3">
-                    <SectionHeading icon={<ReceiptIcon size={15} />} title={t('fc.vis.composition')} />
+                <div className="mt-4">
                     <StackedBar
                         label={t('fc.vis.composition')}
                         total={position.total_to_collect}
@@ -197,43 +193,70 @@ function Summary({ position, money }: { position: Position; money: (v: string | 
                         <p className="mt-2 text-[12px] text-ink-muted">{t('fc.vis.compositionPartial')}</p>
                     )}
                 </div>
+                {warnings.length > 0 && (
+                    <ul className="mt-4 flex flex-wrap gap-2" aria-label={t('fc.vis.alertOverdue')} data-testid="finance-warnings">
+                        {warnings.map((w) => (
+                            <li key={w.key}><StatusPill tone={w.tone} icon={<TriangleAlertIcon size={13} />}>{w.label}{w.amount && <> · <bdi dir="ltr">{w.amount}</bdi></>}</StatusPill></li>
+                        ))}
+                    </ul>
+                )}
             </section>
 
-            {/* 3. Compact groups; every existing indicator remains reachable, warnings above stay visible. */}
-            <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                <Group icon={<FileTextIcon size={15} />} title={t('fc.vis.groupInvoicing')}>
-                    <BreakdownRow label={t('fc2.col.netInvoiced')} value={money(position.net_invoiced)} hint={tip('fc2.help.netInvoiced')} />
-                    <BreakdownRow label={t('fc2.col.unbilled')} value={money(position.unbilled)} hint={tip('fc2.help.unbilled')} />
-                    <Disclosure summary={t('fc.vis.details')}>
+            {/* 2. Two gauges, each drawn only when its relationship is valid. */}
+            <section className="grid gap-4 md:grid-cols-2" data-testid="finance-visuals">
+                <div className="surface-card p-4">
+                    <SectionHeading icon={<WalletIcon size={15} />} title={t('fc.vis.collection')} />
+                    {collectionShare !== null ? (
+                        <ProgressBar value={position.net_collected} max={position.net_sales} label={t('fc.vis.collectionOf')} caption={`${money(position.net_collected)} / ${money(position.net_sales)}`} tone="positive" />
+                    ) : <p className="text-[13px] text-ink-muted">{collectionNote}</p>}
+                </div>
+                <div className="surface-card p-4">
+                    <SectionHeading icon={<ShieldCheckIcon size={15} />} title={t('fc.vis.creditUse')} />
+                    {credit ? (
+                        <>
+                            <ProgressBar value={creditExceeded ? position.credit_limit : position.credit_exposure} max={position.credit_limit} label={t('fc.vis.creditUseOf')} tone={creditExceeded || Number(position.credit_exposure) / Number(position.credit_limit) >= 0.9 ? 'danger' : 'info'} caption={`${money(position.credit_exposure)} / ${money(position.credit_limit)}`} />
+                            {creditExceeded && <p role="alert" className="mt-1 text-[13px] font-medium text-danger">{t('fc.vis.creditExceeded')}</p>}
+                        </>
+                    ) : <p className="text-[13px] text-ink-muted">{position.credit_enabled ? t('fc.vis.creditNone') : t('fin.acct.creditOff')}</p>}
+                </div>
+            </section>
+
+            {/* 3. Money that sits OUTSIDE the debt: never deducted from it. */}
+            <section className="surface-card p-4">
+                <SectionHeading icon={<BanknoteIcon size={15} />} title={t('fin.acct.outside')} />
+                <p className="-mt-1 mb-2 text-[13px] text-ink-muted">{t('fin.acct.outside.help')}</p>
+                <dl className="divide-y divide-line">
+                    <BreakdownRow label={t('fc2.col.advances')} value={money(position.advances_available)} hint={tip('fc2.help.advances')} />
+                    <BreakdownRow label={t('fc2.col.refundObligation')} value={money(position.refund_obligation)} tone={positive(position.refund_obligation) ? 'warning' : undefined} />
+                    <BreakdownRow label={t('fc2.col.instruments')} value={money(position.pending_instruments)} hint={tip('fc2.help.instruments')} />
+                </dl>
+            </section>
+
+            {/* 4. Every other existing indicator stays reachable, one click away. */}
+            <Disclosure summary={t('fin.acct.more')}>
+                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                    <Group icon={<FileTextIcon size={15} />} title={t('fc.vis.groupInvoicing')}>
+                        <BreakdownRow label={t('fc2.summary.netSales')} value={money(position.net_sales)} hint={tip('fc2.help.netSales')} />
+                        <BreakdownRow label={t('fc2.col.netInvoiced')} value={money(position.net_invoiced)} hint={tip('fc2.help.netInvoiced')} />
+                        <BreakdownRow label={t('fc2.col.unbilled')} value={money(position.unbilled)} hint={tip('fc2.help.unbilled')} />
                         <BreakdownRow label={t('fc.vis.grossInvoiced')} value={money(position.invoiced_gross)} />
                         <BreakdownRow label={t('fc.vis.credited')} value={money(position.credited)} />
-                    </Disclosure>
-                </Group>
-                <Group icon={<WalletIcon size={15} />} title={t('fc.vis.groupCollection')}>
-                    <BreakdownRow label={t('fc.acct.m.paid')} value={money(position.paid)} hint={tip('fc2.help.paid')} />
-                    <BreakdownRow label={t('fc2.col.receivable')} value={money(position.receivable)} hint={tip('fc.acct.m.outstanding.help')} />
-                    <BreakdownRow label={t('fc2.col.overdue')} value={money(position.overdue)} tone={positive(position.overdue) ? 'danger' : undefined} strong />
-                    <Disclosure summary={t('fc.vis.details')}>
+                    </Group>
+                    <Group icon={<WalletIcon size={15} />} title={t('fc.vis.groupCollection')}>
+                        <BreakdownRow label={t('fc2.summary.netCollected')} value={money(position.net_collected)} hint={tip('fc2.help.netCollected')} />
+                        <BreakdownRow label={t('fc.acct.m.paid')} value={money(position.paid)} hint={tip('fc2.help.paid')} />
+                        <BreakdownRow label={t('fc2.col.receivable')} value={money(position.receivable)} hint={tip('fc.acct.m.outstanding.help')} />
                         <BreakdownRow label={t('fc.vis.overdueInvoices')} value={money(position.overdue_invoices)} />
                         <BreakdownRow label={t('fc.vis.overdueUnbilled')} value={money(position.overdue_unbilled)} />
-                    </Disclosure>
-                </Group>
-                <Group icon={<ShieldCheckIcon size={15} />} title={t('fc.vis.groupCredit')}>
-                    <BreakdownRow label={t('fc2.summary.exposure')} value={money(position.credit_exposure)} hint={tip('fc2.help.exposure')} tone={creditExceeded ? 'danger' : undefined} />
-                    <BreakdownRow label={t('fc2.summary.limit')} value={position.credit_enabled ? money(position.credit_limit) : UNAVAILABLE} />
-                    <BreakdownRow label={t('fc2.col.available')} value={money(position.available_credit)} strong />
-                </Group>
-                <Group icon={<BanknoteIcon size={15} />} title={t('fc.vis.groupAdvances')}>
-                    <BreakdownRow label={t('fc2.col.advances')} value={money(position.advances_available)} hint={tip('fc2.help.advances')} />
-                </Group>
-                <Group icon={<UndoIcon size={15} />} title={t('fc.vis.groupRefunds')}>
-                    <BreakdownRow label={t('fc2.col.refundObligation')} value={money(position.refund_obligation)} tone={positive(position.refund_obligation) ? 'warning' : undefined} />
-                </Group>
-                <Group icon={<LandmarkIcon size={15} />} title={t('fc.vis.groupInstruments')}>
-                    <BreakdownRow label={t('fc2.col.instruments')} value={money(position.pending_instruments)} hint={tip('fc2.help.instruments')} />
-                    <BreakdownRow label={t('fc.vis.groupOpening')} value={money(position.opening_balance)} />
-                </Group>
-            </section>
+                        <BreakdownRow label={t('fc.vis.groupOpening')} value={money(position.opening_balance)} />
+                    </Group>
+                    <Group icon={<ShieldCheckIcon size={15} />} title={t('fc.vis.groupCredit')}>
+                        <BreakdownRow label={t('fc2.summary.exposure')} value={money(position.credit_exposure)} hint={tip('fc2.help.exposure')} tone={creditExceeded ? 'danger' : undefined} />
+                        <BreakdownRow label={t('fc2.summary.limit')} value={position.credit_enabled ? money(position.credit_limit) : UNAVAILABLE} />
+                        <BreakdownRow label={t('fc2.col.available')} value={money(position.available_credit)} strong />
+                    </Group>
+                </div>
+            </Disclosure>
             <p className="text-[13px] text-ink-muted">{t('fc.acct.scopeNote')}</p>
         </div>
     );

@@ -6,7 +6,9 @@ import { TableShell } from '@/components/ui/TableShell';
 import { useI18n } from '@/i18n';
 import type { TranslationKey } from '@/i18n/translations';
 import { formatBusinessDate, formatMoney } from '@/utils/format';
-import { Link, router } from '@inertiajs/react';
+import { withFinanceReturn } from '@/components/shell/FinanceReturnLink';
+import type { SharedPageProps } from '@/types/app';
+import { Link, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
 export type Aging = {
@@ -20,6 +22,8 @@ export type Forecast = {
     today: string;
     by_currency: Record<string, Record<string, string>>;
     installments: { customer_id: number | null; customer: string; order_id: number; order_number: string; sequence: number; due_date: string; amount: string; outstanding: string; currency_code: string; is_overdue: boolean }[];
+    details?: { bucket: string | null; total_rows: number; sums: Record<string, string>; rows: { bucket: string; source: string; customer_id: number | null; customer: string; order_id: number; order_number: string; date: string; amount: string; currency_code: string }[] };
+    instrument_totals?: Record<string, { count: number; amount: string }>;
     instruments: { id: number; customer: string; type: string; number: string; amount: string; currency_code: string; expected_date: string | null; maturity_date: string | null; state: string }[];
     truncated: boolean;
 };
@@ -44,7 +48,7 @@ export function AgingSection({ aging, canExport, query }: { aging: Aging | null;
     return (
         <>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <p className="text-sm text-ink-muted">{t('fc3.aging.asOf')} <strong>{aging.as_of}</strong> — {t('fc3.aging.note')}</p>
+                <p className="text-sm text-ink-muted">{t('fc3.aging.asOf')} <strong>{formatBusinessDate(aging.as_of)}</strong> — {t('fc3.aging.note')}</p>
                 {canExport && (
                     <div className="flex gap-2">
                         <DownloadLink href={`/finance/clients/creances/balance-agee/export/csv?${query}`} variant="secondary" size="sm">CSV</DownloadLink>
@@ -102,7 +106,7 @@ export function DuesSection({ forecast }: { forecast: Forecast | null }) {
                             <tr key={`${row.order_id}-${row.sequence}`}>
                                 <td className="px-4 py-2.5">{row.customer_id ? <Link href={`/finance/clients/comptes/${row.customer_id}?section=schedule`}>{row.customer}</Link> : row.customer}</td>
                                 <td className="px-4 py-2.5 font-medium">{row.order_number}</td><td className="px-4 py-2.5">{row.sequence}</td>
-                                <td className={`px-4 py-2.5 ${row.is_overdue ? 'text-danger' : 'text-ink-muted'}`}>{row.due_date}{row.is_overdue && ` · ${t('fc2.col.overdue')}`}</td>
+                                <td className={`px-4 py-2.5 ${row.is_overdue ? 'text-danger' : 'text-ink-muted'}`}>{formatBusinessDate(row.due_date)}{row.is_overdue && ` · ${t('fc2.col.overdue')}`}</td>
                                 <td className="num px-4 py-2.5" dir="ltr">{formatMoney(row.amount, row.currency_code)}</td><td className="num px-4 py-2.5 font-medium" dir="ltr">{formatMoney(row.outstanding, row.currency_code)}</td>
                             </tr>
                         ))}
@@ -114,42 +118,103 @@ export function DuesSection({ forecast }: { forecast: Forecast | null }) {
     );
 }
 
-/** "Prévisions": expected collections per window; each order's balance is counted once (installments, else promises, else due date). */
+/**
+ * "Prévisions" (UX-22): expected collections per window; each order's balance is counted once (installments, else promises, else due date).
+ * Every bucket opens the exact rows recorded while its total was built, so the details always add up to it. A forecast is never guaranteed
+ * cash; pending instruments are listed apart and never added.
+ */
 export function ForecastSection({ forecast, monthEnd }: { forecast: Forecast | null; monthEnd: boolean }) {
     const { t } = useI18n();
+    const current = usePage().url;
+    const permissions = usePage<SharedPageProps>().props.tenant.permissions;
     if (!forecast) return null;
     const currencies = Object.keys(forecast.by_currency);
+    const details = forecast.details;
+    const open = details?.bucket ?? null;
+    const bucketHref = (bucket: string | null) => {
+        const query = new URLSearchParams(window.location.search);
+        query.set('section', 'forecasts');
+        if (bucket === null) query.delete('bucket'); else query.set('bucket', bucket);
+        return `${window.location.pathname}?${query.toString()}`;
+    };
+    const days = (bucket: string) => ({ overdue: '', w1: '0–6', w2: '7–13', w3: '14–20', w4: '21–27', later: '28+', undated: '' }[bucket] ?? '');
+    const source = (s: string) => t(`ux22.src.${s}` as never);
     return (
         <>
             {forecast.truncated && <div className="mb-3"><Alert tone="warning">{t('fc2.accounts.tooMany')}</Alert></div>}
+            <p className="mb-3 text-[13px] text-ink-muted" data-testid="forecast-basis">{t('ux22.fc.basis').replace('{date}', formatBusinessDate(forecast.today))}</p>
             {currencies.length === 0 && <Alert tone="info">{t('fc3.forecast.empty')}</Alert>}
             {currencies.map((currency) => (
-                <div key={currency} className="mb-5">
-                    <h3 className="mb-2 text-sm font-semibold text-ink">{currency}</h3>
-                    <div className="grid gap-3 sm:grid-cols-4 xl:grid-cols-7">
-                        {BUCKETS.map((bucket) => <MetricCard key={bucket} level="secondary" label={t(`fc3.bucket.${bucket}` as TranslationKey)} value={formatMoney(forecast.by_currency[currency]?.[bucket] ?? '0', currency)} tone={bucket === 'overdue' ? 'negative' : 'neutral'} />)}
+                <div key={currency} className="mb-4">
+                    {currencies.length > 1 && <h3 className="mb-2 text-sm font-semibold text-ink">{currency}</h3>}
+                    <div className="grid gap-2 sm:grid-cols-4 xl:grid-cols-7">
+                        {BUCKETS.map((bucket) => {
+                            const amount = forecast.by_currency[currency]?.[bucket] ?? '0';
+                            const active = open === bucket;
+                            return (
+                                <Link key={bucket} href={bucketHref(active ? null : bucket)} preserveScroll aria-current={active ? 'true' : undefined}
+                                    className={`rounded-xl border px-3 py-2.5 transition-colors hover:border-ink-faint ${active ? 'border-ink bg-sage' : 'border-line bg-surface'}`}>
+                                    <span className="block text-[12px] font-medium text-ink-muted">{t(`fc3.bucket.${bucket}` as TranslationKey)}{days(bucket) && <span className="ms-1 text-ink-faint" dir="ltr">· {days(bucket)} {t('ux22.fc.daysShort')}</span>}</span>
+                                    <span className={`num mt-0.5 block truncate text-base font-semibold ${bucket === 'overdue' && Number(amount) > 0 ? 'text-danger' : 'text-ink'}`} dir="ltr">{formatMoney(amount, currency)}</span>
+                                    <span className="mt-0.5 block text-[11.5px] text-accent">{active ? t('ux22.fc.hide') : t('ux22.fc.show')}</span>
+                                </Link>
+                            );
+                        })}
                     </div>
                 </div>
             ))}
-            <p className="mb-3 text-[13px] text-ink-muted">{t('fc3.forecast.note')} {monthEnd && <ButtonLink href="/finance/situation-fin-de-mois" size="sm" variant="outline">{t('fc3.forecast.monthEnd')}</ButtonLink>}</p>
-            <TableShell label={t('fc.inst.s.portfolio')} state={forecast.instruments.length === 0 ? 'empty' : 'ready'} emptyTitle={t('fc3.forecast.noInstruments')}>
-                <table className="erp-table min-w-[720px]">
-                    <thead><tr><th className="px-4 py-2.5">{t('common.customer')}</th><th className="px-4 py-2.5">{t('fc2.col.type')}</th><th className="px-4 py-2.5">N°</th><th className="px-4 py-2.5">{t('fc3.inst.expected')}</th><th className="num px-4 py-2.5">{t('common.amount')}</th></tr></thead>
-                    <tbody>{forecast.instruments.map((i) => (
-                        <tr key={i.id}><td className="px-4 py-2.5">{i.customer}</td><td className="px-4 py-2.5">{i.type === 'cheque' ? t('fc2.inst.cheque') : t('fc2.inst.effet')}</td><td className="px-4 py-2.5 font-medium">{i.number}</td>
-                            <td className="px-4 py-2.5 text-ink-muted">{i.expected_date ?? i.maturity_date ?? '—'}</td><td className="num px-4 py-2.5" dir="ltr">{formatMoney(i.amount, i.currency_code)}</td></tr>
-                    ))}</tbody>
-                </table>
-            </TableShell>
+            {open && details && (
+                <section className="surface-card mb-4 overflow-hidden" aria-label={t('ux22.fc.detail')} data-testid="forecast-detail">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2.5">
+                        <h3 className="text-sm font-semibold text-ink">{t('ux22.fc.detail')} · {t(`fc3.bucket.${open}` as TranslationKey)}</h3>
+                        <p className="text-[12.5px] text-ink-muted">
+                            {details.total_rows} {t('fc6.page.rows')} · {Object.entries(details.sums).map(([c, sum]) => (
+                                <strong key={c} className="num text-ink" dir="ltr">{formatMoney(sum, c)} {sum === (forecast.by_currency[c]?.[open] ?? '0') || Number(sum) === Number(forecast.by_currency[c]?.[open] ?? 0) ? '✓' : '≠'}</strong>
+                            ))} <span className="text-ink-faint">{t('ux22.fc.reconciled')}</span>
+                        </p>
+                    </div>
+                    <TableShell label={t('ux22.fc.detail')} state={details.rows.length === 0 ? 'empty' : 'ready'} emptyTitle={t('ux22.fc.noRows')}>
+                        <table className="erp-table text-sm">
+                            <thead><tr><th className="px-3 py-2">{t('common.customer')}</th><th className="px-3 py-2">{t('fc2.settle.order')}</th><th className="px-3 py-2">{t('ux22.fc.source')}</th><th className="px-3 py-2">{t('fc2.due')}</th><th className="num px-3 py-2">{t('common.amount')}</th></tr></thead>
+                            <tbody>{details.rows.map((r, i) => (
+                                <tr key={`${r.order_id}-${r.source}-${r.date}-${i}`}>
+                                    <td className="px-3 py-2">{r.customer_id && permissions.includes('customers.view') ? <Link className="hover:underline" href={withFinanceReturn(`/finance/clients/comptes/${r.customer_id}?section=schedule`, current)}>{r.customer}</Link> : r.customer}</td>
+                                    <td className="px-3 py-2 font-medium" dir="ltr">{permissions.includes('sales_orders.view') ? <Link className="hover:underline" href={withFinanceReturn(`/sales/orders/${r.order_id}`, current)}>{r.order_number}</Link> : r.order_number}</td>
+                                    <td className="px-3 py-2 text-ink-muted">{source(r.source)}</td>
+                                    <td className="px-3 py-2 text-ink-muted">{r.date ? formatBusinessDate(r.date) : t('fc2.undated')}</td>
+                                    <td className="num px-3 py-2 font-medium" dir="ltr">{formatMoney(r.amount, r.currency_code)}</td>
+                                </tr>
+                            ))}</tbody>
+                        </table>
+                    </TableShell>
+                    {details.total_rows > details.rows.length && <p className="border-t border-line px-4 py-2 text-[12px] text-ink-muted">{t('ux22.fc.capped').replace('{n}', String(details.rows.length)).replace('{m}', String(details.total_rows))}</p>}
+                </section>
+            )}
+            <p className="mb-2 text-[13px] text-ink-muted">{t('fc3.forecast.note')} {monthEnd && <ButtonLink href="/finance/situation-fin-de-mois" size="sm" variant="outline">{t('fc3.forecast.monthEnd')}</ButtonLink>}</p>
+            <section aria-label={t('ux22.fc.instruments')} className="mt-4">
+                <h3 className="mb-1 text-sm font-semibold text-ink">{t('ux22.fc.instruments')}</h3>
+                <p className="mb-2 text-[12.5px] text-ink-muted">
+                    {t('ux22.fc.instrumentsNote')} {Object.entries(forecast.instrument_totals ?? {}).map(([c, v]) => <strong key={c} className="num text-ink" dir="ltr">{v.count} · {formatMoney(v.amount, c)} </strong>)}
+                </p>
+                <TableShell label={t('fc.inst.s.portfolio')} state={forecast.instruments.length === 0 ? 'empty' : 'ready'} emptyTitle={t('fc3.forecast.noInstruments')}>
+                    <table className="erp-table min-w-[720px] text-sm">
+                        <thead><tr><th className="px-4 py-2.5">{t('common.customer')}</th><th className="px-4 py-2.5">{t('fc2.col.type')}</th><th className="px-4 py-2.5">N°</th><th className="px-4 py-2.5">{t('fc3.inst.expected')}</th><th className="num px-4 py-2.5">{t('common.amount')}</th></tr></thead>
+                        <tbody>{forecast.instruments.map((i) => (
+                            <tr key={i.id}><td className="px-4 py-2.5">{i.customer}</td><td className="px-4 py-2.5">{i.type === 'cheque' ? t('fc2.inst.cheque') : t('fc2.inst.effet')}</td><td className="px-4 py-2.5 font-medium">{i.number}</td>
+                                <td className="px-4 py-2.5 text-ink-muted">{i.expected_date || i.maturity_date ? formatBusinessDate(i.expected_date ?? i.maturity_date) : t('fc2.undated')}</td><td className="num px-4 py-2.5" dir="ltr">{formatMoney(i.amount, i.currency_code)}</td></tr>
+                        ))}</tbody>
+                    </table>
+                </TableShell>
+            </section>
         </>
     );
 }
 
 /** "Relances": open follow-ups of the existing follow-up system + open promises. Read-only; nothing is sent automatically. */
 /** Manual reminder: pick an overdue customer, a template and a language; preview the rendered text, copy it or record a follow-up. Nothing is sent. */
-function ReminderComposer({ reminders }: { reminders: Reminders }) {
+function ReminderComposer({ reminders, initialCustomerId }: { reminders: Reminders; initialCustomerId: number | null }) {
     const { t } = useI18n();
-    const [customerId, setCustomerId] = useState<string>(reminders.overdueCustomers[0] ? String(reminders.overdueCustomers[0].customer_id) : '');
+    const [customerId, setCustomerId] = useState<string>(initialCustomerId && reminders.overdueCustomers.some((c) => c.customer_id === initialCustomerId) ? String(initialCustomerId) : reminders.overdueCustomers[0] ? String(reminders.overdueCustomers[0].customer_id) : '');
     const [template, setTemplate] = useState<string>(Object.keys(reminders.templates)[0] ?? 'courtesy');
     const [language, setLanguage] = useState<'fr' | 'ar'>('fr');
     const [message, setMessage] = useState('');
@@ -221,20 +286,20 @@ function ReminderComposer({ reminders }: { reminders: Reminders }) {
     );
 }
 
-export function RemindersSection({ reminders }: { reminders: Reminders | null }) {
+export function RemindersSection({ reminders, initialCustomerId = null }: { reminders: Reminders | null; initialCustomerId?: number | null }) {
     const { t } = useI18n();
     if (!reminders) return null;
     return (
         <div className="space-y-6">
             <Alert tone="info">{t('fc3.reminders.note')} <Link href="/work" className="underline">{t('nav.myWork')}</Link></Alert>
-            <ReminderComposer reminders={reminders} />
+            <ReminderComposer reminders={reminders} initialCustomerId={initialCustomerId} />
             <TableShell label={t('fc3.reminders.followUps')} state={reminders.followUps.length === 0 ? 'empty' : 'ready'} emptyTitle={t('fc3.reminders.noFollowUps')}>
                 <table className="erp-table min-w-[620px]"><thead><tr><th className="px-4 py-2.5">{t('common.customer')}</th><th className="px-4 py-2.5">{t('fc3.reminders.title')}</th><th className="px-4 py-2.5">{t('fc2.due')}</th></tr></thead>
-                    <tbody>{reminders.followUps.map((f) => <tr key={f.id}><td className="px-4 py-2.5"><Link href={`/finance/clients/comptes/${f.customer_id}?section=schedule`}>{f.customer}</Link></td><td className="px-4 py-2.5">{f.title}</td><td className="px-4 py-2.5 text-ink-muted">{f.due_date ?? '—'}</td></tr>)}</tbody></table>
+                    <tbody>{reminders.followUps.map((f) => <tr key={f.id}><td className="px-4 py-2.5"><Link href={`/finance/clients/comptes/${f.customer_id}?section=schedule`}>{f.customer}</Link></td><td className="px-4 py-2.5">{f.title}</td><td className="px-4 py-2.5 text-ink-muted">{formatBusinessDate(f.due_date)}</td></tr>)}</tbody></table>
             </TableShell>
             <TableShell label={t('fc3.reminders.promises')} state={reminders.promises.length === 0 ? 'empty' : 'ready'} emptyTitle={t('fc3.reminders.noPromises')}>
                 <table className="erp-table min-w-[620px]"><thead><tr><th className="px-4 py-2.5">{t('common.customer')}</th><th className="px-4 py-2.5">{t('fc3.promise.date')}</th><th className="num px-4 py-2.5">{t('common.amount')}</th><th className="px-4 py-2.5">{t('fc2.settle.notes')}</th></tr></thead>
-                    <tbody>{reminders.promises.map((p) => <tr key={p.id}><td className="px-4 py-2.5"><Link href={`/finance/clients/comptes/${p.customer_id}?section=schedule`}>{p.customer}</Link></td><td className="px-4 py-2.5">{p.promised_date.slice(0, 10)}</td>
+                    <tbody>{reminders.promises.map((p) => <tr key={p.id}><td className="px-4 py-2.5"><Link href={`/finance/clients/comptes/${p.customer_id}?section=schedule`}>{p.customer}</Link></td><td className="px-4 py-2.5">{formatBusinessDate(p.promised_date)}</td>
                         <td className="num px-4 py-2.5" dir="ltr">{formatMoney(p.amount, p.currency_code)}</td><td className="px-4 py-2.5 text-ink-muted">{p.note ?? '—'}</td></tr>)}</tbody></table>
             </TableShell>
         </div>
