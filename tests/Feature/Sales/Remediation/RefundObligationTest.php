@@ -90,6 +90,10 @@ class RefundObligationTest extends SalesLifecycleUatTestCase
         $this->assertSame($owed, $receivables->refundObligationAsOf($organization, Carbon::today(), null));
         $rows = $receivables->refundObligationsBreakdownAsOf($organization, Carbon::today(), null);
         $this->assertSame($owed, collect($rows->items())->reduce(fn (string $sum, array $row) => bcadd($sum, $row['amount'], 4), '0.0000'));
+        // UX-R05: the per-currency split is the same rows grouped by currency: it sums to the scalar (these fixtures are all MAD).
+        $byCurrency = $receivables->refundObligationByCurrencyAsOf($organization, Carbon::today(), null);
+        $this->assertSame($owed, collect($byCurrency)->reduce(fn (string $sum, string $amount) => bcadd($sum, $amount, 4), '0.0000'));
+        $this->assertSame(bccomp($owed, '0', 4) > 0 ? ['MAD'] : [], array_keys($byCurrency));
         $situation = app(FinanceMonthlyReportService::class)->situation($organization, FinancePeriod::fromMonth('2026-11'), null);
         $this->assertSame($owed, $situation['obligations_remboursement']);
     }

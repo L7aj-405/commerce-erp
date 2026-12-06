@@ -1,0 +1,200 @@
+<?php
+
+namespace Tests\Feature\Finance;
+
+use App\Actions\Finance\Customers\RecordCustomerSettlementAction;
+use App\Actions\Sales\ConfirmSalesOrderAction;
+use App\Models\Customer;
+use App\Models\FinancialAccount;
+use App\Models\Organization;
+use App\Models\Payment;
+use App\Models\SalesOrder;
+use App\Models\Store;
+use App\Models\User;
+use App\Services\Finance\CustomerAgingReport;
+use App\Services\Finance\CustomerFinanceDashboard;
+use App\Services\Finance\FinancePeriod;
+use App\Services\Finance\FinanceUnbilledOrderRegister;
+use App\Support\Decimal;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Tests\Support\PaymentTestCase;
+
+/**
+ * UX-R05 — the Finance clients Accueil. It adds NO calculation: every figure is the output of an authoritative service. These tests
+ * pin the three things a home page can get wrong: the buckets must add up to the headline, currencies must never be added or ranked
+ * against each other, and a figure that is not in the total must be declared rather than silently dropped.
+ */
+class FinanceHomeWorkspaceTest extends PaymentTestCase
+{
+    private User $owner;
+
+    private Organization $org;
+
+    private Store $store;
+
+    private FinancialAccount $account;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->owner = User::factory()->create();
+        $this->org = $this->createOrganization($this->owner);
+        $this->store = $this->createStore($this->org, $this->owner);
+        $this->activate($this->owner, $this->org, $this->store);
+        $this->account = $this->createFinancialAccount($this->org, ['type' => 'bank', 'accepted_methods' => ['cash', 'bank_transfer', 'card', 'cheque']]);
+        $this->actingAs($this->owner);
+    }
+
+    /** A confirmed, not yet invoiced order. `$dueInDays`: null = no due date; negative = already late. */
+    private function order(Customer $customer, string $total, ?int $dueInDays = null, string $currency = 'MAD'): SalesOrder
+    {
+        $order = $this->createDraftOrder($this->owner, $this->org, $this->store, $customer, ['sale_date' => now()->subDays(30)->toDateString(), 'currency_code' => $currency]);
+        $this->addCustomLine($this->owner, $order, ['unit_price_excl_tax' => $total]);
+        $order = app(ConfirmSalesOrderAction::class)->execute($this->owner, $order)->fresh();
+        // Confirmation gives the order a default due date: set it explicitly (null = genuinely undated).
+        DB::table('sales_orders')->where('id', $order->id)->update(['due_date' => $dueInDays === null ? null : now()->addDays($dueInDays)->toDateString()]);
+
+        return $order->fresh();
+    }
+
+    private function pay(Customer $customer, SalesOrder $order, string $amount): Payment
+    {
+        return app(RecordCustomerSettlementAction::class)->execute($this->owner, $customer, [
+            'financial_account_id' => $this->account->id, 'method' => 'bank_transfer', 'amount' => $amount, 'payment_date' => now()->toDateString(),
+            'allocations' => [['sales_order_id' => $order->id, 'amount' => $amount]],
+        ], (string) Str::uuid());
+    }
+
+    /** @return array<string, mixed> */
+    private function dashboard(?Store $store = null): array
+    {
+        return app(CustomerFinanceDashboard::class)->build($this->org->fresh(), FinancePeriod::current($this->org), $store);
+    }
+
+    public function test_overdue_upcoming_and_undated_add_up_to_the_headline_and_come_from_the_aging_report(): void
+    {
+        $a = $this->createCustomer($this->org, 'Atlas');
+        $b = $this->createCustomer($this->org, 'Bravo');
+        $this->order($a, '1000.0000', -10);   // dated, already late
+        $this->order($a, '400.0000', 20);     // dated, not yet due
+        $this->order($b, '300.0000');         // no due date: neither late nor upcoming
+
+        $balances = $this->dashboard()['balances']['by_currency']['MAD'];
+        $aging = app(CustomerAgingReport::class)->build($this->org, null, Carbon::today())['totals']['MAD'];
+
+        $this->assertSame('1000.0000', $balances['overdue']);
+        $this->assertSame('400.0000', $balances['upcoming']);
+        $this->assertSame('300.0000', $balances['undated']);
+        $this->assertSame('1700.0000', $balances['total']);
+        $this->assertSame($balances['total'], Decimal::add(Decimal::add($balances['overdue'], $balances['upcoming']), $balances['undated']), 'the three buckets are the headline, nothing counted twice or left out');
+        $this->assertSame($aging['not_due'], $balances['upcoming'], 'upcoming is the aging report band, not a subtraction');
+        $this->assertSame($aging['total'], $balances['total']);
+    }
+
+    public function test_the_work_list_ranks_customers_inside_each_currency_and_never_across_currencies(): void
+    {
+        $small = $this->createCustomer($this->org, 'Petit MAD');
+        $big = $this->createCustomer($this->org, 'Gros MAD');
+        $euro = $this->createCustomer($this->org, 'Client EUR');
+        $this->order($small, '100.0000', -5);
+        $this->order($big, '5000.0000', -5);
+        $this->order($euro, '9000.0000', -5, 'EUR');
+
+        $work = $this->dashboard()['work'];
+
+        $this->assertSame(['EUR', 'MAD'], array_keys($work['overdue_customers']));
+        $this->assertSame(2, $work['overdue_customers']['MAD']['count']);
+        $this->assertSame(['Gros MAD', 'Petit MAD'], array_column($work['overdue_customers']['MAD']['top'], 'customer'), 'MAD customers ranked by their own overdue');
+        $this->assertSame(['Client EUR'], array_column($work['overdue_customers']['EUR']['top'], 'customer'), '9 000 EUR is not ranked above 5 000 MAD');
+        $balances = $this->dashboard()['balances']['by_currency'];
+        $this->assertSame('5100.0000', $balances['MAD']['total']);
+        $this->assertSame('9000.0000', $balances['EUR']['total'], 'currencies are separate lines, never one total');
+    }
+
+    public function test_a_customer_holding_several_currencies_is_declared_not_silently_dropped_or_shown_as_zero(): void
+    {
+        $plain = $this->createCustomer($this->org, 'Client simple');
+        $mixed = $this->createCustomer($this->org, 'Client multi-devises');
+        $this->order($plain, '500.0000', -3);
+        $this->order($mixed, '200.0000', -3);
+        $this->order($mixed, '80.0000', -3, 'EUR');   // same customer, second currency
+
+        $d = $this->dashboard();
+
+        $this->assertSame(1, $d['balances']['excluded_multi_currency_customers'], 'the page must be able to say how many customers are outside the totals');
+        // Documented behaviour of the aging report (kept, see OPEN_DECISIONS): its totals leave the multi-currency customer out.
+        $this->assertSame('500.0000', $d['balances']['by_currency']['MAD']['total']);
+        $this->assertSame(['Client simple'], array_column($d['work']['overdue_customers']['MAD']['top'], 'customer'));
+    }
+
+    public function test_open_promises_are_counted_for_the_organization_only_and_due_ones_apart(): void
+    {
+        $customer = $this->createCustomer($this->org, 'Atlas');
+        $order = $this->order($customer, '800.0000', -2);
+        $stranger = User::factory()->create();
+        $otherOrg = $this->createOrganization($stranger);
+        $otherCustomer = $this->createCustomer($otherOrg, 'Intrus');
+        $promise = fn (int $organization, int $cust, string $date, string $status = 'open') => DB::table('customer_payment_promises')->insert([
+            'organization_id' => $organization, 'customer_id' => $cust, 'sales_order_id' => $organization === $this->org->id ? $order->id : null, 'promised_date' => $date,
+            'amount' => '100.0000', 'currency_code' => 'MAD', 'status' => $status, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $promise($this->org->id, $customer->id, now()->subDay()->toDateString());      // due (past)
+        $promise($this->org->id, $customer->id, now()->toDateString());                // due (today)
+        $promise($this->org->id, $customer->id, now()->addDays(5)->toDateString());    // open, not due
+        $promise($this->org->id, $customer->id, now()->subDays(3)->toDateString(), 'kept'); // not open
+        $promise($otherOrg->id, $otherCustomer->id, now()->subDay()->toDateString());  // another organization
+
+        $this->assertSame(['open' => 3, 'due' => 2], $this->dashboard()['work']['promises']);
+    }
+
+    public function test_another_organizations_balances_never_reach_this_dashboard(): void
+    {
+        $customer = $this->createCustomer($this->org, 'Atlas');
+        $this->order($customer, '250.0000', -1);
+        $stranger = User::factory()->create();
+        $otherOrg = $this->createOrganization($stranger);
+        $otherStore = $this->createStore($otherOrg, $stranger);
+        $this->activate($stranger, $otherOrg, $otherStore);
+        $otherCustomer = $this->createCustomer($otherOrg, 'Intrus');
+        $otherOrder = $this->createDraftOrder($stranger, $otherOrg, $otherStore, $otherCustomer, ['sale_date' => now()->subDays(30)->toDateString()]);
+        $this->addCustomLine($stranger, $otherOrder, ['unit_price_excl_tax' => '9999.0000']);
+        app(ConfirmSalesOrderAction::class)->execute($stranger, $otherOrder);
+        $this->actingAs($this->owner);
+        $this->activate($this->owner, $this->org, $this->store);
+
+        $d = $this->dashboard();
+
+        $this->assertSame('250.0000', $d['balances']['by_currency']['MAD']['total']);
+        $this->assertSame(['Atlas'], array_column($d['work']['overdue_customers']['MAD']['top'], 'customer'));
+    }
+
+    public function test_the_page_defers_the_invoicing_block_and_exposes_the_permission_flags_it_needs(): void
+    {
+        $page = $this->get(route('finance.clients.overview'))->assertOk()->viewData('page');
+
+        $this->assertContains('invoicing', collect($page['deferredProps'] ?? [])->flatten()->all());
+        $this->assertArrayNotHasKey('invoicing', $page['props'], 'streamed after first paint, not computed in the first response');
+        $this->assertTrue($page['props']['can']['receivables']);
+        $this->assertArrayHasKey('advances', $page['props']['can']);
+        $this->assertArrayHasKey('work', $page['props']['dashboard']);
+    }
+
+    public function test_orders_to_invoice_keep_invoiceable_value_and_unbilled_debt_apart_and_prepaid_orders_stay_listed(): void
+    {
+        $unpaid = $this->createCustomer($this->org, 'Impayé');
+        $prepaid = $this->createCustomer($this->org, 'Payé d’avance');
+        $this->order($unpaid, '1000.0000', 15);
+        $paid = $this->order($prepaid, '600.0000');
+        $this->pay($prepaid, $paid, '600.0000');
+
+        $register = app(FinanceUnbilledOrderRegister::class)->register($this->org->fresh(), null);
+        $totals = collect($register['indicators'])->firstWhere('currency_code', 'MAD');
+
+        $this->assertSame(2, $register['counts']['all'], 'the fully paid, not yet invoiced order is still an invoicing task');
+        $this->assertSame('1600.0000', $totals['net'], 'invoiceable value: both orders');
+        $this->assertSame('1000.0000', $totals['outstanding'], 'unbilled DEBT: only the order nobody has paid for');
+        $this->assertSame('600.0000', $totals['collected']);
+    }
+}

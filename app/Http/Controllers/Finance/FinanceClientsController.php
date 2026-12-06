@@ -17,6 +17,7 @@ use App\Services\Finance\Export\TabularExport;
 use App\Services\Finance\FinanceAccessGuard;
 use App\Services\Finance\FinancePeriod;
 use App\Services\Finance\FinancePositionDate;
+use App\Services\Finance\FinanceUnbilledOrderRegister;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
@@ -45,7 +46,7 @@ class FinanceClientsController extends Controller
     private const PLANNED = ['personnel'];
 
     /** FC-01 — customer-finance dashboard: authoritative metrics already produced by the monthly situation. */
-    public function overview(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard, CustomerFinanceDashboard $dashboard): Response
+    public function overview(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard, CustomerFinanceDashboard $dashboard, FinanceUnbilledOrderRegister $unbilledRegister): Response
     {
         [$organization, $period, $store] = $this->scope($request, $context, $guard);
         $position = FinancePositionDate::fromRequest($request, $organization);
@@ -66,7 +67,17 @@ class FinanceClientsController extends Controller
                 'unbilled_orders' => null,
             ],
             'dashboard' => array_diff_key($data, ['situation' => 1]),
-            'can' => ['accounts' => $request->user()->hasPermission($organization, 'customers.view'), 'credit' => true],
+            // UX-R05: orders still to invoice — the UX-21 register's own counts and per-currency totals (invoiceable value `net`, unbilled debt
+            // `outstanding`; they are different figures and never merged). Streams the register in batches, so it is deferred: the page
+            // paints first and shows a loading state for this block.
+            'invoicing' => Inertia::defer(fn () => $unbilledRegister->register($organization, $store)),
+            'can' => [
+                'accounts' => $request->user()->hasPermission($organization, 'customers.view'),
+                'credit' => true,
+                // The advances register also needs payments.view (see the page tabs); the receivables page: finance.view or receivables.view.
+                'advances' => $request->user()->hasPermission($organization, 'payments.view'),
+                'receivables' => $request->user()->hasPermission($organization, 'finance.view') || $request->user()->hasPermission($organization, 'finance.receivables.view'),
+            ],
         ]);
     }
 

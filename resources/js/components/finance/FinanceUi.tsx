@@ -221,3 +221,76 @@ export function FinanceLoading({ rows = 6 }: { rows?: number }) {
         </div>
     );
 }
+
+export type BarSegment = { key: string; label: string; value: string | null; tone: 'danger' | 'info' | 'muted'; href?: string };
+
+const SEGMENT_TONE: Record<BarSegment['tone'], string> = { danger: 'bg-danger', info: 'bg-info', muted: 'bg-ink-faint' };
+
+/**
+ * One position split into parts of ONE currency (overdue / upcoming / undated). Widths are proportional to the backend amounts and
+ * only scale the bar; every amount is printed as text from the same strings. A zero or missing total draws an empty track (never NaN).
+ * The legend repeats the amounts as links, so the colours are never the only signal and each part drills down.
+ */
+export function SegmentedBar({ segments, currency, label }: { segments: BarSegment[]; currency: string; label: string }) {
+    const parts = segments.map((s) => ({ ...s, n: s.value === null ? 0 : Math.max(0, Number(s.value)) }));
+    const total = parts.reduce((sum, p) => sum + (Number.isFinite(p.n) ? p.n : 0), 0);
+    const summary = parts.map((p) => `${p.label}: ${formatMoney(p.value ?? 0, currency)}`).join(', ');
+    return (
+        <div>
+            <div role="img" aria-label={`${label}. ${summary}`} className="flex h-2.5 w-full overflow-hidden rounded-full bg-sage">
+                {total > 0 && parts.filter((p) => p.n > 0).map((p) => <span key={p.key} className={SEGMENT_TONE[p.tone]} style={{ width: `${(p.n / total) * 100}%` }} />)}
+            </div>
+            <ul className="mt-2.5 grid gap-x-4 gap-y-1.5 text-[13px] sm:grid-cols-3">
+                {parts.map((p) => {
+                    const body = (
+                        <>
+                            <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${SEGMENT_TONE[p.tone]}`} />
+                            <span className="text-ink-muted">{p.label}</span>
+                            <Amount value={p.value} currency={currency} strong className="ms-auto sm:ms-1" />
+                        </>
+                    );
+                    return (
+                        <li key={p.key}>
+                            {p.href ? <Link href={p.href} className="flex items-center gap-2 rounded-md py-0.5 hover:bg-sage focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">{body}</Link> : <div className="flex items-center gap-2 py-0.5">{body}</div>}
+                        </li>
+                    );
+                })}
+            </ul>
+        </div>
+    );
+}
+
+export type TrendPoint = { month: string; a: string; b: string };
+
+/**
+ * Two series over months (sales vs net receipts). One currency only: the caller passes the organization's reporting figures. Bars are
+ * scaled to the largest value of the series; the figures themselves stay in a text table for screen readers and for exact reading.
+ */
+export function MiniBars({ points, labelA, labelB, label, format }: { points: TrendPoint[]; labelA: string; labelB: string; label: string; format: (value: string) => string }) {
+    const max = Math.max(0, ...points.flatMap((p) => [Number(p.a), Number(p.b)]).filter((n) => Number.isFinite(n)));
+    const h = (value: string) => (max > 0 && Number(value) > 0 ? Math.max(4, (Number(value) / max) * 100) : 0);
+    return (
+        <figure aria-label={label}>
+            <div aria-hidden="true" className="flex h-24 items-end gap-3">
+                {points.map((p) => (
+                    <div key={p.month} className="flex h-full min-w-0 flex-1 flex-col justify-end gap-1">
+                        <div className="flex flex-1 items-end justify-center gap-1">
+                            <span className="w-full max-w-4 rounded-t bg-accent/70" style={{ height: `${h(p.a)}%` }} />
+                            <span className="w-full max-w-4 rounded-t bg-success/70" style={{ height: `${h(p.b)}%` }} />
+                        </div>
+                        <span className="truncate text-center text-[11px] text-ink-muted">{p.month.slice(2)}</span>
+                    </div>
+                ))}
+            </div>
+            <figcaption className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-muted">
+                <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="size-2 rounded-full bg-accent/70" />{labelA}</span>
+                <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="size-2 rounded-full bg-success/70" />{labelB}</span>
+            </figcaption>
+            <table className="sr-only">
+                <caption>{label}</caption>
+                <thead><tr><th>{label}</th><th>{labelA}</th><th>{labelB}</th></tr></thead>
+                <tbody>{points.map((p) => <tr key={p.month}><td>{p.month}</td><td>{format(p.a)}</td><td>{format(p.b)}</td></tr>)}</tbody>
+            </table>
+        </figure>
+    );
+}

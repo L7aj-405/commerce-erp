@@ -78,3 +78,22 @@ test('new keys exist in French and Arabic', () => {
         }
     });
 });
+
+test('segmented bar: widths follow the backend amounts, amounts are printed, a zero total never produces NaN', () => {
+    const seg = (key: string, value: string | null) => ({ key, label: key, value, tone: 'info' });
+    const html = inFr(h(ui.SegmentedBar, { currency: 'MAD', label: 'Reste', segments: [seg('a', '750.0000'), seg('b', '250.0000'), seg('c', '0.0000')] }));
+    assert.match(html, /width:75%/);
+    assert.match(html, /width:25%/);
+    assert.doesNotMatch(html, /NaN/);
+    assert.match(html, /750,00[\s\u00a0]DH/);
+    const empty = inFr(h(ui.SegmentedBar, { currency: 'MAD', label: 'Reste', segments: [seg('a', '0.0000'), seg('b', null)] }));
+    assert.doesNotMatch(empty, /NaN|width:/);
+});
+
+test('trend bars: scaled to the series maximum, exact figures kept as a text table', () => {
+    const html = inFr(h(ui.MiniBars, { label: 'Tendance', labelA: 'Ventes', labelB: 'Encaissé', format: (v: string) => `${v}!`, points: [{ month: '2026-11', a: '200.0000', b: '100.0000' }, { month: '2026-12', a: '0.0000', b: '0.0000' }] }));
+    assert.match(html, /height:100%/);
+    assert.match(html, /height:50%/);
+    assert.doesNotMatch(html, /NaN/);
+    assert.match(html, /200\.0000!/);
+});

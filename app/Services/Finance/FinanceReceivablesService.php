@@ -814,6 +814,38 @@ class FinanceReceivablesService
      */
     public function refundObligationsBreakdownAsOf(Organization $organization, Carbon $asOf, ?Store $store, int $perPage = 30): LengthAwarePaginator
     {
+        return $this->refundObligationRows($organization, $asOf, $store)
+            ->orderByDesc('obligation')->orderBy('sales_order_id')
+            ->paginate($perPage)->withQueryString()
+            ->through(fn ($row) => [
+                'invoice_id' => $row->id !== null ? (int) $row->id : null, 'invoice_number' => $row->invoice_number, 'sales_order_id' => (int) $row->sales_order_id, 'order_number' => $row->order_number,
+                'customer_id' => $row->customer_id !== null ? (int) $row->customer_id : null, 'customer' => trim((string) ($row->customer_company ?: $row->customer_name)) ?: '—',
+                'currency_code' => $row->currency_code, 'amount' => Decimal::normalize((string) $row->obligation), 'store_id' => (int) $row->store_id,
+            ]);
+    }
+
+    /**
+     * UX-R05 — refundObligationAsOf() split BY CURRENCY, from the very rows of the per-document breakdown (same query, same operands):
+     * the scalar adds every currency together, which is only a meaningful figure in a single-currency organization. Per currency the
+     * amounts are never added; for one currency the figure equals refundObligationAsOf().
+     *
+     * @return array<string, string> currency code => amount owed back (only currencies with an obligation)
+     */
+    public function refundObligationByCurrencyAsOf(Organization $organization, Carbon $asOf, ?Store $store): array
+    {
+        $out = [];
+        $rows = DB::query()->fromSub($this->refundObligationRows($organization, $asOf, $store), 'by_currency')
+            ->groupBy('currency_code')->select('currency_code')->selectRaw('ROUND(COALESCE(SUM(obligation), 0), 4) as total')->orderBy('currency_code')->get();
+        foreach ($rows as $row) {
+            $out[(string) $row->currency_code] = Decimal::normalize((string) $row->total);
+        }
+
+        return $out;
+    }
+
+    /** One row per source document owing money back (invoiced, or paid before any invoice). Shared by the breakdown and the per-currency total. */
+    private function refundObligationRows(Organization $organization, Carbon $asOf, ?Store $store): \Illuminate\Database\Query\Builder
+    {
         $netBilled = $this->netBilledSql(true);
         $netCollected = '(COALESCE(paid.paid_amount, 0))';
 
@@ -834,14 +866,7 @@ class FinanceReceivablesService
             ->addSelect(['excess.customer_name', 'excess.customer_company', 'excess.sales_order_id', 'excess.store_id', 'excess.order_number', 'excess.customer_id', 'excess.currency_code'])
             ->selectRaw('excess.excess_raw as obligation');
 
-        return DB::query()->fromSub($invoiced->unionAll($beforeInvoice), 'owed')
-            ->orderByDesc('obligation')->orderBy('sales_order_id')
-            ->paginate($perPage)->withQueryString()
-            ->through(fn ($row) => [
-                'invoice_id' => $row->id !== null ? (int) $row->id : null, 'invoice_number' => $row->invoice_number, 'sales_order_id' => (int) $row->sales_order_id, 'order_number' => $row->order_number,
-                'customer_id' => $row->customer_id !== null ? (int) $row->customer_id : null, 'customer' => trim((string) ($row->customer_company ?: $row->customer_name)) ?: '—',
-                'currency_code' => $row->currency_code, 'amount' => Decimal::normalize((string) $row->obligation), 'store_id' => (int) $row->store_id,
-            ]);
+        return DB::query()->fromSub($invoiced->unionAll($beforeInvoice), 'owed');
     }
 
     /**

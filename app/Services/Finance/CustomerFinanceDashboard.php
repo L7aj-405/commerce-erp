@@ -24,6 +24,13 @@ use Illuminate\Support\Facades\DB;
  *   - receivable, overdue, unbilled, undated : CustomerAgingReport totals (same as "Balance âgée") evaluated at that date
  *   - refund_obligations : FinanceReceivablesService::refundObligationAsOf at that date
  *   - (moved to `current_state`, dated to today) advances, pending_instruments : current unallocated customer advances / instruments not yet cleared
+ *  UX-R05 additions (all read from the same services, nothing recomputed):
+ *   - balances.upcoming       : the aging `not_due` band (dated, not yet due) so overdue + upcoming + undated = the headline total
+ *   - balances.refund_by_currency : refundObligationAsOf() split by currency (the scalar adds currencies; only valid for one currency)
+ *   - balances.excluded_multi_currency_customers : customers holding several currencies. The aging report lists them WITHOUT amounts
+ *     and keeps them out of its totals (a customer-level figure would add currencies), so the headline understates by their balances:
+ *     the page must say so instead of presenting the total as complete.
+ *   - work : who to chase / what to review today, ranked WITHIN each currency (never across currencies).
  *  FORWARD LOOK
  *   - expected_collections : CustomerCollectionForecast windows w1..w4 (each balance counted once)
  *   - credit alerts : CustomerCreditGuard::exposures() for customers that have financial terms
@@ -55,8 +62,10 @@ final class CustomerFinanceDashboard
 
         $balances = [];
         foreach ($aging['totals'] as $currency => $t) {
-            $balances[$currency] = ['receivable' => $t['receivable'], 'unbilled' => $t['unbilled'], 'overdue' => $t['overdue'], 'undated' => $t['undated'], 'total' => $t['total']];
+            $balances[$currency] = ['receivable' => $t['receivable'], 'unbilled' => $t['unbilled'], 'overdue' => $t['overdue'], 'upcoming' => $t['not_due'], 'undated' => $t['undated'], 'total' => $t['total']];
         }
+        $refundByCurrency = $this->receivables->refundObligationByCurrencyAsOf($organization, $position->date, $store);
+        $excludedMixed = count(array_filter($aging['rows'], fn (array $row) => $row['mixed_currency']));
         $expected = [];
         foreach ($forecast['by_currency'] as $currency => $buckets) {
             $expected[$currency] = Decimal::add(Decimal::add(Decimal::add($buckets['w1'], $buckets['w2']), $buckets['w3']), $buckets['w4']);
@@ -94,13 +103,53 @@ final class CustomerFinanceDashboard
                 'sales_ttc_net' => $situation['ventes_nettes'], 'billing_net_ttc' => $situation['facturation'], 'collections_gross' => $situation['encaissements'],
                 'refunds' => $situation['remboursements'], 'collections_net' => $situation['net_encaisse'],
             ],
-            'balances' => ['as_of' => $position->date->toDateString(), 'kind' => $position->kind, 'by_currency' => $balances, 'refund_obligations' => $refundObligations],
+            'balances' => ['as_of' => $position->date->toDateString(), 'kind' => $position->kind, 'by_currency' => $balances, 'refund_obligations' => $refundObligations,
+                'refund_by_currency' => $refundByCurrency, 'excluded_multi_currency_customers' => $excludedMixed],
+            'work' => $this->work($organization, $store, $aging['rows'], $today),
             // CURRENT-STATE indicators: they have no as-of reconstruction, so they are always dated to the business today and never shown as a historical / projected balance.
             'current_state' => ['as_of' => $position->today->toDateString(), 'advances' => $advances, 'pending_instruments' => $instruments, 'credit_alerts' => ['over_limit' => $over, 'blocked' => $blocked, 'with_overdue' => $withOverdue]],
             'expected_collections' => ['by_currency' => $expected, 'window' => '28 jours', 'reference_date' => $today],
             'trend' => $trend,
             'truncated' => $aging['truncated'] || $forecast['truncated'],
         ];
+    }
+
+    /**
+     * Today's work list. Customers are ranked by their overdue amount INSIDE each currency: ranking MAD against EUR would be meaningless.
+     * Promises are a follow-up aid (never a financial fact): counted open, and due today or earlier on the organization's business date.
+     *
+     * @param  list<array<string, mixed>>  $rows  aging rows (the very rows behind the balances)
+     * @return array<string, mixed>
+     */
+    private function work(Organization $organization, ?Store $store, array $rows, string $today): array
+    {
+        $overdue = [];
+        $undated = [];
+        foreach ($rows as $row) {
+            if ($row['mixed_currency']) {
+                continue;
+            }
+            $currency = (string) $row['currency_code'];
+            if (Decimal::compare($row['overdue'], '0') > 0) {
+                $overdue[$currency][] = ['customer_id' => (int) $row['customer_id'], 'customer' => $row['customer'], 'overdue' => $row['overdue'], 'total' => $row['total']];
+            }
+            if (Decimal::compare($row['bands']['undated'], '0') > 0) {
+                $undated[$currency] = ($undated[$currency] ?? 0) + 1;
+            }
+        }
+        $overdueCustomers = [];
+        foreach ($overdue as $currency => $list) {
+            usort($list, fn (array $a, array $b) => Decimal::compare($b['overdue'], $a['overdue']) ?: strcmp($a['customer'], $b['customer']));
+            $overdueCustomers[$currency] = ['count' => count($list), 'top' => array_slice($list, 0, 5)];
+        }
+        ksort($overdueCustomers);
+        ksort($undated);
+
+        $promises = DB::table('customer_payment_promises as promise')->where('promise.organization_id', $organization->getKey())->where('promise.status', 'open')
+            ->when($store, fn ($q) => $q->join('sales_orders as promised_order', 'promised_order.id', '=', 'promise.sales_order_id')->where('promised_order.store_id', $store->getKey()))
+            ->selectRaw('COUNT(*) as open_count, COALESCE(SUM(CASE WHEN promise.promised_date <= ? THEN 1 ELSE 0 END), 0) as due_count', [$today])->first();
+
+        return ['overdue_customers' => $overdueCustomers, 'undated_customers' => $undated, 'promises' => ['open' => (int) ($promises->open_count ?? 0), 'due' => (int) ($promises->due_count ?? 0)]];
     }
 
     /** @param Collection<int, object> $rows @return array<string, string> */
