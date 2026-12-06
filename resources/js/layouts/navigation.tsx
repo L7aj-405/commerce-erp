@@ -194,12 +194,12 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
                 { href: '/finance/clients', label: t('nav.ia.summary'), permission: 'finance.view', icon: <IconChart /> },
                 { href: '/finance/clients/comptes', label: t('nav.ia.accounts'), permission: 'finance.view', alsoRequires: 'customers.view', icon: <IconUsers /> },
                 { href: '/finance/clients/facturation', aliases: ['/finance/facturation'], label: t('nav.ia.invoicing'), permission: 'finance.view', icon: <IconInvoice /> },
-                { href: '/finance/clients/encaissements', aliases: ['/finance/encaissements', '/payments', '/finance/clients/avances', '/finance/clients/instruments'], label: t('nav.collections'), permission: 'finance.view', icon: <IconCoinsIn /> },
+                { href: '/finance/clients/encaissements', aliases: ['/finance/encaissements', '/payments', '/finance/clients/avances', '/finance/clients/instruments', '/finance/ca-encaisse'], label: t('nav.collections'), permission: 'finance.view', icon: <IconCoinsIn /> },
                 // A cashier-level user (payments.view, no finance.view) keeps their direct entry to the
                 // store-scoped payments list; Finance users reach it from "Encaissements".
                 { href: '/payments', testMode: true, label: t('nav.customerPayments'), permission: 'payments.view', hideWith: 'finance.view', needsStore: true, icon: <IconWallet /> },
                 { href: '/finance/clients/creances', aliases: ['/finance/creances', '/finance/clients/credit'], label: t('nav.ia.receivables'), permission: ['finance.view', 'finance.receivables.view'], icon: <IconClockCoins /> },
-                { href: '/finance/clients/rapports', aliases: ['/finance/ventes', '/finance/ca-encaisse', '/finance/clients/journal', '/finance/journal'], label: t('nav.ia.reports'), permission: 'finance.view', icon: <IconTrending /> },
+                { href: '/finance/clients/rapports', aliases: ['/finance/ventes', '/finance/clients/journal', '/finance/journal'], label: t('nav.ia.reports'), permission: 'finance.view', icon: <IconTrending /> },
             ],
         },
         {

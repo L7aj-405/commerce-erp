@@ -1,5 +1,4 @@
-import { ParentTabs, SectionTabs, UNAVAILABLE, useSection } from '@/components/finance/FinanceClientsKit';
-import { Alert } from '@/components/ui/Alert';
+import { ParentTabs, SectionTabs, UNAVAILABLE, useQueryParams, useSection } from '@/components/finance/FinanceClientsKit';
 import { Button, ButtonLink } from '@/components/ui/Button';
 import DocBadge from '@/components/ui/DocBadge';
 import { SelectField, TextAreaField, TextField } from '@/components/ui/form';
@@ -12,7 +11,7 @@ import { formatBusinessDate, formatMoney } from '@/utils/format';
 import { useBusinessToday } from '@/utils/businessDate';
 import { newOperationId } from '@/utils/uuid';
 import { Head, Link, router, usePage } from '@inertiajs/react';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import type { FormEvent } from 'react';
 
 type Instrument = {
@@ -41,6 +40,7 @@ export default function FinanceClientsInstruments({ organization, instruments, f
     const { t } = useI18n();
     const today = useBusinessToday();
     const section = useSection(SECTIONS, 'portfolio');
+    const stateParam = useQueryParams().get('state');
     const errors = usePage<{ errors?: Record<string, string> }>().props.errors ?? {};
     const [key, setKey] = useState(newOperationId);
     const [form, setForm] = useState({ customer_id: '', type: 'cheque', instrument_number: '', issuing_bank: '', customer_reference: '', amount: '', received_date: today, expected_collection_date: '', maturity_date: '', financial_account_id: '', notes: '' });
@@ -71,7 +71,7 @@ export default function FinanceClientsInstruments({ organization, instruments, f
             <Head title={`${t('fc.inst.title')} — Finance`} />
             <PageHeader title={t('fc.inst.title')} description={`${organization.name} — ${t('fc.inst.description')}`} actions={<div className="flex flex-wrap gap-2">{can.export && <><ButtonLink href={`/finance/clients/instruments/export/csv?${exportQuery}`} variant="outline" size="sm">{t('p3.adv.exportCsv')}</ButtonLink><ButtonLink href={`/finance/clients/instruments/export/xlsx?${exportQuery}`} variant="outline" size="sm">{t('p3.adv.exportXlsx')}</ButtonLink></>}{can.manage && <Button size="sm" onClick={() => setShowForm((v) => !v)} aria-expanded={showForm}>{t('p3.inst.new')}</Button>}</div>} />
             <ParentTabs group="collections" active="instruments" />
-            <div className="mb-4"><Alert tone="info">{t('fc.inst.notice')}</Alert></div>
+            {(section === 'portfolio' || section === 'deposits') && <p className="mb-3 text-[13px] text-ink-muted">{t('ux20.inst.pendingNote')}</p>}
             <div className="mb-4 flex flex-wrap gap-2 text-sm text-ink-muted">
                 {totals.map((x) => <span key={`${x.state}${x.currency_code}`} className="surface-card px-3 py-1.5">{state(x.state)} : <strong dir="ltr">{formatMoney(x.total, x.currency_code)}</strong> ({x.count})</span>)}
             </div>
@@ -94,7 +94,18 @@ export default function FinanceClientsInstruments({ organization, instruments, f
                     <div className="mt-3 flex gap-2"><Button type="submit" loading={busy}>{t('fc4.inst.submit')}</Button><Button type="button" variant="secondary" onClick={() => setShowForm(false)}>{t('common.cancel')}</Button></div>
                 </form>
             )}
-            <SectionTabs sections={SECTIONS.map((k) => ({ key: k, label: t(LABEL[k]) }))} active={section} label={t('fc.inst.title')} />
+            <SectionTabs
+                label={t('fc.inst.title')}
+                active={section === 'rejected' ? (stateParam === 'cancelled' ? 'cancelled' : 'rejected') : section}
+                sections={[
+                    { key: 'portfolio', label: t('ux20.inst.group.pending'), href: '/finance/clients/instruments?section=portfolio' },
+                    { key: 'deposits', label: t('ux20.inst.group.deposited'), href: '/finance/clients/instruments?section=deposits' },
+                    { key: 'cashed', label: t('ux20.inst.group.collected'), href: '/finance/clients/instruments?section=cashed' },
+                    { key: 'rejected', label: t('ux20.inst.group.rejected'), href: '/finance/clients/instruments?section=rejected&state=rejected' },
+                    { key: 'cancelled', label: t('ux20.inst.group.cancelled'), href: '/finance/clients/instruments?section=rejected&state=cancelled' },
+                    { key: 'dues', label: t('fc.inst.s.dues'), href: '/finance/clients/instruments?section=dues' },
+                ]}
+            />
             <form onSubmit={applyFilters} className="surface-card mb-3 flex flex-wrap items-end gap-3 p-3" role="search">
                 <label className="flex min-w-[12rem] flex-1 flex-col gap-1 text-[13px] text-ink-muted">{t('common.search')}<input className="control-input h-9 px-2" value={q.search} onChange={(e) => setQ({ ...q, search: e.target.value })} /></label>
                 <label className="flex flex-col gap-1 text-[13px] text-ink-muted">{t('p3.adv.from')}<input type="date" className="control-input h-9 px-2" value={q.from} onChange={(e) => setQ({ ...q, from: e.target.value })} /></label>
@@ -102,21 +113,38 @@ export default function FinanceClientsInstruments({ organization, instruments, f
                 <Button type="submit" size="sm">{t('p3.adv.apply')}</Button>
             </form>
             <TableShell label={t(LABEL[section])} state={rows.length === 0 ? 'empty' : 'ready'} emptyTitle={t('fc4.inst.empty')} footer={<TablePager links={instruments.links} from={instruments.from} to={instruments.to} total={instruments.total} />}>
-                <table className="erp-table min-w-[1000px] text-sm">
-                    <thead><tr><th className="px-4 py-2.5">{t('common.customer')}</th><th className="px-4 py-2.5">{t('fc2.col.type')}</th><th className="px-4 py-2.5">{t('fc4.inst.number')}</th><th className="px-4 py-2.5">{t('fc4.inst.bank')}</th>
-                        <th className="px-4 py-2.5">{t('fc4.inst.maturity')}</th><th className="px-4 py-2.5">{t('fc3.inst.expected')}</th><th className="num px-4 py-2.5">{t('common.amount')}</th><th className="px-4 py-2.5">{t('common.status')}</th><th className="px-4 py-2.5" /></tr></thead>
+                <table className="erp-table min-w-[900px] text-sm">
+                    <thead><tr><th className="px-3 py-2.5">{t('common.customer')}</th><th className="px-3 py-2.5">{t('fc2.col.type')}</th><th className="px-3 py-2.5">{t('fc4.inst.maturity')}</th>
+                        <th className="num px-3 py-2.5">{t('common.amount')}</th><th className="px-3 py-2.5">{t('common.status')}</th><th className="px-3 py-2.5"><span className="sr-only">{t('common.actions')}</span></th></tr></thead>
                     <tbody>
-                        {rows.map((i) => (
-                            <tr key={i.id}>
-                                <td className="px-4 py-2.5"><Link href={`/finance/clients/comptes/${i.customer_id}`}>{i.customer}</Link></td>
-                                <td className="px-4 py-2.5">{i.type === 'cheque' ? t('fc2.inst.cheque') : t('fc2.inst.effet')}</td>
-                                <td className="px-4 py-2.5 font-medium">{i.instrument_number}</td><td className="px-4 py-2.5 text-ink-muted">{i.issuing_bank ?? UNAVAILABLE}</td>
-                                <td className="px-4 py-2.5">{formatBusinessDate(i.maturity_date, UNAVAILABLE)}</td><td className="px-4 py-2.5">{formatBusinessDate(i.expected_collection_date, UNAVAILABLE)}</td>
-                                <td className="num px-4 py-2.5" dir="ltr">{formatMoney(i.amount, i.currency_code)}</td>
-                                <td className="px-4 py-2.5"><DocBadge tone={TONE[i.state] ?? 'neutral'}>{state(i.state)}</DocBadge>
-                                    <ul className="mt-1 text-[12px] text-ink-muted">{events.filter((e) => e.instrument_id === i.id).map((e, n) => <li key={n}>{formatBusinessDate(e.event_date)} → {state(e.to_state)}{e.note ? ` (${e.note})` : ''}</li>)}</ul></td>
-                                <td className="px-4 py-2.5 text-end">{can.manage && (NEXT[i.state] ?? []).map((to) => <Button key={to} size="sm" variant="outline" className="ms-1" onClick={() => move(i, to)}>{state(to)}</Button>)}</td>
-                            </tr>
+                        {[
+                            { key: 'dated', title: t('ux20.inst.dated'), list: rows.filter((i) => i.maturity_date !== null) },
+                            { key: 'undated', title: t('ux20.inst.undated'), list: rows.filter((i) => i.maturity_date === null) },
+                        ].filter((g) => g.list.length > 0).map((g, _n, all) => (
+                            <Fragment key={g.key}>
+                                {all.length > 1 && <tr className="bg-raised/50"><th colSpan={6} className="px-3 py-1.5 text-start text-[12px] font-semibold text-ink-muted">{g.title} · {g.list.length}</th></tr>}
+                                {g.list.map((i) => {
+                                    const history = events.filter((e) => e.instrument_id === i.id);
+                                    return (
+                                        <tr key={i.id}>
+                                            <td className="px-3 py-2"><Link href={`/finance/clients/comptes/${i.customer_id}`} className="hover:underline">{i.customer}</Link></td>
+                                            <td className="px-3 py-2"><span className="font-medium" dir="ltr">{i.instrument_number}</span>
+                                                <p className="text-[12px] text-ink-muted">{i.type === 'cheque' ? t('fc2.inst.cheque') : t('fc2.inst.effet')}{i.issuing_bank ? ` · ${i.issuing_bank}` : ''}</p></td>
+                                            <td className="whitespace-nowrap px-3 py-2">{i.maturity_date ? formatBusinessDate(i.maturity_date) : <span className="text-ink-faint">{i.expected_collection_date ? `${t('fc3.inst.expected')} ${formatBusinessDate(i.expected_collection_date)}` : UNAVAILABLE}</span>}</td>
+                                            <td className="num whitespace-nowrap px-3 py-2 font-medium" dir="ltr">{formatMoney(i.amount, i.currency_code)}</td>
+                                            <td className="px-3 py-2"><DocBadge tone={TONE[i.state] ?? 'neutral'}>{state(i.state)}</DocBadge>
+                                                {history.length > 0 && (
+                                                    <details className="mt-1 text-[12px] text-ink-muted">
+                                                        <summary className="cursor-pointer select-none hover:text-ink">{t('ux20.inst.history')} ({history.length})</summary>
+                                                        <ul className="mt-1 space-y-0.5">{history.map((e, n) => <li key={n}>{formatBusinessDate(e.event_date)} → {state(e.to_state)}{e.note ? ` (${e.note})` : ''}</li>)}</ul>
+                                                    </details>
+                                                )}
+                                            </td>
+                                            <td className="px-3 py-2 text-end">{can.manage && (NEXT[i.state] ?? []).map((to) => <Button key={to} size="sm" variant="outline" className="ms-1" onClick={() => move(i, to)}>{state(to)}</Button>)}</td>
+                                        </tr>
+                                    );
+                                })}
+                            </Fragment>
                         ))}
                     </tbody>
                 </table>

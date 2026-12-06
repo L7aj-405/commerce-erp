@@ -69,6 +69,15 @@ export default function FinanceClientsAdvances({ organization, advances, helpers
                 }
             />
             <ParentTabs group="collections" active="advances" />
+            <p className="mb-2 inline-flex items-center gap-2 rounded-field border border-line bg-raised px-2.5 py-1 text-[12px] text-ink-muted">{t('ux20.adv.scope')}</p>
+            <details className="mb-3 text-[13px] text-ink-muted">
+                <summary className="cursor-pointer select-none font-medium text-ink">{t('ux20.adv.legendTitle')}</summary>
+                <ul className="mt-2 list-disc space-y-1 ps-5">
+                    <li>{t('ux20.adv.legendAdvance')}</li>
+                    <li>{t('ux20.adv.legendAllocated')}</li>
+                    <li>{t('ux20.adv.legendPreInvoice')}</li>
+                </ul>
+            </details>
             <p className="mb-3 text-sm text-ink-muted">{t('p3.adv.desc')}</p>
 
             <form onSubmit={apply} className="surface-card mb-4 flex flex-wrap items-end gap-3 p-3" role="search">

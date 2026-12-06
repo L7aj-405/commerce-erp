@@ -236,6 +236,8 @@ test('no authorized destination disappears and nothing new opens up, for isolate
     }
 });
 
+const MOVED_ALIASES: Record<string, string> = { '/finance/ca-encaisse': '/finance/clients/encaissements' };
+
 test('every retained destination keeps its permission, AND / hide / store conditions and legacy aliases', () => {
     const current = new Map(flat(registry([])).map((i) => [i.href, i]));
     for (const old of baseline.items.filter((i) => !RELOCATED.includes(i.href) && i.href !== AI_MCP)) {
@@ -243,7 +245,11 @@ test('every retained destination keeps its permission, AND / hide / store condit
         assert.ok(item, `${old.href} is gone`);
         const fields = old.href in REALIGNED ? (['hideWith', 'needsStore'] as const) : (['permission', 'alsoRequires', 'hideWith', 'needsStore'] as const);
         for (const field of fields) assert.deepEqual(item![field], old[field], `${old.href} ${field}`);
-        for (const alias of old.aliases ?? []) assert.ok(item!.aliases?.includes(alias), `${old.href} lost alias ${alias}`);
+        for (const alias of old.aliases ?? []) {
+            // UX-20: CA encaissé became « Analyse mensuelle », a tab of Encaissements: its URL now highlights that destination instead.
+            const home = MOVED_ALIASES[alias] ?? old.href;
+            assert.ok(current.get(home)?.aliases?.includes(alias), `${old.href} lost alias ${alias}`);
+        }
     }
 });
 
@@ -426,7 +432,7 @@ test('record, form, filtered and legacy URLs highlight the right page', () => {
         '/finance/encaissements': 'finance-clients /finance/clients/encaissements',
         '/finance/creances': 'finance-clients /finance/clients/creances',
         '/finance/ventes': 'finance-clients /finance/clients/rapports',
-        '/finance/ca-encaisse': 'finance-clients /finance/clients/rapports',
+        '/finance/ca-encaisse': 'finance-clients /finance/clients/encaissements',
         '/finance/journal': 'finance-clients /finance/clients/rapports',
         '/finance/personnel': 'finance /finance',
         '/finance/factures-fournisseurs/3/modifier': 'finance /finance/factures-fournisseurs',
@@ -593,8 +599,8 @@ test('the server contract manifest matches the registry', () => {
 test('finance page tabs never offer a page the member may not open', () => {
     const keys = (group: string, permissions: string[]) => (kit.parentTabsFor(group, permissions) as { key: string }[]).map((tab) => tab.key);
     assert.deepEqual(keys('receivables', ['finance.receivables.view']), ['receivables', 'dues', 'aging', 'reminders', 'forecasts']);
-    assert.deepEqual(keys('collections', ['finance.view']), ['settlements', 'refunds', 'instruments']);
-    assert.deepEqual(keys('collections', ['finance.view', 'payments.view']), ['settlements', 'advances', 'refunds', 'instruments']);
+    assert.deepEqual(keys('collections', ['finance.view']), ['settlements', 'refunds', 'instruments', 'analysis']);
+    assert.deepEqual(keys('collections', ['finance.view', 'payments.view']), ['settlements', 'advances', 'refunds', 'instruments', 'analysis']);
     assert.deepEqual(keys('reports', ['finance.receivables.view']), []);
 });
 
