@@ -1,3 +1,4 @@
+import { MoneyLines, SegmentedBar } from '@/components/finance/FinanceUi';
 import { PageNav } from '@/components/finance/PageNav';
 import { Alert } from '@/components/ui/Alert';
 import { Button, ButtonLink, DownloadLink } from '@/components/ui/Button';
@@ -40,9 +41,10 @@ export type Reminders = {
 
 const BANDS = ['not_due', '1_30', '31_60', '61_90', '90_plus', 'undated'] as const;
 const BUCKETS = ['overdue', 'w1', 'w2', 'w3', 'w4', 'later', 'undated'] as const;
+const bandTone = (band: string) => (band === 'not_due' ? 'info' : band === 'undated' ? 'muted' : 'danger');
 
 /** "Balance âgée": per customer, invoice receivables + unbilled exposure combined per band (the two totals stay visible). */
-export function AgingSection({ aging, canExport, query }: { aging: Aging | null; canExport: boolean; query: string }) {
+export function AgingSection({ aging, canExport, query, openingByCurrency = {} }: { aging: Aging | null; canExport: boolean; query: string; openingByCurrency?: Record<string, string> }) {
     const { t } = useI18n();
     if (!aging) return null;
     return (
@@ -57,7 +59,36 @@ export function AgingSection({ aging, canExport, query }: { aging: Aging | null;
                 )}
             </div>
             {aging.truncated && <div className="mb-3"><Alert tone="warning">{t('fc2.accounts.tooMany')}</Alert></div>}
-            <TableShell label={t('fc.rec.s.aging')} state={aging.rows.length === 0 ? 'empty' : 'ready'} emptyTitle={t('fc3.aging.empty')}>
+            {/* Distribution first: one bar per currency (currencies are never added). */}
+            {Object.entries(aging.totals).map(([currency, totals]) => (
+                <section key={currency} className="surface-card mb-3 p-4" aria-label={`${t('fc.rec.s.aging')} ${currency}`}>
+                    <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+                        <h3 className="text-sm font-semibold text-ink">{t('common.total')} ({currency})</h3>
+                        <p className="metric-value text-xl font-semibold text-ink" dir="ltr">{formatMoney(totals.total, currency)}</p>
+                    </div>
+                    <SegmentedBar currency={currency} label={`${t('fc.rec.s.aging')} ${currency}`} segments={BANDS.map((band) => ({ key: band, label: t(`fc2.band.${band}` as TranslationKey), value: totals[band] ?? '0', tone: bandTone(band) }))} />
+                </section>
+            ))}
+            {Object.keys(openingByCurrency).length > 0 && (
+                <p className="mb-3 flex flex-wrap items-center gap-x-3 text-[13px] text-ink-muted" data-testid="aging-opening">
+                    <span>{t('ux09.aging.opening')}</span>
+                    <MoneyLines strong amounts={Object.entries(openingByCurrency).map(([currency, value]) => ({ currency, value }))} />
+                </p>
+            )}
+            <ul className="space-y-2 md:hidden">
+                {aging.rows.map((row) => {
+                    const late = BANDS.filter((band) => bandTone(band) === 'danger').reduce((sum, band) => sum + Number(row.bands?.[band] ?? 0), 0);
+                    return (
+                        <li key={`${row.customer_id}-${row.currency_code}`} className="surface-card p-3 text-sm">
+                            <Link href={`/finance/clients/comptes/${row.customer_id}?section=schedule`} className="block truncate font-semibold">{row.customer}</Link>
+                            <p className="mt-1 flex justify-between"><span className="text-ink-muted">{t('common.total')}</span><strong dir="ltr">{formatMoney(row.total, row.currency_code ?? 'MAD')}</strong></p>
+                            {late > 0 && <p className="flex justify-between text-danger"><span>{t('fc2.col.overdue')}</span><span dir="ltr">{formatMoney(late.toFixed(4), row.currency_code ?? 'MAD')}</span></p>}
+                        </li>
+                    );
+                })}
+            </ul>
+            {aging.rows.length > 0 && <div className="md:hidden"><PageNav page={aging.page} pages={aging.pages} total={aging.total_rows} /></div>}
+            <TableShell label={t('fc.rec.s.aging')} className={aging.rows.length === 0 ? '' : 'hidden md:block'} state={aging.rows.length === 0 ? 'empty' : 'ready'} emptyTitle={t('fc3.aging.empty')}>
                 <table className="erp-table min-w-[1180px] text-sm">
                     <thead><tr>
                         <th className="px-3 py-2.5">{t('common.customer')}</th><th className="num px-3 py-2.5">{t('fc2.col.receivable')}</th><th className="num px-3 py-2.5">{t('fc2.col.unbilled')}</th><th className="num px-3 py-2.5">{t('common.total')}</th>
@@ -147,6 +178,14 @@ export function ForecastSection({ forecast, monthEnd }: { forecast: Forecast | n
             {currencies.map((currency) => (
                 <div key={currency} className="mb-4">
                     {currencies.length > 1 && <h3 className="mb-2 text-sm font-semibold text-ink">{currency}</h3>}
+                    <div className="surface-card mb-2 p-3">
+                        <SegmentedBar currency={currency} label={`${t('fc.rec.s.forecasts')} ${currency}`} segments={[
+                            { key: 'overdue', label: t('fc3.bucket.overdue'), value: forecast.by_currency[currency]?.overdue ?? '0', tone: 'danger' },
+                            { key: 'soon', label: t('ux09.fc.next28'), value: (['w1', 'w2', 'w3', 'w4'] as const).reduce((sum, b) => sum + Number(forecast.by_currency[currency]?.[b] ?? 0), 0).toFixed(4), tone: 'info' },
+                            { key: 'later', label: t('fc3.bucket.later'), value: forecast.by_currency[currency]?.later ?? '0', tone: 'positive' },
+                            { key: 'undated', label: t('fc3.bucket.undated'), value: forecast.by_currency[currency]?.undated ?? '0', tone: 'muted' },
+                        ]} />
+                    </div>
                     <div className="grid gap-2 sm:grid-cols-4 xl:grid-cols-7">
                         {BUCKETS.map((bucket) => {
                             const amount = forecast.by_currency[currency]?.[bucket] ?? '0';

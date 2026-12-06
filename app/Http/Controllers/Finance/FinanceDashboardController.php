@@ -11,6 +11,7 @@ use App\Services\ActiveTenantContext;
 use App\Services\Dashboards\ExecutiveDashboardService;
 use App\Services\Finance\CustomerAgingReport;
 use App\Services\Finance\CustomerCollectionForecast;
+use App\Services\Finance\CustomerFinancialPositionService;
 use App\Services\Finance\CustomerReminderTemplates;
 use App\Services\Finance\Export\InvoiceRegisterColumns;
 use App\Services\Finance\Export\UnbilledOrderColumns;
@@ -284,6 +285,8 @@ class FinanceDashboardController extends Controller
                 'customers' => $queue['customers']->appends($request->query())],
             'reminderCustomerId' => $section === 'reminders' && ctype_digit((string) $request->query('customer_id')) ? (int) $request->query('customer_id') : null,
             // Section data is computed only for the requested tab.
+            // Opening-balance debt is outside the aging buckets (no due date, no store): stated beside them, never merged.
+            'openingByCurrency' => $section === 'aging' ? app(CustomerFinancialPositionService::class)->openingDebtByCurrency($organization, $position->date) : [],
             'aging' => $section === 'aging' ? $aging->build($organization, $store, $position->date, max(1, (int) $request->query('page', 1))) : null,
             'forecast' => $plan,
             'reminders' => $section === 'reminders' ? $this->reminders($organization, $aging, Carbon::parse(BusinessTime::today($organization)), $request->user()->hasPermission($organization, 'finance.customers.schedules.manage')) : null,

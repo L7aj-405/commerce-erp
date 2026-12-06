@@ -13,7 +13,7 @@ import type { ReactNode } from 'react';
 type Balance = { receivable: string; unbilled: string; overdue: string; upcoming: string; undated: string; total: string };
 type WorkCustomer = { customer_id: number; customer: string; overdue: string; total: string };
 type Dashboard = {
-    flows: { sales_ht: string; sales_ttc_net: string; billing_net_ttc: string; collections_gross: string; refunds: string; collections_net: string };
+    flows: { sales_ht: string; sales_ttc_net: string; billing_net_ttc: string; collections_gross: string; refunds: string; collections_net: string; receipts_by_currency: Record<string, { gross: string; refunds: string; net: string }> };
     balances: { as_of: string; kind: FinancePosition['kind']; by_currency: Record<string, Balance>; refund_obligations: string; refund_by_currency: Record<string, string>; multi_currency_customers: number; opening_by_currency: Record<string, string> };
     work: { overdue_customers: Record<string, { count: number; top: WorkCustomer[] }>; undated_customers: Record<string, number>; promises: { open: number; due: number; without_order: number } };
     expected_collections: { by_currency: Record<string, string>; window: string; reference_date: string };
@@ -240,7 +240,9 @@ export default function FinanceClientsOverview({ organization, period, periodLab
                 <p className="mb-3 mt-1 text-[13px] text-ink-muted">{t('fin.home.month.help')}</p>
                 <KpiGroup label={fill(t('fin.home.month'), { month: periodLabel })}>
                     <Kpi label={t('fin.home.month.netReceipts')} href={to('/finance/clients/encaissements')} hint={Number(dashboard.flows.refunds) > 0 ? `${t('fin.home.month.gross')} ${formatMoney(dashboard.flows.collections_gross)} − ${t('fin.home.month.refunds')} ${formatMoney(dashboard.flows.refunds)}` : undefined}>
-                        <Amount value={dashboard.flows.collections_net} strong />
+                        {Object.keys(dashboard.flows.receipts_by_currency).length > 1
+                            ? <MoneyLines strong amounts={Object.entries(dashboard.flows.receipts_by_currency).map(([currency, f]) => ({ currency, value: f.net }))} />
+                            : <Amount value={dashboard.flows.collections_net} strong />}
                     </Kpi>
                     <Kpi label={t('fin.home.month.invoicing')} href={to('/finance/clients/facturation')}>
                         <Amount value={dashboard.flows.billing_net_ttc} strong />

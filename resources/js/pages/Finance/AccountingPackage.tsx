@@ -86,7 +86,7 @@ export default function AccountingPackage({ organization, period, periodLabel, s
     return (
         <ApplicationShell wide>
             <Head title={`${t('nav.accountingPackage')} — Finance`} />
-            <PageHeader title={t('nav.accountingPackage')} description={`${organization.name} · ${periodLabel} · ${t('finance.pkg.description')}`} />
+            <PageHeader title={t('nav.accountingPackage')} description={`${organization.name} · ${periodLabel} · ${stores.find((s) => s.id === storeId)?.name ?? t('common.allStores')} · ${t('finance.pkg.description')}`} />
             <FinanceFilters path="/finance/dossier-comptable" period={period} storeId={storeId} stores={stores} />
 
             <section aria-label={t('finance.pkg.summary')} className="mb-6">

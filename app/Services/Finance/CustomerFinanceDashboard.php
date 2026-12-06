@@ -104,6 +104,8 @@ final class CustomerFinanceDashboard
                 'sales_ht' => $this->margin->forPeriod($organization, $period->start, $period->end, $store)['net_revenue_excl_tax'],
                 'sales_ttc_net' => $situation['ventes_nettes'], 'billing_net_ttc' => $situation['facturation'], 'collections_gross' => $situation['encaissements'],
                 'refunds' => $situation['remboursements'], 'collections_net' => $situation['net_encaisse'],
+                // The scalars above add every currency; the page shows this split instead as soon as there is more than one.
+                'receipts_by_currency' => $this->report->receiptFlowsByCurrency($organization, $period, $store),
             ],
             'balances' => ['as_of' => $position->date->toDateString(), 'kind' => $position->kind, 'by_currency' => $balances, 'refund_obligations' => $refundObligations,
                 'refund_by_currency' => $refundByCurrency, 'multi_currency_customers' => $multiCurrency,

@@ -25,10 +25,11 @@ type Props = {
     reminders?: Reminders | null;
     queue?: Queue | null;
     reminderCustomerId?: number | null;
+    openingByCurrency?: Record<string, string>;
     can?: { export: boolean; monthEnd: boolean };
 };
 
-export default function FinanceCreances({ organization, period, asOf, position, storeId, stores, total, orders, aging, forecast, reminders, queue, reminderCustomerId, can }: Props) {
+export default function FinanceCreances({ organization, period, asOf, position, storeId, stores, total, orders, aging, forecast, reminders, queue, reminderCustomerId, openingByCurrency, can }: Props) {
     const { t } = useI18n();
     const path = useCurrentPath();
     const current = usePage().url;
@@ -46,7 +47,7 @@ export default function FinanceCreances({ organization, period, asOf, position, 
             {section === 'receivables' && queue && <ReceivablesRegister queue={queue} orders={orders} asOf={asOf} path={path} total={total} />}
             {/* Future: due dates (no payment-terms field exists), aged balance, reminders (no automation), customer forecasts. */}
             {section === 'dues' && <DuesSection forecast={forecast ?? null} />}
-            {section === 'aging' && <AgingSection aging={aging ?? null} canExport={Boolean(can?.export)} query={new URLSearchParams({ month: period, ...(storeId ? { store_id: String(storeId) } : {}), ...(position.explicit ? { as_of: position.date } : {}) }).toString()} />}
+            {section === 'aging' && <AgingSection openingByCurrency={openingByCurrency} aging={aging ?? null} canExport={Boolean(can?.export)} query={new URLSearchParams({ month: period, ...(storeId ? { store_id: String(storeId) } : {}), ...(position.explicit ? { as_of: position.date } : {}) }).toString()} />}
             {section === 'reminders' && <RemindersSection reminders={reminders ?? null} initialCustomerId={reminderCustomerId ?? null} />}
             {section === 'forecasts' && <ForecastSection forecast={forecast ?? null} monthEnd={Boolean(can?.monthEnd)} />}
         </ApplicationShell>

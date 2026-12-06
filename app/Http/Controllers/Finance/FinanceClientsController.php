@@ -17,6 +17,7 @@ use App\Services\Finance\Export\TabularExport;
 use App\Services\Finance\FinanceAccessGuard;
 use App\Services\Finance\FinancePeriod;
 use App\Services\Finance\FinancePositionDate;
+use App\Services\Finance\FinanceReportTrends;
 use App\Services\Finance\FinanceUnbilledOrderRegister;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -92,7 +93,7 @@ class FinanceClientsController extends Controller
     }
 
     /** FC-09 — reports hub: links to the existing reports and exports (their own routes keep their own permissions). */
-    public function reports(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard, CustomerProfitabilityReport $profit): Response
+    public function reports(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard, CustomerProfitabilityReport $profit, FinanceReportTrends $trends): Response
     {
         [$organization, $period, $store] = $this->scope($request, $context, $guard);
         $profitability = $request->query('section') === 'profitability'
@@ -100,6 +101,8 @@ class FinanceClientsController extends Controller
 
         return Inertia::render('Finance/Clients/Reports', $this->base($organization, $period, $store) + [
             'profitability' => $profitability,
+            // Six months of flows: deferred so the report list paints first.
+            'trends' => Inertia::defer(fn () => $trends->build($organization, $period, $store)),
             // Statement access needs the same customer permission as the account page; the picker only lists customers the user may open.
             'statementCustomers' => $request->user()->hasPermission($organization, 'customers.view')
                 ? Customer::query()->where('organization_id', $organization->getKey())->orderBy('display_name')->limit(300)->get(['id', 'display_name']) : [],
