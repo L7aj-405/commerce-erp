@@ -5,11 +5,12 @@ import { ChoiceFilter } from '@/components/ui/AdvancedFilterBar';
 import PageHeader from '@/components/ui/PageHeader';
 import EmptyState from '@/components/ui/EmptyState';
 import DocBadge from '@/components/ui/DocBadge';
+import { ComparisonLine, MoneyLines, SubTabs } from '@/components/finance/FinanceUi';
+import { SegmentedBar } from '@/components/finance/FinanceUi';
 import { TablePager, TableShell } from '@/components/ui/TableShell';
 import { useI18n } from '@/i18n';
 import ApplicationShell from '@/layouts/ApplicationShell';
 import { Button, ButtonLink } from '@/components/ui/Button';
-import { MetricCard } from '@/components/ui/MetricCard';
 import { formatBusinessDate, formatMoney } from '@/utils/format';
 import { label, paymentMethodLabel } from '@/utils/labels';
 import type { SharedPageProps } from '@/types/app';
@@ -29,12 +30,15 @@ type RefundRow = {
     refund_date: string;
     method: string;
     amount: string;
+    currency_code?: string;
     reason: string;
     original_payment: { id: number; payment_number: string } | null;
     financial_account: { id: number; name: string; code: string; type: string } | null;
     order: { id: number; order_number: string; customer_name: string | null; customer_company: string | null } | null;
 };
-type Obligation = { invoice_id: number | null; invoice_number: string | null; sales_order_id: number; order_number: string; customer_id: number | null; customer: string; currency_code: string; amount: string };
+type Origin = { type: 'credit_note' | 'return' | 'exchange'; id: number; number: string | null; reason: string | null };
+type Obligation = { invoice_id: number | null; invoice_number: string | null; sales_order_id: number; order_number: string; customer_id: number | null; customer: string; currency_code: string; amount: string; origins: Origin[] };
+type Flow = { gross: string; refunds: string; net: string };
 type LinkData = { url: string | null; label: string; active: boolean };
 type Paged<T> = { data: T[]; links: LinkData[]; total: number; from?: number | null; to?: number | null };
 type RegisterFilters = { search?: string; method?: string; financial_account_id?: number; type?: string; status?: string };
@@ -46,7 +50,11 @@ type Props = {
     stores: FinanceStore[];
     register: Paged<Movement | Reversed> | null;
     registerFilters: RegisterFilters;
-    registerTotals: { gross: string; count: number; advances: string; reversed_count: number } | null;
+    registerTotals: { gross: string; gross_by_currency: Record<string, string>; count: number; advances: string; advances_by_currency: Record<string, string>; reversed_count: number } | null;
+    flows: Record<string, Flow>;
+    previousFlows: Record<string, Flow>;
+    previousPeriodLabel: string;
+    obligationsByCurrency: Record<string, string> | null;
     accounts: { id: number; name: string }[];
     methods: { value: string; label: string }[];
     refunds: Paged<RefundRow>;
@@ -69,8 +77,8 @@ function NatureCell({ m }: { m: Movement }) {
     const tone = m.allocation_state === 'allocated' ? 'positive' : m.allocation_state === 'partial' ? 'warning' : 'info';
     return (
         <div className="flex flex-col items-start gap-1">
-            <DocBadge tone={m.nature === 'customer_settlement' ? 'info' : 'neutral'}>{m.nature === 'customer_settlement' ? t('ux20.reg.type.advance') : t('ux20.reg.type.collection')}</DocBadge>
-            <span className={`text-[12px] ${tone === 'positive' ? 'text-success' : tone === 'warning' ? 'text-warning' : 'text-ink-muted'}`}>{alloc}{m.pre_invoice ? ` · ${t('ux20.reg.preInvoice')}` : ''}</span>
+            <DocBadge tone={tone}>{alloc}</DocBadge>
+            <span className="text-[12px] text-ink-faint">{m.nature === 'customer_settlement' ? t('ux20.reg.type.advance') : t('ux20.reg.type.collection')}{m.pre_invoice ? ` · ${t('ux20.reg.preInvoice')}` : ''}</span>
         </div>
     );
 }
@@ -102,7 +110,47 @@ function NewPayment({ customers }: { customers: { id: number; display_name: stri
     );
 }
 
-export default function FinanceEncaissements({ organization, period, periodLabel, storeId, stores, register, registerFilters, registerTotals, accounts, methods, refunds, obligations, obligationsTotal, asOf, position, summary, settlementCustomers, can }: Props) {
+const lines = (amounts: Record<string, string>) => Object.entries(amounts).map(([currency, value]) => ({ currency, value }));
+
+/** Month flows of the whole period and store (never narrowed by the register filters), one block per currency. */
+function FlowSummary({ flows, previous, previousLabel, periodLabel }: { flows: Record<string, Flow>; previous: Record<string, Flow>; previousLabel: string; periodLabel: string }) {
+    const { t } = useI18n();
+    const currencies = Object.keys(flows).length > 0 ? Object.keys(flows) : Object.keys(previous);
+    const zero: Flow = { gross: '0.0000', refunds: '0.0000', net: '0.0000' };
+    return (
+        <section className="surface-card mb-4 p-4" aria-label={t('ux07.flows.title')}>
+            <h2 className="text-sm font-semibold text-ink">{t('ux07.flows.title')} · {periodLabel}</h2>
+            <p className="text-[12px] text-ink-muted">{t('ux07.flows.scope')}</p>
+            {currencies.length === 0 && <p className="mt-3 text-[13px] text-ink-muted">{t('ux07.flows.none')}</p>}
+            {currencies.map((currency) => {
+                const flow = flows[currency] ?? zero;
+                const before = previous[currency] ?? zero;
+                return (
+                    <div key={currency} className="mt-3 grid items-center gap-3 border-t border-line pt-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+                        <div>
+                            <p className="text-[12px] text-ink-muted">{t('ux07.flows.net')} ({currency})</p>
+                            <p className="metric-value text-2xl font-semibold text-ink" dir="ltr">{formatMoney(flow.net, currency)}</p>
+                            <ComparisonLine current={flow.net} previous={before.net} previousLabel={previousLabel} />
+                        </div>
+                        {Number(flow.gross) > 0 && Number(flow.net) >= 0 ? (
+                            <SegmentedBar currency={currency} label={t('ux07.flows.composition')} segments={[
+                                { key: 'net', label: t('ux07.flows.net'), value: flow.net, tone: 'positive' },
+                                { key: 'refunds', label: t('ux07.flows.refunds'), value: flow.refunds, tone: 'danger' },
+                            ]} />
+                        ) : (
+                            <dl className="text-[13px]">
+                                <div className="flex justify-between gap-3"><dt className="text-ink-muted">{t('ux07.flows.gross')}</dt><dd dir="ltr">{formatMoney(flow.gross, currency)}</dd></div>
+                                <div className="flex justify-between gap-3"><dt className="text-ink-muted">{t('ux07.flows.refunds')}</dt><dd dir="ltr">{formatMoney(flow.refunds, currency)}</dd></div>
+                            </dl>
+                        )}
+                    </div>
+                );
+            })}
+        </section>
+    );
+}
+
+export default function FinanceEncaissements({ organization, period, periodLabel, storeId, stores, register, registerFilters, registerTotals, accounts, methods, refunds, obligations, obligationsByCurrency, flows, previousFlows, previousPeriodLabel, asOf, position, settlementCustomers, can }: Props) {
     const { t } = useI18n();
     const path = useCurrentPath();
     const page = usePage<SharedPageProps>();
@@ -113,6 +161,8 @@ export default function FinanceEncaissements({ organization, period, periodLabel
     const section = useSection(['settlements', 'monthly', 'refunds'] as const, 'settlements') === 'refunds' ? 'refunds' : 'settlements';
     const refundView = useQueryParams().get('view') === 'obligations' ? 'obligations' : 'done';
     const reversedView = registerFilters.status === 'reversed';
+    const filtered = ['search', 'method', 'financial_account_id', 'type'].some((key) => Boolean(registerFilters[key as keyof RegisterFilters]));
+    const [linked, setLinked] = useState(false);
     const scope = { section, month: period, store_id: storeId ? String(storeId) : '' };
     const apply = (next: Partial<Record<keyof RegisterFilters, string | undefined>>) => {
         const merged: Record<string, string | undefined> = { ...registerFilters, ...next } as Record<string, string | undefined>;
@@ -152,25 +202,18 @@ export default function FinanceEncaissements({ organization, period, periodLabel
                 )}
             </FinanceFilters>
 
-            {section === 'settlements' && registerTotals && (
-                <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                    {reversedView ? (
-                        <MetricCard level="secondary" label={t('ux20.reg.kpi.reversed')} value={String(registerTotals.reversed_count)} helper={t('ux20.reg.kpi.reversedHelp')} tone="warning" />
-                    ) : (
-                        <>
-                            <MetricCard level="secondary" label={t('ux20.reg.kpi.gross')} value={formatMoney(registerTotals.gross)} helper={`${registerTotals.count} ${t('ux20.reg.kpi.count').toLowerCase()}`} tone="positive" />
-                            <MetricCard level="secondary" label={t('ux20.reg.kpi.advances')} value={formatMoney(registerTotals.advances)} tone="forecast" />
-                            <MetricCard level="secondary" label={t('ux20.reg.kpi.reversed')} value={String(registerTotals.reversed_count)} helper={t('ux20.reg.kpi.reversedHelp')} href={`${path}?${new URLSearchParams({ ...scope, status: 'reversed' }).toString()}`} />
-                        </>
-                    )}
-                </div>
-            )}
-            {section === 'refunds' && (
-                <div className="mb-4 grid gap-3 sm:grid-cols-2">
-                    <MetricCard level="secondary" label={t('ux20.ref.executed')} value={formatMoney(summary.refunds)} helper={`${t('ux20.ref.executedHelp')} (${refunds.total})`} tone="negative"
-                        href={`${path}?${new URLSearchParams({ ...scope, view: 'done' }).toString()}`} />
-                    <MetricCard level="secondary" label={t('ux20.ref.outstanding')} value={obligationsTotal === null ? '—' : formatMoney(obligationsTotal)} helper={t('ux20.ref.outstandingHelp')} tone="warning"
-                        href={`${path}?${new URLSearchParams({ ...scope, view: 'obligations' }).toString()}`} />
+            {section === 'settlements' && <FlowSummary flows={flows} previous={previousFlows} previousLabel={previousPeriodLabel} periodLabel={periodLabel} />}
+            {section === 'settlements' && registerTotals && !reversedView && (
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-[13px]">
+                    <p className="flex flex-wrap items-center gap-x-3 text-ink-muted" aria-live="polite">
+                        <span>{(filtered ? t('ux07.reg.selection') : t('ux07.reg.all')).replace('{count}', String(registerTotals.count))}</span>
+                        <MoneyLines amounts={lines(registerTotals.gross_by_currency)} strong />
+                        {Object.keys(registerTotals.advances_by_currency).length > 0 && <span className="flex items-center gap-2">{t('ux07.reg.ofWhichAdvances')}<MoneyLines amounts={lines(registerTotals.advances_by_currency)} /></span>}
+                    </p>
+                    <div className="flex items-center gap-3">
+                        {registerTotals.reversed_count > 0 && <Link className="text-warning underline underline-offset-4" href={`${path}?${new URLSearchParams({ ...scope, status: 'reversed' }).toString()}`}>{t('ux07.reg.reversedCount').replace('{count}', String(registerTotals.reversed_count))}</Link>}
+                        <label className="hidden items-center gap-1.5 text-ink-muted md:flex"><input type="checkbox" checked={linked} onChange={(e) => setLinked(e.target.checked)} />{t('ux07.reg.linked')}</label>
+                    </div>
                 </div>
             )}
 
@@ -193,23 +236,24 @@ export default function FinanceEncaissements({ organization, period, periodLabel
                                     </tr>))}</tbody>
                             </table>
                         ) : (
-                            <table className="erp-table min-w-[960px] text-sm">
-                                <thead><tr><th className="px-3 py-2.5">{t('common.date')}</th><th className="px-3 py-2.5">{t('common.reference')}</th><th className="px-3 py-2.5">{t('common.customer')}</th><th className="px-3 py-2.5" title={t('ux20.reg.natureHelp')}>{t('ux20.reg.type')} · {t('ux20.reg.alloc')}</th>
-                                    <th className="px-3 py-2.5">{t('finance.collections.order')}</th><th className="px-3 py-2.5">{t('finance.collections.methodAccount')}</th><th className="num px-3 py-2.5">{t('common.amount')}</th></tr></thead>
+                            <table className="erp-table min-w-[900px] text-sm">
+                                <thead><tr><th className="px-3 py-2.5">{t('common.reference')}</th><th className="px-3 py-2.5">{t('common.customer')}</th><th className="px-3 py-2.5">{t('common.date')}</th>
+                                    <th className="px-3 py-2.5">{t('finance.collections.methodAccount')}</th><th className="px-3 py-2.5" title={t('ux20.reg.natureHelp')}>{t('ux20.reg.alloc')}</th>
+                                    {linked && <th className="px-3 py-2.5">{t('ux07.reg.linked')}</th>}<th className="num px-3 py-2.5">{t('common.amount')}</th></tr></thead>
                                 <tbody>{(rows as Movement[]).map((m) => (
                                     <tr key={m.id}>
-                                        <td className="whitespace-nowrap px-3 py-2 text-ink-muted">{formatBusinessDate(m.date)}</td>
                                         <td className="px-3 py-2"><Link className="bidi-isolate font-medium" dir="ltr" href={withFinanceReturn(`/payments/${m.payment_id}`, current)}>{m.reference}</Link>
                                             {m.external_reference && <p className="text-[12px] text-ink-faint" dir="ltr">{m.external_reference}</p>}
                                             {m.instrument_note && <p className="text-[12px] text-ink-faint">{m.instrument_note}</p>}</td>
                                         <td className="px-3 py-2">{customerLink(m.customer, m.customer_id)}</td>
+                                        <td className="whitespace-nowrap px-3 py-2 text-ink-muted">{formatBusinessDate(m.date)}</td>
+                                        <td className="px-3 py-2 text-ink-muted">{m.method_label}<span className="block text-[12px] text-ink-faint">{m.account}</span></td>
                                         <td className="px-3 py-2"><NatureCell m={m} /></td>
-                                        <td className="px-3 py-2 text-[13px]">
+                                        {linked && <td className="px-3 py-2 text-[13px]">
                                             {m.orders.length === 0 && m.invoices.length === 0 ? <span className="text-ink-faint">—</span> : <>
                                                 {m.orders.map((o) => <Link key={o.id} className="me-2 hover:underline" href={withFinanceReturn(`/sales/orders/${o.id}`, current)}>{o.number}</Link>)}
                                                 {m.invoices.map((i) => <Link key={i.id} className="me-2 text-ink-muted hover:underline" href={withFinanceReturn(`/invoices/${i.id}`, current)}>{i.number}</Link>)}</>}
-                                        </td>
-                                        <td className="px-3 py-2 text-ink-muted">{m.method_label}<span className="text-ink-faint"> · {m.account}</span></td>
+                                        </td>}
                                         <td className="num whitespace-nowrap px-3 py-2 font-medium" dir="ltr">{formatMoney(m.incoming, m.currency_code)}</td>
                                     </tr>))}</tbody>
                             </table>
@@ -243,28 +287,48 @@ export default function FinanceEncaissements({ organization, period, periodLabel
             )}
 
             {section === 'refunds' && (
-                <nav aria-label={t('finance.collections.refunds')} className="mb-4 flex gap-2">
-                    {(['done', 'obligations'] as const).map((v) => (
-                        <Link key={v} href={`${path}?section=refunds&view=${v}&month=${period}${storeId ? `&store_id=${storeId}` : ''}`} aria-current={refundView === v ? 'page' : undefined}
-                            className={`rounded-full border px-3 py-1 text-sm ${refundView === v ? 'border-ink bg-ink text-surface' : 'border-line text-ink-muted hover:text-ink'}`}>{v === 'done' ? t('p3.ref.done') : t('p3.ref.obligations')}</Link>
-                    ))}
-                </nav>
+                <>
+                    <SubTabs label={t('finance.collections.refunds')} active={refundView} items={(['obligations', 'done'] as const).map((v) => ({
+                        key: v, label: v === 'done' ? t('p3.ref.done') : t('p3.ref.obligations'),
+                        href: `${path}?section=refunds&view=${v}&month=${period}${storeId ? `&store_id=${storeId}` : ''}`,
+                    }))} />
+                    <div className="mb-3 flex flex-wrap items-center gap-x-3 text-[13px] text-ink-muted">
+                        <span>{refundView === 'done' ? `${t('ux20.ref.executed')} · ${periodLabel}` : t('p3.ref.total')}</span>
+                        {(() => {
+                            const amounts = refundView === 'done'
+                                ? Object.entries(flows).filter(([, f]) => Number(f.refunds) !== 0).map(([currency, f]) => ({ currency, value: f.refunds }))
+                                : lines(obligationsByCurrency ?? {});
+                            return amounts.length === 0 ? <span className="font-semibold text-ink">{t('ux07.ref.none')}</span> : <MoneyLines strong amounts={amounts} />;
+                        })()}
+                    </div>
+                </>
             )}
 
             {section === 'refunds' && refundView === 'obligations' && (
                 <section aria-labelledby="obl-title">
-                    <h2 id="obl-title" className="mb-1 text-base font-semibold text-ink">{t('p3.ref.total')} : <span dir="ltr">{formatMoney(obligationsTotal ?? '0')}</span></h2>
+                    <h2 id="obl-title" className="sr-only">{t('p3.ref.obligations')}</h2>
                     <p className="mb-3 text-[13px] text-ink-muted">{t('p3.ref.obligationsHelp').replace('{date}', formatBusinessDate(asOf))}</p>
                     <TableShell label={t('p3.ref.obligations')} state={!obligations || obligations.data.length === 0 ? 'empty' : 'ready'} emptyTitle={t('p3.ref.empty')}
                         footer={obligations && obligations.data.length > 0 ? <TablePager links={obligations.links} from={obligations.from} to={obligations.to} total={obligations.total} /> : undefined}>
                         <table className="erp-table min-w-[820px]">
-                            <thead><tr><th className="px-4 py-2.5">{t('common.customer')}</th><th className="px-4 py-2.5">{t('p3.ref.col.source')}</th><th className="px-4 py-2.5">{t('p3.ref.col.status')}</th><th className="num px-4 py-2.5">{t('common.amount')}</th><th className="px-4 py-2.5"><span className="sr-only">{t('common.actions')}</span></th></tr></thead>
+                            <thead><tr><th className="px-4 py-2.5">{t('common.customer')}</th><th className="px-4 py-2.5">{t('p3.ref.col.source')}</th><th className="px-4 py-2.5">{t('ux07.ref.origin')}</th><th className="num px-4 py-2.5">{t('common.amount')}</th><th className="px-4 py-2.5"><span className="sr-only">{t('common.actions')}</span></th></tr></thead>
                             <tbody>
                                 {(obligations?.data ?? []).map((o) => (
                                     <tr key={o.sales_order_id}>
                                         <td className="px-4 py-2.5">{o.customer_id && can.accounts ? <Link href={withFinanceReturn(`/finance/clients/comptes/${o.customer_id}?section=summary`, current)}>{o.customer}</Link> : o.customer}</td>
                                         <td className="px-4 py-2.5">{o.invoice_id === null ? <span className="text-ink-muted">{t('fc.m.notInvoiced')}</span> : <Link href={withFinanceReturn(`/invoices/${o.invoice_id}`, current)}>{o.invoice_number}</Link>} · <Link href={withFinanceReturn(`/sales/orders/${o.sales_order_id}`, current)}>{o.order_number}</Link></td>
-                                        <td className="px-4 py-2.5 text-warning">{t('p3.ref.status')}</td>
+                                        <td className="px-4 py-2.5 text-[13px]">
+                                            {o.origins.length === 0 ? <span className="text-ink-muted">{t('ux07.ref.originNone')}</span> : (
+                                                <ul>{o.origins.map((origin) => (
+                                                    <li key={`${origin.type}-${origin.id}`}>
+                                                        <span className="text-ink-muted">{t(`ux07.ref.origin.${origin.type}`)}</span>{' '}
+                                                        {origin.type === 'credit_note'
+                                                            ? <Link className="hover:underline" href={withFinanceReturn(`/credit-notes/${origin.id}`, current)}><bdi dir="ltr">{origin.number}</bdi></Link>
+                                                            : <bdi dir="ltr">{origin.number}</bdi>}
+                                                        {origin.reason && <span className="block max-w-xs truncate text-[12px] text-ink-faint" title={origin.reason}>{origin.reason}</span>}
+                                                    </li>))}</ul>
+                                            )}
+                                        </td>
                                         <td className="num px-4 py-2.5 font-medium" dir="ltr">{formatMoney(o.amount, o.currency_code)}</td>
                                         <td className="px-4 py-2.5 text-end"><Link className="text-[13px] underline" href={withFinanceReturn(`/sales/orders/${o.sales_order_id}`, current)}>{t('p3.ref.openOrder')}</Link></td>
                                     </tr>
@@ -276,8 +340,8 @@ export default function FinanceEncaissements({ organization, period, periodLabel
             )}
 
             {section === 'refunds' && refundView === 'done' && (
-            <section className="mt-8" aria-labelledby="refunds-title">
-                <h2 id="refunds-title" className="mb-3 text-base font-semibold text-ink">{t('finance.collections.refunds')} · <span className="tabular-nums">{refunds.total}</span></h2>
+            <section aria-labelledby="refunds-title">
+                <h2 id="refunds-title" className="sr-only">{t('finance.collections.refunds')}</h2>
                 <TableShell
                     label={t('finance.collections.refunds')}
                     state={refunds.data.length === 0 ? 'empty' : 'ready'}
@@ -305,7 +369,7 @@ export default function FinanceEncaissements({ organization, period, periodLabel
                                         <td className="px-4 py-2.5 text-ink-muted">{label(paymentMethodLabel, refund.method)} · {refund.financial_account?.name ?? '—'}</td>
                                         <td className="px-4 py-2.5">{refund.order ? <Link href={withFinanceReturn(`/sales/orders/${refund.order.id}`, current)}>{refund.order.order_number}</Link> : '—'}</td>
                                         <td className="px-4 py-2.5 text-ink-muted">{refund.reason}</td>
-                                        <td className="num px-4 py-2.5 font-medium text-danger" dir="ltr">− {formatMoney(refund.amount)}</td>
+                                        <td className="num px-4 py-2.5 font-medium text-danger" dir="ltr">− {formatMoney(refund.amount, refund.currency_code)}</td>
                                     </tr>
                                 ))}
                             </tbody>

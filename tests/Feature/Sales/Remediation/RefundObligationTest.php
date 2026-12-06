@@ -125,6 +125,18 @@ class RefundObligationTest extends SalesLifecycleUatTestCase
         $this->assertOrganizationOwes($owed);
     }
 
+    public function test_the_refunds_workspace_names_the_return_recorded_on_the_order_and_totals_per_currency(): void
+    {
+        $return = $this->receive($this->createReturn($this->order('10000'), '3'));
+
+        $props = $this->get('/finance/encaissements?section=refunds&view=obligations')->assertOk()->viewData('page')['props'];
+        $row = $props['obligations']['data'][0];
+
+        $this->assertSame($return->sales_order_id, $row['sales_order_id']);
+        $this->assertSame($return->return_number, collect($row['origins'])->firstWhere('type', 'return')['number']);
+        $this->assertSame([$row['currency_code'] => $row['amount']], $props['obligationsByCurrency']);
+    }
+
     public function test_a_payment_without_a_return_and_a_draft_return_create_no_obligation(): void
     {
         $order = $this->order('10000');

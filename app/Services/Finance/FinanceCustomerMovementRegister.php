@@ -68,19 +68,23 @@ class FinanceCustomerMovementRegister
     public function totals(Organization $organization, FinancePeriod $period, ?Store $store, array $filters = []): array
     {
         $rows = DB::query()->fromSub($this->filtered($this->union($organization, $period, $store), $filters, $organization), 'u')
-            ->selectRaw('u.financial_account_id, u.method, u.direction, COUNT(*) as n, SUM(u.amount) as total')
-            ->groupBy('u.financial_account_id', 'u.method', 'u.direction')
+            ->selectRaw('u.financial_account_id, u.method, u.direction, u.currency_code, COUNT(*) as n, SUM(u.amount) as total')
+            ->groupBy('u.financial_account_id', 'u.method', 'u.direction', 'u.currency_code')
             ->get();
 
         $accounts = $this->accountNames($organization, $rows->pluck('financial_account_id')->unique()->all());
         $gross = $refunds = '0.0000';
         $inCount = $outCount = 0;
         $buckets = ['by_account' => [], 'by_method' => [], 'by_account_method' => []];
+        $grossByCurrency = [];
         foreach ($rows as $row) {
             $amount = Decimal::normalize((string) $row->total);
             $in = $row->direction === 'in';
             $in ? $gross = Decimal::add($gross, $amount) : $refunds = Decimal::add($refunds, $amount);
             $in ? $inCount += (int) $row->n : $outCount += (int) $row->n;
+            if ($in) {
+                $grossByCurrency[(string) $row->currency_code] = Decimal::add($grossByCurrency[(string) $row->currency_code] ?? '0.0000', $amount);
+            }
             $accountName = $accounts[(int) $row->financial_account_id] ?? '—';
             $methodLabel = PaymentMethod::from($row->method)->operationalLabel();
             $slots = [
@@ -99,6 +103,7 @@ class FinanceCustomerMovementRegister
 
         return [
             'gross' => $gross,
+            'gross_by_currency' => $grossByCurrency,
             'refunds' => $refunds,
             'net' => Decimal::subtract($gross, $refunds),
             'in_count' => $inCount,

@@ -81,7 +81,12 @@ final class CustomerReminderTemplates
             return $value;
         }
 
-        return number_format((float) $value, 2, ',', "\u{00A0}");
+        // Half-up to two decimals on the decimal string itself: no float ever touches the amount.
+        [$whole, $cents] = explode('.', bcadd(ltrim($value, '-'), '0.005', 2));
+        $grouped = implode("\u{00A0}", array_reverse(array_map('strrev', str_split(strrev($whole), 3))));
+        $sign = str_starts_with($value, '-') && ($whole !== '0' || $cents !== '00') ? '-' : '';
+
+        return $sign.$grouped.','.$cents;
     }
 
     public static function formatDate(string $value): string

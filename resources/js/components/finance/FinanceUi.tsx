@@ -4,6 +4,8 @@ import { Button } from '@/components/ui/Button';
 import EmptyState from '@/components/ui/EmptyState';
 import PageHeader from '@/components/ui/PageHeader';
 import { SkeletonRows } from '@/components/ui/Skeleton';
+import { periodChange } from '@/components/finance/periodChange';
+import { ArrowDownRightIcon, ArrowRightIcon, ArrowUpRightIcon } from '@/components/ui/icons';
 import { useI18n } from '@/i18n';
 import { formatMoney } from '@/utils/format';
 import { Link } from '@inertiajs/react';
@@ -222,9 +224,9 @@ export function FinanceLoading({ rows = 6 }: { rows?: number }) {
     );
 }
 
-export type BarSegment = { key: string; label: string; value: string | null; tone: 'danger' | 'info' | 'muted'; href?: string };
+export type BarSegment = { key: string; label: string; value: string | null; tone: 'danger' | 'info' | 'muted' | 'positive'; href?: string };
 
-const SEGMENT_TONE: Record<BarSegment['tone'], string> = { danger: 'bg-danger', info: 'bg-info', muted: 'bg-ink-faint' };
+const SEGMENT_TONE: Record<BarSegment['tone'], string> = { danger: 'bg-danger', info: 'bg-info', muted: 'bg-ink-faint', positive: 'bg-success' };
 
 /**
  * One position split into parts of ONE currency (overdue / upcoming / undated). Widths are proportional to the backend amounts and
@@ -314,5 +316,20 @@ export function SubTabs({ items, active, label }: { items: { key: string; label:
                 </Link>
             ))}
         </nav>
+    );
+}
+
+/** Change against the previous period of the SAME scope. No percentage without a positive base (a zero denominator is never "+100 %"). */
+export function ComparisonLine({ current, previous, previousLabel }: { current: string; previous: string; previousLabel: string }) {
+    const { t } = useI18n();
+    const change = periodChange(current, previous);
+    if (change === null) return <p className="text-[12px] text-ink-muted">{t('ux07.flows.noBase').replace('{period}', previousLabel)}</p>;
+    const Icon = change > 0 ? ArrowUpRightIcon : change < 0 ? ArrowDownRightIcon : ArrowRightIcon;
+    return (
+        <p className="flex items-center gap-1 text-[12px] text-ink-muted">
+            <Icon size={13} aria-hidden="true" />
+            <bdi dir="ltr">{`${change > 0 ? '+' : ''}${change.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %`}</bdi>
+            <span>{t('ux07.flows.versus').replace('{period}', previousLabel)}</span>
+        </p>
     );
 }

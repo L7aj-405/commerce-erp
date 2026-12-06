@@ -18,7 +18,7 @@ class CustomerOpenOrders
 {
     public function __construct(private readonly SalesOrderPaymentCalculator $calculator) {}
 
-    /** @return list<array{id:int, order_number:string, sale_date:string, due_date:?string, total_incl_tax:string, remaining:string, is_overdue:bool}> */
+    /** @return list<array{id:int, order_number:string, sale_date:string, due_date:?string, total_incl_tax:string, currency_code:string, remaining:string, is_overdue:bool}> */
     public function forCustomer(Customer $customer, User $user): array
     {
         if ($user->active_store_id === null) {
@@ -30,7 +30,7 @@ class CustomerOpenOrders
             $remaining = $this->calculator->remainingAmount($order);
             if (Decimal::compare($remaining, '0') > 0) {
                 $out[] = ['id' => $order->id, 'order_number' => $order->order_number, 'sale_date' => $order->sale_date->toDateString(), 'due_date' => $order->due_date?->toDateString(),
-                    'total_incl_tax' => (string) $order->total_incl_tax, 'remaining' => $remaining, 'is_overdue' => $order->due_date !== null && $order->due_date->toDateString() < now()->toDateString()];
+                    'total_incl_tax' => (string) $order->total_incl_tax, 'currency_code' => (string) $order->currency_code, 'remaining' => $remaining, 'is_overdue' => $order->due_date !== null && $order->due_date->toDateString() < now()->toDateString()];
             }
         }
 

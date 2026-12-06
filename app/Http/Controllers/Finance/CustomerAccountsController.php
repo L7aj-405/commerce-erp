@@ -238,9 +238,9 @@ class CustomerAccountsController extends Controller
     public function previewSettlement(Request $request, Customer $customer, RecordCustomerSettlementAction $action)
     {
         $this->authorize('view', $customer);
-        $data = $request->validate(['amount' => ['required', 'decimal:0,4']]);
+        $data = $request->validate(['amount' => ['required', 'decimal:0,4'], 'currency_code' => ['nullable', 'string', 'size:3']]);
 
-        return response()->json($action->previewOldestDueFirst($request->user(), $customer, $data['amount']));
+        return response()->json($action->previewOldestDueFirst($request->user(), $customer, $data['amount'], $data['currency_code'] ?? null));
     }
 
     public function settle(Request $request, Customer $customer, RecordCustomerSettlementAction $action): RedirectResponse

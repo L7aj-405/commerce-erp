@@ -210,6 +210,32 @@ class FinanceMonthlyReportService
         );
     }
 
+    /**
+     * Receipts and executed refunds of the period PER CURRENCY, with the filters of encaissementsTotal() / refundsTotal() (which add
+     * every currency together). Currencies are never added; for a single-currency organization the figures are identical.
+     *
+     * @return array<string, array{gross:string, refunds:string, net:string}>
+     */
+    public function receiptFlowsByCurrency(Organization $organization, FinancePeriod $period, ?Store $store): array
+    {
+        $sum = fn (string $table, string $dateColumn, string $status) => $this->baseQuery($table, $organization, $store)
+            ->where('status', $status)
+            ->where($dateColumn, '>=', $period->start->toDateString())
+            ->where($dateColumn, '<', $period->end->copy()->addDay()->toDateString())
+            ->groupBy('currency_code')->select('currency_code')->selectRaw('ROUND(SUM(amount), 4) as total')->pluck('total', 'currency_code');
+        $gross = $sum('payments', 'payment_date', PaymentStatus::Posted->value);
+        $refunds = $sum('payment_refunds', 'refund_date', 'posted');
+
+        $out = [];
+        foreach ($gross->keys()->merge($refunds->keys())->unique()->sort() as $currency) {
+            $in = Decimal::normalize((string) ($gross[$currency] ?? '0'));
+            $back = Decimal::normalize((string) ($refunds[$currency] ?? '0'));
+            $out[(string) $currency] = ['gross' => $in, 'refunds' => $back, 'net' => Decimal::subtract($in, $back)];
+        }
+
+        return $out;
+    }
+
     public function creditNotesTotal(
         Organization $organization,
         FinancePeriod $period,

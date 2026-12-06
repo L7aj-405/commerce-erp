@@ -24,6 +24,7 @@ use App\Services\Finance\FinanceMonthlyReportService;
 use App\Services\Finance\FinancePeriod;
 use App\Services\Finance\FinancePositionDate;
 use App\Services\Finance\FinanceReceivablesService;
+use App\Services\Finance\FinanceRefundOrigins;
 use App\Services\Finance\InvoiceRegisterFilters;
 use App\Services\Finance\ReceivablesWorkQueue;
 use App\Services\Finance\UnbilledOrderFilters;
@@ -153,6 +154,7 @@ class FinanceDashboardController extends Controller
         FinanceMonthlyReportService $report,
         FinanceReceivablesService $receivables,
         FinanceCustomerMovementRegister $movements,
+        FinanceRefundOrigins $origins,
     ): Response|RedirectResponse {
         $organization = $context->organizationOrFail();
         $guard->authorizeView($request->user(), $organization);
@@ -177,13 +179,23 @@ class FinanceDashboardController extends Controller
         $registerFilters = $movements->filters(['direction' => 'in'] + $request->only(['search', 'method', 'financial_account_id', 'type', 'status']));
         $registerFilters['direction'] = 'in';
         $registerTotals = $isSettlements ? $movements->totals($organization, $period, $store, $registerFilters) : null;
+        $advanceTotals = $isSettlements ? $movements->totals($organization, $period, $store, ['direction' => 'in', 'type' => 'advance'] + $registerFilters) : null;
+        $previous = FinancePeriod::fromMonth($period->start->copy()->subMonthNoOverflow()->format('Y-m'));
+        $obligations = $request->query('section') === 'refunds' && $request->query('view') === 'obligations'
+            ? $receivables->refundObligationsBreakdownAsOf($organization, $position->date, $store) : null;
+        if ($obligations !== null) {
+            $linked = $origins->forOrders((int) $organization->getKey(), collect($obligations->items())->pluck('sales_order_id')->all());
+            $obligations->through(fn (array $row) => $row + ['origins' => $linked[$row['sales_order_id']] ?? []]);
+        }
 
         return Inertia::render('Finance/Encaissements', [
             'register' => $isSettlements ? ($registerFilters['status'] === 'reversed' ? $movements->reversedPage($organization, $period, $store, $registerFilters) : $movements->page($organization, $period, $store, $registerFilters)) : null,
             'registerFilters' => array_filter($registerFilters, fn ($v, $k) => $v !== null && $k !== 'direction', ARRAY_FILTER_USE_BOTH),
             'registerTotals' => $registerTotals === null ? null : [
                 'gross' => $registerTotals['gross'], 'count' => $registerTotals['in_count'],
-                'advances' => $movements->totals($organization, $period, $store, ['direction' => 'in', 'type' => 'advance'] + $registerFilters)['gross'],
+                'gross_by_currency' => $registerTotals['gross_by_currency'],
+                'advances' => $advanceTotals['gross'],
+                'advances_by_currency' => $advanceTotals['gross_by_currency'],
                 'reversed_count' => $movements->correctedCount($organization, $period, $store),
             ],
             'accounts' => DB::table('financial_accounts')->where('organization_id', $organization->getKey())->orderBy('name')->get(['id', 'name'])->map(fn ($a) => ['id' => (int) $a->id, 'name' => $a->name])->all(),
@@ -196,8 +208,12 @@ class FinanceDashboardController extends Controller
             'payments' => $payments,
             'refunds' => $report->refundsBreakdown($organization, $period, $store),
             // Outstanding refund obligations (as of the period end, same service as the dashboard figure); loaded only for that view.
-            'obligations' => $request->query('section') === 'refunds' && $request->query('view') === 'obligations'
-                ? $receivables->refundObligationsBreakdownAsOf($organization, $position->date, $store) : null,
+            'obligations' => $obligations,
+            'obligationsByCurrency' => $request->query('section') === 'refunds' ? $receivables->refundObligationByCurrencyAsOf($organization, $position->date, $store) : null,
+            // Month flows per currency (receipts and executed refunds) with the previous month on the same store scope. Not affected by the register filters.
+            'flows' => $report->receiptFlowsByCurrency($organization, $period, $store),
+            'previousFlows' => $report->receiptFlowsByCurrency($organization, $previous, $store),
+            'previousPeriodLabel' => $previous->label(),
             'obligationsTotal' => $request->query('section') === 'refunds' ? $receivables->refundObligationAsOf($organization, $position->date, $store) : null,
             'asOf' => $position->date->toDateString(),
             'position' => $position->toArray(),
