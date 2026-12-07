@@ -1,3 +1,4 @@
+import { useFinanceFeature } from '@/hooks/useFinanceFeature';
 import DatePicker from "@/components/ui/DatePicker";
 import FinanceFilters, {
     type FinanceStore,
@@ -23,6 +24,9 @@ import {
     formatDateTime,
     formatEditableNumber,
     formatMoney,
+    isMoneyNegative,
+    isMoneyPositive,
+    type MoneyValue,
 } from "@/utils/format";
 import { Head, router, useForm } from "@inertiajs/react";
 import {
@@ -120,12 +124,14 @@ type Treasury = {
         as_of: string;
         reason: string | null;
     };
-    expected: string;
-    remaining_outflows: string;
-    overdue: string;
-    projected: string | null;
-    shortage: string | null;
+    expected: MoneyValue;
+    remaining_outflows: MoneyValue;
+    overdue: MoneyValue;
+    projected: MoneyValue;
+    shortage: MoneyValue;
     currency_code: string;
+    /** Money on the accounts, per currency (null while no currency has every account configured). */
+    available: MoneyValue;
 };
 type MonthReview = {
     id: number | null;
@@ -206,16 +212,16 @@ type Props = {
     paymentMethods: Option[];
     currencyCode: string;
     kpis: {
-        planned: string;
-        paid: string;
-        remaining: string;
-        overdue: string;
+        planned: MoneyValue;
+        paid: MoneyValue;
+        remaining: MoneyValue;
+        overdue: MoneyValue;
         count: number;
         overdue_count: number;
     };
     breakdown: Record<
         "current_month" | "carried_forward" | "inclusive",
-        { planned: string; paid: string; remaining: string; count: number }
+        { planned: MoneyValue; paid: MoneyValue; remaining: MoneyValue; count: number }
     >;
     obligations: Paginator;
     futureObligations: FutureObligation[];
@@ -257,6 +263,8 @@ const subtractExact = (left: string, right: string) => {
 };
 
 export default function MonthlySituation(props: Props) {
+    const shows = useFinanceFeature();
+    const projection = shows('fin.closing.treasury_projection');
     const businessToday = useBusinessToday();
     const [clearedOn, setClearedOn] = useState<Record<number, string>>({});
     const { t } = useI18n();
@@ -594,6 +602,7 @@ export default function MonthlySituation(props: Props) {
                 }}
             />
 
+            {shows('fin.closing.month_review') && (
             <section className="surface-card mb-6 p-4">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                     <div>
@@ -666,7 +675,7 @@ export default function MonthlySituation(props: Props) {
                 </div>
                 {(props.monthReview.stale ||
                     props.monthReview.warnings.length > 0 ||
-                    Number(props.treasury.overdue) > 0 ||
+                    isMoneyPositive(props.treasury.overdue) ||
                     props.expectedCollections.some(
                         (x) => x.status === "overdue",
                     )) && (
@@ -684,7 +693,7 @@ export default function MonthlySituation(props: Props) {
                                 {w.message}
                             </div>
                         ))}
-                        {Number(props.treasury.overdue) > 0 && (
+                        {isMoneyPositive(props.treasury.overdue) && (
                             <div className="rounded-field bg-danger-soft px-3 py-2 text-danger">
                                 {t("finance.monthEnd.overdueObligations")}
                             </div>
@@ -699,6 +708,7 @@ export default function MonthlySituation(props: Props) {
                     </div>
                 )}
             </section>
+            )}
 
             <div className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 <MetricCard
@@ -708,11 +718,8 @@ export default function MonthlySituation(props: Props) {
                             : t("finance.monthEnd.currentBalance")
                     }
                     value={
-                        props.treasury.balance.complete
-                            ? formatMoney(
-                                  props.treasury.balance.total!,
-                                  props.treasury.currency_code,
-                              )
+                        props.treasury.available !== null
+                            ? formatMoney(props.treasury.available)
                             : t("common.notConfigured")
                     }
                     helper={
@@ -731,75 +738,69 @@ export default function MonthlySituation(props: Props) {
                             ? ` · ${t("finance.monthEnd.organizationBalance")}`
                             : "")
                     }
-                    unconfigured={!props.treasury.balance.complete}
+                    unconfigured={props.treasury.available === null}
                 />
                 <MetricCard
                     label={t("finance.monthEnd.expectedCollections")}
-                    value={formatMoney(props.treasury.expected, currencyCode)}
+                    value={formatMoney(props.treasury.expected)}
                     tone="positive"
                 />
                 <MetricCard
                     label={t("finance.monthEnd.remainingObligations")}
-                    value={formatMoney(
-                        props.treasury.remaining_outflows,
-                        currencyCode,
-                    )}
+                    value={formatMoney(props.treasury.remaining_outflows)}
                     tone="negative"
                 />
+                {projection && (
                 <MetricCard
                     label={t("finance.monthEnd.forecast")}
                     value={
                         props.treasury.projected === null
                             ? t("common.unavailable")
-                            : formatMoney(
-                                  props.treasury.projected,
-                                  currencyCode,
-                              )
+                            : formatMoney(props.treasury.projected)
                     }
                     helper={
-                        !props.treasury.balance.complete
+                        props.treasury.projected === null
                             ? t("finance.monthEnd.configureOpeningBalance")
                             : undefined
                     }
                     tone={
-                        props.treasury.projected !== null &&
-                        Number(props.treasury.projected) < 0
+                        isMoneyNegative(props.treasury.projected)
                             ? "negative"
                             : "forecast"
                     }
                     unconfigured={props.treasury.projected === null}
                 />
+                )}
             </div>
             <div className="mb-6 grid gap-3 sm:grid-cols-2">
                 <MetricCard
                     level="secondary"
                     label={t("finance.monthEnd.overdue")}
-                    value={formatMoney(props.treasury.overdue, currencyCode)}
+                    value={formatMoney(props.treasury.overdue)}
                     tone={
-                        Number(props.treasury.overdue) > 0
+                        isMoneyPositive(props.treasury.overdue)
                             ? "negative"
                             : "neutral"
                     }
                 />
+                {projection && (
                 <MetricCard
                     level="secondary"
                     label={t("finance.monthEnd.shortage")}
                     value={
                         props.treasury.shortage === null
                             ? t("common.unavailable")
-                            : Number(props.treasury.shortage) > 0
-                              ? formatMoney(
-                                    props.treasury.shortage,
-                                    currencyCode,
-                                )
+                            : isMoneyPositive(props.treasury.shortage)
+                              ? formatMoney(props.treasury.shortage)
                               : t("common.none")
                     }
                     tone={
-                        Number(props.treasury.shortage) > 0
+                        isMoneyPositive(props.treasury.shortage)
                             ? "negative"
                             : "neutral"
                     }
                 />
+                )}
             </div>
 
             <section
@@ -844,7 +845,7 @@ export default function MonthlySituation(props: Props) {
                                     </th>
                                     {(["planned", "paid", "remaining"] as const).map((field) => (
                                         <td key={field} className="num px-4 py-3">
-                                            {formatMoney(props.breakdown[key][field], currencyCode)}
+                                            {formatMoney(props.breakdown[key][field])}
                                         </td>
                                     ))}
                                 </tr>
@@ -857,32 +858,26 @@ export default function MonthlySituation(props: Props) {
                 </p>
             </section>
 
-            {props.treasury.mode !== "historical" && (
+            {projection && props.treasury.mode !== "historical" && (
                 <div className="surface-card mb-6 p-4 text-sm">
                     <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
                         <span>{t("finance.monthEnd.currentBalanceShort")}</span>
                         <strong>
-                            {props.treasury.balance.complete
-                                ? formatMoney(
-                                      props.treasury.balance.total!,
-                                      currencyCode,
-                                  )
-                                : t("common.notConfigured")}
+                            {props.treasury.available !== null
+                            ? formatMoney(props.treasury.available)
+                            : t("common.notConfigured")}
                         </strong>
                         <span>
                             + {t("finance.monthEnd.expectedCollections")}
                         </span>
                         <strong>
-                            {formatMoney(props.treasury.expected, currencyCode)}
+                            {formatMoney(props.treasury.expected)}
                         </strong>
                         <span>
                             − {t("finance.monthEnd.remainingUntilPeriodEnd")}
                         </span>
                         <strong>
-                            {formatMoney(
-                                props.treasury.remaining_outflows,
-                                currencyCode,
-                            )}
+                            {formatMoney(props.treasury.remaining_outflows)}
                         </strong>
                         <span className="border-t border-line pt-2 font-semibold">
                             {t("finance.monthEnd.forecast")}
@@ -890,10 +885,7 @@ export default function MonthlySituation(props: Props) {
                         <strong className="border-t border-line pt-2">
                             {props.treasury.projected === null
                                 ? t("common.unavailable")
-                                : formatMoney(
-                                      props.treasury.projected,
-                                      currencyCode,
-                                  )}
+                                : formatMoney(props.treasury.projected)}
                         </strong>
                     </div>
                 </div>
@@ -1160,6 +1152,7 @@ export default function MonthlySituation(props: Props) {
                 </div>
             )}
 
+            {shows('fin.closing.expected_collections') && (
             <section className="mt-7">
                 <div className="mb-3">
                     <h2 className="text-lg font-semibold">
@@ -1340,6 +1333,7 @@ export default function MonthlySituation(props: Props) {
                     </div>
                 )}
             </section>
+            )}
 
             {props.futureObligations.length > 0 && (
                 <section className="mt-7">
@@ -1726,7 +1720,7 @@ export default function MonthlySituation(props: Props) {
                                     {t("common.edit")}
                                 </Button>
                             )}
-                            {can.manage &&
+                            {shows('fin.closing.supplier_instruments') && can.manage &&
                                 !["paid", "cancelled"].includes(
                                     detail.status,
                                 ) &&
@@ -2314,7 +2308,7 @@ export default function MonthlySituation(props: Props) {
                                 <option key={x.id} value={x.id}>
                                     {x.number} · {formatDate(x.date)} ·
                                     disponible{" "}
-                                    {formatMoney(x.available, currencyCode)}
+                                    {formatMoney(x.available, expectedMatching?.currency_code)}
                                 </option>
                             ))}
                     </Select>

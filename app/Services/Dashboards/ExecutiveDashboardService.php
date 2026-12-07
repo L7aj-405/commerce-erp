@@ -6,6 +6,7 @@ use App\Enums\PaymentStatus;
 use App\Enums\SalesOrderStatus;
 use App\Models\Organization;
 use App\Models\Store;
+use App\Services\Finance\CurrencyTotals;
 use App\Services\Finance\FinanceMonthlyReportService;
 use App\Services\Finance\FinanceMonthlySituationService;
 use App\Services\Finance\FinancePeriod;
@@ -31,7 +32,8 @@ final class ExecutiveDashboardService
         $current = $this->reports->situation($organization, $period, $store);
         $previousPeriod = FinancePeriod::fromMonth($period->start->copy()->subMonthNoOverflow()->format('Y-m'));
         $previous = $this->reports->situation($organization, $previousPeriod, $store);
-        $receivables = $this->receivables->orderExposureSummaryAsOf($organization, $period->end, $store);
+        $receivables = $this->receivables->orderExposureByCurrencyAsOf($organization, $period->end, $store);
+        $currencies = $current['currencies'];
         $orderCount = $this->confirmedOrderCount($organization, $period, $store);
         $previousOrderCount = $this->confirmedOrderCount($organization, $previousPeriod, $store);
         $states = $this->orderStates($organization, $period, $store);
@@ -41,13 +43,13 @@ final class ExecutiveDashboardService
         return [
             'period' => ['month' => $period->month, 'label' => $period->label()],
             'primary' => [
-                'net_sales' => $this->kpi($current['ventes_nettes'], $previous['ventes_nettes']),
-                'net_collections' => $this->kpi($current['net_encaisse'], $previous['net_encaisse']),
+                'net_sales' => $this->kpi($current, $previous, 'ventes_nettes'),
+                'net_collections' => $this->kpi($current, $previous, 'net_encaisse'),
                 'orders' => $this->countKpi($orderCount, $previousOrderCount),
                 'receivables' => ['value' => $receivables['total'], 'variation' => null],
             ],
             'secondary' => [
-                'average_basket' => $orderCount > 0 ? Decimal::divide($current['ventes'], (string) $orderCount) : '0.0000',
+                'average_basket' => $this->averageBasket($organization, $period, $store, $current),
                 'partial_orders' => $states['partially_paid'],
                 'unpaid_orders' => $states['unpaid'],
                 'refunds' => $current['remboursements'],
@@ -55,9 +57,9 @@ final class ExecutiveDashboardService
                 'out_of_stock' => $outOfStock,
             ],
             'charts' => [
-                'sales_vs_collections' => $this->salesVsCollections($organization, $period, $store),
+                'sales_vs_collections' => $this->series($currencies, fn (string $c) => $this->salesVsCollections($organization, $period, $store, $c)),
                 'order_states' => $states,
-                'top_products' => $this->topProducts($organization, $period, $store),
+                'top_products' => $this->series($currencies, fn (string $c) => $this->topProducts($organization, $period, $store, $c)),
             ],
             'attention' => [
                 ['label' => 'Créances clients', 'value' => $receivables['total'], 'kind' => 'money', 'href' => '/finance/creances'],
@@ -72,7 +74,7 @@ final class ExecutiveDashboardService
     public function finance(Organization $organization, FinancePeriod $period, ?Store $store): array
     {
         $situation = $this->reports->situation($organization, $period, $store);
-        $receivables = $this->receivables->orderExposureSummaryAsOf($organization, $period->end, $store);
+        $receivables = $this->receivables->orderExposureByCurrencyAsOf($organization, $period->end, $store);
         $treasury = $this->treasury->forecast($organization, $period, $store);
         $obligations = $this->obligations->kpis($organization, $period, $store);
 
@@ -81,7 +83,7 @@ final class ExecutiveDashboardService
             'primary' => [
                 'net_collections' => $situation['net_encaisse'],
                 'receivables' => $receivables['total'],
-                'treasury_balance' => $treasury['balance']['complete'] ? $treasury['balance']['total'] : null,
+                'treasury_balance' => $treasury['available'],
                 'treasury_projected' => $treasury['projected'],
             ],
             'secondary' => [
@@ -94,8 +96,8 @@ final class ExecutiveDashboardService
                 'shortage' => $treasury['shortage'],
             ],
             'charts' => [
-                'sales_vs_collections' => $this->salesVsCollections($organization, $period, $store),
-                'cash_flow' => $this->cashFlow($organization, $period, $store),
+                'sales_vs_collections' => $this->series($situation['currencies'], fn (string $c) => $this->salesVsCollections($organization, $period, $store, $c)),
+                'cash_flow' => $this->series(array_values(array_unique([...$situation['currencies'], ...array_keys($treasury['by_currency'])])), fn (string $c) => $this->cashFlow($organization, $period, $store, $c)),
                 'receivables' => [
                     'counts' => $receivables['status_counts'],
                     'amounts' => $receivables['status_amounts'],
@@ -106,19 +108,47 @@ final class ExecutiveDashboardService
         ];
     }
 
+    /**
+     * One series per currency: amounts of different currencies are never plotted on one axis.
+     *
+     * @param  list<string>  $currencies
+     * @return list<array{currency:string, points:array<int,array<string,mixed>>}>
+     */
+    private function series(array $currencies, callable $points): array
+    {
+        return array_map(fn (string $currency) => ['currency' => $currency, 'points' => $points($currency)], $currencies);
+    }
+
+    /** @return string|array<string,string> */
+    private function averageBasket(Organization $organization, FinancePeriod $period, ?Store $store, array $situation): string|array
+    {
+        $counts = DB::table('sales_orders')->whereNull('sales_orders.sandbox_id')->where('organization_id', $organization->getKey())
+            ->when($store, fn (Builder $query) => $query->where('store_id', $store->getKey()))
+            ->where('status', SalesOrderStatus::Confirmed->value)
+            ->whereBetween('sale_date', [$period->start->toDateString(), $period->end->toDateString()])
+            ->groupBy('currency_code')->select('currency_code')->selectRaw('COUNT(*) as n')->pluck('n', 'currency_code');
+        $average = [];
+        foreach ($situation['by_currency'] as $currency => $figures) {
+            $count = (int) ($counts[$currency] ?? 0);
+            $average[$currency] = $count > 0 ? Decimal::divide($figures['ventes'], (string) $count) : '0.0000';
+        }
+
+        return CurrencyTotals::present($average);
+    }
+
     /** @return array<int,array{date:string,label:string,sales:string,collections:string}> */
-    private function salesVsCollections(Organization $organization, FinancePeriod $period, ?Store $store): array
+    private function salesVsCollections(Organization $organization, FinancePeriod $period, ?Store $store, string $currency): array
     {
         // Production dashboard: Test orders / credit notes share these tables (sandbox_id NOT NULL).
         // Payments and refunds need no filter — Test ledgers live in separate sandbox_* tables.
         $sales = $this->dailyTotals('sales_orders', 'sale_date', 'total_incl_tax', $organization, $period, $store,
-            fn (Builder $query) => $query->whereNull('sales_orders.sandbox_id')->where('status', SalesOrderStatus::Confirmed->value));
+            fn (Builder $query) => $query->whereNull('sales_orders.sandbox_id')->where('currency_code', $currency)->where('status', SalesOrderStatus::Confirmed->value));
         $credits = $this->dailyTotals('credit_notes', 'credit_note_date', 'total_incl_tax', $organization, $period, $store,
-            fn (Builder $query) => $query->whereNull('credit_notes.sandbox_id')->where('status', 'issued'));
+            fn (Builder $query) => $query->whereNull('credit_notes.sandbox_id')->where('currency_code', $currency)->where('status', 'issued'));
         $collections = $this->dailyTotals('payments', 'payment_date', 'amount', $organization, $period, $store,
-            fn (Builder $query) => $query->where('status', PaymentStatus::Posted->value));
+            fn (Builder $query) => $query->where('currency_code', $currency)->where('status', PaymentStatus::Posted->value));
         $refunds = $this->dailyTotals('payment_refunds', 'refund_date', 'amount', $organization, $period, $store,
-            fn (Builder $query) => $query->where('status', 'posted'));
+            fn (Builder $query) => $query->where('currency_code', $currency)->where('status', 'posted'));
 
         return $this->days($period)->map(fn (Carbon $day) => [
             'date' => $day->toDateString(),
@@ -129,14 +159,14 @@ final class ExecutiveDashboardService
     }
 
     /** @return array<int,array{date:string,label:string,incoming:string,outgoing:string}> */
-    private function cashFlow(Organization $organization, FinancePeriod $period, ?Store $store): array
+    private function cashFlow(Organization $organization, FinancePeriod $period, ?Store $store, string $currency): array
     {
         $incoming = $this->dailyTotals('payments', 'payment_date', 'amount', $organization, $period, $store,
-            fn (Builder $query) => $query->where('status', PaymentStatus::Posted->value));
+            fn (Builder $query) => $query->where('currency_code', $currency)->where('status', PaymentStatus::Posted->value));
         $refunds = $this->dailyTotals('payment_refunds', 'refund_date', 'amount', $organization, $period, $store,
-            fn (Builder $query) => $query->where('status', 'posted'));
+            fn (Builder $query) => $query->where('currency_code', $currency)->where('status', 'posted'));
         $outgoing = $this->dailyTotals('finance_outgoing_payments', 'payment_date', 'amount', $organization, $period, $store,
-            fn (Builder $query) => $query->where('status', 'posted'));
+            fn (Builder $query) => $query->where('currency_code', $currency)->where('status', 'posted'));
 
         return $this->days($period)->map(fn (Carbon $day) => [
             'date' => $day->toDateString(),
@@ -180,7 +210,7 @@ final class ExecutiveDashboardService
     }
 
     /** @return array<int,array{label:string,value:string,quantity:string}> */
-    private function topProducts(Organization $organization, FinancePeriod $period, ?Store $store): array
+    private function topProducts(Organization $organization, FinancePeriod $period, ?Store $store, string $currency): array
     {
         return DB::table('sales_order_lines as line')
             ->whereNull('orders.sandbox_id')->join('sales_orders as orders', function ($join) {
@@ -189,6 +219,7 @@ final class ExecutiveDashboardService
             ->where('orders.organization_id', $organization->getKey())
             ->when($store, fn (Builder $query) => $query->where('orders.store_id', $store->getKey()))
             ->where('orders.status', SalesOrderStatus::Confirmed->value)
+            ->where('orders.currency_code', $currency)
             ->where('line.line_type', 'catalog')
             ->whereBetween('orders.sale_date', [$period->start->toDateString(), $period->end->toDateString()])
             ->groupBy(['line.product_variant_id', 'line.product_name', 'line.variant_name'])
@@ -203,15 +234,19 @@ final class ExecutiveDashboardService
             ->all();
     }
 
-    /** @return array{count:int,amount:string} */
+    /** @return array{count:int,amount:string|array<string,string>} */
     private function receivedReturns(Organization $organization, FinancePeriod $period, ?Store $store): array
     {
-        $row = DB::table('customer_returns')->whereNull('sandbox_id')->where('organization_id', $organization->getKey())
-            ->when($store, fn (Builder $query) => $query->where('store_id', $store->getKey()))
-            ->where('status', 'received')->whereBetween('received_at', [$period->start, $period->end])
-            ->selectRaw('COUNT(*) as aggregate_count, COALESCE(SUM(total_incl_tax), 0) as aggregate_amount')->first();
+        $rows = DB::table('customer_returns as r')->join('sales_orders as o', fn ($join) => $join->on('o.id', '=', 'r.sales_order_id')->on('o.organization_id', '=', 'r.organization_id'))
+            ->whereNull('r.sandbox_id')->where('r.organization_id', $organization->getKey())
+            ->when($store, fn (Builder $query) => $query->where('r.store_id', $store->getKey()))
+            ->where('r.status', 'received')->whereBetween('r.received_at', [$period->start, $period->end])
+            ->groupBy('o.currency_code')->select('o.currency_code')->selectRaw('COUNT(*) as aggregate_count, COALESCE(SUM(r.total_incl_tax), 0) as aggregate_amount')->get();
 
-        return ['count' => (int) $row->aggregate_count, 'amount' => Decimal::normalize((string) $row->aggregate_amount)];
+        return [
+            'count' => (int) $rows->sum('aggregate_count'),
+            'amount' => CurrencyTotals::present($rows->mapWithKeys(fn ($r) => [(string) $r->currency_code => Decimal::normalize((string) $r->aggregate_amount)])->all()),
+        ];
     }
 
     private function confirmedOrderCount(Organization $organization, FinancePeriod $period, ?Store $store): int
@@ -229,10 +264,17 @@ final class ExecutiveDashboardService
             ->where('status', 'unresolved')->count();
     }
 
-    /** @return array{value:string,variation:?string} */
-    private function kpi(string $current, string $previous): array
+    /**
+     * A period comparison only exists inside ONE currency: no percentage is given when either month involves several.
+     *
+     * @return array{value:string|array<string,string>,variation:?string}
+     */
+    private function kpi(array $current, array $previous, string $key): array
     {
-        return ['value' => $current, 'variation' => $this->variation($current, $previous)];
+        $now = $current['currencies'];
+        $comparable = count($now) === 1 && count($previous['currencies']) === 1 && $now === $previous['currencies'];
+
+        return ['value' => $current[$key], 'variation' => $comparable ? $this->variation($current['by_currency'][$now[0]][$key], $previous['by_currency'][$now[0]][$key]) : null];
     }
 
     /** @return array{value:int,variation:?string} */

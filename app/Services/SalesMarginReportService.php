@@ -32,6 +32,7 @@ final class SalesMarginReportService
             $revenue = Decimal::add($revenue, $line->taxable_amount);
             if ($line->cost_status !== 'available') {
                 $missing++;
+
                 continue;
             }
             $coveredRevenue = Decimal::add($coveredRevenue, $line->taxable_amount);
@@ -55,8 +56,8 @@ final class SalesMarginReportService
         ?Store $store = null,
         ?int $salespersonId = null,
         bool $unattributedOnly = false,
-    ): array
-    {
+        ?string $currency = null,
+    ): array {
         if ($store && (int) $store->organization_id !== (int) $organization->getKey()) {
             throw new InvalidArgumentException('The Store must belong to the reporting Organization.');
         }
@@ -70,9 +71,10 @@ final class SalesMarginReportService
             ->where('orders.status', SalesOrderStatus::Confirmed->value)
             ->whereBetween('orders.sale_date', [$this->date($from), $this->date($to)])
             ->when($store, fn ($query) => $query->where('orders.store_id', $store->getKey()))
+            ->when($currency, fn ($query) => $query->where('orders.currency_code', $currency))
             ->when($unattributedOnly, fn ($query) => $query->whereNull('orders.salesperson_id'))
             ->when(! $unattributedOnly && $salespersonId !== null, fn ($query) => $query->where('orders.salesperson_id', $salespersonId))
-            ->selectRaw("COALESCE(SUM(lines.taxable_amount), 0) as revenue")
+            ->selectRaw('COALESCE(SUM(lines.taxable_amount), 0) as revenue')
             ->selectRaw("COALESCE(SUM(CASE WHEN lines.cost_status = 'available' THEN lines.taxable_amount ELSE 0 END), 0) as covered_revenue")
             ->selectRaw("COALESCE(SUM(CASE WHEN lines.cost_status = 'available' THEN lines.cost_total_snapshot ELSE 0 END), 0) as cost_total")
             ->selectRaw("COALESCE(SUM(CASE WHEN lines.cost_status = 'available' THEN lines.margin_amount_snapshot ELSE 0 END), 0) as margin_amount")
@@ -96,9 +98,10 @@ final class SalesMarginReportService
             ->where('returns.status', 'received')
             ->whereBetween(DB::raw('DATE(returns.received_at)'), [$this->date($from), $this->date($to)])
             ->when($store, fn ($query) => $query->where('returns.store_id', $store->getKey()))
+            ->when($currency, fn ($query) => $query->where('source_orders.currency_code', $currency))
             ->when($unattributedOnly, fn ($query) => $query->whereNull('source_orders.salesperson_id'))
             ->when(! $unattributedOnly && $salespersonId !== null, fn ($query) => $query->where('source_orders.salesperson_id', $salespersonId))
-            ->selectRaw("COALESCE(SUM(return_lines.taxable_amount), 0) as revenue")
+            ->selectRaw('COALESCE(SUM(return_lines.taxable_amount), 0) as revenue')
             ->selectRaw("COALESCE(SUM(CASE WHEN source_lines.cost_status = 'available' THEN return_lines.taxable_amount ELSE 0 END), 0) as covered_revenue")
             // DECIMAL(19,4) × DECIMAL(19,4) has scale 8 on MySQL; round each line
             // half-away-from-zero to 4 dp, matching Decimal::multiply().
@@ -158,7 +161,7 @@ final class SalesMarginReportService
             ->when($store, fn ($query) => $query->where('orders.store_id', $store->getKey()))
             ->groupBy('orders.salesperson_id', 'orders.salesperson_name_snapshot')
             ->select(['orders.salesperson_id', 'orders.salesperson_name_snapshot'])
-            ->selectRaw("COALESCE(SUM(lines.taxable_amount), 0) as revenue")
+            ->selectRaw('COALESCE(SUM(lines.taxable_amount), 0) as revenue')
             ->selectRaw("COALESCE(SUM(CASE WHEN lines.cost_status = 'available' THEN lines.taxable_amount ELSE 0 END), 0) as covered_revenue")
             ->selectRaw("COALESCE(SUM(CASE WHEN lines.cost_status = 'available' THEN lines.cost_total_snapshot ELSE 0 END), 0) as cost_total")
             ->selectRaw("COALESCE(SUM(CASE WHEN lines.cost_status = 'available' THEN lines.margin_amount_snapshot ELSE 0 END), 0) as margin_amount")
@@ -184,7 +187,7 @@ final class SalesMarginReportService
             ->when($store, fn ($query) => $query->where('returns.store_id', $store->getKey()))
             ->groupBy('source_orders.salesperson_id', 'source_orders.salesperson_name_snapshot')
             ->select(['source_orders.salesperson_id', 'source_orders.salesperson_name_snapshot'])
-            ->selectRaw("COALESCE(SUM(return_lines.taxable_amount), 0) as revenue")
+            ->selectRaw('COALESCE(SUM(return_lines.taxable_amount), 0) as revenue')
             ->selectRaw("COALESCE(SUM(CASE WHEN source_lines.cost_status = 'available' THEN return_lines.taxable_amount ELSE 0 END), 0) as covered_revenue")
             ->selectRaw("COALESCE(SUM(CASE WHEN source_lines.cost_status = 'available' THEN ROUND(return_lines.quantity * source_lines.purchase_price_snapshot, 4) ELSE 0 END), 0) as cost_total")
             ->selectRaw("SUM(CASE WHEN source_lines.cost_status = 'available' THEN 0 ELSE 1 END) as missing_count")

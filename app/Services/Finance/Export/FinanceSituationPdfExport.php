@@ -6,10 +6,12 @@ use App\Contracts\PdfGenerator;
 use App\Models\Organization;
 use App\Models\Store;
 use App\Services\DocumentValueFormatter;
+use App\Services\Finance\CurrencyTotals;
 use App\Services\Finance\FinanceInvoiceReadModel;
 use App\Services\Finance\FinanceMonthlyReportService;
 use App\Services\Finance\FinancePeriod;
 use App\Support\Decimal;
+use Illuminate\Support\Collection;
 
 /**
  * Multi-month Situation mensuelle PDF, reusing the existing PdfGenerator /
@@ -35,7 +37,8 @@ class FinanceSituationPdfExport
      */
     public function build(Organization $organization, array $periods, ?Store $store): array
     {
-        $sections = array_map(fn (FinancePeriod $period) => $this->section($organization, $period, $store), $periods);
+        // One section per month AND currency; a platform-currency-only organization gets exactly one per month.
+        $sections = array_merge(...array_map(fn (FinancePeriod $period) => $this->sections($organization, $period, $store), $periods));
 
         $html = view('finance.situation-pdf', [
             'organizationName' => $organization->name,
@@ -55,15 +58,28 @@ class FinanceSituationPdfExport
         ];
     }
 
-    /** @return array<string, mixed> */
-    private function section(Organization $organization, FinancePeriod $period, ?Store $store): array
+    /** @return list<array<string, mixed>> */
+    private function sections(Organization $organization, FinancePeriod $period, ?Store $store): array
     {
         $situation = $this->report->situation($organization, $period, $store);
         $invoices = $this->invoices->issuedInMonth($organization, $period, $store);
+        $currencyOf = $invoices->pluck('currency_code', 'id');
         $enriched = $this->invoices->withPaymentSummaries($invoices, $period->end);
+        $single = $situation['currencies'] === [CurrencyTotals::platformCurrency()];
+        $sections = [];
+        foreach ($situation['by_currency'] as $currency => $figures) {
+            $sections[] = $this->section($single ? $period->label() : $period->label().' — '.$currency, $figures,
+                $enriched->filter(fn (array $row) => $single || ($currencyOf[$row['id']] ?? null) === $currency)->values());
+        }
 
+        return $sections;
+    }
+
+    /** @return array<string, mixed> */
+    private function section(string $label, array $situation, Collection $enriched): array
+    {
         return [
-            'label' => $period->label(),
+            'label' => $label,
             'ventes' => $this->format->money($situation['ventes']),
             'ventes_nettes' => $this->format->money($situation['ventes_nettes']),
             'facturation' => $this->format->money($situation['facturation']),

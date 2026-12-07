@@ -95,7 +95,9 @@ class CustomerFinanceDashboardReportsTest extends PaymentTestCase
         // The dashboard unbilled total equals the sum of the per-customer positions the accounts page shows.
         $positions = app(CustomerFinancialPositionService::class)->forCustomers($this->org, [$this->a->id, $this->b->id], $this->owner);
         $this->assertSame($d['balances']['by_currency']['MAD']['unbilled'], Decimal::add($positions[$this->a->id]['unbilled'], $positions[$this->b->id]['unbilled']));
-        $this->assertCount(6, $d['trend']);
+        // UX-R11: one trend series per currency.
+        $this->assertSame(['MAD'], array_column($d['trend'], 'currency'));
+        $this->assertCount(6, $d['trend'][0]['points']);
         // Existing headline metrics are unchanged.
         $this->assertSame($situation['ventes_nettes'], $props['metrics']['sales']);
     }

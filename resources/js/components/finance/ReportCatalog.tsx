@@ -117,23 +117,3 @@ export function ReportGroup({ id, icon: Icon, accent, title, children }: { id: s
         </section>
     );
 }
-
-/** The one primary shortcut of the catalog. Links to the existing accounting-package page; nothing is generated here. */
-export function FeaturedShortcut({ icon: Icon, title, description, context, href, cta }: { icon: Glyph; title: string; description: string; context: string; href: string; cta: string }) {
-    return (
-        <section aria-label={title} className="mb-6 flex flex-wrap items-center gap-x-5 gap-y-3 rounded-card border border-primary/25 bg-accent-soft/60 px-5 py-4">
-            <span aria-hidden="true" className="hidden size-11 shrink-0 items-center justify-center sm:inline-flex rounded-card bg-primary text-primary-fg">
-                <Icon size={22} />
-            </span>
-            <div className="min-w-[14rem] flex-1">
-                <h2 className="text-base font-semibold text-ink">{title}</h2>
-                <p className="mt-0.5 text-[13px] leading-snug text-ink-muted">{description}</p>
-                <p className="mt-1 text-xs font-medium text-ink">{context}</p>
-            </div>
-            <ButtonLink href={href} size="md" variant="primary">
-                {cta}
-                <ArrowRightIcon size={16} aria-hidden="true" className="ms-2 rtl:-scale-x-100" />
-            </ButtonLink>
-        </section>
-    );
-}

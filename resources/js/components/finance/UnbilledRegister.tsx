@@ -2,7 +2,7 @@ import UnbilledRegisterToolbar from '@/components/finance/UnbilledRegisterToolba
 import { Button } from '@/components/ui/Button';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
 import EmptyState from '@/components/ui/EmptyState';
-import { MetricCard } from '@/components/ui/MetricCard';
+import { ProgressBar } from '@/components/ui/FinanceVisuals';
 import { Badge, type StatusVariant } from '@/components/ui/StatusBadge';
 import { TablePager, TableShell } from '@/components/ui/TableShell';
 import { useI18n } from '@/i18n';
@@ -37,6 +37,7 @@ type OrderRow = {
     invoice_status: 'none' | 'draft' | 'complement';
     draft_invoice_id: number | null;
     age_days: number | null;
+    category: 'finalized' | 'to_collect' | 'to_finalize';
     due_date: string | null;
     is_overdue: boolean;
     actions: { order: Access; draft_invoice: Access; can_invoice: boolean };
@@ -53,13 +54,13 @@ export type UnbilledData = {
     asOf: string;
 };
 
-type Props = { path: string; period: string; monthText: string; filters: UnbilledFilters; data: UnbilledData };
+type Props = { path: string; period: string; monthText: string; filters: UnbilledFilters; data: UnbilledData; blockers: Record<string, string> };
 
 const DELIVERY_TONE: Record<string, StatusVariant> = { delivered: 'success', direct: 'success', partial: 'warning', in_transit: 'info', not_delivered: 'neutral', unknown: 'neutral' };
 const PAYMENT_TONE: Record<string, StatusVariant> = { paid: 'success', partial: 'warning', unpaid: 'danger', fully_returned: 'neutral', zero_value: 'neutral' };
 
 /** The register of confirmed sales without an issued invoice (FC-03.2). Every figure and category comes from the server. */
-export default function UnbilledRegister({ path, period, monthText, filters, data }: Props) {
+export default function UnbilledRegister({ path, period, monthText, filters, data, blockers }: Props) {
     const { t } = useI18n();
     const confirm = useConfirm();
     const [open, setOpen] = useState<number[]>([]);
@@ -188,6 +189,27 @@ export default function UnbilledRegister({ path, period, monthText, filters, dat
             {order.invoice_status === 'complement' && <Badge size="sm" variant="info">{t('ux21.unb.complement')}</Badge>}
         </>
     );
+    // Two separate facts. Payment: collected on the value to invoice. Invoicing: no document yet, a draft, or a complement to an issued invoice.
+    const paymentProgress = (order: OrderRow) => Number(order.net) > 0
+        ? <ProgressBar value={order.collected} max={order.net} label={t('ux08.unb.payment')} tone="positive" caption={`${money(order.collected, order.currency_code)} / ${money(order.net, order.currency_code)}`} />
+        : <span className="text-[12px] text-ink-faint">—</span>;
+    const invoicingStage = (order: OrderRow) => {
+        const step = order.invoice_status === 'none' ? 0 : 1;
+        return (
+            <span className="block">
+                <span className="flex gap-1" aria-hidden="true">{[0, 1, 2].map((n) => <span key={n} className={`h-1.5 w-8 rounded-full ${n < step ? 'bg-info' : 'bg-line'}`} />)}</span>
+                <span className="mt-1 block text-[12px] text-ink-muted">{t(order.invoice_status === 'draft' ? 'ux08.unb.stage.draft' : order.invoice_status === 'complement' ? 'ux08.unb.stage.complement' : 'ux08.unb.stage.none')}</span>
+            </span>
+        );
+    };
+    /** What to do next, without opening the order. A refusal comes from the invoicing policy itself. */
+    const nextStep = (order: OrderRow) => {
+        if (blockers[String(order.id)]) return <span className="block max-w-60 text-[12px] text-warning">{blockers[String(order.id)]}</span>;
+        const key = order.draft_invoice_id ? 'ux08.unb.next.draft'
+            : order.payment_status !== 'paid' && order.category === 'to_collect' ? 'ux08.unb.next.collect'
+                : order.category === 'to_finalize' ? 'ux08.unb.next.finalize' : order.actions.can_invoice ? 'ux08.unb.next.invoice' : 'ux08.unb.next.noRight';
+        return <span className="block text-[12px] font-medium text-ink">{t(key)}</span>;
+    };
     const pager = empty ? undefined : <TablePager links={orders.links} from={orders.from} to={orders.to} total={orders.total} />;
 
     return (
@@ -202,23 +224,25 @@ export default function UnbilledRegister({ path, period, monthText, filters, dat
                 {t('ux21.unb.full').replace('{n}', String(data.register.counts.all)).replace('{amount}', data.register.indicators.length === 0 ? money('0', 'MAD') : data.register.indicators.map((i) => money(i.net, i.currency_code)).join(' · '))}
             </p>
             {indicators.map((total) => (
-                <section key={total.currency_code} aria-label={`${t('ux21.unb.filteredTotals')} ${total.currency_code}`} className="mb-4">
-                    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                        <MetricCard level="secondary" label={indicators.length > 1 ? `${t('fur.m.count')} (${total.currency_code})` : t('fur.m.count')} value={total.count} />
-                        <MetricCard level="secondary" label={t('fur.m.net')} value={money(total.net, total.currency_code)} />
-                        <MetricCard level="secondary" label={t('fur.m.collected')} value={money(total.collected, total.currency_code)} tone="positive" />
-                        <MetricCard level="secondary" label={t('fur.m.outstanding')} value={money(total.outstanding, total.currency_code)} tone="warning" />
+                <section key={total.currency_code} aria-label={`${t('ux21.unb.filteredTotals')} ${total.currency_code}`} className="surface-card mb-3 grid items-center gap-3 p-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+                    <div>
+                        <p className="text-[12px] text-ink-muted">{t('fur.m.net')} · {t('ux08.unb.orders').replace('{count}', String(total.count))}</p>
+                        <p className="metric-value text-2xl font-semibold text-ink" dir="ltr">{money(total.net, total.currency_code)}</p>
                     </div>
-                    <details className="mt-1.5 text-[12px] text-ink-muted">
-                        <summary className="cursor-pointer select-none hover:text-ink">{t('ux21.unb.decomp')}</summary>
-                        <p className="mt-1">
-                            {t('fur.m.breakdown')
-                                .replace('{gross}', money(total.total_incl_tax, total.currency_code))
-                                .replace('{returns}', money(total.returned, total.currency_code))
-                                .replace('{collections}', money(total.collections, total.currency_code))
-                                .replace('{refunds}', money(total.refunds, total.currency_code))}
-                        </p>
-                    </details>
+                    <div>
+                        {Number(total.net) > 0 && <ProgressBar value={total.collected} max={total.net} label={t('ux08.unb.payment')} tone="positive" caption={`${money(total.collected, total.currency_code)} / ${money(total.net, total.currency_code)}`} />}
+                        <p className="mt-1 text-[13px] text-ink-muted">{t('fur.m.outstanding')} <strong className="text-ink" dir="ltr">{money(total.outstanding, total.currency_code)}</strong></p>
+                        <details className="mt-1 text-[12px] text-ink-muted">
+                            <summary className="cursor-pointer select-none hover:text-ink">{t('ux21.unb.decomp')}</summary>
+                            <p className="mt-1">
+                                {t('fur.m.breakdown')
+                                    .replace('{gross}', money(total.total_incl_tax, total.currency_code))
+                                    .replace('{returns}', money(total.returned, total.currency_code))
+                                    .replace('{collections}', money(total.collections, total.currency_code))
+                                    .replace('{refunds}', money(total.refunds, total.currency_code))}
+                            </p>
+                        </details>
+                    </div>
                 </section>
             ))}
 
@@ -230,9 +254,9 @@ export default function UnbilledRegister({ path, period, monthText, filters, dat
                             <th className="px-3 py-2.5">{t('fur.col.number')}</th>
                             <th className="px-3 py-2.5">{t('fur.col.customer')}</th>
                             <th className="num px-3 py-2.5">{t('fur.col.net')}</th>
-                            <th className="num px-3 py-2.5">{t('fur.col.collected')}</th>
-                            <th className="num px-3 py-2.5">{t('fur.col.outstanding')}</th>
-                            <th className="px-3 py-2.5">{t('common.status')}</th>
+                            <th className="w-44 px-3 py-2.5">{t('ux08.unb.payment')}</th>
+                            <th className="px-3 py-2.5">{t('ux08.unb.invoicing')}</th>
+                            <th className="px-3 py-2.5">{t('ux08.unb.next')}</th>
                             <th className="num px-3 py-2.5">{t('fur.col.age')}</th>
                             <th className="px-3 py-2.5">
                                 <span className="sr-only">{t('fur.detail.show')}</span>
@@ -252,17 +276,15 @@ export default function UnbilledRegister({ path, period, monthText, filters, dat
                                         <span className="block text-[12px] text-ink-faint">{order.store}</span>
                                     </td>
                                     <td className="num px-3 py-2.5" dir="ltr">{money(order.net, order.currency_code)}</td>
-                                    <td className="num px-3 py-2.5 text-ink-muted" dir="ltr">{money(order.collected, order.currency_code)}</td>
-                                    <td className="num px-3 py-2.5 font-medium" dir="ltr">{money(order.outstanding, order.currency_code)}</td>
-                                    <td className="px-3 py-2.5">
-                                        <div className="flex flex-col items-start gap-1">{badges(order)}</div>
-                                    </td>
+                                    <td className="px-3 py-2.5">{paymentProgress(order)}</td>
+                                    <td className="px-3 py-2.5">{invoicingStage(order)}</td>
+                                    <td className="px-3 py-2.5">{nextStep(order)}</td>
                                     <td className="num px-3 py-2.5 whitespace-nowrap">{age(order)}</td>
                                     <td className="px-2 py-2.5 text-end">{detailButton(order)}</td>
                                 </tr>
                                 {open.includes(order.id) && (
                                     <tr id={`unbilled-${order.id}`}>
-                                        <td colSpan={8} className="bg-raised px-4 py-3">{detail(order)}</td>
+                                        <td colSpan={8} className="bg-raised px-4 py-3"><div className="mb-3 flex flex-wrap gap-1">{badges(order)}</div>{detail(order)}</td>
                                     </tr>
                                 )}
                             </Fragment>
@@ -296,6 +318,8 @@ export default function UnbilledRegister({ path, period, monthText, filters, dat
                                             </div>
                                         ))}
                                     </dl>
+                                    <div className="mt-2 space-y-2">{paymentProgress(order)}{invoicingStage(order)}{nextStep(order)}</div>
+                                    {actions(order)}
                                     <div className="mt-2">{detailButton(order)}</div>
                                     {open.includes(order.id) && <div id={`unbilled-${order.id}`} className="mt-2 border-t border-line pt-3">{detail(order)}</div>}
                                 </li>

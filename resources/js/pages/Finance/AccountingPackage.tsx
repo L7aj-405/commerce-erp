@@ -9,7 +9,7 @@ import { FileTextIcon, LandmarkIcon, UndoIcon, WalletIcon } from '@/components/u
 import { useI18n } from '@/i18n';
 import type { TranslationKey } from '@/i18n/translations';
 import ApplicationShell from '@/layouts/ApplicationShell';
-import { formatMoney } from '@/utils/format';
+import { formatMoney, isMoneyNegative, type MoneyValue } from '@/utils/format';
 import { Head, Link } from '@inertiajs/react';
 import { useState } from 'react';
 
@@ -19,7 +19,7 @@ type Props = {
     periodLabel: string;
     storeId: number | null;
     stores: FinanceStore[];
-    summary: { gross: string; refunds: string; net: string; in_count: number; out_count: number };
+    summary: { gross: MoneyValue; refunds: MoneyValue; net: MoneyValue; in_count: number; out_count: number };
     documents: { invoices_issued: number; credit_notes_issued: number; referenced: number };
     can: { situation: boolean; registers: boolean; payments: boolean };
 };
@@ -47,7 +47,7 @@ export default function AccountingPackage({ organization, period, periodLabel, s
     const available = PARTS.filter((p) => !p.needs || can[p.needs]);
     const [selected, setSelected] = useState<string[]>(available.filter((p) => p.checked).map((p) => p.key));
     const q = new URLSearchParams({ month: period, ...(storeId ? { store_id: String(storeId) } : {}) }).toString();
-    const netNegative = summary.net.startsWith('-');
+    const netNegative = isMoneyNegative(summary.net);
 
     const downloadZip = async (href: string, filename: string) => {
         if (busy) return;
@@ -86,7 +86,7 @@ export default function AccountingPackage({ organization, period, periodLabel, s
     return (
         <ApplicationShell wide>
             <Head title={`${t('nav.accountingPackage')} — Finance`} />
-            <PageHeader title={t('nav.accountingPackage')} description={`${organization.name} · ${periodLabel} · ${t('finance.pkg.description')}`} />
+            <PageHeader title={t('nav.accountingPackage')} description={`${organization.name} · ${periodLabel} · ${stores.find((s) => s.id === storeId)?.name ?? t('common.allStores')} · ${t('finance.pkg.description')}`} />
             <FinanceFilters path="/finance/dossier-comptable" period={period} storeId={storeId} stores={stores} />
 
             <section aria-label={t('finance.pkg.summary')} className="mb-6">

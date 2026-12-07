@@ -12,6 +12,7 @@ use App\Services\DocumentVisibility;
 use App\Services\SalesOrderPaymentCalculator;
 use App\Support\Decimal;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -69,13 +70,7 @@ final class CustomerFinancialPositionService
 
         $positions = $this->receivables->customerPositionsAsOf($organization, $customerIds, $stores, $asOf, $today);
 
-        $openings = DB::table('customer_opening_balances')->where('organization_id', $organizationId)->where('status', 'posted')
-            ->whereIn('customer_id', $customerIds)->whereDate('effective_date', '<=', $dateLimit)
-            ->groupBy('customer_id', 'currency_code')->select('customer_id', 'currency_code')
-            // Outstanding opening balance: the signed line minus the advances applied to it (and not released) as of the date.
-            ->selectRaw('ROUND(COALESCE(SUM(amount - COALESCE((SELECT SUM(s.amount) FROM customer_opening_balance_settlements s WHERE s.organization_id = customer_opening_balances.organization_id'
-                .' AND s.opening_balance_id = customer_opening_balances.id AND DATE(s.effective_date) <= ? AND (s.released_date IS NULL OR DATE(s.released_date) > ?)), 0)), 0), 4) as total', [$dateLimit, $dateLimit])
-            ->get()->groupBy('customer_id');
+        $openings = $this->openingBalanceRows($organizationId, $customerIds, $dateLimit)->groupBy('customer_id');
 
         $allocated = DB::table('payment_allocations')->where('organization_id', $organizationId)->groupBy('payment_id')
             ->select('payment_id')->selectRaw('SUM(amount) as allocated');
@@ -126,15 +121,22 @@ final class CustomerFinancialPositionService
         foreach ($customerIds as $id) {
             $position = $positions[$id] ?? null;
             $currency = $position['currency_code'] ?? null;
-            $single = fn ($rows) => $this->singleCurrencyTotal($rows[$id] ?? collect(), $currency);
+            // Without any document, the opening balances, advances and instruments say which currency the customer is in.
+            $held = $position !== null ? collect() : collect([$openings, $advances, $instruments])
+                ->flatMap(fn ($rows) => $rows[$id] ?? collect())
+                ->filter(fn ($r) => Decimal::compare(Decimal::normalize((string) $r->total), '0') !== 0)
+                ->pluck('currency_code')->map(fn ($c) => strtoupper((string) $c))->unique()->sort()->values();
+            $mixed = (bool) ($position['mixed_currency'] ?? false) || $held->count() > 1;
+            $currency ??= $held->count() === 1 ? $held->first() : null;
+            $single = fn ($rows) => $mixed && $position === null ? false : $this->singleCurrencyTotal($rows[$id] ?? collect(), $currency);
 
-            $figure = fn (string $key, bool $allowed) => $allowed && $position !== null && ! $position['mixed_currency'] ? $position[$key] : null;
-            $zeroIfNoDocuments = fn (string $key, bool $allowed) => $allowed ? ($position === null ? '0.0000' : $figure($key, true)) : null;
+            $figure = fn (string $key, bool $allowed) => $allowed && $position !== null && ! $mixed ? $position[$key] : null;
+            $zeroIfNoDocuments = fn (string $key, bool $allowed) => $allowed && ! $mixed ? ($position === null ? '0.0000' : $figure($key, true)) : null;
             $canReceivable = $canInvoices && $canPayments;
 
             $receivable = $zeroIfNoDocuments('receivable', $canReceivable);
             $unbilled = $zeroIfNoDocuments('unbilled', $canOrders && $canPayments);
-            $opening = $this->singleCurrencyTotal($openings[$id] ?? collect(), $currency);
+            $opening = $single($openings);
             $term = $terms[$id] ?? null;
             $salesTotal = $canOrders ? $single($netSales) : null;
             $collected = null;
@@ -154,7 +156,7 @@ final class CustomerFinancialPositionService
 
             $out[$id] = [
                 'currency_code' => $currency,
-                'mixed_currency' => (bool) ($position['mixed_currency'] ?? false),
+                'mixed_currency' => $mixed,
                 'invoiced_gross' => $zeroIfNoDocuments('invoiced_gross', $canInvoices),
                 'credited' => $zeroIfNoDocuments('credited', $canInvoices),
                 // R04: received returns whose credit note is not issued yet (already deducted from the receivable).
@@ -189,7 +191,76 @@ final class CustomerFinancialPositionService
                 'total_to_collect' => $exposure,
                 'available_credit' => $available,
                 'payment_term_days' => $term->payment_term_days ?? null,
-                'financial_status' => $this->status($term, $overdue, $available),
+                'financial_status' => $this->status($term, $overdue ?? $this->mixedOverdueFlag($position, $canReceivable && $canOrders && $canPayments), $available),
+                // UX-R06 reconciliation: a multi-currency customer keeps its reliable PER-CURRENCY figures (never summed, never zero-filled).
+                'by_currency' => $mixed && $canReceivable && $canOrders && $canPayments
+                    ? $this->perCurrency($position['by_currency'] ?? array_fill_keys($held->all(), ['receivable' => '0.0000', 'unbilled' => '0.0000', 'overdue' => '0.0000', 'unbilled_overdue' => '0.0000', 'overcollected' => '0.0000']),
+                        $openings[$id] ?? collect(), $advances[$id] ?? collect(), $instruments[$id] ?? collect()) : null,
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Outstanding opening balance per (customer, currency) at a date: the signed line minus the advances applied to it (and not released).
+     * The single definition, shared by the positions and by the Accueil's separate opening-balance line. `null` ids = every customer.
+     *
+     * @param  list<int>|null  $customerIds
+     * @return Collection<int, object>
+     */
+    private function openingBalanceRows(int $organizationId, ?array $customerIds, string $dateLimit): Collection
+    {
+        return DB::table('customer_opening_balances')->where('organization_id', $organizationId)->where('status', 'posted')
+            ->when($customerIds !== null, fn ($q) => $q->whereIn('customer_id', $customerIds))->whereDate('effective_date', '<=', $dateLimit)
+            ->groupBy('customer_id', 'currency_code')->select('customer_id', 'currency_code')
+            ->selectRaw('ROUND(COALESCE(SUM(amount - COALESCE((SELECT SUM(s.amount) FROM customer_opening_balance_settlements s WHERE s.organization_id = customer_opening_balances.organization_id'
+                .' AND s.opening_balance_id = customer_opening_balances.id AND DATE(s.effective_date) <= ? AND (s.released_date IS NULL OR DATE(s.released_date) > ?)), 0)), 0), 4) as total', [$dateLimit, $dateLimit])
+            ->get();
+    }
+
+    /**
+     * Opening-balance DEBT still to collect, per currency (customers the organization owes are not netted against it).
+     *
+     * @return array<string, string>
+     */
+    public function openingDebtByCurrency(Organization $organization, Carbon $asOf): array
+    {
+        $out = [];
+        foreach ($this->openingBalanceRows((int) $organization->getKey(), null, $asOf->toDateString()) as $row) {
+            if (Decimal::compare((string) $row->total, '0') > 0) {
+                $out[(string) $row->currency_code] = Decimal::add($out[(string) $row->currency_code] ?? '0.0000', (string) $row->total);
+            }
+        }
+        ksort($out);
+
+        return $out;
+    }
+
+    /**
+     * @param  array<string, array<string, string>>  $byCurrency  receivable-engine figures per currency
+     * @return array<string, array<string, string>>
+     */
+    private function perCurrency(array $byCurrency, $openings, $advances, $instruments): array
+    {
+        $amount = function ($rows, string $currency): string {
+            $row = $rows->first(fn ($r) => strtoupper((string) $r->currency_code) === strtoupper($currency));
+
+            return $row ? Decimal::normalize((string) $row->total) : '0.0000';
+        };
+        ksort($byCurrency);
+        $out = [];
+        foreach ($byCurrency as $currency => $c) {
+            $opening = $amount($openings, $currency);
+            $out[$currency] = [
+                'receivable' => $c['receivable'],
+                'unbilled' => $c['unbilled'],
+                'overdue' => Decimal::add($c['overdue'], $c['unbilled_overdue']),
+                'opening_balance' => $opening,
+                'total_to_collect' => Decimal::add(Decimal::add($c['receivable'], $c['unbilled']), Decimal::compare($opening, '0') > 0 ? $opening : '0.0000'),
+                'refund_obligation' => $c['overcollected'],
+                'advances_available' => $amount($advances, $currency),
+                'pending_instruments' => $amount($instruments, $currency),
             ];
         }
 
@@ -207,6 +278,24 @@ final class CustomerFinancialPositionService
         }
 
         return Decimal::normalize((string) $rows->first()->total);
+    }
+
+    /**
+     * A multi-currency customer has no single overdue figure, but its status must not read "normal" while one of its currencies is overdue:
+     * the per-currency amounts decide whether it is overdue at all (a flag, never a summed amount).
+     */
+    private function mixedOverdueFlag(?array $position, bool $allowed): ?string
+    {
+        if (! $allowed || $position === null || ! $position['mixed_currency']) {
+            return null;
+        }
+        foreach ($position['by_currency'] as $c) {
+            if (Decimal::compare(Decimal::add($c['overdue'], $c['unbilled_overdue']), '0') > 0) {
+                return '1.0000';
+            }
+        }
+
+        return '0.0000';
     }
 
     private function status(?object $term, ?string $overdue, ?string $available): string

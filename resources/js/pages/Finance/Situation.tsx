@@ -3,6 +3,9 @@ import {
     CashFlowChart,
     RankedMoneyChart,
     SalesCollectionsChart,
+    busySeries,
+    seriesTitle,
+    type CurrencySeries,
 } from "@/components/dashboard/DashboardCharts";
 import FinanceFilters, {
     type FinanceStore,
@@ -11,33 +14,33 @@ import PageHeader from "@/components/ui/PageHeader";
 import { MetricCard } from "@/components/ui/MetricCard";
 import ApplicationShell from "@/layouts/ApplicationShell";
 import { useI18n } from "@/i18n";
-import { formatMoney } from "@/utils/format";
+import { amountIn, currenciesOf, formatMoney, isMoneyNegative, isMoneyNonZero, isMoneyPositive, type MoneyValue } from "@/utils/format";
 import { Head } from "@inertiajs/react";
 import type { ReactNode } from "react";
 
 type Situation = {
     period: string;
     label: string;
-    ventes: string;
-    ventes_nettes: string;
-    facturation: string;
-    facturation_brute: string;
-    avoirs: string;
-    encaissements: string;
-    remboursements: string;
-    net_encaisse: string;
-    creances_debut: string;
-    creances_fin: string;
-    obligations_remboursement_debut: string;
-    obligations_remboursement: string;
-    position_nette_debut: string;
-    position_nette_fin: string;
+    ventes: MoneyValue;
+    ventes_nettes: MoneyValue;
+    facturation: MoneyValue;
+    facturation_brute: MoneyValue;
+    avoirs: MoneyValue;
+    encaissements: MoneyValue;
+    remboursements: MoneyValue;
+    net_encaisse: MoneyValue;
+    creances_debut: MoneyValue;
+    creances_fin: MoneyValue;
+    obligations_remboursement_debut: MoneyValue;
+    obligations_remboursement: MoneyValue;
+    position_nette_debut: MoneyValue;
+    position_nette_fin: MoneyValue;
     reconciliation: {
-        expected_fin: string;
-        variance: string;
-        unapplied_payments: string;
+        expected_fin: MoneyValue;
+        variance: MoneyValue;
+        unapplied_payments: MoneyValue;
     };
-    customer_position: { expected_fin: string; variance: string };
+    customer_position: { expected_fin: MoneyValue; variance: string };
 };
 
 type Props = {
@@ -48,49 +51,50 @@ type Props = {
     situation: Situation;
     dashboard: {
         primary: {
-            net_collections: string;
-            receivables: string;
-            treasury_balance: string | null;
-            treasury_projected: string | null;
+            net_collections: MoneyValue;
+            receivables: MoneyValue;
+            treasury_balance: MoneyValue;
+            treasury_projected: MoneyValue;
         };
         secondary: {
-            net_sales: string;
-            net_billing: string;
-            refunds: string;
-            remaining_obligations: string;
-            expected_collections: string;
-            overdue: string;
-            shortage: string | null;
+            net_sales: MoneyValue;
+            net_billing: MoneyValue;
+            refunds: MoneyValue;
+            remaining_obligations: MoneyValue;
+            expected_collections: MoneyValue;
+            overdue: MoneyValue;
+            shortage: MoneyValue;
         };
         charts: {
-            sales_vs_collections: Array<{
+            sales_vs_collections: CurrencySeries<{
                 label: string;
                 sales: string;
                 collections: string;
             }>;
-            cash_flow: Array<{
+            cash_flow: CurrencySeries<{
                 label: string;
                 incoming: string;
                 outgoing: string;
             }>;
             receivables: {
                 counts: { unpaid: number; partially_paid: number };
-                amounts: { unpaid: string; partially_paid: string };
+                amounts: { unpaid: MoneyValue; partially_paid: MoneyValue };
             };
             obligations: Array<{
                 category: string;
                 label: string;
                 amount: string;
+                currency_code: string;
             }>;
         };
         treasury: {
             mode: "historical" | "current" | "future";
             balance: { complete: boolean; reason: string | null };
-            expected: string;
-            remaining_outflows: string;
-            overdue: string;
-            projected: string | null;
-            shortage: string | null;
+            expected: MoneyValue;
+            remaining_outflows: MoneyValue;
+            overdue: MoneyValue;
+            projected: MoneyValue;
+            shortage: MoneyValue;
         };
     };
     can: { receivables: boolean; export: boolean };
@@ -112,9 +116,26 @@ export default function FinanceSituation({
         ...extra,
     });
 
-    const hasVariance =
-        situation.customer_position.variance !== "0.0000" &&
-        Number(situation.customer_position.variance) !== 0;
+    const hasVariance = isMoneyNonZero(situation.customer_position.variance);
+    // The two ranked charts show one currency each.
+    const buckets = dashboard.charts.receivables.amounts;
+    const receivableSeries = busySeries(
+        currenciesOf(buckets.unpaid, buckets.partially_paid).map((currency) => ({
+            currency,
+            points: [
+                { label: t("finance.unpaid"), value: amountIn(buckets.unpaid, currency) },
+                { label: t("finance.partiallyPaid"), value: amountIn(buckets.partially_paid, currency) },
+            ],
+        })),
+        (point) => Number(point.value) !== 0,
+    );
+    const obligationSeries = busySeries(
+        [...new Set(dashboard.charts.obligations.map((row) => row.currency_code))].map((currency) => ({
+            currency,
+            points: dashboard.charts.obligations.filter((row) => row.currency_code === currency).map((row) => ({ label: row.label, value: row.amount })),
+        })),
+        (point) => Number(point.value) !== 0,
+    );
 
     return (
         <ApplicationShell wide>
@@ -175,7 +196,7 @@ export default function FinanceSituation({
                             : t("finance.unauthorized")
                     }
                     tone={
-                        Number(dashboard.primary.receivables) > 0
+                        isMoneyPositive(dashboard.primary.receivables)
                             ? "warning"
                             : "neutral"
                     }
@@ -212,8 +233,7 @@ export default function FinanceSituation({
                             : t("finance.forecastFormula")
                     }
                     tone={
-                        dashboard.primary.treasury_projected !== null &&
-                        Number(dashboard.primary.treasury_projected) < 0
+                        isMoneyNegative(dashboard.primary.treasury_projected)
                             ? "negative"
                             : "forecast"
                     }
@@ -240,7 +260,7 @@ export default function FinanceSituation({
                     label={t("finance.refunds")}
                     value={formatMoney(dashboard.secondary.refunds)}
                     tone={
-                        Number(dashboard.secondary.refunds) > 0
+                        isMoneyPositive(dashboard.secondary.refunds)
                             ? "negative"
                             : "neutral"
                     }
@@ -252,7 +272,7 @@ export default function FinanceSituation({
                         dashboard.secondary.remaining_obligations,
                     )}
                     tone={
-                        Number(dashboard.secondary.remaining_obligations) > 0
+                        isMoneyPositive(dashboard.secondary.remaining_obligations)
                             ? "negative"
                             : "neutral"
                     }
@@ -264,7 +284,7 @@ export default function FinanceSituation({
                         dashboard.secondary.expected_collections,
                     )}
                     tone={
-                        Number(dashboard.secondary.expected_collections) > 0
+                        isMoneyPositive(dashboard.secondary.expected_collections)
                             ? "positive"
                             : "neutral"
                     }
@@ -274,7 +294,7 @@ export default function FinanceSituation({
                     label={t("finance.overdue")}
                     value={formatMoney(dashboard.secondary.overdue)}
                     tone={
-                        Number(dashboard.secondary.overdue) > 0
+                        isMoneyPositive(dashboard.secondary.overdue)
                             ? "negative"
                             : "neutral"
                     }
@@ -288,7 +308,7 @@ export default function FinanceSituation({
                             : formatMoney(dashboard.secondary.shortage)
                     }
                     tone={
-                        Number(dashboard.secondary.shortage) > 0
+                        isMoneyPositive(dashboard.secondary.shortage)
                             ? "negative"
                             : "neutral"
                     }
@@ -297,40 +317,39 @@ export default function FinanceSituation({
 
             <div className="mt-6">
                 <SalesCollectionsChart
-                    points={dashboard.charts.sales_vs_collections}
+                    series={dashboard.charts.sales_vs_collections}
                 />
             </div>
 
             <div className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1.5fr)_minmax(320px,1fr)]">
-                <CashFlowChart points={dashboard.charts.cash_flow} />
-                <RankedMoneyChart
-                    title={t("finance.receivables")}
-                    description={`${dashboard.charts.receivables.counts.unpaid} ${t("finance.unpaid")} · ${dashboard.charts.receivables.counts.partially_paid} ${t("finance.partiallyPaid")}`}
-                    points={[
-                        {
-                            label: t("finance.unpaid"),
-                            value: dashboard.charts.receivables.amounts.unpaid,
-                        },
-                        {
-                            label: t("finance.partiallyPaid"),
-                            value: dashboard.charts.receivables.amounts
-                                .partially_paid,
-                        },
-                    ]}
-                    emptyLabel={t("finance.noReceivables")}
-                />
+                <CashFlowChart series={dashboard.charts.cash_flow} />
+                <div className="grid min-w-0 content-start gap-5">
+                    {receivableSeries.map((series) => (
+                        <RankedMoneyChart
+                            key={series.currency}
+                            currency={series.currency}
+                            title={seriesTitle(t("finance.receivables"), series.currency, receivableSeries.length > 1)}
+                            description={`${dashboard.charts.receivables.counts.unpaid} ${t("finance.unpaid")} · ${dashboard.charts.receivables.counts.partially_paid} ${t("finance.partiallyPaid")}`}
+                            points={series.points}
+                            emptyLabel={t("finance.noReceivables")}
+                        />
+                    ))}
+                </div>
             </div>
 
             <div className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1.4fr)_minmax(320px,1fr)]">
-                <RankedMoneyChart
-                    title={t("finance.obligationsToPay")}
-                    description={t("finance.remainingByCategory")}
-                    points={dashboard.charts.obligations.map((row) => ({
-                        label: row.label,
-                        value: row.amount,
-                    }))}
-                    emptyLabel={t("finance.noObligations")}
-                />
+                <div className="grid min-w-0 content-start gap-5">
+                    {obligationSeries.map((series) => (
+                        <RankedMoneyChart
+                            key={series.currency}
+                            currency={series.currency}
+                            title={seriesTitle(t("finance.obligationsToPay"), series.currency, obligationSeries.length > 1)}
+                            description={t("finance.remainingByCategory")}
+                            points={series.points}
+                            emptyLabel={t("finance.noObligations")}
+                        />
+                    ))}
+                </div>
                 <section className="surface-card p-5">
                     <h2 className="font-semibold text-ink">
                         {t("finance.treasuryForecast")}
@@ -365,8 +384,7 @@ export default function FinanceSituation({
                                 value={dashboard.treasury.projected}
                                 unavailable={t("finance.forecastUnavailable")}
                                 tone={
-                                    dashboard.treasury.projected !== null &&
-                                    Number(dashboard.treasury.projected) < 0
+                                    isMoneyNegative(dashboard.treasury.projected)
                                         ? "negative"
                                         : "forecast"
                                 }
@@ -435,7 +453,7 @@ function ForecastRow({
     strong = false,
 }: {
     label: string;
-    value: string | null;
+    value: MoneyValue;
     unavailable?: string;
     tone?: "neutral" | "positive" | "negative" | "forecast";
     strong?: boolean;
@@ -465,7 +483,7 @@ function ReconciliationRow({
     value,
 }: {
     label: string;
-    value: string;
+    value: MoneyValue;
 }): ReactNode {
     return (
         <div className="flex items-center justify-between gap-4">

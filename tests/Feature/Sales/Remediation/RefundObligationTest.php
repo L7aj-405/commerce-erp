@@ -90,6 +90,10 @@ class RefundObligationTest extends SalesLifecycleUatTestCase
         $this->assertSame($owed, $receivables->refundObligationAsOf($organization, Carbon::today(), null));
         $rows = $receivables->refundObligationsBreakdownAsOf($organization, Carbon::today(), null);
         $this->assertSame($owed, collect($rows->items())->reduce(fn (string $sum, array $row) => bcadd($sum, $row['amount'], 4), '0.0000'));
+        // UX-R05: the per-currency split is the same rows grouped by currency: it sums to the scalar (these fixtures are all MAD).
+        $byCurrency = $receivables->refundObligationByCurrencyAsOf($organization, Carbon::today(), null);
+        $this->assertSame($owed, collect($byCurrency)->reduce(fn (string $sum, string $amount) => bcadd($sum, $amount, 4), '0.0000'));
+        $this->assertSame(bccomp($owed, '0', 4) > 0 ? ['MAD'] : [], array_keys($byCurrency));
         $situation = app(FinanceMonthlyReportService::class)->situation($organization, FinancePeriod::fromMonth('2026-11'), null);
         $this->assertSame($owed, $situation['obligations_remboursement']);
     }
@@ -119,6 +123,18 @@ class RefundObligationTest extends SalesLifecycleUatTestCase
 
         $this->assertPosition($collect, $owed);
         $this->assertOrganizationOwes($owed);
+    }
+
+    public function test_the_refunds_workspace_names_the_return_recorded_on_the_order_and_totals_per_currency(): void
+    {
+        $return = $this->receive($this->createReturn($this->order('10000'), '3'));
+
+        $props = $this->get('/finance/encaissements?section=refunds&view=obligations')->assertOk()->viewData('page')['props'];
+        $row = $props['obligations']['data'][0];
+
+        $this->assertSame($return->sales_order_id, $row['sales_order_id']);
+        $this->assertSame($return->return_number, collect($row['origins'])->firstWhere('type', 'return')['number']);
+        $this->assertSame([$row['currency_code'] => $row['amount']], $props['obligationsByCurrency']);
     }
 
     public function test_a_payment_without_a_return_and_a_draft_return_create_no_obligation(): void
@@ -163,6 +179,26 @@ class RefundObligationTest extends SalesLifecycleUatTestCase
         $this->assertOrganizationOwes('3000');
         $this->refundHttp($return, '3000')->assertSessionHasNoErrors();
         $this->assertPosition('0', '0');
+    }
+
+    public function test_the_credit_note_register_separates_the_document_from_the_money_owed_back(): void
+    {
+        $order = $this->order('10000');
+        $this->issue($this->draft($order));
+        $return = $this->receive($this->createReturn($order->fresh(), '3'));
+
+        $props = $this->get('/finance/facturation?section=credit_notes&month='.now()->format('Y-m'))->assertOk()->viewData('page')['props'];
+        $issued = $props['creditNotes']['data'];
+
+        $this->assertCount(1, $issued, 'receiving a return of an invoiced order issues its credit note');
+        $this->assertSame($return->return_number, $issued[0]['return_number']);
+        $this->assertSame('3000.0000', $issued[0]['refund_due']);
+        $this->assertSame('0.0000', $issued[0]['refunded']);
+
+        $this->refundHttp($return, '3000')->assertSessionHasNoErrors();
+        $after = $this->get('/finance/facturation?section=credit_notes&month='.now()->format('Y-m'))->viewData('page')['props']['creditNotes']['data'][0];
+        $this->assertSame('0.0000', $after['refund_due']);
+        $this->assertSame('3000.0000', $after['refunded']);
     }
 
     public function test_a_refund_can_never_exceed_what_is_owed_back(): void

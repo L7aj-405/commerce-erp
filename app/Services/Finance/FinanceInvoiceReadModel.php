@@ -69,13 +69,17 @@ class FinanceInvoiceReadModel
             ->when($store, fn ($query) => $query->where('credit_notes.store_id', $store->getKey()))
             ->orderByDesc('credit_notes.credit_note_date')->orderByDesc('credit_notes.id')
             ->select(['credit_notes.id', 'credit_notes.credit_note_number', 'credit_notes.credit_note_date', 'credit_notes.subtotal_excl_tax', 'credit_notes.discount_total', 'credit_notes.tax_total', 'credit_notes.total_incl_tax',
-                'credit_notes.reason', 'invoices.id as invoice_id', 'invoices.invoice_number', 'invoices.customer_name', 'invoices.customer_company'])
+                'credit_notes.reason', 'credit_notes.currency_code', 'credit_notes.sales_order_id', 'credit_notes.customer_return_id', 'invoices.id as invoice_id', 'invoices.invoice_number', 'invoices.customer_name', 'invoices.customer_company',
+                DB::raw('(SELECT r.return_number FROM customer_returns r WHERE r.id = credit_notes.customer_return_id AND r.organization_id = credit_notes.organization_id) as return_number'),
+                DB::raw('(SELECT o.order_number FROM sales_orders o WHERE o.id = credit_notes.sales_order_id AND o.organization_id = credit_notes.organization_id) as order_number')])
             ->paginate($perPage)->withQueryString()
             ->through(fn ($row) => [
                 'id' => $row->id, 'credit_note_number' => $row->credit_note_number, 'date' => substr((string) $row->credit_note_date, 0, 10),
                 'subtotal_excl_tax' => Decimal::normalize((string) $row->subtotal_excl_tax), 'discount_total' => Decimal::normalize((string) $row->discount_total),
                 'net_excl_tax' => Decimal::subtract((string) $row->subtotal_excl_tax, (string) $row->discount_total), 'tax_total' => Decimal::normalize((string) $row->tax_total),
                 'total_incl_tax' => Decimal::normalize((string) $row->total_incl_tax), 'reason' => $row->reason,
+                'currency_code' => $row->currency_code, 'sales_order_id' => (int) $row->sales_order_id, 'order_number' => $row->order_number,
+                'return_id' => $row->customer_return_id !== null ? (int) $row->customer_return_id : null, 'return_number' => $row->return_number,
                 'invoice_id' => $row->invoice_id, 'invoice_number' => $row->invoice_number, 'customer' => trim($row->customer_company ?: $row->customer_name ?: '') ?: '—',
             ]);
     }
@@ -231,6 +235,7 @@ class FinanceInvoiceReadModel
         return [
             'id' => $invoice->id,
             'invoice_number' => $invoice->invoice_number,
+            'currency_code' => $invoice->currency_code,
             'invoice_date' => $invoice->invoice_date->toDateString(),
             'customer_name' => $invoice->customer_name,
             'customer_company' => $invoice->customer_company,

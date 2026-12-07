@@ -47,6 +47,10 @@ class CustomerAdvancesController extends Controller
         abort_unless($visibility->canView($user, $organization, Payment::class), 403);
         $filters = $this->filters($request);
 
+        // Money still available, per currency, over the SAME filtered dataset as the rows (never summed across currencies).
+        $available = DB::query()->fromSub($this->query($visibility, $user, $organization, $filters), 'f')->whereIn('f.state', ['available', 'partial'])
+            ->groupBy('f.currency_code')->select('f.currency_code')->selectRaw('ROUND(SUM(f.remaining), 4) as total, COUNT(*) as n')->orderBy('f.currency_code')->get()
+            ->map(fn ($r) => ['currency_code' => $r->currency_code, 'total' => Decimal::normalize((string) $r->total), 'count' => (int) $r->n]);
         $page = $this->query($visibility, $user, $organization, $filters)->orderByDesc('adv.payment_date')->orderByDesc('adv.id')->paginate(self::PER_PAGE)->withQueryString();
         $rows = collect($page->items());
         $ids = $rows->pluck('id')->all();
@@ -73,6 +77,7 @@ class CustomerAdvancesController extends Controller
                 'data' => $rows->map(fn ($r) => $this->present($r, $allocations->get($r->id, collect()), $releases->get($r->id, collect()), $openings->get($r->id, collect())))->values(),
                 'links' => $page->linkCollection()->toArray(), 'total' => $page->total(), 'from' => $page->firstItem(), 'to' => $page->lastItem(),
             ],
+            'available' => $available->values(),
             'helpers' => (object) $helpers,
             'filters' => $filters,
             'statuses' => self::STATUSES,

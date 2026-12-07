@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Finance;
 
 use App\Http\Controllers\Controller;
 use App\Models\Customer;
+use App\Models\Organization;
 use App\Services\ActiveTenantContext;
 use App\Services\AuditLogger;
 use App\Services\Finance\CustomerCreditGuard;
@@ -67,6 +68,9 @@ class CustomerCreditController extends Controller
 
         return Inertia::render('Finance/Clients/Credit', [
             'organization' => $organization->only(['id', 'name']), 'enforcement' => CustomerCreditGuard::enforcement($organization), 'deductAdvances' => CustomerCreditGuard::deductsAdvances($organization), 'rows' => $rows, 'filter' => $filter, 'counts' => $counts, 'meta' => ['total' => $filtered->count(), 'page' => $page, 'pages' => $pages], 'exceptions' => $exceptions,
+            // UX-44: is credit control actually watching anyone? 'disabled' = enforcement off (limits, if any, are recorded but not applied);
+            // 'incomplete' = enforcement on but no customer has a limit; 'enabled' otherwise. A « normal » status never means « monitored ».
+            'monitoring' => $this->monitoring($organization),
             'businessDate' => BusinessTime::today($organization),
             'customers' => $request->user()->hasPermission($organization, 'finance.customers.credit_override') ? Customer::query()->where('organization_id', $organization->getKey())->orderBy('display_name')->limit(1000)->get(['id', 'display_name']) : [],
             'can' => ['policy' => $request->user()->hasPermission($organization, 'finance.customers.terms.manage'), 'override' => $request->user()->hasPermission($organization, 'finance.customers.credit_override')],
@@ -115,6 +119,17 @@ class CustomerCreditController extends Controller
         $audit->record('customer_credit.exception_granted', $request->user(), $organization, null, $customer, newValues: ['exception_id' => $id, 'authorized_amount' => $amount, 'reason' => trim($data['reason']), 'expires_on' => $data['expires_on'] ?? null]);
 
         return back()->with('success', 'Exception de crédit autorisée.');
+    }
+
+    /** @return array{state: string, mode: string, monitored: int, enabled_without_limit: int} */
+    private function monitoring(Organization $organization): array
+    {
+        $mode = CustomerCreditGuard::enforcement($organization);
+        $row = DB::table('customer_financial_terms')->where('organization_id', $organization->getKey())->where('credit_enabled', true)
+            ->selectRaw('SUM(CASE WHEN credit_limit IS NOT NULL THEN 1 ELSE 0 END) as monitored, SUM(CASE WHEN credit_limit IS NULL THEN 1 ELSE 0 END) as without_limit')->first();
+        $monitored = (int) ($row->monitored ?? 0);
+
+        return ['state' => $mode === 'off' ? 'disabled' : ($monitored === 0 ? 'incomplete' : 'enabled'), 'mode' => $mode, 'monitored' => $monitored, 'enabled_without_limit' => (int) ($row->without_limit ?? 0)];
     }
 
     /** One population filter, evaluated on the full (non-paginated) row set. @param array<string, mixed> $r */

@@ -37,9 +37,13 @@ class CustomerInstrumentsController extends Controller
             ->selectRaw('ROUND(SUM(i.amount), 4) as total')->selectRaw('COUNT(*) as n')->get()
             ->map(fn ($r) => ['state' => $r->state, 'currency_code' => $r->currency_code, 'total' => Decimal::normalize((string) $r->total), 'count' => (int) $r->n]);
         $canManage = $request->user()->hasPermission($organization, 'finance.customers.instruments.manage');
+        // Lifecycle strip: every state under the same search / date / customer / store filters, whatever state group is displayed.
+        [$all] = $this->filtered($request, $organization->getKey(), allStates: true);
+        $lifecycle = $all->groupBy('i.state', 'i.currency_code')->select('i.state', 'i.currency_code')->selectRaw('ROUND(SUM(i.amount), 4) as total')->selectRaw('COUNT(*) as n')->get()
+            ->map(fn ($r) => ['state' => $r->state, 'currency_code' => $r->currency_code, 'total' => Decimal::normalize((string) $r->total), 'count' => (int) $r->n]);
 
         return Inertia::render('Finance/Clients/Instruments', [
-            'organization' => $organization->only(['id', 'name']), 'instruments' => $page, 'filters' => array_filter($filters), 'totals' => $totals,
+            'organization' => $organization->only(['id', 'name']), 'instruments' => $page, 'filters' => array_filter($filters), 'totals' => $totals, 'lifecycle' => $lifecycle,
             'events' => DB::table('customer_instrument_events')->where('organization_id', $organization->getKey())->whereIn('instrument_id', $page->pluck('id'))->orderBy('id')->get(['instrument_id', 'from_state', 'to_state', 'event_date', 'note']),
             'customers' => $canManage ? Customer::query()->where('organization_id', $organization->getKey())->orderBy('display_name')->limit(1000)->get(['id', 'display_name']) : [],
             'accounts' => $canManage ? DB::table('financial_accounts')->where('organization_id', $organization->getKey())->where('status', 'active')->orderBy('name')->get(['id', 'name', 'currency_code']) : [],
@@ -77,7 +81,7 @@ class CustomerInstrumentsController extends Controller
     ];
 
     /** @return array{0: Builder, 1: array<string, mixed>} the filtered query (shared by page, totals and export) and the normalized filters */
-    private function filtered(Request $request, int $organizationId): array
+    private function filtered(Request $request, int $organizationId, bool $allStates = false): array
     {
         $filters = $request->validate([
             'state' => ['nullable', Rule::in(['received', 'in_portfolio', 'submitted', 'cleared', 'rejected', 'cancelled'])], 'search' => ['nullable', 'string', 'max:100'], 'customer_id' => ['nullable', 'integer'],
@@ -87,7 +91,7 @@ class CustomerInstrumentsController extends Controller
         // An explicit single state wins over the group; otherwise the group's states apply.
         $states = isset($filters['state']) ? [$filters['state']] : self::GROUPS[$group];
         $query = DB::table('customer_payment_instruments as i')->join('customers as c', 'c.id', '=', 'i.customer_id')->where('i.organization_id', $organizationId)
-            ->whereIn('i.state', $states)
+            ->when(! $allStates, fn ($q) => $q->whereIn('i.state', $states))
             ->when($filters['customer_id'] ?? null, fn ($q, $id) => $q->where('i.customer_id', $id))
             ->when($filters['store_id'] ?? null, fn ($q, $id) => $q->where('i.store_id', $id))
             ->when($filters['from'] ?? null, fn ($q, $d) => $q->whereDate('i.received_date', '>=', $d))

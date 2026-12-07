@@ -64,6 +64,7 @@ abstract class DocumentTestCase extends PaymentTestCase
             $account = $this->createFinancialAccount($invoice->organization, [
                 'name' => 'Invoice fixture clearing',
                 'code' => 'INV-FIX-'.$invoice->getKey(),
+                'currency_code' => $order->currency_code,
             ]);
             $temporaryPayment = $this->recordPayment($actor, $order, $account, $remaining);
         }

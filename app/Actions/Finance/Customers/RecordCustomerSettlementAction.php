@@ -167,11 +167,11 @@ class RecordCustomerSettlementAction
 
     /**
      * Oldest-due-first PREVIEW (never persisted): the customer's open confirmed orders of the active store ordered by due date
-     * (undated last), then sale date, then id, filled until the amount is used. The remainder is the proposed advance.
+     * (undated last), then sale date, then id, filled until the amount is used. `$currency` limits it to the receiving account's currency. The remainder is the proposed advance.
      *
      * @return array{allocations: list<array{sales_order_id:int, order_number:string, due_date:?string, amount:string, remaining:string}>, advance: string}
      */
-    public function previewOldestDueFirst(User $actor, Customer $customer, string $amount): array
+    public function previewOldestDueFirst(User $actor, Customer $customer, string $amount, ?string $currency = null): array
     {
         $store = $actor->active_store_id ? Store::query()->where('organization_id', $customer->organization_id)->whereKey($actor->active_store_id)->first() : null;
         abort_unless($store !== null && $actor->active_organization_id === $customer->organization_id && $actor->hasPermission($customer->organization_id, 'finance.customers.settlements.manage'), 403);
@@ -179,6 +179,7 @@ class RecordCustomerSettlementAction
         $rows = [];
         $orders = SalesOrder::query()->where('organization_id', $customer->organization_id)->where('store_id', $store->getKey())
             ->where('customer_id', $customer->getKey())->where('status', SalesOrderStatus::Confirmed->value)->whereNull('sandbox_id')
+            ->when($currency !== null, fn ($q) => $q->where('currency_code', $currency))
             ->orderByRaw('CASE WHEN due_date IS NULL THEN 1 ELSE 0 END')->orderBy('due_date')->orderBy('sale_date')->orderBy('id')->get();
         foreach ($orders as $order) {
             if (Decimal::compare($left, '0') <= 0) {

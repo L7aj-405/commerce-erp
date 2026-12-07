@@ -6,7 +6,9 @@ import { useState } from 'react';
 type Side = { count: number; ht: string; tva: string; ttc: string; discount: string; gap: string };
 type Net = { ht: string; tva: string; ttc: string; discount: string; gap: string };
 type Rate = { rate: string; gross_ht: string; gross_tva: string; gross_ttc: string; credit_ht: string; credit_tva: string; credit_ttc: string; net_ht: string; net_tva: string; net_ttc: string };
-export type Reconciliation = { gross: Side; credit_notes: Side; net: Net; by_rate: Rate[]; lines_gap: { ht: string; tva: string; ttc: string }; lines_gap_sides: { gross: { ht: string; tva: string; ttc: string }; credit_notes: { ht: string; tva: string; ttc: string } } };
+export type CurrencyReconciliation = { currency?: string; gross: Side; credit_notes: Side; net: Net; by_rate: Rate[]; lines_gap: { ht: string; tva: string; ttc: string }; lines_gap_sides: { gross: { ht: string; tva: string; ttc: string }; credit_notes: { ht: string; tva: string; ttc: string } } };
+
+export type Reconciliation = CurrencyReconciliation | { by_currency: CurrencyReconciliation[] };
 
 const cell = 'num whitespace-nowrap px-1.5 py-1.5 text-[12px] sm:px-3 sm:text-sm';
 
@@ -14,8 +16,16 @@ const cell = 'num whitespace-nowrap px-1.5 py-1.5 text-[12px] sm:px-3 sm:text-sm
  * UX-21 — the compact HT / TVA / TTC reconciliation of the month (replaces the old « Synthèse » tab). Collapsed: one line with the
  * net figures. Expanded: gross invoicing, issued credit notes and net, then the split by VAT rate. All values are the issued documents' own.
  */
-export default function BillingReconciliation({ data, monthText, storeText, initiallyOpen }: { data: Reconciliation; monthText: string; storeText: string; initiallyOpen: boolean }) {
+export default function BillingReconciliation({ data, ...rest }: { data: Reconciliation; monthText: string; storeText: string; initiallyOpen: boolean }) {
+    // One block per document currency: HT / TVA / TTC of different currencies are never added together.
+    const reports = 'by_currency' in data ? data.by_currency : [data];
+
+    return <>{reports.map((report) => <ReconciliationBlock key={report.currency ?? 'MAD'} data={report} labelled={reports.length > 1} {...rest} />)}</>;
+}
+
+function ReconciliationBlock({ data, labelled, monthText, storeText, initiallyOpen }: { data: CurrencyReconciliation; labelled: boolean; monthText: string; storeText: string; initiallyOpen: boolean }) {
     const { t } = useI18n();
+    const code = data.currency ?? 'MAD';
     const [open, setOpen] = useState(initiallyOpen);
     const rows: { key: string; label: string; v: { ht: string; tva: string; ttc: string }; tone?: string; strong?: boolean; sign?: boolean }[] = [
         { key: 'gross', label: t('ux21.rec.gross'), v: data.gross },
@@ -23,8 +33,8 @@ export default function BillingReconciliation({ data, monthText, storeText, init
         { key: 'net', label: t('ux21.rec.net'), v: data.net, strong: true },
     ];
     // A deduction is shown with a minus only when it is not zero: no "-0,00".
-    const signed = (value: string) => `${Number(value) > 0 ? '+' : '−'}${formatMoney(String(Math.abs(Number(value))))}`;
-    const money = (value: string, sign?: boolean) => (sign && Number(value) !== 0 ? `−${formatMoney(value)}` : formatMoney(value));
+    const signed = (value: string) => `${Number(value) > 0 ? '+' : '−'}${formatMoney(String(Math.abs(Number(value))), code)}`;
+    const money = (value: string, sign?: boolean) => (sign && Number(value) !== 0 ? `−${formatMoney(value, code)}` : formatMoney(value, code));
     // Every actual discrepancy is listed with its side and measure (see reconciliationGaps).
     const sideLabel = { gross: t('ux21.rec.gross'), credit: t('ux21.rec.credits') };
     const measureLabel = { ht: t('ux21.rec.ht'), tva: t('ux21.rec.tva'), ttc: t('ux21.rec.ttc') };
@@ -40,12 +50,12 @@ export default function BillingReconciliation({ data, monthText, storeText, init
     return (
         <section aria-label={t('ux21.rec.title')} className="surface-card mb-4 p-0">
             <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="flex w-full cursor-pointer flex-wrap items-center gap-x-5 gap-y-1 px-4 py-2.5 text-start">
-                <span className="text-[13px] font-semibold text-ink">{t('ux21.rec.title')}</span>
+                <span className="text-[13px] font-semibold text-ink">{t('ux21.rec.title')}{labelled && ` · ${code}`}</span>
                 <span className="text-[12px] text-ink-muted">{monthText} · {storeText} · {t('ux21.rec.docs').replace('{n}', String(data.gross.count)).replace('{m}', String(data.credit_notes.count))}</span>
                 <span className="ms-auto flex flex-wrap items-center gap-x-5 gap-y-1 text-[13px]">
-                    <span className="text-ink-muted">{t('ux21.rec.ht')} <strong className="num text-ink" dir="ltr">{formatMoney(data.net.ht)}</strong></span>
-                    <span className="text-ink-muted">{t('ux21.rec.tva')} <strong className="num text-ink" dir="ltr">{formatMoney(data.net.tva)}</strong></span>
-                    <span className="text-ink-muted">{t('ux21.rec.ttc')} <strong className="num text-ink" dir="ltr">{formatMoney(data.net.ttc)}</strong></span>
+                    <span className="text-ink-muted">{t('ux21.rec.ht')} <strong className="num text-ink" dir="ltr">{formatMoney(data.net.ht, code)}</strong></span>
+                    <span className="text-ink-muted">{t('ux21.rec.tva')} <strong className="num text-ink" dir="ltr">{formatMoney(data.net.tva, code)}</strong></span>
+                    <span className="text-ink-muted">{t('ux21.rec.ttc')} <strong className="num text-ink" dir="ltr">{formatMoney(data.net.ttc, code)}</strong></span>
                     <span className="text-[12px] font-medium text-accent">{open ? t('ux21.rec.hide') : t('ux21.rec.show')}</span>
                 </span>
             </button>
@@ -92,11 +102,11 @@ export default function BillingReconciliation({ data, monthText, storeText, init
                                         {data.by_rate.map((r) => (
                                             <tr key={r.rate}>
                                                 <td className="px-3 py-1 font-medium" dir="ltr">{Number(r.rate)} %</td>
-                                                <td className="num px-3 py-1" dir="ltr">{formatMoney(r.gross_ht)}</td>
+                                                <td className="num px-3 py-1" dir="ltr">{formatMoney(r.gross_ht, code)}</td>
                                                 <td className="num px-3 py-1 text-danger" dir="ltr">{money(r.credit_ht, true)}</td>
-                                                <td className="num px-3 py-1" dir="ltr">{formatMoney(r.net_ht)}</td>
-                                                <td className="num px-3 py-1" dir="ltr">{formatMoney(r.net_tva)}</td>
-                                                <td className="num px-3 py-1 font-medium" dir="ltr">{formatMoney(r.net_ttc)}</td>
+                                                <td className="num px-3 py-1" dir="ltr">{formatMoney(r.net_ht, code)}</td>
+                                                <td className="num px-3 py-1" dir="ltr">{formatMoney(r.net_tva, code)}</td>
+                                                <td className="num px-3 py-1 font-medium" dir="ltr">{formatMoney(r.net_ttc, code)}</td>
                                             </tr>
                                         ))}
                                     </tbody>

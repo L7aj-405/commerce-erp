@@ -7,6 +7,7 @@ use App\Models\FinanceObligation;
 use App\Models\Organization;
 use App\Models\Store;
 use App\Support\Decimal;
+use Illuminate\Support\Carbon;
 
 class FinanceTreasuryForecastService
 {
@@ -16,27 +17,51 @@ class FinanceTreasuryForecastService
 
     public function __construct(private readonly FinancialAccountBalanceService $balances) {}
 
-    /** @return array<string,mixed> */
+    /**
+     * UX-R11: balances, expected receipts and obligations are projected PER CURRENCY (bank money of one currency never covers
+     * an obligation of another). Top-level amounts follow CurrencyTotals; `projected` / `shortage` of a currency are null
+     * when one of its accounts has no opening position.
+     *
+     * @return array<string,mixed>
+     */
     public function forecast(Organization $organization, FinancePeriod $period, ?Store $store): array
     {
         $today = FinancePeriod::businessToday($organization);
         $past = $period->end->lt($today);
-        $balanceDate = $past ? $period->end : $today;
-        $position = $this->balances->organizationPosition($organization, $balanceDate);
+        $position = $this->balances->organizationPosition($organization, $past ? $period->end : $today);
+
+        $records = [];
+        foreach (CurrencyTotals::of($organization, CurrencyTotals::SUPPLIER) as $currency) {
+            $records[$currency] = $this->forecastOf($organization, $period, $store, $currency, $position, $today, $past);
+        }
+        $records = CurrencyTotals::dropIdle($records);
+        $figures = CurrencyTotals::collapse(array_map(fn (array $r) => array_diff_key($r, ['balance' => true]), $records));
+        // Available money, per currency, of the currencies whose accounts all have an opening position (null when none has).
+        $known = array_filter(array_map(fn (array $r) => $r['balance'], $records), fn ($v) => $v !== null);
+        $figures['available'] = $known === [] ? null : CurrencyTotals::present($known);
+
+        return ['mode' => $past ? 'historical' : ($period->start->gt($today) ? 'future' : 'current'), 'balance' => $position,
+            'currency_code' => $position['currency_code'], 'by_currency' => $records] + $figures;
+    }
+
+    private function forecastOf(Organization $organization, FinancePeriod $period, ?Store $store, string $currency, array $position, Carbon $today, bool $past): array
+    {
+        $accounts = array_filter($position['accounts'], fn (array $a) => $a['currency_code'] === $currency);
+        $complete = $accounts !== [] && count(array_filter($accounts, fn (array $a) => ! $a['configured'])) === 0;
+        $balance = $complete ? array_reduce($accounts, fn (string $sum, array $a) => Decimal::add($sum, $a['balance']), '0.0000') : null;
         if ($past) {
-            return ['mode' => 'historical', 'balance' => $position, 'expected' => '0.0000', 'remaining_outflows' => '0.0000',
-                'overdue' => '0.0000', 'projected' => null, 'shortage' => null, 'currency_code' => $position['currency_code']];
+            return ['balance' => $balance, 'expected' => '0.0000', 'remaining_outflows' => '0.0000', 'overdue' => '0.0000', 'projected' => null, 'shortage' => null];
         }
 
         $start = $today->toDateString();
         $end = $period->end->toDateString();
         $expected = FinanceExpectedCollection::query()->withoutGlobalScopes()->where('organization_id', $organization->id)
-            ->where('state', 'planned')->whereBetween('expected_date', [$start, $end])
+            ->where('currency_code', $currency)->where('state', 'planned')->whereBetween('expected_date', [$start, $end])
             ->when($store, fn ($query) => $query->where('store_id', $store->id))
             ->selectRaw('COALESCE(SUM(expected_amount - '.self::MATCHED.'),0) as amount')->value('amount');
 
         $outflowQuery = FinanceObligation::query()->withoutGlobalScopes()->where('organization_id', $organization->id)
-            ->whereNull('cancelled_at')->whereDate('due_date', '<=', $end)
+            ->where('currency_code', $currency)->whereNull('cancelled_at')->whereDate('due_date', '<=', $end)
             ->when($store, fn ($query) => $query->where('store_id', $store->id))
             ->whereRaw(self::OBLIGATION_PAID.' < planned_amount');
         $remaining = (clone $outflowQuery)->selectRaw('COALESCE(SUM(planned_amount - '.self::OBLIGATION_PAID.'),0) as amount')->value('amount');
@@ -44,12 +69,24 @@ class FinanceTreasuryForecastService
             ->selectRaw('COALESCE(SUM(planned_amount - '.self::OBLIGATION_PAID.'),0) as amount')->value('amount');
         $expected = Decimal::normalize((string) $expected);
         $remaining = Decimal::normalize((string) $remaining);
-        $projected = $position['complete'] ? Decimal::subtract(Decimal::add($position['total'], $expected), $remaining) : null;
-        $shortage = $projected !== null && Decimal::compare($projected, '0.0000') < 0 ? Decimal::subtract('0.0000', $projected) : ($projected === null ? null : '0.0000');
+        $projected = $balance === null ? null : Decimal::subtract(Decimal::add($balance, $expected), $remaining);
+        $shortage = $projected === null ? null : (Decimal::compare($projected, '0.0000') < 0 ? Decimal::subtract('0.0000', $projected) : '0.0000');
 
-        return ['mode' => $period->start->gt($today) ? 'future' : 'current', 'balance' => $position, 'expected' => $expected,
-            'remaining_outflows' => $remaining, 'overdue' => Decimal::normalize((string) $overdue), 'projected' => $projected,
-            'shortage' => $shortage, 'currency_code' => $position['currency_code']];
+        return ['balance' => $balance, 'expected' => $expected, 'remaining_outflows' => $remaining,
+            'overdue' => Decimal::normalize((string) $overdue), 'projected' => $projected, 'shortage' => $shortage];
+    }
+
+    /** @return string|array<string,string> what is still expected from the month's manual expected collections, per currency */
+    public function expectedRemaining(Organization $organization, FinancePeriod $period, ?Store $store): string|array
+    {
+        $byCurrency = [];
+        foreach ($this->expectedRows($organization, $period, $store, null) as $row) {
+            if ($row['status'] !== 'cancelled') {
+                $byCurrency[$row['currency_code']] = Decimal::add($byCurrency[$row['currency_code']] ?? '0.0000', $row['remaining']);
+            }
+        }
+
+        return CurrencyTotals::present($byCurrency);
     }
 
     /** @return array<int,array<string,mixed>> */

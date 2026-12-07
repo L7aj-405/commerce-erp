@@ -2,15 +2,19 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Fulfillment;
 use App\Models\Organization;
 use App\Services\AuditLogger;
 use App\Services\FollowUps\FollowUpRecurringGenerator;
 use App\Services\FollowUps\FollowUpReminderSchedule;
 use App\Services\OrganizationCreator;
 use App\Support\BusinessTime;
-use Illuminate\Http\RedirectResponse;
+use Closure;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 class OrganizationController extends Controller
 {
@@ -61,18 +65,39 @@ class OrganizationController extends Controller
         return back();
     }
 
+    /**
+     * UX-R12: a PARTIAL update. Keys that are sent change, keys that are not sent are kept; objects merge, lists are
+     * replaced, and an explicit null removes (resets) a key.
+     */
     public function updateSettings(Request $request, Organization $organization, AuditLogger $audit, FollowUpReminderSchedule $reminders, FollowUpRecurringGenerator $recurring): RedirectResponse
     {
         $this->authorize('updateSettings', $organization);
 
-        $data = $request->validate([
-            'settings' => ['required', 'array'],
+        $request->validate([
+            'settings' => ['required', 'array', function (string $attribute, mixed $value, Closure $fail) {
+                if (is_array($value) && array_is_list($value)) {
+                    $fail('Les paramètres doivent être nommés.');
+                }
+            }],
             'settings.timezone' => ['sometimes', ...BusinessTime::rules()],
+            'settings.fulfillment_mode' => ['sometimes', 'nullable', Rule::in(Fulfillment::MODES)],
+            // Stored in their own columns and changed only from their own screen.
+            'settings.finance_experience' => ['prohibited'],
+            'settings.finance_experience_profile' => ['prohibited'],
+            'settings.finance_experience_config' => ['prohibited'],
         ]);
+        $changes = (array) $request->input('settings');
 
-        $oldSettings = $organization->settings ?? [];
-        $organization->update(['settings' => $data['settings']]);
-        if (($oldSettings['timezone'] ?? null) !== ($data['settings']['timezone'] ?? null)) {
+        [$oldSettings, $newSettings] = DB::transaction(function () use ($organization, $changes) {
+            $locked = Organization::query()->whereKey($organization->getKey())->lockForUpdate()->firstOrFail();
+            $old = $locked->settings ?? [];
+            $new = $this->mergeSettings($old, $changes);
+            $locked->settings = $new;
+            $locked->save();
+
+            return [$old, $new];
+        });
+        if (($oldSettings['timezone'] ?? null) !== ($newSettings['timezone'] ?? null)) {
             $reminders->realignDateOnly($organization->fresh());
             $recurring->rescheduleOrganization($organization->fresh());
         }
@@ -83,10 +108,25 @@ class OrganizationController extends Controller
             $organization,
             auditable: $organization,
             oldValues: ['settings' => $oldSettings],
-            newValues: ['settings' => $data['settings']],
+            newValues: ['settings' => $newSettings],
         );
 
         return back();
+    }
+
+    private function mergeSettings(array $current, array $changes): array
+    {
+        foreach ($changes as $key => $value) {
+            if ($value === null) {
+                unset($current[$key]);
+            } elseif (is_array($value) && ! array_is_list($value) && is_array($current[$key] ?? null) && ! array_is_list($current[$key])) {
+                $current[$key] = $this->mergeSettings($current[$key], $value);
+            } else {
+                $current[$key] = $value;
+            }
+        }
+
+        return $current;
     }
 
     public function destroy(Request $request, Organization $organization, AuditLogger $audit): RedirectResponse

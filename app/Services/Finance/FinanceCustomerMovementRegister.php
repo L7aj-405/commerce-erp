@@ -68,19 +68,23 @@ class FinanceCustomerMovementRegister
     public function totals(Organization $organization, FinancePeriod $period, ?Store $store, array $filters = []): array
     {
         $rows = DB::query()->fromSub($this->filtered($this->union($organization, $period, $store), $filters, $organization), 'u')
-            ->selectRaw('u.financial_account_id, u.method, u.direction, COUNT(*) as n, SUM(u.amount) as total')
-            ->groupBy('u.financial_account_id', 'u.method', 'u.direction')
+            ->selectRaw('u.financial_account_id, u.method, u.direction, u.currency_code, COUNT(*) as n, SUM(u.amount) as total')
+            ->groupBy('u.financial_account_id', 'u.method', 'u.direction', 'u.currency_code')
             ->get();
 
         $accounts = $this->accountNames($organization, $rows->pluck('financial_account_id')->unique()->all());
-        $gross = $refunds = '0.0000';
         $inCount = $outCount = 0;
         $buckets = ['by_account' => [], 'by_method' => [], 'by_account_method' => []];
+        $byCurrency = [];
         foreach ($rows as $row) {
             $amount = Decimal::normalize((string) $row->total);
+            $currency = (string) $row->currency_code;
             $in = $row->direction === 'in';
-            $in ? $gross = Decimal::add($gross, $amount) : $refunds = Decimal::add($refunds, $amount);
             $in ? $inCount += (int) $row->n : $outCount += (int) $row->n;
+            $side = $in ? 'incoming' : 'outgoing';
+            $byCurrency[$currency] ??= ['incoming' => '0.0000', 'outgoing' => '0.0000'];
+            $byCurrency[$currency][$side] = Decimal::add($byCurrency[$currency][$side], $amount);
+
             $accountName = $accounts[(int) $row->financial_account_id] ?? '—';
             $methodLabel = PaymentMethod::from($row->method)->operationalLabel();
             $slots = [
@@ -88,19 +92,29 @@ class FinanceCustomerMovementRegister
                 'by_method' => [(string) $row->method, ['method' => $row->method, 'method_label' => $methodLabel]],
                 'by_account_method' => [$row->financial_account_id.'|'.$row->method, ['financial_account_id' => (int) $row->financial_account_id, 'account' => $accountName, 'method' => $row->method, 'method_label' => $methodLabel]],
             ];
-            $side = $in ? 'incoming' : 'outgoing';
+            // UX-R11: one bucket per (key, currency) — a payment method used in two currencies is two lines.
             foreach ($slots as $name => [$key, $identity]) {
-                $bucket = $buckets[$name][$key] ?? $identity + ['incoming' => '0.0000', 'outgoing' => '0.0000', 'net' => '0.0000'];
+                $key .= '|'.$currency;
+                $bucket = $buckets[$name][$key] ?? $identity + ['currency_code' => $currency, 'incoming' => '0.0000', 'outgoing' => '0.0000', 'net' => '0.0000'];
                 $bucket[$side] = Decimal::add($bucket[$side], $amount);
                 $bucket['net'] = Decimal::subtract($bucket['incoming'], $bucket['outgoing']);
                 $buckets[$name][$key] = $bucket;
             }
         }
+        ksort($byCurrency);
+        $gross = array_map(fn (array $c) => $c['incoming'], $byCurrency);
+        $refunds = array_map(fn (array $c) => $c['outgoing'], $byCurrency);
+        $net = array_map(fn (array $c) => Decimal::subtract($c['incoming'], $c['outgoing']), $byCurrency);
+        $received = array_filter($gross, fn (string $amount) => Decimal::compare($amount, '0') !== 0);
 
         return [
-            'gross' => $gross,
-            'refunds' => $refunds,
-            'net' => Decimal::subtract($gross, $refunds),
+            // A string for a platform-currency-only selection, otherwise {currency: amount} (CurrencyTotals).
+            'gross' => CurrencyTotals::present($gross),
+            'refunds' => CurrencyTotals::present($refunds),
+            'net' => CurrencyTotals::present($net),
+            'gross_by_currency' => $received,
+            'refunds_by_currency' => $refunds,
+            'net_by_currency' => $net,
             'in_count' => $inCount,
             'out_count' => $outCount,
             'by_account' => array_values($buckets['by_account']),
@@ -222,9 +236,10 @@ class FinanceCustomerMovementRegister
             ->whereDate('i.received_date', '<=', $end)
             ->whereIn('i.state', ['received', 'in_portfolio', 'submitted'])
             ->orderBy('i.received_date')->orderBy('i.id')
-            ->get(['i.id', 'i.type', 'i.instrument_number', 'i.state', 'i.amount', 'i.received_date', 'i.maturity_date', 'i.issuing_bank', 'c.display_name as customer', 'fa.name as account', 'o.order_number'])
+            ->get(['i.id', 'i.type', 'i.instrument_number', 'i.state', 'i.amount', 'i.received_date', 'i.maturity_date', 'i.issuing_bank', 'c.display_name as customer', 'fa.name as account', 'fa.currency_code', 'o.order_number'])
             ->map(fn ($r) => [
                 'id' => (int) $r->id,
+                'currency_code' => $r->currency_code,
                 'type' => $r->type === 'cheque' ? 'Chèque' : 'Effet',
                 'number' => $r->instrument_number,
                 'state' => $r->state,

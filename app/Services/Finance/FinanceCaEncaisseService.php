@@ -37,9 +37,18 @@ class FinanceCaEncaisseService
     public function __construct(private readonly FinanceReceivablesService $receivables) {}
 
     /** The month's CA encaissé total — a single aggregate query. */
-    public function total(Organization $organization, FinancePeriod $period, ?Store $store): string
+    public function total(Organization $organization, FinancePeriod $period, ?Store $store, ?string $currency = null): string
     {
-        return Decimal::normalize((string) $this->baseQuery($organization, $period, $store)->sum('payment_allocations.amount'));
+        return Decimal::normalize((string) $this->baseQuery($organization, $period, $store)
+            ->when($currency, fn ($query) => $query->where('payments.currency_code', $currency))->sum('payment_allocations.amount'));
+    }
+
+    /** @return array<string, string> currency => the month's CA encaissé, never added across currencies */
+    public function totalsByCurrency(Organization $organization, FinancePeriod $period, ?Store $store): array
+    {
+        return $this->baseQuery($organization, $period, $store)->groupBy('payments.currency_code')->select('payments.currency_code')
+            ->selectRaw('ROUND(SUM(payment_allocations.amount), 4) as total')->orderBy('payments.currency_code')->get()
+            ->mapWithKeys(fn ($row) => [(string) $row->currency_code => Decimal::normalize((string) $row->total)])->all();
     }
 
     /** Paginated CA encaissé rows for the UI table. */
@@ -115,6 +124,7 @@ class FinanceCaEncaisseService
             'payments.payment_number',
             'payments.payment_date',
             'payments.method',
+            'payments.currency_code',
             'sales_orders.order_number',
             'sales_orders.sale_date',
             'sales_orders.total_incl_tax as sales_order_total',
@@ -240,6 +250,7 @@ class FinanceCaEncaisseService
             'method' => $row->method,
             'method_label' => PaymentMethod::from($row->method)->operationalLabel(),
             'amount' => Decimal::normalize((string) $row->encaisse_amount),
+            'currency_code' => $row->currency_code,
             'status_label' => $this->classify((int) $row->payment_id, $invoiceForPayment, Decimal::normalize((string) $row->sales_order_total), $orderedAllocations[$salesOrderId] ?? []),
         ];
     }

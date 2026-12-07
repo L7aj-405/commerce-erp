@@ -54,6 +54,7 @@ use App\Http\Controllers\Finance\FinanceMonthReviewController;
 use App\Http\Controllers\Finance\FinancePaymentInstrumentController;
 use App\Http\Controllers\Finance\FinanceRecurringObligationController;
 use App\Http\Controllers\Finance\FinanceSupplierInstallmentController;
+use App\Http\Controllers\Finance\FinanceWorkspaceController;
 use App\Http\Controllers\Finance\FinancialAccountMovementController;
 use App\Http\Controllers\Finance\SupplierInvoiceAttachmentController;
 use App\Http\Controllers\Finance\SupplierInvoiceController;
@@ -109,6 +110,7 @@ use App\Http\Controllers\Sales\SalesOrderLifecycleController;
 use App\Http\Controllers\Sales\SalesOrderLineController;
 use App\Http\Controllers\Settings\ActiveSessionController;
 use App\Http\Controllers\Settings\ActivityAuditController;
+use App\Http\Controllers\Settings\FinanceExperienceController;
 use App\Http\Controllers\Settings\InventoryIntegrityController;
 use App\Http\Controllers\Settings\McpConnectionController;
 use App\Http\Controllers\Settings\NotificationPreferenceController;
@@ -316,6 +318,8 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
     Route::put('/document-profile/studio', [DocumentTemplateStudioController::class, 'update'])->name('document-profile.studio.update');
     Route::delete('/document-profile/studio', [DocumentTemplateStudioController::class, 'reset'])->name('document-profile.studio.reset');
     Route::get('/customer-credit-settings', [CustomerCreditController::class, 'policy'])->name('customer-credit-settings.edit');
+    Route::get('/settings/finance-experience', [FinanceExperienceController::class, 'show'])->name('settings.finance-experience.show');
+    Route::put('/settings/finance-experience', [FinanceExperienceController::class, 'update'])->name('settings.finance-experience.update');
     Route::get('/quotation-settings', [QuotationSettingsController::class, 'edit'])->name('quotation-settings.edit');
     Route::put('/quotation-settings', [QuotationSettingsController::class, 'update'])->name('quotation-settings.update');
     Route::get('/email-settings', [OrganizationMailSettingController::class, 'edit'])->name('email-settings.edit');
@@ -881,6 +885,9 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::get('/personnel', [FinanceClientsController::class, 'planned'])->defaults('page', 'personnel')->name('personnel');
         Route::get('/ca-encaisse', [FinanceDashboardController::class, 'caEncaisse'])->name('ca-encaisse');
         Route::get('/dossier-comptable', [FinanceAccountingPackageController::class, 'index'])->name('accounting-package');
+        // UX-R13: simplified entry points over the existing finance services.
+        Route::get('/espaces/activite', [FinanceWorkspaceController::class, 'activity'])->name('workspaces.activity');
+        Route::get('/espaces/tresorerie', [FinanceWorkspaceController::class, 'treasury'])->name('workspaces.treasury');
         Route::get('/dossier-comptable/export', [FinanceAccountingPackageController::class, 'export'])->middleware('throttle:10,1')->name('accounting-package.export');
         Route::get('/situation-fin-de-mois', [FinanceMonthlySituationController::class, 'index'])->name('monthly-situation.index');
         Route::get('/situation-fin-de-mois/export/xlsx', [FinanceMonthReviewController::class, 'export'])

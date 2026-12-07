@@ -110,13 +110,14 @@ const ARCHITECTURE: [string, string, [string, string[]][]][] = [
         ['Prix d’achat', ['/catalog/purchase-prices']],
         ['Référentiels', ['/catalog/categories', '/catalog/brands', '/catalog/units', '/catalog/tax-rates']],
     ]],
+    // UX-R04: five destinations (Accueil / Clients / Paiements / Facturation / Rapports). Clients merges the customer
+    // accounts and the collection workspace; the receivables page keeps its URL and is reached from it.
     ['finance-clients', 'Finance clients', [
-        ['Synthèse', ['/finance/clients']],
-        ['Comptes clients', ['/finance/clients/comptes']],
+        ['Accueil', ['/finance/clients']],
+        ['Clients', ['/finance/clients/comptes']],
+        ['Paiements', ['/finance/clients/encaissements']],
         ['Facturation', ['/finance/clients/facturation']],
-        ['Encaissements', ['/finance/clients/encaissements']],
-        ['Recouvrement', ['/finance/clients/creances']],
-        ['Rapports clients', ['/finance/clients/rapports']],
+        ['Rapports', ['/finance/clients/rapports']],
     ]],
     ['finance', 'Trésorerie', [
         ['Synthèse', ['/finance']],
@@ -128,7 +129,7 @@ const ARCHITECTURE: [string, string, [string, string[]][]][] = [
     ['settings', 'Paramètres', [
         ['Organisation', ['/document-profile', '/settings/stores', '/contacts/settings']],
         ['Documents', ['/document-profile/studio', '/document-stamp']],
-        ['Règles commerciales', ['/quotation-settings', '/return-policy', '/customer-credit-settings']],
+        ['Règles commerciales', ['/quotation-settings', '/return-policy', '/customer-credit-settings', '/settings/finance-experience']],
         ['Intégrations', ['/email-settings', '/integrations/woocommerce', '/integrations/woocommerce/stock-tasks', '/settings/ai-mcp']],
     ]],
     ['administration', 'Administration', [
@@ -168,6 +169,8 @@ const SURFACED: Record<string, string[]> = {
     '/sales/exchanges': ['sales_exchanges.view'],
     // FC-03.3-F: the accounting package page is a new destination, authorized by finance.export only.
     '/finance/dossier-comptable': ['finance.export'],
+    // UX-R12: the Finance feature-level screen, readable with the settings permissions (saving needs settings.update).
+    '/settings/finance-experience': ['settings.view', 'settings.update'],
 };
 
 /** Approved alignments with the server: the page now follows exactly these permissions (all of one inner list). */
@@ -175,8 +178,16 @@ const REALIGNED: Record<string, string[][]> = {
     '/procurement/supplier-requests': [['procurement.view', 'suppliers.view', 'quotations.view']],
     '/catalog/categories': [['categories.view']],
     '/catalog/brands': [['brands.view']],
+    // (UX-R04) approved alignment; additionally hidden for members who hold the merged Clients entry, see MERGED_INTO_CLIENTS.
     '/finance/clients/creances': [['finance.view'], ['finance.receivables.view']],
 };
+/**
+ * UX-R04: the receivables page is the collection half of the merged « Clients » entry. Members who hold the accounts
+ * entry (finance.view + customers.view) reach it through that entry (alias → highlighted); everyone else keeps the
+ * standalone entry. Its permission set is unchanged: [finance.view | finance.receivables.view].
+ */
+const MERGED_INTO_CLIENTS = '/finance/clients/creances';
+const CLIENTS = '/finance/clients/comptes';
 /** Organization-wide AI/MCP moved behind the administrator rule; every member keeps the account-menu entry. */
 const AI_MCP = '/settings/ai-mcp';
 
@@ -221,10 +232,15 @@ test('no authorized destination disappears and nothing new opens up, for isolate
             const now = new Set(hrefs(visible(permissions, opts)));
             for (const href of old) {
                 if (RELOCATED.includes(href) || href in REALIGNED || (href === AI_MCP && !opts.admin)) continue;
+                if (href === MERGED_INTO_CLIENTS) {
+                    assert.ok(now.has(href) || now.has(CLIENTS), `lost receivables for [${permissions}] ${JSON.stringify(opts)}`);
+                    continue;
+                }
                 assert.ok(now.has(href), `lost ${href} for [${permissions}] ${JSON.stringify(opts)}`);
             }
             for (const [href, sets] of Object.entries(REALIGNED)) {
-                const expected = sets.some((set) => set.every((p) => permissions.includes(p))) && (opts.store !== false || href !== '/procurement/supplier-requests');
+                const merged = href === MERGED_INTO_CLIENTS && permissions.includes('finance.view') && permissions.includes('customers.view');
+                const expected = !merged && sets.some((set) => set.every((p) => permissions.includes(p))) && (opts.store !== false || href !== '/procurement/supplier-requests');
                 assert.equal(now.has(href), expected, `${href} for [${permissions}] ${JSON.stringify(opts)}`);
             }
             for (const href of now) {
@@ -243,7 +259,12 @@ test('every retained destination keeps its permission, AND / hide / store condit
     for (const old of baseline.items.filter((i) => !RELOCATED.includes(i.href) && i.href !== AI_MCP)) {
         const item = current.get(old.href);
         assert.ok(item, `${old.href} is gone`);
-        const fields = old.href in REALIGNED ? (['hideWith', 'needsStore'] as const) : (['permission', 'alsoRequires', 'hideWith', 'needsStore'] as const);
+        const fields =
+            old.href === MERGED_INTO_CLIENTS
+                ? (['needsStore'] as const) // permission realigned (UX-FC) and hideWith intentionally new (UX-R04 merged entry)
+                : old.href in REALIGNED
+                  ? (['hideWith', 'needsStore'] as const)
+                  : (['permission', 'alsoRequires', 'hideWith', 'needsStore'] as const);
         for (const field of fields) assert.deepEqual(item![field], old[field], `${old.href} ${field}`);
         for (const alias of old.aliases ?? []) {
             // UX-20: CA encaissé became « Analyse mensuelle », a tab of Encaissements: its URL now highlights that destination instead.
@@ -269,7 +290,8 @@ test('a single child permission reaches that page and shows nothing else that is
     const open = hrefs(visible([]));
     assert.deepEqual(open, ['/platform'], 'member-level pages only: no Paramètres for an ordinary member');
     for (const item of flat(registry([]))) {
-        if (!item.permission) continue;
+        // The workspace entries belong to the three-workspace layout, covered by the UX-R13 tests below.
+        if (!item.permission || (item as { workspace?: string }).workspace === 'only') continue;
         const permissions = [[item.permission].flat()[0]!, ...[item.alsoRequires ?? []].flat()];
         const groups = visible(permissions);
         const list = hrefs(groups);
@@ -307,7 +329,11 @@ test('isolated profiles: import, own commissions, payments, finance, inventory a
     assert.ok(!hrefs(visible(['payments.view', 'finance.view'])).includes('/payments'));
 
     const finance = visible(['finance.view']);
-    assert.deepEqual(group(finance, 'finance-clients').items.map((e) => e.label), ['Synthèse', 'Facturation', 'Encaissements', 'Recouvrement', 'Rapports clients']);
+    // finance.view alone (no customers.view): the receivables entry stands in for « Clients » under the same label.
+    assert.deepEqual(group(finance, 'finance-clients').items.map((e) => e.label), ['Accueil', 'Clients', 'Paiements', 'Facturation', 'Rapports']);
+    assert.deepEqual(hrefs(visible(['finance.view', 'customers.view'])).filter((h) => h.startsWith('/finance/clients')), ['/finance/clients', CLIENTS, '/finance/clients/encaissements', '/finance/clients/facturation', '/finance/clients/rapports']);
+    assert.ok(!hrefs(visible(['finance.view', 'customers.view'])).includes(MERGED_INTO_CLIENTS), 'one Clients entry, not two');
+    assert.deepEqual(hrefs(visible(['finance.receivables.view', 'customers.view'])).filter((h) => h.startsWith('/finance/clients')), [MERGED_INTO_CLIENTS], 'receivables-only member keeps access');
     assert.deepEqual(shape(finance, 'finance'), [['Synthèse', ['/finance']]]);
 
     assert.deepEqual(keys(['inventory.view']), ['dashboard', 'inventory']);
@@ -425,12 +451,12 @@ test('record, form, filtered and legacy URLs highlight the right page', () => {
         '/payments/12': 'finance-clients /finance/clients/encaissements',
         '/finance/clients/avances': 'finance-clients /finance/clients/encaissements',
         '/finance/clients/instruments': 'finance-clients /finance/clients/encaissements',
-        '/finance/clients/credit': 'finance-clients /finance/clients/creances',
+        '/finance/clients/credit': 'finance-clients /finance/clients/comptes',
         '/finance/clients/journal': 'finance-clients /finance/clients/rapports',
         '/finance/clients/comptes/42': 'finance-clients /finance/clients/comptes',
         '/finance/facturation': 'finance-clients /finance/clients/facturation',
         '/finance/encaissements': 'finance-clients /finance/clients/encaissements',
-        '/finance/creances': 'finance-clients /finance/clients/creances',
+        '/finance/creances': 'finance-clients /finance/clients/comptes',
         '/finance/ventes': 'finance-clients /finance/clients/rapports',
         '/finance/ca-encaisse': 'finance-clients /finance/clients/encaissements',
         '/finance/journal': 'finance-clients /finance/clients/rapports',
@@ -464,9 +490,9 @@ test('breadcrumbs name group, section and page without repeating a label', () =>
     assert.deepEqual(labels('/contacts/parties/5'), ['Contacts', 'Répertoire', 'Tous les contacts', 'Détail']);
     assert.deepEqual(labels('/sales/customers/7/edit'), ['Contacts', 'Clients', 'Modification']);
     assert.deepEqual(labels('/catalog/products/create'), ['Catalogue', 'Produits', 'Création']);
-    assert.deepEqual(labels('/payments/7'), ['Finance clients', 'Encaissements', 'Détail']);
+    assert.deepEqual(labels('/payments/7'), ['Finance clients', 'Paiements', 'Détail']);
     assert.deepEqual(labels('/finance/factures-fournisseurs/nouvelle'), ['Trésorerie', 'Fournisseurs', 'Factures fournisseurs', 'Création']);
-    assert.deepEqual(labels('/finance/encaissements'), ['Finance clients', 'Encaissements']);
+    assert.deepEqual(labels('/finance/encaissements'), ['Finance clients', 'Paiements']);
     assert.deepEqual(labels('/return-policy'), ['Paramètres', 'Règles commerciales', 'Politique de retour']);
     const detail = nav.buildBreadcrumbs(groups, '/procurement/purchase-orders/5', tFor('fr')) as { href?: string }[];
     assert.equal(detail[1]!.href, '/procurement/purchase-orders');
@@ -699,4 +725,52 @@ test('overlays stay below dialogs and sheets', () => {
     assert.match(read('components/shell/MobileNav.tsx'), /fixed inset-x-0 bottom-0 z-30/);
     assert.match(read('components/ui/Sheet.tsx'), /z-\[60\]/);
     assert.match(read('layouts/ApplicationShell.tsx'), /phone && !flush && <MobileNav/, 'POS keeps its full height');
+});
+
+// ---------------------------------------------------------------- UX-R13: the organization's Finance feature level
+
+const level = (hidden: string[], extra: { live?: string[]; simplified?: boolean } = {}) => ({
+    profile: 'custom',
+    // Everything the registry names, minus what the level hides.
+    enabled: [...flat(registry([])), ...Object.values(kit.PARENT_TABS as Record<string, { feature?: string }[]>).flat()]
+        .map((entry) => (entry as { feature?: string }).feature)
+        .filter((id): id is string => Boolean(id) && !hidden.includes(id!)),
+    live: extra.live ?? [],
+    simplified: extra.simplified ?? false,
+});
+const shownAt = (permissions: string[], experience: unknown, path = '') =>
+    nav.visibleNavGroups(registry(permissions), tenant(permissions), false, experience, path) as Group[];
+
+test('without a configured level the menu is unchanged', () => {
+    const all = everyPermission();
+    assert.deepEqual(hrefs(shownAt(all, null)), hrefs(visible(all)));
+});
+
+test('a hidden feature leaves the menu, a live one stays, and the page being read stays listed', () => {
+    const all = everyPermission();
+    const installments = '/finance/situation-fin-de-mois/echeanciers-fournisseurs';
+    const hidden = level(['fin.suppliers.installments', 'fin.commissions']);
+    assert.ok(!hrefs(shownAt(all, hidden)).includes(installments));
+    assert.ok(!hrefs(shownAt(all, hidden)).includes('/finance/commissions'));
+    assert.ok(hrefs(shownAt(all, level(['fin.suppliers.installments'], { live: ['fin.suppliers.installments'] }))).includes(installments));
+    assert.ok(hrefs(shownAt(all, hidden, installments)).includes(installments));
+});
+
+test('the three-workspace layout leads with the workspaces and grants nothing', () => {
+    const all = everyPermission();
+    const groups = shownAt(all, level([], { simplified: true }));
+    const clients = hrefs([group(groups, 'finance-clients')]);
+    assert.deepEqual(clients.slice(0, 3), ['/finance/espaces/activite', '/finance/clients/comptes', '/finance/espaces/tresorerie']);
+    assert.ok(!clients.includes('/finance/clients'));
+    assert.ok(group(groups, 'finance-clients').items.length <= nav.MAX_PRIMARY_ENTRIES);
+    assert.deepEqual(hrefs(shownAt([], level([], { simplified: true }))), ['/platform']);
+    assert.ok(!hrefs(shownAt(all, level([]))).includes('/finance/espaces/activite'));
+});
+
+test('page tabs follow the level and keep the tab being read', () => {
+    const keys = (experience: unknown, active = '') => (kit.parentTabsFor('receivables', ['finance.view'], experience, active) as { key: string }[]).map((tab) => tab.key);
+    const hidden = level(['fin.collection.schedules', 'fin.collection.aging', 'fin.collection.reminders', 'fin.collection.forecast', 'fin.risk.credit']);
+    assert.deepEqual(keys(hidden), ['receivables']);
+    assert.deepEqual(keys(hidden, 'aging'), ['receivables', 'aging']);
+    assert.deepEqual(keys({ ...hidden, live: ['fin.risk.credit'] }), ['receivables', 'credit']);
 });

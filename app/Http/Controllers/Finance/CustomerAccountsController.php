@@ -238,9 +238,9 @@ class CustomerAccountsController extends Controller
     public function previewSettlement(Request $request, Customer $customer, RecordCustomerSettlementAction $action)
     {
         $this->authorize('view', $customer);
-        $data = $request->validate(['amount' => ['required', 'decimal:0,4']]);
+        $data = $request->validate(['amount' => ['required', 'decimal:0,4'], 'currency_code' => ['nullable', 'string', 'size:3']]);
 
-        return response()->json($action->previewOldestDueFirst($request->user(), $customer, $data['amount']));
+        return response()->json($action->previewOldestDueFirst($request->user(), $customer, $data['amount'], $data['currency_code'] ?? null));
     }
 
     public function settle(Request $request, Customer $customer, RecordCustomerSettlementAction $action): RedirectResponse
@@ -326,6 +326,37 @@ class CustomerAccountsController extends Controller
     // ------------------------------------------------------------------ helpers
 
     /** @return array{0: Organization, 1: array<string,mixed>} */
+    /** Customer register views (UX-R06). `all` is the default so existing links keep their meaning. */
+    private const VIEWS = ['all', 'todo', 'overdue', 'credits'];
+
+    /** @param  array<string,mixed>  $filters */
+    private function view(array $filters): string
+    {
+        return in_array($filters['view'] ?? 'all', self::VIEWS, true) ? $filters['view'] ?? 'all' : 'all';
+    }
+
+    /**
+     * todo: something for a person to do (overdue, a refund to make, an advance to allocate, or a credit status that needs a look);
+     * overdue: overdue amount above zero; credits: money owed TO the customer or held for them (advances, refund obligations).
+     * A customer whose figures are hidden or span several currencies (null) is never counted as zero: it stays in `todo` to be opened.
+     *
+     * @param  array<string,mixed>  $p
+     */
+    private function inView(array $p, string $view): bool
+    {
+        $positive = fn ($v) => $v !== null && Decimal::compare((string) $v, '0') > 0;
+        // A multi-currency customer is judged on its reliable per-currency figures (any currency counts), never on a summed or zero-filled scalar.
+        $any = fn (string $key) => $positive($p[$key]) || collect($p['by_currency'] ?? [])->contains(fn ($c) => $positive($c[$key]));
+
+        return match ($view) {
+            'overdue' => $any('overdue'),
+            'credits' => $any('advances_available') || $any('refund_obligation'),
+            'todo' => ($p['overdue'] === null && $p['by_currency'] === null) || $any('overdue') || $any('advances_available') || $any('refund_obligation')
+                || in_array($p['financial_status'], ['watch', 'over_limit', 'blocked'], true),
+            default => true,
+        };
+    }
+
     private function listScope(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard): array
     {
         abort_if(app(SandboxContext::class)->isRestricted(), 404);
@@ -334,7 +365,7 @@ class CustomerAccountsController extends Controller
         $this->authorize('viewAny', [Customer::class, $organization]);
         $filters = $request->validate([
             'search' => ['nullable', 'string', 'max:255'], 'status' => ['nullable', Rule::enum(CustomerStatus::class)],
-            'financial_status' => ['nullable', Rule::in(['normal', 'watch', 'overdue', 'over_limit', 'blocked'])],
+            'financial_status' => ['nullable', Rule::in(['normal', 'watch', 'overdue', 'over_limit', 'blocked'])], 'view' => ['nullable', Rule::in(self::VIEWS)],
             'sort' => ['nullable', Rule::in(array_merge(['name'], self::FINANCIAL_SORTS))], 'dir' => ['nullable', Rule::in(['asc', 'desc'])],
         ]);
 
@@ -353,7 +384,8 @@ class CustomerAccountsController extends Controller
             ->when($filters['status'] ?? null, fn ($q, string $s) => $q->where('status', $s));
         $columns = ['id', 'display_name', 'company_name', 'type', 'email', 'phone', 'status'];
         $dir = ($filters['dir'] ?? 'asc') === 'desc' ? 'desc' : 'asc';
-        $financial = in_array($filters['sort'] ?? 'name', self::FINANCIAL_SORTS, true) || isset($filters['financial_status']);
+        $view = $this->view($filters);
+        $financial = in_array($filters['sort'] ?? 'name', self::FINANCIAL_SORTS, true) || isset($filters['financial_status']) || $view !== 'all';
 
         if (! $financial) {
             $total = (clone $query)->count();
@@ -368,14 +400,19 @@ class CustomerAccountsController extends Controller
         if ((clone $query)->count() > self::FILTER_CAP) {
             return ['items' => [], 'total' => 0, 'limited' => true];
         }
-        $sort = $filters['sort'] ?? 'name';
+        // A work view (not « Tous ») lists the largest overdue first unless the member chose another order.
+        $sort = $filters['sort'] ?? ($view !== 'all' ? 'overdue' : 'name');
         $key = $sort === 'name' ? null : $sort;
+        $dir = isset($filters['dir']) ? $dir : ($view !== 'all' && ! isset($filters['sort']) ? 'desc' : $dir);
         $tuples = [];
-        $query->select(['id', 'display_name'])->chunkById(1000, function ($chunk) use ($organization, $user, $positions, &$tuples, $filters, $key) {
+        $query->select(['id', 'display_name'])->chunkById(1000, function ($chunk) use ($organization, $user, $positions, &$tuples, $filters, $key, $view) {
             $figures = $positions->forCustomers($organization, $chunk->pluck('id')->all(), $user);
             foreach ($chunk as $c) {
                 $p = $figures[$c->id];
                 if (isset($filters['financial_status']) && $p['financial_status'] !== $filters['financial_status']) {
+                    continue;
+                }
+                if (! $this->inView($p, $view)) {
                     continue;
                 }
                 $tuples[] = ['id' => $c->id, 'name' => (string) $c->display_name, 'sort' => $key ? $p[$key] : null];

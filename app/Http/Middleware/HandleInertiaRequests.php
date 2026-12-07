@@ -3,7 +3,11 @@
 namespace App\Http\Middleware;
 
 use App\Models\Organization;
+use App\Models\User;
 use App\Services\ActiveTenantContext;
+use App\Services\Finance\Experience\FinanceExperienceResolver;
+use App\Services\Finance\Experience\FinanceExperienceSignals;
+use App\Services\Finance\Experience\FinanceFeatureRegistry;
 use App\Services\Mcp\McpAdministration;
 use App\Services\Notifications\NotificationFeed;
 use App\Services\SupplierInvoices\SupplierInvoiceSettings;
@@ -58,6 +62,8 @@ class HandleInertiaRequests extends Middleware
                 // Kill switch for Supplier Invoices (off by default): lets the UI hide the menu entry while the routes are 404.
                 'supplier_invoices' => app(SupplierInvoiceSettings::class)->enabled(),
             ],
+            // UX-R12: what the organization chose to display in Finance. Never an authorization.
+            'financeExperience' => fn () => $user && $organization ? $this->financeExperience($user, $organization) : null,
             'tenant' => [
                 'organization' => $organization?->only(['id', 'name', 'status']),
                 'store' => $store?->only(['id', 'organization_id', 'name', 'code', 'status']),
@@ -82,5 +88,20 @@ class HandleInertiaRequests extends Middleware
                 'fulfillmentFollowUpProposal' => fn () => $request->session()->get('fulfillment_follow_up_proposal'),
             ],
         ];
+    }
+
+    /** @return array{profile: string|null, enabled: list<string>, live: list<string>, simplified: bool} */
+    private function financeExperience(User $user, Organization $organization): array
+    {
+        $resolver = app(FinanceExperienceResolver::class);
+        $enabled = $resolver->enabled($organization);
+        $live = app(FinanceExperienceSignals::class)->live($organization, $enabled);
+        if ($live !== []) {
+            // « Records need it » is only told to someone who may open the view anyway.
+            $permissions = $user->permissionKeysFor($organization);
+            $live = array_values(array_filter($live, fn (string $id) => array_intersect(FinanceFeatureRegistry::permissions($id), [...$permissions]) !== []));
+        }
+
+        return ['profile' => $resolver->profile($organization), 'enabled' => $enabled, 'live' => $live, 'simplified' => $resolver->simplified($organization)];
     }
 }

@@ -17,6 +17,8 @@ use App\Services\Finance\Export\TabularExport;
 use App\Services\Finance\FinanceAccessGuard;
 use App\Services\Finance\FinancePeriod;
 use App\Services\Finance\FinancePositionDate;
+use App\Services\Finance\FinanceReportTrends;
+use App\Services\Finance\FinanceUnbilledOrderRegister;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
@@ -45,7 +47,7 @@ class FinanceClientsController extends Controller
     private const PLANNED = ['personnel'];
 
     /** FC-01 — customer-finance dashboard: authoritative metrics already produced by the monthly situation. */
-    public function overview(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard, CustomerFinanceDashboard $dashboard): Response
+    public function overview(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard, CustomerFinanceDashboard $dashboard, FinanceUnbilledOrderRegister $unbilledRegister): Response
     {
         [$organization, $period, $store] = $this->scope($request, $context, $guard);
         $position = FinancePositionDate::fromRequest($request, $organization);
@@ -66,7 +68,17 @@ class FinanceClientsController extends Controller
                 'unbilled_orders' => null,
             ],
             'dashboard' => array_diff_key($data, ['situation' => 1]),
-            'can' => ['accounts' => $request->user()->hasPermission($organization, 'customers.view'), 'credit' => true],
+            // UX-R05: orders still to invoice — the UX-21 register's own counts and per-currency totals (invoiceable value `net`, unbilled debt
+            // `outstanding`; they are different figures and never merged). Streams the register in batches, so it is deferred: the page
+            // paints first and shows a loading state for this block.
+            'invoicing' => Inertia::defer(fn () => $unbilledRegister->register($organization, $store)),
+            'can' => [
+                'accounts' => $request->user()->hasPermission($organization, 'customers.view'),
+                'credit' => true,
+                // The advances register also needs payments.view (see the page tabs); the receivables page: finance.view or receivables.view.
+                'advances' => $request->user()->hasPermission($organization, 'payments.view'),
+                'receivables' => $request->user()->hasPermission($organization, 'finance.view') || $request->user()->hasPermission($organization, 'finance.receivables.view'),
+            ],
         ]);
     }
 
@@ -81,7 +93,7 @@ class FinanceClientsController extends Controller
     }
 
     /** FC-09 — reports hub: links to the existing reports and exports (their own routes keep their own permissions). */
-    public function reports(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard, CustomerProfitabilityReport $profit): Response
+    public function reports(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard, CustomerProfitabilityReport $profit, FinanceReportTrends $trends): Response
     {
         [$organization, $period, $store] = $this->scope($request, $context, $guard);
         $profitability = $request->query('section') === 'profitability'
@@ -89,6 +101,8 @@ class FinanceClientsController extends Controller
 
         return Inertia::render('Finance/Clients/Reports', $this->base($organization, $period, $store) + [
             'profitability' => $profitability,
+            // Six months of flows: deferred so the report list paints first.
+            'trends' => Inertia::defer(fn () => $trends->build($organization, $period, $store)),
             // Statement access needs the same customer permission as the account page; the picker only lists customers the user may open.
             'statementCustomers' => $request->user()->hasPermission($organization, 'customers.view')
                 ? Customer::query()->where('organization_id', $organization->getKey())->orderBy('display_name')->limit(300)->get(['id', 'display_name']) : [],
@@ -104,10 +118,10 @@ class FinanceClientsController extends Controller
         abort_unless(in_array($format, ['csv', 'xlsx'], true), 404);
         $report = $profit->build($organization, $period->start->toDateString(), $period->end->toDateString(), $store);
         $audit->record('finance_clients.profitability_exported', $request->user(), $organization, $store, null, newValues: ['format' => $format, 'month' => $period->month, 'rows' => count($report['rows'])]);
-        $headers = ['Client', 'CA HT net de retours', 'CA HT couvert par un coût', 'Couverture des coûts', 'Coût', 'Marge', 'Taux de marge', 'Lignes sans coût', 'Données incomplètes', 'Statut des coûts'];
+        $headers = ['Client', 'CA HT net de retours', 'CA HT couvert par un coût', 'Couverture des coûts', 'Coût', 'Marge', 'Taux de marge', 'Lignes sans coût', 'Données incomplètes', 'Statut des coûts', 'Devise'];
         $lines = (function () use ($report) {
             foreach ($report['rows'] as $r) {
-                yield [$r['customer'], $r['revenue'], $r['covered_revenue'], $r['coverage_rate'], $r['cost'], $r['margin'], $r['margin_rate'], $r['missing_cost_lines'], $r['incomplete'] ? 'oui' : 'non', ['complete' => 'complet', 'partial' => 'partiel', 'unavailable' => 'non calculable'][$r['status']]];
+                yield [$r['customer'], $r['revenue'], $r['covered_revenue'], $r['coverage_rate'], $r['cost'], $r['margin'], $r['margin_rate'], $r['missing_cost_lines'], $r['incomplete'] ? 'oui' : 'non', ['complete' => 'complet', 'partial' => 'partiel', 'unavailable' => 'non calculable'][$r['status']], $r['currency_code']];
             }
         })();
         $name = 'rentabilite-clients-'.$period->month;

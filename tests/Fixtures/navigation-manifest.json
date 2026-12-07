@@ -424,6 +424,17 @@
   },
   {
     "kind": "page",
+    "href": "/finance/espaces/activite",
+    "anyOf": [
+      "finance.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
     "href": "/finance/clients/comptes",
     "anyOf": [
       "finance.view"
@@ -437,9 +448,22 @@
   },
   {
     "kind": "page",
-    "href": "/finance/clients/facturation",
+    "href": "/finance/clients/creances",
     "anyOf": [
-      "finance.view"
+      "finance.view",
+      "finance.receivables.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/finance/espaces/tresorerie",
+    "anyOf": [
+      "financial_accounts.view",
+      "finance.monthly_situation.view"
     ],
     "allOf": [],
     "needsStore": false,
@@ -470,10 +494,9 @@
   },
   {
     "kind": "page",
-    "href": "/finance/clients/creances",
+    "href": "/finance/clients/facturation",
     "anyOf": [
-      "finance.view",
-      "finance.receivables.view"
+      "finance.view"
     ],
     "allOf": [],
     "needsStore": false,
@@ -688,6 +711,18 @@
     "href": "/customer-credit-settings",
     "anyOf": [
       "finance.customers.terms.manage"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/settings/finance-experience",
+    "anyOf": [
+      "settings.view",
+      "settings.update"
     ],
     "allOf": [],
     "needsStore": false,

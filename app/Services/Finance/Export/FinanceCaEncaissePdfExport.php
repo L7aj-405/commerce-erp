@@ -7,6 +7,7 @@ use App\Models\Organization;
 use App\Models\Store;
 use App\Services\DocumentSellerProfile;
 use App\Services\DocumentValueFormatter;
+use App\Services\Finance\CurrencyTotals;
 use App\Services\Finance\FinanceCaEncaisseService;
 use App\Services\Finance\FinancePeriod;
 use Illuminate\Support\Carbon;
@@ -68,7 +69,12 @@ class FinanceCaEncaissePdfExport
     {
         return [
             'label' => $period->label(),
-            'total' => $this->format->money($this->caEncaisse->total($organization, $period, $store)),
+            // One total per currency; each line carries its own currency.
+            'totals' => array_map(
+                fn (string $currency, string $total) => $this->format->money($total).' '.$this->unit($currency),
+                array_keys($totals = $this->caEncaisse->totalsByCurrency($organization, $period, $store) ?: [CurrencyTotals::platformCurrency() => '0.0000']),
+                array_values($totals),
+            ),
             'rows' => $this->caEncaisse->cursor($organization, $period, $store)->map(fn (array $row) => [
                 'payment_number' => $row['payment_number'],
                 'sale_date' => $this->format->date(Carbon::parse($row['sale_date'])),
@@ -81,9 +87,15 @@ class FinanceCaEncaissePdfExport
                 'customer' => $row['customer'],
                 'method_label' => $row['method_label'],
                 'amount' => $this->format->money($row['amount']),
+                'unit' => $this->unit($row['currency_code']),
                 'status_label' => $row['status_label'],
             ])->all(),
         ];
+    }
+
+    private function unit(string $currency): string
+    {
+        return $currency === 'MAD' ? 'DH' : $currency;
     }
 
     /**

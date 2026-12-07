@@ -23,6 +23,7 @@ type CreditNoteLine = {
 
 type Props = {
     summary: { net_excl_tax: string };
+    refund: { refund_due: string; refunded: string } | null;
     creditNote: {
         id: number;
         sandbox_id?: number | null;
@@ -42,7 +43,7 @@ type Props = {
     };
 };
 
-export default function CreditNoteShow({ creditNote: note, summary }: Props) {
+export default function CreditNoteShow({ creditNote: note, summary, refund }: Props) {
     const { t } = useI18n();
     const pageUrl = usePage().url;
     const keep = (href: string) => carryFinanceReturn(href, pageUrl);
@@ -77,6 +78,18 @@ export default function CreditNoteShow({ creditNote: note, summary }: Props) {
                         {t('creditNotes.accountingNotice')}
                     </p>
                 </section>
+
+                {refund && (
+                    <section className="surface-card p-5 text-sm" aria-labelledby="credit-effect">
+                        <h2 id="credit-effect" className="font-semibold text-ink">{t('ux08.cn.effect')}</h2>
+                        <dl className="mt-2 grid gap-3 sm:grid-cols-3">
+                            <div><dt className="text-[12px] text-ink-muted">{t('ux08.cn.reduces')}</dt><dd className="font-semibold" dir="ltr">−{formatMoney(note.total_incl_tax, note.currency_code)}</dd></div>
+                            <div><dt className="text-[12px] text-ink-muted">{t('ux08.cn.due')}</dt><dd className={`font-semibold ${Number(refund.refund_due) > 0 ? 'text-warning' : ''}`} dir="ltr">{formatMoney(refund.refund_due, note.currency_code)}</dd></div>
+                            <div><dt className="text-[12px] text-ink-muted">{t('ux08.cn.refunded')}</dt><dd className="font-semibold" dir="ltr">{formatMoney(refund.refunded, note.currency_code)}</dd></div>
+                        </dl>
+                        <p className="mt-2 text-[12px] text-ink-muted">{t('ux08.cn.orderScope')}</p>
+                    </section>
+                )}
 
                 <div className="overflow-x-auto surface-card">
                     <table className="erp-table w-full text-sm">

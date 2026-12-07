@@ -87,7 +87,7 @@ class SandboxReportingIsolationTest extends QuotationTestCase
         $this->assertSame($before['primary']['net_sales'], $afterTest['primary']['net_sales']);
         $this->assertSame($before['primary']['orders'], $afterTest['primary']['orders']);
         $this->assertSame($before['charts']['sales_vs_collections'], $afterTest['charts']['sales_vs_collections']);
-        $day = collect($afterTest['charts']['sales_vs_collections'])->firstWhere('date', self::SALE_DATE);
+        $day = collect($afterTest['charts']['sales_vs_collections'][0]['points'])->firstWhere('date', self::SALE_DATE);
         $this->assertSame(0, Decimal::compare($day['sales'], (string) $first->total_incl_tax)); // only the real sale
 
         // A real Production sale on the same day still flows into KPI and chart.
@@ -98,7 +98,7 @@ class SandboxReportingIsolationTest extends QuotationTestCase
         $expected = Decimal::add((string) $first->total_incl_tax, (string) $real->total_incl_tax);
 
         $afterReal = $dashboard->main($org, $period, $store);
-        $realDay = collect($afterReal['charts']['sales_vs_collections'])->firstWhere('date', self::SALE_DATE);
+        $realDay = collect($afterReal['charts']['sales_vs_collections'][0]['points'])->firstWhere('date', self::SALE_DATE);
         $this->assertSame(0, Decimal::compare($realDay['sales'], $expected));
         $this->assertSame(0, Decimal::compare($afterReal['primary']['net_sales']['value'], $expected));
     }

@@ -8,7 +8,6 @@ use App\Models\FinancialAccount;
 use App\Models\Organization;
 use App\Models\Store;
 use App\Support\BusinessTime;
-use App\Support\Decimal;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
@@ -89,14 +88,12 @@ class FinanceMonthReviewService
     {
         $kpis = $this->situation->kpis($organization, $period, null);
         $treasury = $this->treasury->forecast($organization, $period, null);
-        $expected = collect($this->treasury->expectedRows($organization, $period, null, null))
-            ->where('status', '!=', 'cancelled')
-            ->reduce(fn (string $sum, array $row) => Decimal::add($sum, $row['remaining']), '0.0000');
+        $expected = $this->treasury->expectedRemaining($organization, $period, null);
 
         return [
             'planned' => $kpis['planned'], 'paid' => $kpis['paid'], 'remaining' => $kpis['remaining'],
             'overdue' => $kpis['overdue'], 'expected_collections' => $expected,
-            'available_balance' => $treasury['balance']['complete'] ? $treasury['balance']['total'] : null,
+            'available_balance' => $treasury['available'],
             'projected' => $treasury['projected'], 'shortage' => $treasury['shortage'],
             'currency_code' => $treasury['currency_code'], 'captured_at' => now()->toIso8601String(),
         ];
