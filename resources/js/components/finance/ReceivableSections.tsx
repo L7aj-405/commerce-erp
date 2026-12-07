@@ -168,7 +168,8 @@ export function ForecastSection({ forecast, monthEnd }: { forecast: Forecast | n
         if (bucket === null) query.delete('bucket'); else query.set('bucket', bucket);
         return `${window.location.pathname}?${query.toString()}`;
     };
-    const days = (bucket: string) => ({ overdue: '', w1: '0–6', w2: '7–13', w3: '14–20', w4: '21–27', later: '28+', undated: '' }[bucket] ?? '');
+    // The weekly bucket labels already carry their day range.
+    const days = (bucket: string) => (bucket === 'later' ? '28+' : '');
     const source = (s: string) => t(`ux22.src.${s}` as never);
     return (
         <>

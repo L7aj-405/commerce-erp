@@ -47,7 +47,8 @@ export function ProgressBar({ value, max, label, caption, tone = 'positive' }: {
             <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={share} className="h-2.5 overflow-hidden rounded-full bg-raised ring-1 ring-inset ring-line">
                 <div className={`h-full rounded-full ${fill[tone]}`} style={{ width: `${share}%` }} />
             </div>
-            {caption && <p className="mt-1 text-[12px] text-ink-muted">{caption}</p>}
+            {/* Isolated: "paid / total" amounts must not be reordered in a right-to-left page. */}
+            {caption && <p className="mt-1 text-[12px] text-ink-muted"><bdi>{caption}</bdi></p>}
         </div>
     );
 }

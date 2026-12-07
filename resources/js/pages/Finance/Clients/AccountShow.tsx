@@ -168,11 +168,11 @@ function MixedSummary({ byCurrency }: { byCurrency: NonNullable<Position['by_cur
                             <StackedBar
                                 label={`${t('fc.vis.composition')} ${currency}`}
                                 total={c.total_to_collect}
-                                segments={[
+                                segments={([
                                     { key: 'receivable', label: t('fc2.col.receivable'), value: c.receivable, tone: 'warning', display: m(c.receivable) },
                                     { key: 'unbilled', label: t('fc2.col.unbilled'), value: c.unbilled, tone: 'info', display: m(c.unbilled) },
                                     { key: 'opening', label: t('fc2.summary.opening'), value: Number(c.opening_balance) > 0 ? c.opening_balance : '0.0000', tone: 'neutral', display: m(c.opening_balance) },
-                                ]}
+                                ] as const).filter((segment) => Number(segment.value) !== 0)}
                             />
                         </div>
                         {/* Only what exists in this currency: columns of zero rows bury the real figures. */}
@@ -186,7 +186,9 @@ function MixedSummary({ byCurrency }: { byCurrency: NonNullable<Position['by_cur
                     </section>
                 );
             })}
-            <p className="text-[13px] text-ink-muted">{t('fin.acct.outside.help')}</p>
+            {Object.values(byCurrency).some((c) => [c.advances_available, c.refund_obligation, c.pending_instruments].some((v) => Number(v) !== 0)) && (
+                <p className="text-[13px] text-ink-muted">{t('fin.acct.outside.help')}</p>
+            )}
         </div>
     );
 }

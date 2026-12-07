@@ -17,11 +17,12 @@ export default function ReportTrends({ trends }: { trends: Trends }) {
     const currency = trends.commercial_currency;
 
     return (
-        <section className="mb-5 grid gap-3 lg:grid-cols-2" aria-label={t('ux09.trends')}>
-            <div className="surface-card p-4">
-                <h2 className="text-sm font-semibold text-ink">{t('ux09.trends.sold')}</h2>
-                {currency && last && before && last.sales !== null && before.sales !== null ? (
-                    <>
+        <section className={`mb-5 grid gap-3 ${currency ? 'lg:grid-cols-2' : ''}`} aria-label={t('ux09.trends')}>
+            {/* An unavailable chart takes one line, never an empty card. */}
+            {!currency && <p className="text-[13px] text-ink-muted">{t('ux09.trends.multiCurrency')}</p>}
+            {currency && last && before && last.sales !== null && before.sales !== null && (
+                <div className="surface-card p-4">
+                    <h2 className="text-sm font-semibold text-ink">{t('ux09.trends.sold')}</h2>
                         <div className="my-2 flex flex-wrap gap-x-6 gap-y-2">
                             {([['ux09.sales', last.sales, before.sales], ['ux09.invoicing', last.invoicing ?? '0', before.invoicing ?? '0']] as const).map(([key, now, previous]) => (
                                 <div key={key}>
@@ -33,9 +34,8 @@ export default function ReportTrends({ trends }: { trends: Trends }) {
                         </div>
                         <MiniBars label={t('ux09.trends.sold')} labelA={t('ux09.sales')} labelB={t('ux09.invoicing')} format={(value) => formatMoney(value, currency)}
                             points={trends.months.map((m) => ({ month: m.month, a: m.sales ?? '0', b: m.invoicing ?? '0' }))} />
-                    </>
-                ) : <p className="mt-2 text-[13px] text-ink-muted">{t('ux09.trends.multiCurrency')}</p>}
-            </div>
+                </div>
+            )}
             <div className="surface-card p-4">
                 <h2 className="text-sm font-semibold text-ink">{t('ux09.trends.received')}</h2>
                 {Object.keys(trends.receipts).length === 0 && <p className="mt-2 text-[13px] text-ink-muted">{t('ux07.flows.none')}</p>}

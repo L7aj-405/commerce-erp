@@ -3,6 +3,7 @@ import EmptyState from '@/components/ui/EmptyState';
 import { useI18n } from '@/i18n';
 import type { TranslationKey } from '@/i18n/translations';
 import { Link, usePage } from '@inertiajs/react';
+import { useEffect, useRef } from 'react';
 
 /**
  * Shared presentation helpers for the Finance clients section (Phase 1 UI/UX).
@@ -37,8 +38,13 @@ export function SectionTabs({ sections, active, label, fit = false }: { sections
         next.delete('page');
         return `${path}?${next.toString()}`;
     };
+    // On a narrow screen the strip scrolls: bring the current tab into view.
+    const strip = useRef<HTMLElement>(null);
+    useEffect(() => {
+        strip.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+    }, [active]);
     return (
-        <nav aria-label={label} className={`mb-4 border-b border-line ${fit ? '' : 'overflow-x-auto overflow-y-hidden'}`}>
+        <nav ref={strip} aria-label={label} className={`mb-4 border-b border-line ${fit ? '' : 'overflow-x-auto overflow-y-hidden'}`}>
             <ul className={fit ? 'flex gap-0.5 sm:gap-1' : 'flex min-w-max gap-1'}>
                 {sections.map((section) => {
                     const isActive = section.key === active;

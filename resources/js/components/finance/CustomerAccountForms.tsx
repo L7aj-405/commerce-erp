@@ -29,8 +29,10 @@ export function SettlementForm({ customerId, accounts, orders, embedded = false,
     const today = useBusinessToday();
     const errors = usePage<{ errors?: Record<string, string> }>().props.errors ?? {};
     const [operationId, setOperationId] = useState(newOperationId);
-    const [account, setAccount] = useState(accounts[0]?.id ? String(accounts[0].id) : '');
-    const [method, setMethod] = useState<string>(accounts[0]?.accepted_methods.includes('bank_transfer') === false ? (accounts[0].accepted_methods[0] ?? 'bank_transfer') : 'bank_transfer');
+    // Start on an account in the currency the customer actually owes (the user can still pick any account).
+    const initial = accounts.find((a) => orders.some((o) => o.currency_code === a.currency_code)) ?? accounts[0];
+    const [account, setAccount] = useState(initial?.id ? String(initial.id) : '');
+    const [method, setMethod] = useState<string>(initial?.accepted_methods.includes('bank_transfer') === false ? (initial.accepted_methods[0] ?? 'bank_transfer') : 'bank_transfer');
     const [amount, setAmount] = useState('');
     const [date, setDate] = useState(today);
     const [reference, setReference] = useState('');
@@ -95,7 +97,7 @@ export function SettlementForm({ customerId, accounts, orders, embedded = false,
     };
 
     return (
-        <form onSubmit={submit} className={embedded ? '' : 'surface-card mb-6 p-4'} aria-label={t('fc2.settle.title')}>
+        <form onSubmit={submit} className={embedded ? 'p-4' : 'surface-card mb-6 p-4'} aria-label={t('fc2.settle.title')}>
             {!embedded && <h3 className="mb-3 text-base font-semibold text-ink">{t('fc2.settle.title')}</h3>}
             <div className={embedded ? 'grid gap-3 sm:grid-cols-2' : 'grid gap-3 md:grid-cols-4'}>
                 <TextField label={`${t('common.amount')} (${currency})`} inputMode="decimal" dir="ltr" value={amount} onChange={(e) => setAmount(e.target.value)} error={amountError} required />
