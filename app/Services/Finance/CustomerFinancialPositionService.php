@@ -121,15 +121,22 @@ final class CustomerFinancialPositionService
         foreach ($customerIds as $id) {
             $position = $positions[$id] ?? null;
             $currency = $position['currency_code'] ?? null;
-            $single = fn ($rows) => $this->singleCurrencyTotal($rows[$id] ?? collect(), $currency);
+            // Without any document, the opening balances, advances and instruments say which currency the customer is in.
+            $held = $position !== null ? collect() : collect([$openings, $advances, $instruments])
+                ->flatMap(fn ($rows) => $rows[$id] ?? collect())
+                ->filter(fn ($r) => Decimal::compare(Decimal::normalize((string) $r->total), '0') !== 0)
+                ->pluck('currency_code')->map(fn ($c) => strtoupper((string) $c))->unique()->sort()->values();
+            $mixed = (bool) ($position['mixed_currency'] ?? false) || $held->count() > 1;
+            $currency ??= $held->count() === 1 ? $held->first() : null;
+            $single = fn ($rows) => $mixed && $position === null ? false : $this->singleCurrencyTotal($rows[$id] ?? collect(), $currency);
 
-            $figure = fn (string $key, bool $allowed) => $allowed && $position !== null && ! $position['mixed_currency'] ? $position[$key] : null;
-            $zeroIfNoDocuments = fn (string $key, bool $allowed) => $allowed ? ($position === null ? '0.0000' : $figure($key, true)) : null;
+            $figure = fn (string $key, bool $allowed) => $allowed && $position !== null && ! $mixed ? $position[$key] : null;
+            $zeroIfNoDocuments = fn (string $key, bool $allowed) => $allowed && ! $mixed ? ($position === null ? '0.0000' : $figure($key, true)) : null;
             $canReceivable = $canInvoices && $canPayments;
 
             $receivable = $zeroIfNoDocuments('receivable', $canReceivable);
             $unbilled = $zeroIfNoDocuments('unbilled', $canOrders && $canPayments);
-            $opening = $this->singleCurrencyTotal($openings[$id] ?? collect(), $currency);
+            $opening = $single($openings);
             $term = $terms[$id] ?? null;
             $salesTotal = $canOrders ? $single($netSales) : null;
             $collected = null;
@@ -149,7 +156,7 @@ final class CustomerFinancialPositionService
 
             $out[$id] = [
                 'currency_code' => $currency,
-                'mixed_currency' => (bool) ($position['mixed_currency'] ?? false),
+                'mixed_currency' => $mixed,
                 'invoiced_gross' => $zeroIfNoDocuments('invoiced_gross', $canInvoices),
                 'credited' => $zeroIfNoDocuments('credited', $canInvoices),
                 // R04: received returns whose credit note is not issued yet (already deducted from the receivable).
@@ -186,8 +193,9 @@ final class CustomerFinancialPositionService
                 'payment_term_days' => $term->payment_term_days ?? null,
                 'financial_status' => $this->status($term, $overdue ?? $this->mixedOverdueFlag($position, $canReceivable && $canOrders && $canPayments), $available),
                 // UX-R06 reconciliation: a multi-currency customer keeps its reliable PER-CURRENCY figures (never summed, never zero-filled).
-                'by_currency' => $position !== null && $position['mixed_currency'] && $canReceivable && $canOrders && $canPayments
-                    ? $this->perCurrency($position['by_currency'], $openings[$id] ?? collect(), $advances[$id] ?? collect(), $instruments[$id] ?? collect()) : null,
+                'by_currency' => $mixed && $canReceivable && $canOrders && $canPayments
+                    ? $this->perCurrency($position['by_currency'] ?? array_fill_keys($held->all(), ['receivable' => '0.0000', 'unbilled' => '0.0000', 'overdue' => '0.0000', 'unbilled_overdue' => '0.0000', 'overcollected' => '0.0000']),
+                        $openings[$id] ?? collect(), $advances[$id] ?? collect(), $instruments[$id] ?? collect()) : null,
             ];
         }
 

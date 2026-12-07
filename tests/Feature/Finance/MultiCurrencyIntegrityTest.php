@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Finance;
 
+use App\Actions\Finance\Customers\ManageCustomerOpeningBalanceAction;
 use App\Actions\Sales\ConfirmSalesOrderAction;
 use App\Models\FinancialAccount;
 use App\Models\Invoice;
@@ -9,6 +10,7 @@ use App\Models\SalesOrder;
 use App\Models\Store;
 use App\Services\Dashboards\ExecutiveDashboardService;
 use App\Services\Finance\CustomerCollectionForecast;
+use App\Services\Finance\CustomerFinancialPositionService;
 use App\Services\Finance\CustomerProfitabilityReport;
 use App\Services\Finance\Export\FinanceAccountantWorkbookExport;
 use App\Services\Finance\Export\FinanceCaEncaisseExcelExport;
@@ -262,6 +264,27 @@ class MultiCurrencyIntegrityTest extends InvoiceRegisterTestCase
         $this->assertSame(['MAD' => '600.0000'], $plan['rescheduled_overdue']);
         $this->assertSame('400.0000', $plan['by_currency']['MAD']['overdue']);
         $this->assertSame('600.0000', $plan['by_currency']['MAD']['w1']);
+    }
+
+    public function test_a_customer_without_documents_keeps_the_currency_of_its_balances(): void
+    {
+        $record = fn ($customer, string $amount, string $currency, string $reference) => app(ManageCustomerOpeningBalanceAction::class)
+            ->record($this->owner, $customer, ['effective_date' => '2026-11-01', 'amount' => $amount, 'currency_code' => $currency, 'reference' => $reference, 'reason' => 'Reprise']);
+        $euro = $this->createCustomer($this->org, 'Ouverture EUR');
+        $record($euro, '90.0000', 'EUR', 'REP-EUR');
+        $both = $this->createCustomer($this->org, 'Ouverture deux devises');
+        $record($both, '40.0000', 'EUR', 'REP-E2');
+        $record($both, '500.0000', 'MAD', 'REP-M2');
+
+        $positions = app(CustomerFinancialPositionService::class)->forCustomers($this->org, [$euro->id, $both->id], $this->owner);
+
+        $this->assertSame('EUR', $positions[$euro->id]['currency_code']);
+        $this->assertSame('90.0000', $positions[$euro->id]['total_to_collect']);
+        $this->assertTrue($positions[$both->id]['mixed_currency']);
+        $this->assertNull($positions[$both->id]['total_to_collect']);
+        $this->assertNull($positions[$both->id]['opening_balance']);
+        $this->assertSame('40.0000', $positions[$both->id]['by_currency']['EUR']['total_to_collect']);
+        $this->assertSame('500.0000', $positions[$both->id]['by_currency']['MAD']['total_to_collect']);
     }
 
     /**

@@ -11,6 +11,7 @@ import { formatBusinessDate, formatMoney, type MoneyValue } from '@/utils/format
 import { Link, router, usePage } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { useFinanceFeature } from '@/hooks/useFinanceFeature';
 
 type Status = 'overdue' | 'upcoming' | 'undated';
 type Amounts = { overdue: string; week: string; later: string; undated: string };
@@ -66,6 +67,7 @@ function Kpi({ icon, label, value, helper, tone }: { icon: ReactNode; label: str
  */
 export default function ReceivablesRegister({ queue, orders, asOf, path, total }: { queue: Queue; orders: Page<QueueRow>; asOf: string; path: string; total: MoneyValue }) {
     const { t } = useI18n();
+    const shows = useFinanceFeature();
     const current = usePage().url;
     const permissions = usePage<SharedPageProps>().props.tenant.permissions;
     const canCustomer = permissions.includes('customers.view');
@@ -112,7 +114,7 @@ export default function ReceivablesRegister({ queue, orders, asOf, path, total }
         </>
     );
     const statusBadge = (row: QueueRow) => <Badge size="sm" variant={row.status === 'overdue' ? 'danger' : row.status === 'upcoming' ? 'info' : 'neutral'}>{statusLabel(row.status)}</Badge>;
-    const remind = (row: QueueRow) => row.customer_id && row.status === 'overdue'
+    const remind = (row: QueueRow) => shows('fin.collection.reminders') && row.customer_id && row.status === 'overdue'
         ? <Link className="rounded-md border border-line-strong px-2 py-1 text-[12px] font-medium text-ink hover:bg-sage" href={withFinanceReturn(`${path}?section=reminders&customer_id=${row.customer_id}`, current)}>{t('ux22.act.remind')}</Link> : null;
 
     return (
