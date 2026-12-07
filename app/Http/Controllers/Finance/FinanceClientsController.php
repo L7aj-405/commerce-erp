@@ -118,10 +118,10 @@ class FinanceClientsController extends Controller
         abort_unless(in_array($format, ['csv', 'xlsx'], true), 404);
         $report = $profit->build($organization, $period->start->toDateString(), $period->end->toDateString(), $store);
         $audit->record('finance_clients.profitability_exported', $request->user(), $organization, $store, null, newValues: ['format' => $format, 'month' => $period->month, 'rows' => count($report['rows'])]);
-        $headers = ['Client', 'CA HT net de retours', 'CA HT couvert par un coût', 'Couverture des coûts', 'Coût', 'Marge', 'Taux de marge', 'Lignes sans coût', 'Données incomplètes', 'Statut des coûts'];
+        $headers = ['Client', 'CA HT net de retours', 'CA HT couvert par un coût', 'Couverture des coûts', 'Coût', 'Marge', 'Taux de marge', 'Lignes sans coût', 'Données incomplètes', 'Statut des coûts', 'Devise'];
         $lines = (function () use ($report) {
             foreach ($report['rows'] as $r) {
-                yield [$r['customer'], $r['revenue'], $r['covered_revenue'], $r['coverage_rate'], $r['cost'], $r['margin'], $r['margin_rate'], $r['missing_cost_lines'], $r['incomplete'] ? 'oui' : 'non', ['complete' => 'complet', 'partial' => 'partiel', 'unavailable' => 'non calculable'][$r['status']]];
+                yield [$r['customer'], $r['revenue'], $r['covered_revenue'], $r['coverage_rate'], $r['cost'], $r['margin'], $r['margin_rate'], $r['missing_cost_lines'], $r['incomplete'] ? 'oui' : 'non', ['complete' => 'complet', 'partial' => 'partiel', 'unavailable' => 'non calculable'][$r['status']], $r['currency_code']];
             }
         })();
         $name = 'rentabilite-clients-'.$period->month;

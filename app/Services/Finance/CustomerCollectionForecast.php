@@ -55,6 +55,9 @@ final class CustomerCollectionForecast
         $by = [];
         $rows = [];
         $details = [];
+        // UX-R11 (explanation only, no bucket depends on it): per currency, what is past its CONTRACTUAL due date but expected at a
+        // later date because a schedule or an open promise takes precedence. This is why aging « overdue » can exceed this forecast's.
+        $rescheduled = [];
         // UX-22: every amount added to a bucket is recorded ONCE here, in the same statement, so the detail rows always add up to the bucket totals.
         $detail = function (string $currency, string $bucket, string $source, string $date, string $amount, object $order) use (&$details, $names): void {
             $details[] = ['bucket' => $bucket, 'source' => $source, 'customer_id' => $order->customer_id, 'customer' => $names[$order->customer_id] ?? '—', 'order_id' => $order->id,
@@ -68,6 +71,7 @@ final class CustomerCollectionForecast
             }
             $by[$currency] ??= array_fill_keys(self::BUCKETS, '0.0000');
             $left = $remaining;
+            $movedLater = '0.0000';
             $schedule = $installments->get($order->id, collect());
             if ($schedule->isNotEmpty()) {
                 $covered = $schedule->reduce(fn (string $s, $i) => Decimal::add($s, Decimal::normalize((string) $i->amount)), '0.0000');
@@ -81,6 +85,9 @@ final class CustomerCollectionForecast
                         $date = substr((string) $installment->due_date, 0, 10);
                         $by[$currency][$this->bucket($date, $today)] = Decimal::add($by[$currency][$this->bucket($date, $today)], $outstanding);
                         $detail($currency, $this->bucket($date, $today), 'installment', $date, $outstanding, $order);
+                        if ($this->bucket($date, $today) !== 'overdue') {
+                            $movedLater = Decimal::add($movedLater, $outstanding);
+                        }
                         $left = Decimal::subtract($left, $outstanding);
                         $rows[] = ['customer_id' => $order->customer_id, 'customer' => $names[$order->customer_id] ?? '—', 'order_id' => $order->id, 'order_number' => $order->order_number,
                             'sequence' => (int) $installment->sequence, 'due_date' => $date, 'amount' => $amount, 'outstanding' => $outstanding, 'currency_code' => $currency, 'is_overdue' => $date < $today->toDateString()];
@@ -95,7 +102,23 @@ final class CustomerCollectionForecast
                     $date = substr((string) $promise->promised_date, 0, 10);
                     $by[$currency][$this->bucket($date, $today)] = Decimal::add($by[$currency][$this->bucket($date, $today)], $take);
                     $detail($currency, $this->bucket($date, $today), 'promise', $date, $take, $order);
+                    if ($this->bucket($date, $today) !== 'overdue') {
+                        $movedLater = Decimal::add($movedLater, $take);
+                    }
                     $left = Decimal::subtract($left, $take);
+                }
+            }
+            if (Decimal::compare($movedLater, '0') > 0) {
+                $contractual = $order->due_date === null ? null : substr((string) $order->due_date, 0, 10);
+                $late = '0.0000';
+                foreach ($this->dueDates->split($remaining, $contractual, $parts[(int) $order->id] ?? []) as $portion) {
+                    if ($portion['due'] !== null && $this->bucket($portion['due'], $today) === 'overdue') {
+                        $late = Decimal::add($late, $portion['amount']);
+                    }
+                }
+                $shifted = Decimal::compare($late, $movedLater) < 0 ? $late : $movedLater;
+                if (Decimal::compare($shifted, '0') > 0) {
+                    $rescheduled[$currency] = Decimal::add($rescheduled[$currency] ?? '0.0000', $shifted);
                 }
             }
             if (Decimal::compare($left, '0') > 0) {
@@ -123,7 +146,7 @@ final class CustomerCollectionForecast
         return [
             'today' => $today->toDateString(), 'by_currency' => $by, 'truncated' => $truncated,
             'details' => $withDetails ? $details : [], 'instrument_totals' => $instrumentTotals,
-            'installments' => $rows,
+            'installments' => $rows, 'rescheduled_overdue' => $rescheduled,
             'instruments' => $instrumentQuery->map(fn ($i) => ['id' => $i->id, 'customer' => $i->display_name, 'type' => $i->type, 'number' => $i->instrument_number, 'amount' => Decimal::normalize((string) $i->amount),
                 'currency_code' => $i->currency_code, 'expected_date' => $i->expected_collection_date, 'maturity_date' => $i->maturity_date, 'state' => $i->state])->all(),
         ];

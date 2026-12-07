@@ -7,7 +7,7 @@ import { SkeletonRows } from '@/components/ui/Skeleton';
 import { periodChange } from '@/components/finance/periodChange';
 import { ArrowDownRightIcon, ArrowRightIcon, ArrowUpRightIcon } from '@/components/ui/icons';
 import { useI18n } from '@/i18n';
-import { formatMoney } from '@/utils/format';
+import { formatMoney, type MoneyValue } from '@/utils/format';
 import { Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
@@ -29,7 +29,7 @@ export function FinancePageHeader({ title, context, actions }: { title: ReactNod
  * One money figure. A missing value (not visible with this member's permissions, or several currencies) is an em dash,
  * NEVER a zero: `formatMoney(null)` would print « 0,00 DH ».
  */
-export function Amount({ value, currency, strong = false, tone, className = '' }: { value: number | string | null | undefined; currency?: string | null; strong?: boolean; tone?: 'danger' | 'muted'; className?: string }) {
+export function Amount({ value, currency, strong = false, tone, className = '' }: { value: MoneyValue; currency?: string | null; strong?: boolean; tone?: 'danger' | 'muted'; className?: string }) {
     const { t } = useI18n();
     const cls = `tabular-nums whitespace-nowrap ${strong ? 'font-semibold text-ink' : ''} ${tone === 'danger' ? 'text-danger' : tone === 'muted' ? 'text-ink-muted' : ''} ${className}`;
     if (value === null || value === undefined || value === '') {

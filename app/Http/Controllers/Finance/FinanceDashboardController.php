@@ -9,6 +9,7 @@ use App\Models\Organization;
 use App\Models\Store;
 use App\Services\ActiveTenantContext;
 use App\Services\Dashboards\ExecutiveDashboardService;
+use App\Services\Finance\CurrencyTotals;
 use App\Services\Finance\CustomerAgingReport;
 use App\Services\Finance\CustomerCollectionForecast;
 use App\Services\Finance\CustomerFinancialPositionService;
@@ -155,7 +156,7 @@ class FinanceDashboardController extends Controller
             'unbilledPdfLayout' => UnbilledOrderColumns::layout(),
             // Additive, read-only (Finance clients "Synthèse"): the same two totals the monthly situation already uses.
             'summary' => $this->invoicingSummary($report, $organization, $period, $store),
-            'reconciliation' => $reconciliation->build($organization, $period, $store),
+            'reconciliation' => $reconciliation->forPage($organization, $period, $store),
             'reconciliationOpen' => $reconciliationOpen,
             // Global period counts, independent of the active tab (the tab only loads its own rows).
             'counts' => ['invoices' => $invoices->countIssuedDuring($organization, $period, $store), 'credit_notes' => $invoices->countCreditNotesDuring($organization, $period, $store)],
@@ -229,7 +230,7 @@ class FinanceDashboardController extends Controller
             'flows' => $report->receiptFlowsByCurrency($organization, $period, $store),
             'previousFlows' => $report->receiptFlowsByCurrency($organization, $previous, $store),
             'previousPeriodLabel' => $previous->label(),
-            'obligationsTotal' => $request->query('section') === 'refunds' ? $receivables->refundObligationAsOf($organization, $position->date, $store) : null,
+            'obligationsTotal' => $request->query('section') === 'refunds' ? CurrencyTotals::present($receivables->refundObligationByCurrencyAsOf($organization, $position->date, $store)) : null,
             'asOf' => $position->date->toDateString(),
             'position' => $position->toArray(),
             // Same period and store scope as the register below (one authoritative payment register + its summary).
@@ -256,7 +257,7 @@ class FinanceDashboardController extends Controller
         $position = FinancePositionDate::fromRequest($request, $organization);
         $section = in_array($request->query('section'), ['dues', 'aging', 'reminders', 'forecasts'], true) ? $request->query('section') : 'receivables';
         // The authoritative total (one aggregate query); the register below is only a page of the same exposure.
-        $total = $receivables->orderExposureSummaryAsOf($organization, $position->date, $store)['total'];
+        $total = $receivables->orderExposureByCurrencyAsOf($organization, $position->date, $store)['total'];
         $queue = $section === 'receivables' ? $workQueue->build($organization, $store, $position->date, $position->date, $request->only(['search', 'status', 'sort', 'dir', 'view', 'page'])) : null;
         $bucket = in_array($request->query('bucket'), CustomerCollectionForecast::BUCKETS, true) ? (string) $request->query('bucket') : null;
         $plan = in_array($section, ['dues', 'forecasts'], true) ? $forecast->build($organization, $store, $position->today, null, $section === 'forecasts' && $bucket !== null) : null;
@@ -326,19 +327,23 @@ class FinanceDashboardController extends Controller
             'periodLabel' => $period->label(),
             'storeId' => $store?->id,
             'stores' => $this->stores($organization),
-            'total' => $caEncaisse->total($organization, $period, $store),
+            'total' => CurrencyTotals::present($caEncaisse->totalsByCurrency($organization, $period, $store)),
             'rows' => $caEncaisse->rows($organization, $period, $store),
             'can' => ['export' => $request->user()->hasPermission($organization, 'finance.export')],
         ]);
     }
 
-    /** @return array{gross: string, credit_notes: string, net: string} */
+    /** @return array<string, mixed> gross / credit_notes / net, presented per currency (CurrencyTotals) */
     private function invoicingSummary(FinanceMonthlyReportService $report, Organization $organization, FinancePeriod $period, ?Store $store): array
     {
-        $gross = $report->facturationTotal($organization, $period, $store);
-        $credits = $report->creditNotesTotal($organization, $period, $store);
+        $records = [];
+        foreach (CurrencyTotals::of($organization, ['invoices', 'credit_notes']) as $currency) {
+            $gross = $report->facturationTotal($organization, $period, $store, $currency);
+            $credits = $report->creditNotesTotal($organization, $period, $store, $currency);
+            $records[$currency] = ['gross' => $gross, 'credit_notes' => $credits, 'net' => Decimal::subtract($gross, $credits)];
+        }
 
-        return ['gross' => $gross, 'credit_notes' => $credits, 'net' => Decimal::subtract($gross, $credits)];
+        return CurrencyTotals::collapse($records);
     }
 
     /**

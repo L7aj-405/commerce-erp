@@ -6,7 +6,7 @@ import FinanceFilters, { type FinancePosition, type FinanceStore } from '@/compo
 import PageHeader from '@/components/ui/PageHeader';
 import { useI18n } from '@/i18n';
 import ApplicationShell from '@/layouts/ApplicationShell';
-import { formatBusinessDate } from '@/utils/format';
+import { formatBusinessDate, type MoneyValue } from '@/utils/format';
 import { Head, usePage } from '@inertiajs/react';
 
 type LinkData = { url: string | null; label: string; active: boolean };
@@ -18,7 +18,7 @@ type Props = {
     position: FinancePosition;
     storeId: number | null;
     stores: FinanceStore[];
-    total: string;
+    total: MoneyValue;
     orders: { data: QueueRow[]; links: LinkData[]; total: number; from?: number | null; to?: number | null };
     aging?: Aging | null;
     forecast?: Forecast | null;

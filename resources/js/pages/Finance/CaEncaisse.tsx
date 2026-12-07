@@ -11,7 +11,7 @@ import { Spinner } from '@/components/ui/Spinner';
 import { useToast } from '@/components/ui/toast';
 import ApplicationShell from '@/layouts/ApplicationShell';
 import { useI18n } from '@/i18n';
-import { formatDate, formatMoney } from '@/utils/format';
+import { formatDate, formatMoney, isMoneyNegative, type MoneyValue } from '@/utils/format';
 import { ChoiceFilter } from '@/components/ui/AdvancedFilterBar';
 import { SectionHeading } from '@/components/ui/FinanceVisuals';
 import { MetricCard } from '@/components/ui/MetricCard';
@@ -21,6 +21,7 @@ import { useState } from 'react';
 
 type CaEncaisseRow = {
     id: number;
+    currency_code: string;
     payment_number: string;
     sale_date: string;
     payment_date: string;
@@ -45,6 +46,7 @@ type CaEncaisseGroup = Omit<CaEncaisseRow, 'id' | 'payment_number' | 'payment_da
 };
 type Movement = {
     id: string;
+    currency_code: string;
     source_type: 'payment' | 'refund';
     payment_id: number;
     reference: string;
@@ -69,7 +71,7 @@ type Movement = {
     instrument_note: string | null;
 };
 type MovementFilters = { financial_account_id: number | null; method: string | null; direction: string | null; type: string | null };
-type Summary = { gross: string; refunds: string; net: string; in_count: number; out_count: number; corrected_count: number };
+type Summary = { gross: MoneyValue; refunds: MoneyValue; net: MoneyValue; in_count: number; out_count: number; corrected_count: number };
 type LinkData = { url: string | null; label: string; active: boolean };
 type Props = {
     organization: { id: number; name: string };
@@ -77,7 +79,7 @@ type Props = {
     periodLabel: string;
     storeId: number | null;
     stores: FinanceStore[];
-    total: string;
+    total: MoneyValue;
     movements: { data: Movement[]; links: LinkData[]; total: number; from?: number | null; to?: number | null };
     summary: Summary;
     filters: MovementFilters;
@@ -137,6 +139,7 @@ function groupRows(rows: CaEncaisseRow[]): CaEncaisseGroup[] {
                 nature_label: row.nature_label,
                 sales_order_id: row.sales_order_id,
                 order_number: row.order_number,
+                currency_code: row.currency_code,
                 lines: row.lines,
                 customer: row.customer,
                 amount: row.amount,
@@ -183,7 +186,7 @@ export default function FinanceCaEncaisse({ organization, period, periodLabel, s
     const applyFilter = (next: Partial<Record<keyof MovementFilters, string | undefined>>) =>
         router.get('/finance/ca-encaisse', { month: period, store_id: storeId ? String(storeId) : '', ...filterParams(next) }, { preserveState: true, preserveScroll: true });
     const typeLabels: Record<string, string> = { collection: t('finance.cash.typeCollection'), advance: t('finance.cash.typeAdvance'), refund: t('finance.cash.typeRefund') };
-    const netNegative = summary.net.startsWith('-');
+    const netNegative = isMoneyNegative(summary.net);
     const documents = (m: Movement) => [...m.invoice_numbers, ...m.credit_note_numbers].join(', ');
 
     return (
@@ -283,7 +286,7 @@ export default function FinanceCaEncaisse({ organization, period, periodLabel, s
                                     </td>
                                     <td className="px-3 py-2.5">
                                         <Badge variant={m.direction === 'out' ? 'warning' : m.type === 'advance' ? 'info' : 'neutral'}>{typeLabels[m.type] ?? m.type_label}</Badge>
-                                        {m.unallocated && m.unallocated !== '0.0000' && <p className="mt-1 text-[11px] text-ink-faint">{t('finance.cash.unallocated')} <bdi>{formatMoney(m.unallocated)}</bdi></p>}
+                                        {m.unallocated && m.unallocated !== '0.0000' && <p className="mt-1 text-[11px] text-ink-faint">{t('finance.cash.unallocated')} <bdi>{formatMoney(m.unallocated, m.currency_code)}</bdi></p>}
                                     </td>
                                     <td className="px-3 py-2.5">{m.customer}</td>
                                     <td className="px-3 py-2.5 text-ink-muted"><bdi>{m.order_numbers.join(', ') || '—'}</bdi></td>
@@ -293,8 +296,8 @@ export default function FinanceCaEncaisse({ organization, period, periodLabel, s
                                         {m.instrument_note && <p className="text-[11px] text-ink-faint">{m.instrument_note}</p>}
                                     </td>
                                     <td className="px-3 py-2.5 text-ink-muted">{m.account}</td>
-                                    <td className="num px-3 py-2.5 font-semibold finance-inflow" dir="ltr">{m.direction === 'in' ? formatMoney(m.incoming) : ''}</td>
-                                    <td className="num px-3 py-2.5 font-semibold finance-outflow" dir="ltr">{m.direction === 'out' ? formatMoney(m.outgoing) : ''}</td>
+                                    <td className="num px-3 py-2.5 font-semibold finance-inflow" dir="ltr">{m.direction === 'in' ? formatMoney(m.incoming, m.currency_code) : ''}</td>
+                                    <td className="num px-3 py-2.5 font-semibold finance-outflow" dir="ltr">{m.direction === 'out' ? formatMoney(m.outgoing, m.currency_code) : ''}</td>
                                 </tr>
                             ))}
                         </tbody>
@@ -314,7 +317,7 @@ export default function FinanceCaEncaisse({ organization, period, periodLabel, s
                                             <Badge variant={m.direction === 'out' ? 'warning' : m.type === 'advance' ? 'info' : 'neutral'} className="shrink-0">{typeLabels[m.type] ?? m.type_label}</Badge>
                                         </div>
                                         <p className={`mt-2 text-lg font-semibold tabular-nums ${m.direction === 'out' ? 'finance-outflow' : 'finance-inflow'}`} dir="ltr">
-                                            {m.direction === 'out' ? '−' : '+'}{formatMoney(m.direction === 'out' ? m.outgoing : m.incoming)}
+                                            {m.direction === 'out' ? '−' : '+'}{formatMoney(m.direction === 'out' ? m.outgoing : m.incoming, m.currency_code)}
                                         </p>
                                         <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[13px]">
                                             <div className="min-w-0"><dt className="text-ink-faint">{t('common.date')}</dt><dd className="text-ink-muted">{formatDate(m.date)}</dd></div>
@@ -381,7 +384,7 @@ export default function FinanceCaEncaisse({ organization, period, periodLabel, s
                                                 {group.payments.map((payment) => (
                                                     <div key={payment.id} className="py-1 first:pt-0 last:pb-0">
                                                         <bdi className="font-medium text-ink">{payment.payment_number}</bdi>
-                                                        <p className="text-[11px] text-ink-faint">{t('finance.cash.partialAmount')} {formatMoney(payment.amount)}</p>
+                                                        <p className="text-[11px] text-ink-faint">{t('finance.cash.partialAmount')} {formatMoney(payment.amount, group.currency_code)}</p>
                                                     </div>
                                                 ))}
                                             </div>
@@ -416,7 +419,7 @@ export default function FinanceCaEncaisse({ organization, period, periodLabel, s
                                             </div>
                                         </td>
                                         <td className="num px-4 py-2.5">
-                                            <p className="font-semibold text-ink" dir="ltr">{formatMoney(group.amount)}</p>
+                                            <p className="font-semibold text-ink" dir="ltr">{formatMoney(group.amount, group.currency_code)}</p>
                                             {group.payments.length > 1 && <p className="text-[11px] text-ink-faint">{t('finance.cash.collectedAmount')}</p>}
                                         </td>
                                         <td className="px-4 py-2.5">
@@ -456,7 +459,7 @@ export default function FinanceCaEncaisse({ organization, period, periodLabel, s
                                             </div>
                                             <div className="text-end">
                                                 <p className="text-ink-faint">{t('finance.cash.partialAmount')}</p>
-                                                <p className="font-semibold tabular-nums text-ink" dir="ltr">{formatMoney(payment.amount)}</p>
+                                                <p className="font-semibold tabular-nums text-ink" dir="ltr">{formatMoney(payment.amount, group.currency_code)}</p>
                                             </div>
                                         </div>
                                     ))}
@@ -486,7 +489,7 @@ export default function FinanceCaEncaisse({ organization, period, periodLabel, s
                                     </div>
                                     <div className="min-w-0">
                                         <dt className="text-ink-faint">{t('finance.cash.collectedAmount')}</dt>
-                                        <dd className="tabular-nums font-semibold text-ink" dir="ltr">{formatMoney(group.amount)}</dd>
+                                        <dd className="tabular-nums font-semibold text-ink" dir="ltr">{formatMoney(group.amount, group.currency_code)}</dd>
                                     </div>
                                 </dl>
                             </li>

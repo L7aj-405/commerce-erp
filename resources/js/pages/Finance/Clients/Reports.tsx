@@ -17,9 +17,10 @@ import { useState } from 'react';
 
 type Profit = {
     from: string; to: string; truncated: boolean;
-    rows: { customer_id: number; customer: string; revenue: string; covered_revenue: string; cost: string | null; margin: string | null; margin_rate: string | null; coverage_rate: string | null; status: 'complete' | 'partial' | 'unavailable'; missing_cost_lines: number; incomplete: boolean }[];
-    totals: { revenue: string; covered_revenue: string; cost: string | null; margin: string | null; margin_rate: string | null; coverage_rate: string | null; status: 'complete' | 'partial' | 'unavailable'; missing_cost_lines: number; incomplete: number };
+    rows: { currency_code: string; customer_id: number; customer: string; revenue: string; covered_revenue: string; cost: string | null; margin: string | null; margin_rate: string | null; coverage_rate: string | null; status: 'complete' | 'partial' | 'unavailable'; missing_cost_lines: number; incomplete: boolean }[];
+    totals_by_currency: Record<string, ProfitTotals>;
 };
+type ProfitTotals = { currency_code: string; revenue: string; covered_revenue: string; cost: string | null; margin: string | null; margin_rate: string | null; coverage_rate: string | null; status: 'complete' | 'partial' | 'unavailable'; missing_cost_lines: number; incomplete: number };
 type Props = {
     organization: { id: number; name: string };
     period: string;
@@ -43,7 +44,7 @@ export default function FinanceClientsReports({ organization, period, periodLabe
     const { t } = useI18n();
     const section = useSection(['catalog', 'profitability'] as const, 'catalog');
     const [statementCustomer, setStatementCustomer] = useState('');
-    const money = (v: string | null) => (v === null ? UNAVAILABLE : formatMoney(v));
+    const money = (v: string | null, currency: string) => (v === null ? UNAVAILABLE : formatMoney(v, currency));
     const query = new URLSearchParams({ month: period, ...(storeId ? { store_id: String(storeId) } : {}) }).toString();
     const storeName = stores.find((s) => s.id === storeId)?.name ?? t('common.allStores');
     const xl = (href: string): ReportExport => ({ format: 'Excel', href });
@@ -125,7 +126,9 @@ export default function FinanceClientsReports({ organization, period, periodLabe
                         <p className="text-sm text-ink-muted">{t('fc5.profit.note')}</p>
                         {can.export && <div className="flex gap-2"><DownloadLink href={`/finance/clients/rapports/rentabilite/export/csv?${query}`} variant="secondary" size="sm">CSV</DownloadLink><DownloadLink href={`/finance/clients/rapports/rentabilite/export/xlsx?${query}`} variant="secondary" size="sm">Excel</DownloadLink></div>}
                     </div>
-                    {profitability.totals.incomplete === 1 && <div className="mb-3"><Alert tone="warning">{profitability.totals.status === 'unavailable' ? t('p3.profit.unavailableNote') : t('fc5.profit.incomplete')} ({profitability.totals.missing_cost_lines}) · {t('p3.profit.coverage')} : {pct(profitability.totals.coverage_rate)}</Alert></div>}
+                    {Object.values(profitability.totals_by_currency).filter((totals) => totals.incomplete === 1).map((totals) => (
+                        <div key={totals.currency_code} className="mb-3"><Alert tone="warning">{totals.status === 'unavailable' ? t('p3.profit.unavailableNote') : t('fc5.profit.incomplete')} ({totals.missing_cost_lines}) · {t('p3.profit.coverage')} : {pct(totals.coverage_rate)}{Object.keys(profitability.totals_by_currency).length > 1 && ` · ${totals.currency_code}`}</Alert></div>
+                    ))}
                     {profitability.truncated && <div className="mb-3"><Alert tone="warning">{t('fc2.accounts.tooMany')}</Alert></div>}
                     <TableShell label={t('fc.reports.profitability')} state={profitability.rows.length === 0 ? 'empty' : 'ready'} emptyTitle={t('fc5.profit.empty')}>
                         <table className="erp-table min-w-[900px] text-sm">
@@ -133,15 +136,17 @@ export default function FinanceClientsReports({ organization, period, periodLabe
                                 <th className="num px-4 py-2.5">{t('fc5.profit.cost')}</th><th className="num px-4 py-2.5">{t('fc5.profit.margin')}</th><th className="num px-4 py-2.5">{t('fc5.profit.rate')}</th><th className="px-4 py-2.5">{t('common.status')}</th></tr></thead>
                             <tbody>
                                 {profitability.rows.map((r) => (
-                                    <tr key={r.customer_id}>
+                                    <tr key={`${r.customer_id}-${r.currency_code}`}>
                                         <td className="px-4 py-2.5 font-medium">{r.customer}</td>
-                                        <td className="num px-4 py-2.5" dir="ltr">{formatMoney(r.revenue)}</td><td className="num px-4 py-2.5" dir="ltr">{formatMoney(r.covered_revenue)}</td><td className="num px-4 py-2.5" dir="ltr">{pct(r.coverage_rate)}</td>
-                                        <td className="num px-4 py-2.5" dir="ltr">{money(r.cost)}</td><td className="num px-4 py-2.5 font-medium" dir="ltr">{money(r.margin)}</td><td className="num px-4 py-2.5" dir="ltr">{pct(r.margin_rate)}</td>
+                                        <td className="num px-4 py-2.5" dir="ltr">{formatMoney(r.revenue, r.currency_code)}</td><td className="num px-4 py-2.5" dir="ltr">{formatMoney(r.covered_revenue, r.currency_code)}</td><td className="num px-4 py-2.5" dir="ltr">{pct(r.coverage_rate)}</td>
+                                        <td className="num px-4 py-2.5" dir="ltr">{money(r.cost, r.currency_code)}</td><td className="num px-4 py-2.5 font-medium" dir="ltr">{money(r.margin, r.currency_code)}</td><td className="num px-4 py-2.5" dir="ltr">{pct(r.margin_rate)}</td>
                                         <td className="px-4 py-2.5">{r.status === 'unavailable' ? <DocBadge tone="warning">{t('p3.profit.unavailable')} ({r.missing_cost_lines})</DocBadge> : r.incomplete ? <DocBadge tone="warning">{t('p3.profit.partial')} ({r.missing_cost_lines})</DocBadge> : <DocBadge tone="positive">{t('fc5.profit.complete')}</DocBadge>}</td>
                                     </tr>
                                 ))}
-                                <tr className="font-semibold"><td className="px-4 py-2.5">{t('common.total')}</td><td className="num px-4 py-2.5" dir="ltr">{formatMoney(profitability.totals.revenue)}</td><td className="num px-4 py-2.5" dir="ltr">{formatMoney(profitability.totals.covered_revenue)}</td><td className="num px-4 py-2.5" dir="ltr">{pct(profitability.totals.coverage_rate)}</td>
-                                    <td className="num px-4 py-2.5" dir="ltr">{money(profitability.totals.cost)}</td><td className="num px-4 py-2.5" dir="ltr">{money(profitability.totals.margin)}</td><td className="num px-4 py-2.5" dir="ltr">{pct(profitability.totals.margin_rate)}</td><td /></tr>
+                                {Object.values(profitability.totals_by_currency).map((totals) => (
+                                    <tr key={totals.currency_code} className="font-semibold"><td className="px-4 py-2.5">{t('common.total')}{Object.keys(profitability.totals_by_currency).length > 1 && ` (${totals.currency_code})`}</td><td className="num px-4 py-2.5" dir="ltr">{formatMoney(totals.revenue, totals.currency_code)}</td><td className="num px-4 py-2.5" dir="ltr">{formatMoney(totals.covered_revenue, totals.currency_code)}</td><td className="num px-4 py-2.5" dir="ltr">{pct(totals.coverage_rate)}</td>
+                                        <td className="num px-4 py-2.5" dir="ltr">{money(totals.cost, totals.currency_code)}</td><td className="num px-4 py-2.5" dir="ltr">{money(totals.margin, totals.currency_code)}</td><td className="num px-4 py-2.5" dir="ltr">{pct(totals.margin_rate)}</td><td /></tr>
+                                ))}
                             </tbody>
                         </table>
                     </TableShell>

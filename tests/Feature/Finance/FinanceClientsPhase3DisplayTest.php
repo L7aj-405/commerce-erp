@@ -138,7 +138,7 @@ class FinanceClientsPhase3DisplayTest extends DocumentTestCase
         $props = $this->get(route('finance.clients.overview'))->assertOk()->viewData('page')['props'];
         $this->assertSame($net, $props['metrics']['sales']);
         $this->assertSame($net, $props['dashboard']['flows']['sales_ttc_net']);
-        $this->assertSame($net, collect($props['dashboard']['trend'])->last()['sales'], 'trend and KPI reconcile for the same period and store');
+        $this->assertSame($net, collect($props['dashboard']['trend'][0]['points'])->last()['sales'], 'trend and KPI reconcile for the same period and store');
         $this->assertSame($net, $report->situation($this->org, $period, null)['ventes_nettes']);
     }
 

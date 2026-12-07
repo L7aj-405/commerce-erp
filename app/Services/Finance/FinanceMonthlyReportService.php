@@ -41,20 +41,38 @@ class FinanceMonthlyReportService
      *
      * @return array<string, mixed>
      */
+    /**
+     * UX-R11: every figure is computed per currency. At the top level a figure is a string only for a platform-currency-only
+     * month, otherwise a {currency: amount} map (CurrencyTotals). `by_currency` always holds the plain per-currency records.
+     */
     public function situation(Organization $organization, FinancePeriod $period, ?Store $store): array
     {
-        $ventes = $this->ventesTotal($organization, $period, $store);
-        $facturationBrute = $this->facturationTotal($organization, $period, $store);
-        $avoirs = $this->creditNotesTotal($organization, $period, $store);
-        $ventesNettes = $this->ventesNettesTotal($organization, $period, $store);
+        $records = [];
+        foreach (CurrencyTotals::of($organization) as $currency) {
+            $records[$currency] = $this->situationAmounts($organization, $period, $store, $currency);
+        }
+        $records = CurrencyTotals::dropIdle($records);
+
+        return ['period' => $period->month, 'label' => $period->label()]
+            + CurrencyTotals::collapse($records)
+            + ['currencies' => array_keys($records), 'by_currency' => $records];
+    }
+
+    /** The month's figures of ONE currency. */
+    private function situationAmounts(Organization $organization, FinancePeriod $period, ?Store $store, string $currency): array
+    {
+        $ventes = $this->ventesTotal($organization, $period, $store, $currency);
+        $facturationBrute = $this->facturationTotal($organization, $period, $store, $currency);
+        $avoirs = $this->creditNotesTotal($organization, $period, $store, $currency);
+        $ventesNettes = $this->ventesNettesTotal($organization, $period, $store, $currency);
         $facturation = Decimal::subtract($facturationBrute, $avoirs);
-        $encaissements = $this->encaissementsTotal($organization, $period, $store);
-        $remboursements = $this->refundsTotal($organization, $period, $store);
+        $encaissements = $this->encaissementsTotal($organization, $period, $store, $currency);
+        $remboursements = $this->refundsTotal($organization, $period, $store, $currency);
         $netEncaisse = Decimal::subtract($encaissements, $remboursements);
-        $creancesDebut = $this->receivables->totalAsOf($organization, $period->dayBeforeStart(), $store);
-        $creancesFin = $this->receivables->totalAsOf($organization, $period->end, $store);
-        $obligationsDebut = $this->receivables->refundObligationAsOf($organization, $period->dayBeforeStart(), $store);
-        $obligationsFin = $this->receivables->refundObligationAsOf($organization, $period->end, $store);
+        $creancesDebut = $this->receivables->totalAsOf($organization, $period->dayBeforeStart(), $store, currency: $currency);
+        $creancesFin = $this->receivables->totalAsOf($organization, $period->end, $store, currency: $currency);
+        $obligationsDebut = $this->receivables->refundObligationAsOf($organization, $period->dayBeforeStart(), $store, $currency);
+        $obligationsFin = $this->receivables->refundObligationAsOf($organization, $period->end, $store, $currency);
 
         // Reconciliation identity: début + facturation - encaissements should
         // equal fin, EXCEPT when a payment landed in this period against an
@@ -64,16 +82,14 @@ class FinanceMonthlyReportService
         // silently forcing the arithmetic to balance, the true gap is exposed
         // explicitly so the report stays traceable instead of a black box.
         $expectedFin = Decimal::subtract(Decimal::add($creancesDebut, $facturation), $netEncaisse);
-        $unapplied = $this->receivables->unappliedPaymentsTotal($organization, $period, $store);
+        $unapplied = $this->receivables->unappliedPaymentsTotal($organization, $period, $store, $currency);
         // The position identity is an issued-document ledger: it nets the invoice-level over-collection, which can differ
         // from what is actually owed back (money paying a complement not invoiced yet, or owed on an unbilled sale).
-        $positionDebut = Decimal::subtract($creancesDebut, $this->receivables->invoiceOverpaymentAsOf($organization, $period->dayBeforeStart(), $store));
-        $positionFin = Decimal::subtract($creancesFin, $this->receivables->invoiceOverpaymentAsOf($organization, $period->end, $store));
+        $positionDebut = Decimal::subtract($creancesDebut, $this->receivables->invoiceOverpaymentAsOf($organization, $period->dayBeforeStart(), $store, currency: $currency));
+        $positionFin = Decimal::subtract($creancesFin, $this->receivables->invoiceOverpaymentAsOf($organization, $period->end, $store, currency: $currency));
         $expectedPositionFin = Decimal::subtract(Decimal::add($positionDebut, $facturation), $netEncaisse);
 
         return [
-            'period' => $period->month,
-            'label' => $period->label(),
             'ventes' => $ventes,
             'ventes_nettes' => $ventesNettes,
             'facturation' => $facturation,
@@ -104,15 +120,16 @@ class FinanceMonthlyReportService
      * THE authoritative "ventes nettes" definition (TTC sales minus issued credit notes of the period). The monthly situation KPI and the
      * customer-finance trend both call it, so identical period / store filters always reconcile.
      */
-    public function ventesNettesTotal(Organization $organization, FinancePeriod $period, ?Store $store): string
+    public function ventesNettesTotal(Organization $organization, FinancePeriod $period, ?Store $store, ?string $currency = null): string
     {
-        return Decimal::subtract($this->ventesTotal($organization, $period, $store), $this->creditNotesTotal($organization, $period, $store));
+        return Decimal::subtract($this->ventesTotal($organization, $period, $store, $currency), $this->creditNotesTotal($organization, $period, $store, $currency));
     }
 
     public function ventesTotal(
         Organization $organization,
         FinancePeriod $period,
-        ?Store $store
+        ?Store $store,
+        ?string $currency = null
     ): string {
         return Decimal::normalize(
             (string) $this->baseQuery(
@@ -133,6 +150,7 @@ class FinanceMonthlyReportService
                     '<',
                     $period->end->copy()->addDay()->toDateString()
                 )
+                ->when($currency, fn ($query) => $query->where('currency_code', $currency))
                 ->sum('total_incl_tax')
         );
     }
@@ -140,13 +158,15 @@ class FinanceMonthlyReportService
     public function facturationTotal(
         Organization $organization,
         FinancePeriod $period,
-        ?Store $store
+        ?Store $store,
+        ?string $currency = null
     ): string {
         return $this->facturationTotalBetween(
             $organization,
             $period->start,
             $period->end,
-            $store
+            $store,
+            $currency
         );
     }
 
@@ -154,7 +174,8 @@ class FinanceMonthlyReportService
         Organization $organization,
         Carbon $start,
         Carbon $end,
-        ?Store $store
+        ?Store $store,
+        ?string $currency = null
     ): string {
         // status = Issued already IS "the current effective invoice": the
         // original is flipped to Superseded in the very same transaction that
@@ -180,6 +201,7 @@ class FinanceMonthlyReportService
                     '<',
                     $end->copy()->addDay()->toDateString()
                 )
+                ->when($currency, fn ($query) => $query->where('currency_code', $currency))
                 ->sum('total_incl_tax')
         );
     }
@@ -187,7 +209,8 @@ class FinanceMonthlyReportService
     public function encaissementsTotal(
         Organization $organization,
         FinancePeriod $period,
-        ?Store $store
+        ?Store $store,
+        ?string $currency = null
     ): string {
         return Decimal::normalize(
             (string) $this->baseQuery(
@@ -206,6 +229,7 @@ class FinanceMonthlyReportService
                     '<',
                     $period->end->copy()->addDay()->toDateString()
                 )
+                ->when($currency, fn ($query) => $query->where('currency_code', $currency))
                 ->sum('amount')
         );
     }
@@ -239,7 +263,8 @@ class FinanceMonthlyReportService
     public function creditNotesTotal(
         Organization $organization,
         FinancePeriod $period,
-        ?Store $store
+        ?Store $store,
+        ?string $currency = null
     ): string {
         return Decimal::normalize(
             (string) $this->baseQuery(
@@ -260,6 +285,7 @@ class FinanceMonthlyReportService
                     '<',
                     $period->end->copy()->addDay()->toDateString()
                 )
+                ->when($currency, fn ($query) => $query->where('currency_code', $currency))
                 ->sum('total_incl_tax')
         );
     }
@@ -267,7 +293,8 @@ class FinanceMonthlyReportService
     public function refundsTotal(
         Organization $organization,
         FinancePeriod $period,
-        ?Store $store
+        ?Store $store,
+        ?string $currency = null
     ): string {
         return Decimal::normalize(
             (string) $this->baseQuery(
@@ -286,6 +313,7 @@ class FinanceMonthlyReportService
                     '<',
                     $period->end->copy()->addDay()->toDateString()
                 )
+                ->when($currency, fn ($query) => $query->where('currency_code', $currency))
                 ->sum('amount')
         );
     }
@@ -313,6 +341,7 @@ class FinanceMonthlyReportService
                 'store_id' => $order->store_id,
                 'total_incl_tax' => (string) $order->total_incl_tax,
                 'returned_total' => $payment['returned'],
+                'currency_code' => $order->currency_code,
                 'net_total' => $payment['commercial_total'],
                 'paid_amount' => $payment['paid'],
                 'remaining_amount' => $payment['remaining'],
@@ -395,6 +424,7 @@ class FinanceMonthlyReportService
                 'tax_total' => (string) $order->tax_total,
                 'total_incl_tax' => (string) $order->total_incl_tax,
                 'payment_status' => $order->payment_status->value,
+                'currency_code' => $order->currency_code,
             ]);
     }
 
@@ -423,6 +453,7 @@ class FinanceMonthlyReportService
                 'payments.payment_date',
                 'payments.method',
                 'payments.amount',
+                'payments.currency_code',
                 'financial_accounts.name as financial_account_name',
                 'sales_orders.order_number',
                 'sales_orders.customer_name',
@@ -437,6 +468,7 @@ class FinanceMonthlyReportService
                 'financial_account' => $row->financial_account_name,
                 'order_number' => $row->order_number,
                 'customer' => $row->customer_company ?: $row->customer_name,
+                'currency_code' => $row->currency_code,
             ]);
     }
 
@@ -458,6 +490,7 @@ class FinanceMonthlyReportService
                 'credit_notes.id as credit_note_id',
                 'credit_notes.credit_note_number',
                 'credit_notes.credit_note_date',
+                'credit_notes.currency_code',
                 'credit_notes.subtotal_excl_tax as document_subtotal_excl_tax',
                 'credit_notes.discount_total as document_discount_total',
                 'credit_notes.tax_total as document_tax_total',
@@ -498,6 +531,7 @@ class FinanceMonthlyReportService
                 'document_ht' => Decimal::subtract((string) $row->document_subtotal_excl_tax, (string) $row->document_discount_total),
                 'document_tax' => Decimal::normalize((string) $row->document_tax_total),
                 'document_ttc' => Decimal::normalize((string) $row->document_total_incl_tax),
+                'currency_code' => $row->currency_code,
             ]);
     }
 
@@ -522,6 +556,7 @@ class FinanceMonthlyReportService
                 'invoices.tax_total',
                 'invoices.total_incl_tax',
                 DB::raw("'+' as effect"),
+                'invoices.currency_code',
             ]);
 
         $creditNotes = DB::table('credit_notes')->whereNull('credit_notes.sandbox_id')
@@ -543,6 +578,7 @@ class FinanceMonthlyReportService
                 'credit_notes.tax_total',
                 'credit_notes.total_incl_tax',
                 DB::raw("'-' as effect"),
+                'credit_notes.currency_code',
             ]);
 
         return $invoices->unionAll($creditNotes)
@@ -563,6 +599,7 @@ class FinanceMonthlyReportService
                     'tax_total' => Decimal::normalize((string) $row->tax_total),
                     'total_incl_tax' => $ttc,
                     'effect' => $row->effect,
+                    'currency_code' => $row->currency_code,
                     'net_amount' => $row->effect === '-' ? Decimal::subtract('0.0000', $ttc) : $ttc,
                 ];
             });
@@ -587,6 +624,7 @@ class FinanceMonthlyReportService
                 'payment_refunds.refund_date',
                 'payment_refunds.method',
                 'payment_refunds.amount',
+                'payment_refunds.currency_code',
                 'payment_refunds.reason',
                 'payments.payment_number',
                 'financial_accounts.name as financial_account_name',
@@ -600,6 +638,7 @@ class FinanceMonthlyReportService
                 'refund_date' => (string) $row->refund_date,
                 'method' => PaymentMethod::from($row->method)->documentLabel(),
                 'amount' => Decimal::normalize((string) $row->amount),
+                'currency_code' => $row->currency_code,
                 'reason' => $row->reason,
                 'payment_number' => $row->payment_number,
                 'financial_account' => trim($row->financial_account_code.' '.$row->financial_account_name),

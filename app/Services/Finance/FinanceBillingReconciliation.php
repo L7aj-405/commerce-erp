@@ -32,10 +32,12 @@ class FinanceBillingReconciliation
      *   by_rate: list<array<string, string>>, lines_gap: array<string, string>, lines_gap_sides: array<string, array<string, string>>
      * }
      */
-    public function build(Organization $organization, FinancePeriod $period, ?Store $store): array
+    public function build(Organization $organization, FinancePeriod $period, ?Store $store, ?string $currency = null): array
     {
-        $gross = $this->totals($this->documents('invoices', 'invoice_date', $organization, $period, $store)->where('invoices.status', InvoiceStatus::Issued->value));
-        $credit = $this->totals($this->documents('credit_notes', 'credit_note_date', $organization, $period, $store)->where('credit_notes.status', 'issued'));
+        $gross = $this->totals($this->documents('invoices', 'invoice_date', $organization, $period, $store)->where('invoices.status', InvoiceStatus::Issued->value)
+            ->when($currency, fn ($q) => $q->where('invoices.currency_code', $currency)));
+        $credit = $this->totals($this->documents('credit_notes', 'credit_note_date', $organization, $period, $store)->where('credit_notes.status', 'issued')
+            ->when($currency, fn ($q) => $q->where('credit_notes.currency_code', $currency)));
 
         $net = [
             'ht' => Decimal::subtract($gross['ht'], $credit['ht']),
@@ -57,7 +59,8 @@ class FinanceBillingReconciliation
                 ->where('credit_notes.credit_note_date', '>=', $period->start->toDateString())->where('credit_notes.credit_note_date', '<', $period->end->copy()->addDay()->toDateString()),
         ];
         foreach ($lines as $side => $query) {
-            $rows = $query->groupBy('l.tax_rate')->selectRaw('l.tax_rate as rate, SUM(l.taxable_amount) as ht, SUM(l.tax_amount) as tva, SUM(l.total_incl_tax) as ttc')->get();
+            $table = $side === 'gross' ? 'invoices' : 'credit_notes';
+            $rows = $query->when($currency, fn ($q) => $q->where("{$table}.currency_code", $currency))->groupBy('l.tax_rate')->selectRaw('l.tax_rate as rate, SUM(l.taxable_amount) as ht, SUM(l.tax_amount) as tva, SUM(l.total_incl_tax) as ttc')->get();
             foreach ($rows as $row) {
                 $key = Decimal::normalize((string) $row->rate);
                 $rates[$key] ??= ['rate' => $key, 'gross_ht' => '0.0000', 'gross_tva' => '0.0000', 'gross_ttc' => '0.0000', 'credit_ht' => '0.0000', 'credit_tva' => '0.0000', 'credit_ttc' => '0.0000'];
@@ -96,6 +99,35 @@ class FinanceBillingReconciliation
                 'ttc' => Decimal::subtract($net['ttc'], $sum('net_ttc')),
             ],
         ];
+    }
+
+    /**
+     * UX-R11: the reconciliation shown by the invoicing page. One currency keeps the historical shape (plus `currency`);
+     * several currencies give `by_currency`, one complete reconciliation each.
+     *
+     * @return array<string, mixed>
+     */
+    public function forPage(Organization $organization, FinancePeriod $period, ?Store $store): array
+    {
+        $reports = $this->buildByCurrency($organization, $period, $store);
+
+        return count($reports) === 1 ? $reports[0] : ['by_currency' => $reports];
+    }
+
+    /**
+     * One reconciliation per document currency of the month (HT / TVA / TTC of different currencies are never added).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function buildByCurrency(Organization $organization, FinancePeriod $period, ?Store $store): array
+    {
+        $reports = [];
+        foreach (CurrencyTotals::of($organization, ['invoices', 'credit_notes']) as $currency) {
+            $reports[$currency] = ['currency' => $currency] + $this->build($organization, $period, $store, $currency);
+        }
+        $busy = array_filter($reports, fn (array $r) => $r['gross']['count'] + $r['credit_notes']['count'] > 0);
+
+        return array_values($busy ?: array_slice($reports, 0, 1, true));
     }
 
     /** @return Builder the issued-document base of the period (production only, same date and store rules as the monthly report) */

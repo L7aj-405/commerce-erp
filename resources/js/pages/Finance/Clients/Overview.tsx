@@ -6,19 +6,19 @@ import { ArrowRightIcon, CircleAlertIcon, ClockAlertIcon, FileTextIcon, HistoryI
 import { SkeletonText } from '@/components/ui/Skeleton';
 import { useI18n } from '@/i18n';
 import ApplicationShell from '@/layouts/ApplicationShell';
-import { formatBusinessDate, formatMoney } from '@/utils/format';
+import { formatBusinessDate, formatMoney, isMoneyPositive, type MoneyValue } from '@/utils/format';
 import { Deferred, Head, Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
 type Balance = { receivable: string; unbilled: string; overdue: string; upcoming: string; undated: string; total: string };
 type WorkCustomer = { customer_id: number; customer: string; overdue: string; total: string };
 type Dashboard = {
-    flows: { sales_ht: string; sales_ttc_net: string; billing_net_ttc: string; collections_gross: string; refunds: string; collections_net: string; receipts_by_currency: Record<string, { gross: string; refunds: string; net: string }> };
-    balances: { as_of: string; kind: FinancePosition['kind']; by_currency: Record<string, Balance>; refund_obligations: string; refund_by_currency: Record<string, string>; multi_currency_customers: number; opening_by_currency: Record<string, string> };
+    flows: { sales_ht: MoneyValue; sales_ttc_net: MoneyValue; billing_net_ttc: MoneyValue; collections_gross: MoneyValue; refunds: MoneyValue; collections_net: MoneyValue; receipts_by_currency: Record<string, { gross: string; refunds: string; net: string }> };
+    balances: { as_of: string; kind: FinancePosition['kind']; by_currency: Record<string, Balance>; refund_obligations: MoneyValue; refund_by_currency: Record<string, string>; multi_currency_customers: number; opening_by_currency: Record<string, string> };
     work: { overdue_customers: Record<string, { count: number; top: WorkCustomer[] }>; undated_customers: Record<string, number>; promises: { open: number; due: number; without_order: number } };
     expected_collections: { by_currency: Record<string, string>; window: string; reference_date: string };
     current_state: { as_of: string; advances: Record<string, string>; pending_instruments: Record<string, string>; credit_alerts: { over_limit: number; blocked: number; with_overdue: number } };
-    trend: { month: string; sales: string; collections: string }[];
+    trend: { currency: string; points: { month: string; sales: string; collections: string }[] }[];
     truncated: boolean;
 };
 type Invoicing = { counts: Record<string, number>; indicators: { currency_code: string; count: number; net: string; outstanding: string }[] };
@@ -239,7 +239,7 @@ export default function FinanceClientsOverview({ organization, period, periodLab
                 <h2 id="home-month" className="text-base font-semibold text-ink">{fill(t('fin.home.month'), { month: periodLabel })}</h2>
                 <p className="mb-3 mt-1 text-[13px] text-ink-muted">{t('fin.home.month.help')}</p>
                 <KpiGroup label={fill(t('fin.home.month'), { month: periodLabel })}>
-                    <Kpi label={t('fin.home.month.netReceipts')} href={to('/finance/clients/encaissements')} hint={Number(dashboard.flows.refunds) > 0 ? `${t('fin.home.month.gross')} ${formatMoney(dashboard.flows.collections_gross)} − ${t('fin.home.month.refunds')} ${formatMoney(dashboard.flows.refunds)}` : undefined}>
+                    <Kpi label={t('fin.home.month.netReceipts')} href={to('/finance/clients/encaissements')} hint={isMoneyPositive(dashboard.flows.refunds) ? `${t('fin.home.month.gross')} ${formatMoney(dashboard.flows.collections_gross)} − ${t('fin.home.month.refunds')} ${formatMoney(dashboard.flows.refunds)}` : undefined}>
                         {Object.keys(dashboard.flows.receipts_by_currency).length > 1
                             ? <MoneyLines strong amounts={Object.entries(dashboard.flows.receipts_by_currency).map(([currency, f]) => ({ currency, value: f.net }))} />
                             : <Amount value={dashboard.flows.collections_net} strong />}
@@ -253,14 +253,19 @@ export default function FinanceClientsOverview({ organization, period, periodLab
                 </KpiGroup>
                 <div className="mt-3">
                     <Disclosure summary={t('fin.home.trend')}>
-                        <div className="surface-card p-4">
-                            <MiniBars
-                                label={t('fin.home.trend')}
-                                labelA={t('fin.home.trend.sales')}
-                                labelB={t('fin.home.trend.receipts')}
-                                format={(v) => formatMoney(v)}
-                                points={dashboard.trend.map((p) => ({ month: p.month, a: p.sales, b: p.collections }))}
-                            />
+                        <div className="surface-card space-y-5 p-4">
+                            {dashboard.trend.map((series) => (
+                                <div key={series.currency}>
+                                    {(dashboard.trend.length > 1 || series.currency !== 'MAD') && <p className="mb-2 text-[13px] font-semibold text-ink">{series.currency}</p>}
+                                    <MiniBars
+                                        label={`${t('fin.home.trend')} ${series.currency}`}
+                                        labelA={t('fin.home.trend.sales')}
+                                        labelB={t('fin.home.trend.receipts')}
+                                        format={(v) => formatMoney(v, series.currency)}
+                                        points={series.points.map((p) => ({ month: p.month, a: p.sales, b: p.collections }))}
+                                    />
+                                </div>
+                            ))}
                         </div>
                     </Disclosure>
                 </div>

@@ -45,11 +45,11 @@ class ExecutiveDashboardTest extends DocumentTestCase
         $this->assertSame(1, $dashboard['primary']['orders']['value']);
         $this->assertDecimalEquals('600.0000', $dashboard['primary']['receivables']['value']);
         $this->assertSame(['paid' => 0, 'partially_paid' => 1, 'unpaid' => 0], $dashboard['charts']['order_states']);
-        $this->assertSame('Produit vedette', $dashboard['charts']['top_products'][0]['label']);
-        $this->assertDecimalEquals('1000.0000', $dashboard['charts']['top_products'][0]['value']);
+        $this->assertSame('Produit vedette', $dashboard['charts']['top_products'][0]['points'][0]['label']);
+        $this->assertDecimalEquals('1000.0000', $dashboard['charts']['top_products'][0]['points'][0]['value']);
 
-        $salesDay = collect($dashboard['charts']['sales_vs_collections'])->firstWhere('date', '2026-10-05');
-        $paymentDay = collect($dashboard['charts']['sales_vs_collections'])->firstWhere('date', '2026-10-10');
+        $salesDay = collect($dashboard['charts']['sales_vs_collections'][0]['points'])->firstWhere('date', '2026-10-05');
+        $paymentDay = collect($dashboard['charts']['sales_vs_collections'][0]['points'])->firstWhere('date', '2026-10-10');
         $this->assertDecimalEquals('1000.0000', $salesDay['sales']);
         $this->assertDecimalEquals('0.0000', $salesDay['collections']);
         $this->assertDecimalEquals('400.0000', $paymentDay['collections']);
@@ -76,7 +76,7 @@ class ExecutiveDashboardTest extends DocumentTestCase
         $this->assertDecimalEquals('500.0000', $dashboard['primary']['receivables']);
         $this->assertSame(1, $dashboard['charts']['receivables']['counts']['partially_paid']);
         $this->assertDecimalEquals('500.0000', $dashboard['charts']['receivables']['amounts']['partially_paid']);
-        $cashDay = collect($dashboard['charts']['cash_flow'])->firstWhere('date', '2026-10-12');
+        $cashDay = collect($dashboard['charts']['cash_flow'][0]['points'])->firstWhere('date', '2026-10-12');
         $this->assertDecimalEquals('250.0000', $cashDay['incoming']);
         $this->assertDecimalEquals('0.0000', $cashDay['outgoing']);
     }
@@ -95,8 +95,8 @@ class ExecutiveDashboardTest extends DocumentTestCase
 
         $this->assertNull($dashboard['primary']['treasury_balance']);
         $this->assertNull($dashboard['primary']['treasury_projected']);
-        $this->assertCount(31, $dashboard['charts']['sales_vs_collections']);
-        $this->assertTrue(collect($dashboard['charts']['sales_vs_collections'])->every(
+        $this->assertCount(31, $dashboard['charts']['sales_vs_collections'][0]['points']);
+        $this->assertTrue(collect($dashboard['charts']['sales_vs_collections'][0]['points'])->every(
             fn (array $row) => Decimal::compare($row['sales'], '0.0000') === 0
                 && Decimal::compare($row['collections'], '0.0000') === 0
         ));
@@ -128,8 +128,8 @@ class ExecutiveDashboardTest extends DocumentTestCase
             FinancePeriod::fromMonth('2026-10'),
             $store,
         );
-        $day = collect($dashboard['charts']['cash_flow'])->firstWhere('date', '2026-10-14');
-        $trendDay = collect($dashboard['charts']['sales_vs_collections'])->firstWhere('date', '2026-10-14');
+        $day = collect($dashboard['charts']['cash_flow'][0]['points'])->firstWhere('date', '2026-10-14');
+        $trendDay = collect($dashboard['charts']['sales_vs_collections'][0]['points'])->firstWhere('date', '2026-10-14');
 
         $this->assertDecimalEquals('200.0000', $day['incoming']);
         $this->assertDecimalEquals('200.0000', $day['outgoing']);

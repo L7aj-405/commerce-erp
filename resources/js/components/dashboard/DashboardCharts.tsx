@@ -91,6 +91,18 @@ type FlowPoint = {
     outgoing: string;
 };
 type RankedPoint = { label: string; value: string };
+/** One series per currency (UX-R11): two currencies never share an axis. */
+export type CurrencySeries<P> = Array<{ currency: string; points: P[] }>;
+
+/** Currencies that have something to plot; a single empty entry when none has, so the panel can show its empty state. */
+export function busySeries<P>(series: CurrencySeries<P>, hasData: (point: P) => boolean): CurrencySeries<P> {
+    const busy = series.filter((s) => s.points.some(hasData));
+
+    return busy.length > 0 ? busy : [series[0] ?? { currency: "MAD", points: [] }];
+}
+
+/** The currency is named in the title as soon as the amounts are not simply in dirhams. */
+export const seriesTitle = (title: string, currency: string, several: boolean) => (several || currency !== "MAD" ? `${title} · ${currency}` : title);
 
 const compactMoney = (value: number, locale: string) =>
     new Intl.NumberFormat(locale, {
@@ -100,7 +112,7 @@ const compactMoney = (value: number, locale: string) =>
 /** Arabic: time/magnitude runs right-to-left and the value axis sits on the right. */
 const isRtlLocale = (locale: string) => locale.startsWith("ar");
 
-const baseOptions = (locale: string): ChartOptions<"line"> => ({
+const baseOptions = (locale: string, currency: string): ChartOptions<"line"> => ({
     responsive: true,
     maintainAspectRatio: false,
     interaction: { mode: "index", intersect: false },
@@ -115,7 +127,7 @@ const baseOptions = (locale: string): ChartOptions<"line"> => ({
             rtl: isRtlLocale(locale),
             callbacks: {
                 label: (item: TooltipItem<"line">) =>
-                    `${item.dataset.label}: ${formatMoney(item.parsed.y)}`,
+                    `${item.dataset.label}: ${formatMoney(item.parsed.y, currency)}`,
             },
         },
     },
@@ -198,7 +210,17 @@ function IconCrown() {
     );
 }
 
-export function SalesCollectionsChart({ points, compact = false }: { points: TrendPoint[]; compact?: boolean }) {
+export function SalesCollectionsChart({ series, compact = false }: { series: CurrencySeries<TrendPoint>; compact?: boolean }) {
+    const shown = busySeries(series, (point) => Number(point.sales) !== 0 || Number(point.collections) !== 0);
+
+    return (
+        <div className="grid min-w-0 gap-3">
+            {shown.map((s) => <SalesCollectionsPanel key={s.currency} points={s.points} currency={s.currency} several={shown.length > 1} compact={compact} />)}
+        </div>
+    );
+}
+
+function SalesCollectionsPanel({ points, currency, several, compact }: { points: TrendPoint[]; currency: string; several: boolean; compact: boolean }) {
     const { locale, t } = useI18n();
     const colors = useChartPalette();
     const intlLocale = locale === "ar" ? "ar-MA" : "fr-FR";
@@ -207,7 +229,7 @@ export function SalesCollectionsChart({ points, compact = false }: { points: Tre
     );
     return (
         <ChartPanel
-            title={t("finance.salesCollectionsTrend")}
+            title={seriesTitle(t("finance.salesCollectionsTrend"), currency, several)}
             description={t("finance.salesCollectionsSemantics")}
             empty={empty}
             emptyLabel={t("finance.noSalesCollections")}
@@ -251,7 +273,7 @@ export function SalesCollectionsChart({ points, compact = false }: { points: Tre
                             },
                         ],
                     }}
-                    options={baseOptions(intlLocale)}
+                    options={baseOptions(intlLocale, currency)}
                 />
             </div>
         </ChartPanel>
@@ -334,7 +356,9 @@ export function RankedMoneyChart({
     emptyLabel,
     emptyHelp,
     compact = false,
+    currency = "MAD",
 }: {
+    currency?: string;
     title: string;
     description?: string;
     points: RankedPoint[];
@@ -384,7 +408,7 @@ export function RankedMoneyChart({
                             tooltip: {
                                 rtl: isRtlLocale(intlLocale),
                                 callbacks: {
-                                    label: (item) => formatMoney(item.parsed.x),
+                                    label: (item) => formatMoney(item.parsed.x, currency),
                                 },
                             },
                         },
@@ -406,7 +430,17 @@ export function RankedMoneyChart({
     );
 }
 
-export function CashFlowChart({ points }: { points: FlowPoint[] }) {
+export function CashFlowChart({ series }: { series: CurrencySeries<FlowPoint> }) {
+    const shown = busySeries(series, (point) => Number(point.incoming) !== 0 || Number(point.outgoing) !== 0);
+
+    return (
+        <div className="grid min-w-0 content-start gap-5">
+            {shown.map((s) => <CashFlowPanel key={s.currency} points={s.points} currency={s.currency} several={shown.length > 1} />)}
+        </div>
+    );
+}
+
+function CashFlowPanel({ points, currency, several }: { points: FlowPoint[]; currency: string; several: boolean }) {
     const { locale, t } = useI18n();
     const colors = useChartPalette();
     const intlLocale = locale === "ar" ? "ar-MA" : "fr-FR";
@@ -415,7 +449,7 @@ export function CashFlowChart({ points }: { points: FlowPoint[] }) {
     );
     return (
         <ChartPanel
-            title={t("finance.cashFlow")}
+            title={seriesTitle(t("finance.cashFlow"), currency, several)}
             description={t("finance.actualMovements")}
             empty={empty}
             emptyLabel={t("finance.noCashMovement")}
@@ -457,7 +491,7 @@ export function CashFlowChart({ points }: { points: FlowPoint[] }) {
                                 rtl: locale === "ar",
                                 callbacks: {
                                     label: (item) =>
-                                        `${item.dataset.label}: ${formatMoney(item.parsed.y)}`,
+                                        `${item.dataset.label}: ${formatMoney(item.parsed.y, currency)}`,
                                 },
                             },
                         },

@@ -71,8 +71,8 @@ class FinanceJournalController extends Controller
         $filters = $this->filters($request);
         $events = $journal->events($organization, $period, $store, $filters)->values();
         $audit->record('finance_clients.journal_exported', $request->user(), $organization, $store, null, newValues: ['format' => $format, 'month' => $period->month, 'filters' => $filters, 'row_count' => $events->count()]);
-        $headers = ['Date', 'Type', 'Numéro', 'Référence', 'Client', 'Montant', 'Sens', 'Informatif'];
-        $lines = $events->map(fn (array $e) => [$e['date'], $e['label'], $e['number'], $e['reference'], $e['customer'], $e['amount'], $e['negative'] ? '-' : '+', ($e['informational'] ?? false) ? 'oui' : 'non']);
+        $headers = ['Date', 'Type', 'Numéro', 'Référence', 'Client', 'Montant', 'Sens', 'Informatif', 'Devise'];
+        $lines = $events->map(fn (array $e) => [$e['date'], $e['label'], $e['number'], $e['reference'], $e['customer'], $e['amount'], $e['negative'] ? '-' : '+', ($e['informational'] ?? false) ? 'oui' : 'non', $e['currency_code']]);
         $name = 'journal-clients-'.$period->month;
 
         return $format === 'csv' ? TabularExport::csv($name, $headers, $lines) : TabularExport::xlsx($name, 'Journal clients', $headers, $lines, [5]);

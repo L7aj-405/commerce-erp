@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/StatusBadge';
 import { TablePager, TableShell } from '@/components/ui/TableShell';
 import { useI18n } from '@/i18n';
 import type { SharedPageProps } from '@/types/app';
-import { formatBusinessDate, formatMoney } from '@/utils/format';
+import { formatBusinessDate, formatMoney, type MoneyValue } from '@/utils/format';
 import { Link, router, usePage } from '@inertiajs/react';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -64,7 +64,7 @@ function Kpi({ icon, label, value, helper, tone }: { icon: ReactNode; label: str
  * every figure is a sum of the dated portions of the authoritative order exposure. Search, status, sort and view are server-side and
  * live in the URL; the Finance context (month, store, position date) is carried untouched.
  */
-export default function ReceivablesRegister({ queue, orders, asOf, path, total }: { queue: Queue; orders: Page<QueueRow>; asOf: string; path: string; total: string }) {
+export default function ReceivablesRegister({ queue, orders, asOf, path, total }: { queue: Queue; orders: Page<QueueRow>; asOf: string; path: string; total: MoneyValue }) {
     const { t } = useI18n();
     const current = usePage().url;
     const permissions = usePage<SharedPageProps>().props.tenant.permissions;

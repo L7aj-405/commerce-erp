@@ -17,7 +17,7 @@ import { MoneyLines } from '@/components/finance/FinanceUi';
 import { ProgressBar } from '@/components/ui/FinanceVisuals';
 import { useI18n } from '@/i18n';
 import ApplicationShell from '@/layouts/ApplicationShell';
-import { formatBusinessDate, formatMoney } from '@/utils/format';
+import { formatBusinessDate, formatMoney, type MoneyValue } from '@/utils/format';
 import { filterParams, type PdfLayout, type RegisterFilters } from '@/utils/invoiceRegister';
 import { unbilledParams, type UnbilledFilters } from '@/utils/unbilledRegister';
 import { Head, Link, router, usePage } from '@inertiajs/react';
@@ -41,6 +41,7 @@ type InvoiceRow = {
     net_excl_tax?: string;
     subtotal_excl_tax?: string;
     tax_total?: string;
+    currency_code?: string;
     due_date?: string | null;
     is_overdue?: boolean;
 };
@@ -57,7 +58,7 @@ type Props = {
     filters: RegisterFilters;
     can: { export: boolean };
     pdfLayout: PdfLayout;
-    summary?: { gross: string; credit_notes: string; net: string };
+    summary?: { gross: MoneyValue; credit_notes: MoneyValue; net: MoneyValue };
     reconciliation: Reconciliation;
     reconciliationOpen: boolean;
     creditNotes?: { data: CreditNoteRow[]; links: LinkData[]; total: number; from?: number | null; to?: number | null } | null;
@@ -122,7 +123,7 @@ export default function FinanceFacturation({ organization, period, periodLabel, 
     );
     const settlement = (invoice: InvoiceRow) => invoice.settlement_status ?? invoice.status;
     const badge = (invoice: InvoiceRow) => (settlement(invoice) === 'settled_by_credit_note' || settlement(invoice) === 'settled_mixed' ? 'paid' : invoice.status);
-    const htTitle = (invoice: InvoiceRow) => (invoice.subtotal_excl_tax && invoice.discount_total !== undefined ? t('p3.inv.htDetail').replace('{gross}', formatMoney(invoice.subtotal_excl_tax)).replace('{discount}', formatMoney(invoice.discount_total)) : undefined);
+    const htTitle = (invoice: InvoiceRow) => (invoice.subtotal_excl_tax && invoice.discount_total !== undefined ? t('p3.inv.htDetail').replace('{gross}', formatMoney(invoice.subtotal_excl_tax, invoice.currency_code)).replace('{discount}', formatMoney(invoice.discount_total, invoice.currency_code)) : undefined);
     const filtered = Object.keys(filterParams(filters)).some((key) => key !== 'date_type') || filters.date_type === 'due';
     const emptyTitle = filtered ? t('fir.empty') : t('finance.billing.empty');
     const resetFilters = () => router.get(path, { section, month: period, ...(storeId ? { store_id: storeId } : {}) }, { preserveState: true, preserveScroll: true });
@@ -205,13 +206,13 @@ export default function FinanceFacturation({ organization, period, periodLabel, 
                                 </td>
                                 <td className="max-w-56 px-3 py-2.5"><bdi className="block truncate">{invoice.customer_company || invoice.customer_name || '—'}</bdi></td>
                                 {show('due') && <td className={`whitespace-nowrap px-3 py-2.5 ${invoice.is_overdue ? 'text-danger' : 'text-ink-muted'}`}>{formatBusinessDate(invoice.due_date)}{invoice.is_overdue && <span className="block text-[12px]">{t('fc2.col.overdue')}</span>}</td>}
-                                {show('htnet') && <td className="num px-3 py-2.5" dir="ltr" title={htTitle(invoice)}>{invoice.net_excl_tax ? formatMoney(invoice.net_excl_tax) : '—'}</td>}
-                                {show('tva') && <td className="num px-3 py-2.5" dir="ltr">{invoice.tax_total ? formatMoney(invoice.tax_total) : '—'}</td>}
-                                {show('gross') && <td className="num px-3 py-2.5" dir="ltr">{formatMoney(invoice.total_incl_tax)}</td>}
+                                {show('htnet') && <td className="num px-3 py-2.5" dir="ltr" title={htTitle(invoice)}>{invoice.net_excl_tax ? formatMoney(invoice.net_excl_tax, invoice.currency_code) : '—'}</td>}
+                                {show('tva') && <td className="num px-3 py-2.5" dir="ltr">{invoice.tax_total ? formatMoney(invoice.tax_total, invoice.currency_code) : '—'}</td>}
+                                {show('gross') && <td className="num px-3 py-2.5" dir="ltr">{formatMoney(invoice.total_incl_tax, invoice.currency_code)}</td>}
                                 {show('credits') && <td className="num px-3 py-2.5 text-danger" dir="ltr">{deduction(invoice.credited_amount)}</td>}
-                                <td className="num px-3 py-2.5 font-medium" dir="ltr">{formatMoney(invoice.net_total_incl_tax)}</td>
-                                {show('collected') && <td className="num px-3 py-2.5 text-ink-muted" dir="ltr">{formatMoney(invoice.paid_amount)}</td>}
-                                <td className={`num px-3 py-2.5 font-semibold ${Number(invoice.outstanding) > 0 ? 'text-ink' : 'text-ink-faint'}`} dir="ltr">{formatMoney(invoice.outstanding)}{multi(invoice) && <span className="block text-[11px] font-normal text-warning" title={t('ux21.col.multiHelp')}>{t('ux21.col.multi')}</span>}<span className="mt-1 block w-36 text-start font-normal">{progress(invoice)}</span></td>
+                                <td className="num px-3 py-2.5 font-medium" dir="ltr">{formatMoney(invoice.net_total_incl_tax, invoice.currency_code)}</td>
+                                {show('collected') && <td className="num px-3 py-2.5 text-ink-muted" dir="ltr">{formatMoney(invoice.paid_amount, invoice.currency_code)}</td>}
+                                <td className={`num px-3 py-2.5 font-semibold ${Number(invoice.outstanding) > 0 ? 'text-ink' : 'text-ink-faint'}`} dir="ltr">{formatMoney(invoice.outstanding, invoice.currency_code)}{multi(invoice) && <span className="block text-[11px] font-normal text-warning" title={t('ux21.col.multiHelp')}>{t('ux21.col.multi')}</span>}<span className="mt-1 block w-36 text-start font-normal">{progress(invoice)}</span></td>
                                 <td className="px-3 py-2.5 text-ink-muted">
                                     <StatusBadge status={badge(invoice)}>{statusLabel(settlement(invoice))}</StatusBadge>
                                     {invoice.status === 'paid' && invoice.fully_paid_at && (
@@ -258,15 +259,15 @@ export default function FinanceFacturation({ organization, period, periodLabel, 
                                     </div>
                                     <div className="min-w-0">
                                         <dt className="text-ink-faint">{t('ux21.col.netTtc')}</dt>
-                                        <dd className="font-medium text-ink">{formatMoney(invoice.net_total_incl_tax)}{Number(invoice.credited_amount) !== 0 && <span className="block text-[12px] font-normal text-ink-muted">{formatMoney(invoice.total_incl_tax)} · {deduction(invoice.credited_amount)}</span>}</dd>
+                                        <dd className="font-medium text-ink">{formatMoney(invoice.net_total_incl_tax, invoice.currency_code)}{Number(invoice.credited_amount) !== 0 && <span className="block text-[12px] font-normal text-ink-muted">{formatMoney(invoice.total_incl_tax, invoice.currency_code)} · {deduction(invoice.credited_amount)}</span>}</dd>
                                     </div>
                                     <div className="min-w-0">
                                         <dt className="text-ink-faint">{t('ux21.col.collected')}</dt>
-                                        <dd className="text-ink-muted">{formatMoney(invoice.paid_amount)}</dd>
+                                        <dd className="text-ink-muted">{formatMoney(invoice.paid_amount, invoice.currency_code)}</dd>
                                     </div>
                                     <div className="min-w-0">
                                         <dt className="text-ink-faint">{t('ux21.col.remaining')}</dt>
-                                        <dd className="font-medium text-ink">{formatMoney(invoice.outstanding)}{multi(invoice) && <span className="block text-[11px] font-normal text-warning">{t('ux21.col.multi')}</span>}</dd>
+                                        <dd className="font-medium text-ink">{formatMoney(invoice.outstanding, invoice.currency_code)}{multi(invoice) && <span className="block text-[11px] font-normal text-warning">{t('ux21.col.multi')}</span>}</dd>
                                     </div>
                                 </dl>
                             </li>

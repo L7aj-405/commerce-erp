@@ -103,7 +103,7 @@ class FinanceCaEncaisseFullPackageExport
                     $this->addFile($zip, $this->writeTemp($workingDir, $pdf['bytes'], 'pdf', $tempFiles), $pdfName);
                     unset($pdf);
                     $manifestRows[] = ['Facture', (string) $invoice->invoice_number, $invoice->invoice_date->toDateString(), $scope === 'issued' ? 'Émis dans le mois' : 'Référencé hors mois',
-                        trim($invoice->customer_company ?: $invoice->customer_name ?: '') ?: '—', (string) $invoice->total_incl_tax, $pdfName];
+                        trim($invoice->customer_company ?: $invoice->customer_name ?: '') ?: '—', (string) $invoice->total_incl_tax, $pdfName, $invoice->currency_code];
                 }
 
                 if (! $wants('invoices_excel')) {
@@ -122,7 +122,7 @@ class FinanceCaEncaisseFullPackageExport
                 $this->addFile($zip, $this->writeTemp($workingDir, $creditPdf['bytes'], 'pdf', $tempFiles), $creditPdfName);
                 unset($creditPdf);
                 $manifestRows[] = ['Avoir', (string) $creditNote->credit_note_number, $creditNote->credit_note_date->toDateString(), $scope === 'issued' ? 'Émis dans le mois' : 'Référencé hors mois',
-                    'Facture '.($creditNote->invoice?->invoice_number ?? '—'), (string) $creditNote->total_incl_tax, $creditPdfName];
+                    'Facture '.($creditNote->invoice?->invoice_number ?? '—'), (string) $creditNote->total_incl_tax, $creditPdfName, $creditNote->currency_code];
             }
 
             $totals = $this->register->totals($organization, $period, $store);
@@ -173,7 +173,7 @@ class FinanceCaEncaisseFullPackageExport
     {
         $handle = fopen('php://temp', 'r+');
         fwrite($handle, "\xEF\xBB\xBF");
-        fputcsv($handle, ['Type', 'Numéro', 'Date', 'Portée', 'Client / référence', 'Total TTC', 'Fichier'], ';');
+        fputcsv($handle, ['Type', 'Numéro', 'Date', 'Portée', 'Client / référence', 'Total TTC', 'Fichier', 'Devise'], ';');
         foreach ($rows as $row) {
             fputcsv($handle, SpreadsheetSafeText::row($row), ';');
         }

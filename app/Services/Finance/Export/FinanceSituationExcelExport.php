@@ -4,6 +4,7 @@ namespace App\Services\Finance\Export;
 
 use App\Models\Organization;
 use App\Models\Store;
+use App\Services\Finance\CurrencyTotals;
 use App\Services\Finance\FinanceMonthlyReportService;
 use App\Services\Finance\FinancePeriod;
 use App\Services\Finance\FinanceReceivablesService;
@@ -37,6 +38,8 @@ class FinanceSituationExcelExport
         $writer = new Writer;
         $writer->openToFile($tempPath);
 
+        // UX-R11: a « Devise » column is appended to every register as soon as records are not all in the platform currency.
+        $this->withCurrency = CurrencyTotals::of($organization) !== [CurrencyTotals::platformCurrency()];
         $this->writeSituationSheet($writer, $organization, $period, $store);
         $this->writeVentesSheet($writer, $organization, $period, $store);
         $this->writeDocumentsSheet($writer, $organization, $period, $store);
@@ -51,6 +54,14 @@ class FinanceSituationExcelExport
         @unlink($tempPath);
 
         return $bytes === false ? '' : $bytes;
+    }
+
+    private bool $withCurrency = false;
+
+    /** @param list<mixed> $values @return list<mixed> */
+    private function line(array $values, ?string $currency): array
+    {
+        return $this->withCurrency ? [...$values, $currency] : $values;
     }
 
     private function headerStyle(): Style
@@ -77,30 +88,33 @@ class FinanceSituationExcelExport
         $writer->addRow(Row::fromValues(['Généré le', now()->format('d/m/Y H:i')]));
         $writer->addRow(Row::fromValues([]));
 
-        $writer->addRow(Row::fromValues(['Indicateur', 'Montant TTC'], $this->headerStyle()));
-        $writer->addRow(Row::fromValues(['Ventes brutes (sale_date)', $this->amount($situation['ventes'])]));
-        $writer->addRow(Row::fromValues(['Ventes nettes (ventes brutes - avoirs de la période)', $this->amount($situation['ventes_nettes'])]));
-        $writer->addRow(Row::fromValues(['Facturation brute (invoice_date)', $this->amount($situation['facturation_brute'])]));
-        $writer->addRow(Row::fromValues(['Avoirs émis (credit_note_date)', $this->amount($situation['avoirs'])]));
-        $writer->addRow(Row::fromValues(['Facturation nette', $this->amount($situation['facturation'])]));
-        $writer->addRow(Row::fromValues(['Encaissements (payment_date)', $this->amount($situation['encaissements'])]));
-        $writer->addRow(Row::fromValues(['Remboursements (refund_date)', $this->amount($situation['remboursements'])]));
-        $writer->addRow(Row::fromValues(['Net encaissé', $this->amount($situation['net_encaisse'])]));
-        $writer->addRow(Row::fromValues(['Obligations de remboursement', $this->amount($situation['obligations_remboursement'])]));
-        $writer->addRow(Row::fromValues([]));
-        $writer->addRow(Row::fromValues(['Réconciliation créances', ''], $this->headerStyle()));
-        $writer->addRow(Row::fromValues(['Créances début de période', $this->amount($situation['creances_debut'])]));
-        $writer->addRow(Row::fromValues(['+ Facturation nette', $this->amount($situation['facturation'])]));
-        $writer->addRow(Row::fromValues(['- Encaissements nets', $this->amount($situation['net_encaisse'])]));
-        $writer->addRow(Row::fromValues(['= Créances fin de période (attendu)', $this->amount($situation['reconciliation']['expected_fin'])]));
-        $writer->addRow(Row::fromValues(['Créances fin de période (calculée)', $this->amount($situation['creances_fin'])]));
-        $writer->addRow(Row::fromValues(['Obligations de remboursement fin de période (factures et ventes non facturées)', $this->amount($situation['obligations_remboursement'])]));
-        $writer->addRow(Row::fromValues(['Position nette client fin de période', $this->amount($situation['position_nette_fin'])]));
-        if (Decimal::compare($situation['reconciliation']['variance'], '0.0000') !== 0) {
-            $writer->addRow(Row::fromValues([
-                'Écart (paiements sur commandes non encore facturées)',
-                $this->amount($situation['reconciliation']['unapplied_payments']),
-            ]));
+        foreach ($situation['by_currency'] as $currency => $figures) {
+            $writer->addRow(Row::fromValues(['Indicateur', $this->withCurrency ? 'Montant TTC ('.$currency.')' : 'Montant TTC'], $this->headerStyle()));
+            $writer->addRow(Row::fromValues(['Ventes brutes (sale_date)', $this->amount($figures['ventes'])]));
+            $writer->addRow(Row::fromValues(['Ventes nettes (ventes brutes - avoirs de la période)', $this->amount($figures['ventes_nettes'])]));
+            $writer->addRow(Row::fromValues(['Facturation brute (invoice_date)', $this->amount($figures['facturation_brute'])]));
+            $writer->addRow(Row::fromValues(['Avoirs émis (credit_note_date)', $this->amount($figures['avoirs'])]));
+            $writer->addRow(Row::fromValues(['Facturation nette', $this->amount($figures['facturation'])]));
+            $writer->addRow(Row::fromValues(['Encaissements (payment_date)', $this->amount($figures['encaissements'])]));
+            $writer->addRow(Row::fromValues(['Remboursements (refund_date)', $this->amount($figures['remboursements'])]));
+            $writer->addRow(Row::fromValues(['Net encaissé', $this->amount($figures['net_encaisse'])]));
+            $writer->addRow(Row::fromValues(['Obligations de remboursement', $this->amount($figures['obligations_remboursement'])]));
+            $writer->addRow(Row::fromValues([]));
+            $writer->addRow(Row::fromValues(['Réconciliation créances', ''], $this->headerStyle()));
+            $writer->addRow(Row::fromValues(['Créances début de période', $this->amount($figures['creances_debut'])]));
+            $writer->addRow(Row::fromValues(['+ Facturation nette', $this->amount($figures['facturation'])]));
+            $writer->addRow(Row::fromValues(['- Encaissements nets', $this->amount($figures['net_encaisse'])]));
+            $writer->addRow(Row::fromValues(['= Créances fin de période (attendu)', $this->amount($figures['reconciliation']['expected_fin'])]));
+            $writer->addRow(Row::fromValues(['Créances fin de période (calculée)', $this->amount($figures['creances_fin'])]));
+            $writer->addRow(Row::fromValues(['Obligations de remboursement fin de période (factures et ventes non facturées)', $this->amount($figures['obligations_remboursement'])]));
+            $writer->addRow(Row::fromValues(['Position nette client fin de période', $this->amount($figures['position_nette_fin'])]));
+            if (Decimal::compare($figures['reconciliation']['variance'], '0.0000') !== 0) {
+                $writer->addRow(Row::fromValues([
+                    'Écart (paiements sur commandes non encore facturées)',
+                    $this->amount($figures['reconciliation']['unapplied_payments']),
+                ]));
+            }
+            $writer->addRow(Row::fromValues([]));
         }
     }
 
@@ -110,12 +124,12 @@ class FinanceSituationExcelExport
         $sheet->setName('Ventes');
 
         $writer->addRow(Row::fromValues(
-            ['N° commande', 'Date de vente', 'Client', 'Total HT', 'TVA', 'Total TTC', 'Statut paiement'],
+            $this->line(['N° commande', 'Date de vente', 'Client', 'Total HT', 'TVA', 'Total TTC', 'Statut paiement'], 'Devise'),
             $this->headerStyle(),
         ));
 
         foreach ($this->report->ventesCursor($organization, $period, $store) as $row) {
-            $writer->addRow(Row::fromValues([
+            $writer->addRow(Row::fromValues($this->line([
                 $row['order_number'],
                 $row['sale_date'],
                 $row['customer'],
@@ -123,7 +137,7 @@ class FinanceSituationExcelExport
                 $this->amount($row['tax_total']),
                 $this->amount($row['total_incl_tax']),
                 $this->paymentStatusLabel($row['payment_status']),
-            ]));
+            ], $row['currency_code'])));
         }
     }
 
@@ -133,12 +147,12 @@ class FinanceSituationExcelExport
         $sheet->setName('Encaissements');
 
         $writer->addRow(Row::fromValues(
-            ['N° paiement', 'Date', 'Mode', 'Montant', 'Compte financier', 'N° commande', 'Client'],
+            $this->line(['N° paiement', 'Date', 'Mode', 'Montant', 'Compte financier', 'N° commande', 'Client'], 'Devise'),
             $this->headerStyle(),
         ));
 
         foreach ($this->report->encaissementsCursor($organization, $period, $store) as $row) {
-            $writer->addRow(Row::fromValues([
+            $writer->addRow(Row::fromValues($this->line([
                 $row['payment_number'],
                 $row['payment_date'],
                 $row['method'],
@@ -146,7 +160,7 @@ class FinanceSituationExcelExport
                 $row['financial_account'] ?? '—',
                 $row['order_number'] ?? '—',
                 $row['customer'] ?? '—',
-            ]));
+            ], $row['currency_code'])));
         }
     }
 
@@ -154,18 +168,18 @@ class FinanceSituationExcelExport
     {
         $sheet = $writer->addNewSheetAndMakeItCurrent();
         $sheet->setName('Documents');
-        $writer->addRow(Row::fromValues([
+        $writer->addRow(Row::fromValues($this->line([
             'Type document', 'N° document', 'Date', 'Client', 'Commande', 'Facture d’origine',
             'HT net', 'TVA', 'TTC', 'Effet', 'Montant net signé',
-        ], $this->headerStyle()));
+        ], 'Devise'), $this->headerStyle()));
 
         foreach ($this->report->accountingDocumentsCursor($organization, $period, $store) as $row) {
-            $writer->addRow(Row::fromValues([
+            $writer->addRow(Row::fromValues($this->line([
                 $row['document_type'], $row['document_number'], $row['document_date'], $row['customer'] ?: '—',
                 $row['order_number'], $row['original_invoice_number'] ?: '—', $this->amount($row['net_ht']),
                 $this->amount($row['tax_total']), $this->amount($row['total_incl_tax']), $row['effect'],
                 $this->amount($row['net_amount']),
-            ]));
+            ], $row['currency_code'])));
         }
     }
 
@@ -175,12 +189,12 @@ class FinanceSituationExcelExport
         $sheet->setName('Créances');
 
         $writer->addRow(Row::fromValues(
-            ['N° facture', 'Date facture', 'Client', 'Total HT', 'TVA', 'Total TTC', 'Payé', 'Solde', 'Statut'],
+            $this->line(['N° facture', 'Date facture', 'Client', 'Total HT', 'TVA', 'Total TTC', 'Payé', 'Solde', 'Statut'], 'Devise'),
             $this->headerStyle(),
         ));
 
         foreach ($this->receivables->cursorAsOf($organization, $period->end, $store) as $row) {
-            $writer->addRow(Row::fromValues([
+            $writer->addRow(Row::fromValues($this->line([
                 $row['invoice_number'] ?? '—',
                 $row['invoice_date'],
                 trim(($row['customer_company'] ?: $row['customer_name']) ?: '') ?: '—',
@@ -190,7 +204,7 @@ class FinanceSituationExcelExport
                 $this->amount($row['paid_amount']),
                 $this->amount($row['outstanding']),
                 $this->receivableStatusLabel($row['status']),
-            ]));
+            ], $row['currency_code'])));
         }
     }
 
@@ -198,16 +212,16 @@ class FinanceSituationExcelExport
     {
         $sheet = $writer->addNewSheetAndMakeItCurrent();
         $sheet->setName('Avoirs');
-        $writer->addRow(Row::fromValues([
+        $writer->addRow(Row::fromValues($this->line([
             'N° avoir', 'Date avoir', 'Facture d’origine', 'Version', 'Commande', 'Client', 'Qté', 'Référence', 'SKU',
             'Désignation', 'Variante', 'HT ligne', 'Remise ligne', 'Taux TVA', 'TVA ligne', 'TTC ligne',
             'Total HT document', 'Total TVA document', 'Total TTC document',
-        ], $this->headerStyle()));
+        ], 'Devise'), $this->headerStyle()));
 
         $lastCreditNoteId = null;
         foreach ($this->report->creditNotesCursor($organization, $period, $store) as $row) {
             $firstDocumentRow = $lastCreditNoteId !== $row['credit_note_id'];
-            $writer->addRow(Row::fromValues([
+            $writer->addRow(Row::fromValues($this->line([
                 $row['credit_note_number'], $row['credit_note_date'], $row['invoice_number'], $row['invoice_version'],
                 $row['order_number'], $row['customer'] ?: '—', $this->amount($row['quantity']), $row['reference'], $row['sku'],
                 $row['description'], $row['variant'], $this->amount($row['line_ht']), $this->amount($row['line_discount']),
@@ -215,7 +229,7 @@ class FinanceSituationExcelExport
                 $firstDocumentRow ? $this->amount($row['document_ht']) : null,
                 $firstDocumentRow ? $this->amount($row['document_tax']) : null,
                 $firstDocumentRow ? $this->amount($row['document_ttc']) : null,
-            ]));
+            ], $row['currency_code'])));
             $lastCreditNoteId = $row['credit_note_id'];
         }
     }
@@ -224,16 +238,16 @@ class FinanceSituationExcelExport
     {
         $sheet = $writer->addNewSheetAndMakeItCurrent();
         $sheet->setName('Remboursements');
-        $writer->addRow(Row::fromValues([
+        $writer->addRow(Row::fromValues($this->line([
             'N° remboursement', 'Date', 'Montant', 'Mode', 'Compte financier', 'Paiement source', 'Commande', 'Retour', 'Client', 'Motif',
-        ], $this->headerStyle()));
+        ], 'Devise'), $this->headerStyle()));
 
         foreach ($this->report->refundsCursor($organization, $period, $store) as $row) {
-            $writer->addRow(Row::fromValues([
+            $writer->addRow(Row::fromValues($this->line([
                 $row['refund_number'], $row['refund_date'], $this->amount($row['amount']), $row['method'],
                 $row['financial_account'], $row['payment_number'], $row['order_number'], $row['return_number'] ?: '—',
                 $row['customer'] ?: '—', $row['reason'],
-            ]));
+            ], $row['currency_code'])));
         }
     }
 

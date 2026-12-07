@@ -16,6 +16,7 @@ type Order = {
     total_incl_tax: string;
     returned_total: string;
     net_total: string;
+    currency_code: string;
     paid_amount: string;
     remaining_amount: string;
     payment_status: string;
@@ -68,11 +69,11 @@ export default function FinanceVentes({ organization, period, periodLabel, store
                                         </td>
                                         <td className="px-4 py-2.5 text-ink-muted">{order.sale_date}</td>
                                         <td className="px-4 py-2.5">{order.customer}</td>
-                                        <td className="num px-4 py-2.5" dir="ltr">{formatMoney(order.total_incl_tax)}</td>
-                                        <td className="num px-4 py-2.5 text-danger" dir="ltr">-{formatMoney(order.returned_total)}</td>
-                                        <td className="num px-4 py-2.5 font-medium" dir="ltr">{formatMoney(order.net_total)}</td>
-                                        <td className="num px-4 py-2.5 text-ink-muted" dir="ltr">{formatMoney(order.paid_amount)}</td>
-                                        <td className="num px-4 py-2.5 font-medium" dir="ltr">{formatMoney(order.remaining_amount)}</td>
+                                        <td className="num px-4 py-2.5" dir="ltr">{formatMoney(order.total_incl_tax, order.currency_code)}</td>
+                                        <td className="num px-4 py-2.5 text-danger" dir="ltr">-{formatMoney(order.returned_total, order.currency_code)}</td>
+                                        <td className="num px-4 py-2.5 font-medium" dir="ltr">{formatMoney(order.net_total, order.currency_code)}</td>
+                                        <td className="num px-4 py-2.5 text-ink-muted" dir="ltr">{formatMoney(order.paid_amount, order.currency_code)}</td>
+                                        <td className="num px-4 py-2.5 font-medium" dir="ltr">{formatMoney(order.remaining_amount, order.currency_code)}</td>
                                         <td className="px-4 py-2.5 text-ink-muted">{label(paymentStatusLabel, order.payment_status)}</td>
                                     </tr>
                                 ))}
@@ -96,16 +97,16 @@ export default function FinanceVentes({ organization, period, periodLabel, store
                                         </Link>
                                         <p className="truncate text-[13px] text-ink-muted">{order.customer}</p>
                                     </div>
-                                    <div className="metric-value shrink-0 text-end" dir="ltr"><p className="text-sm font-semibold text-ink">{formatMoney(order.net_total)}</p><p className="text-[11px] text-ink-muted">{t('finance.sales.gross')} {formatMoney(order.total_incl_tax)} · {t('sales.orders.returns')} -{formatMoney(order.returned_total)}</p></div>
+                                    <div className="metric-value shrink-0 text-end" dir="ltr"><p className="text-sm font-semibold text-ink">{formatMoney(order.net_total, order.currency_code)}</p><p className="text-[11px] text-ink-muted">{t('finance.sales.gross')} {formatMoney(order.total_incl_tax, order.currency_code)} · {t('sales.orders.returns')} -{formatMoney(order.returned_total, order.currency_code)}</p></div>
                                 </div>
                                 <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[13px]">
                                     <div className="min-w-0">
                                         <dt className="text-ink-faint">{t('finance.sales.collected')}</dt>
-                                        <dd className="font-medium text-ink">{formatMoney(order.paid_amount)}</dd>
+                                        <dd className="font-medium text-ink">{formatMoney(order.paid_amount, order.currency_code)}</dd>
                                     </div>
                                     <div className="min-w-0">
                                         <dt className="text-ink-faint">{t('finance.sales.remaining')}</dt>
-                                        <dd className="font-medium text-ink">{formatMoney(order.remaining_amount)}</dd>
+                                        <dd className="font-medium text-ink">{formatMoney(order.remaining_amount, order.currency_code)}</dd>
                                     </div>
                                     <div className="min-w-0">
                                         <dt className="text-ink-faint">{t('finance.sales.saleDate')}</dt>

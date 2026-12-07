@@ -57,7 +57,6 @@ final class CustomerFinanceDashboard
         $orgId = $organization->getKey();
         $situation = $this->report->situation($organization, $period, $store);
         $aging = $this->aging->build($organization, $store, $position->date);
-        $refundObligations = $this->receivables->refundObligationAsOf($organization, $position->date, $store);
         // Operational forecast: anchored on the organization's current business date (shown on the page), never on a reporting month.
         $today = BusinessTime::today($organization);
         $forecast = $this->forecast->build($organization, $store, Carbon::parse($today));
@@ -67,6 +66,7 @@ final class CustomerFinanceDashboard
             $balances[$currency] = ['receivable' => $t['receivable'], 'unbilled' => $t['unbilled'], 'overdue' => $t['overdue'], 'upcoming' => $t['not_due'], 'undated' => $t['undated'], 'total' => $t['total']];
         }
         $refundByCurrency = $this->receivables->refundObligationByCurrencyAsOf($organization, $position->date, $store);
+        $refundObligations = CurrencyTotals::present($refundByCurrency);
         $multiCurrency = count(array_unique(array_column(array_filter($aging['rows'], fn (array $row) => $row['multi_currency'] ?? false), 'customer_id')));
         $expected = [];
         foreach ($forecast['by_currency'] as $currency => $buckets) {
@@ -92,19 +92,32 @@ final class CustomerFinanceDashboard
             $withOverdue += Decimal::compare($e['overdue'], '0') > 0 ? 1 : 0;
         }
 
-        $trend = [];
+        // One trend per currency (never one axis for two currencies).
+        $months = [];
         for ($i = 5; $i >= 0; $i--) {
-            $p = FinancePeriod::fromMonth($period->start->copy()->subMonthsNoOverflow($i)->format('Y-m'));
-            $trend[] = ['month' => $p->month, 'sales' => $this->report->ventesNettesTotal($organization, $p, $store), 'collections' => Decimal::subtract($this->report->encaissementsTotal($organization, $p, $store), $this->report->refundsTotal($organization, $p, $store))];
+            $months[] = FinancePeriod::fromMonth($period->start->copy()->subMonthsNoOverflow($i)->format('Y-m'));
+        }
+        $trend = [];
+        foreach (CurrencyTotals::of($organization) as $currency) {
+            $points = array_map(fn (FinancePeriod $p) => ['month' => $p->month, 'sales' => $this->report->ventesNettesTotal($organization, $p, $store, $currency),
+                'collections' => Decimal::subtract($this->report->encaissementsTotal($organization, $p, $store, $currency), $this->report->refundsTotal($organization, $p, $store, $currency))], $months);
+            if (array_filter($points, fn (array $p) => Decimal::compare($p['sales'], '0') !== 0 || Decimal::compare($p['collections'], '0') !== 0) !== []) {
+                $trend[] = ['currency' => $currency, 'points' => $points];
+            }
+        }
+
+        $salesHt = [];
+        foreach ($situation['currencies'] as $currency) {
+            $salesHt[$currency] = $this->margin->forPeriod($organization, $period->start, $period->end, $store, currency: $currency)['net_revenue_excl_tax'];
         }
 
         return [
             'situation' => $situation,
             'flows' => [
-                'sales_ht' => $this->margin->forPeriod($organization, $period->start, $period->end, $store)['net_revenue_excl_tax'],
+                'sales_ht' => CurrencyTotals::present($salesHt),
                 'sales_ttc_net' => $situation['ventes_nettes'], 'billing_net_ttc' => $situation['facturation'], 'collections_gross' => $situation['encaissements'],
                 'refunds' => $situation['remboursements'], 'collections_net' => $situation['net_encaisse'],
-                // The scalars above add every currency; the page shows this split instead as soon as there is more than one.
+                // The figures above are presented per currency (CurrencyTotals); receipts also keep their gross / refunds / net split.
                 'receipts_by_currency' => $this->report->receiptFlowsByCurrency($organization, $period, $store),
             ],
             'balances' => ['as_of' => $position->date->toDateString(), 'kind' => $position->kind, 'by_currency' => $balances, 'refund_obligations' => $refundObligations,

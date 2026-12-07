@@ -4,6 +4,7 @@ namespace App\Services\Finance\Export;
 
 use App\Models\Organization;
 use App\Models\Store;
+use App\Services\Finance\CurrencyTotals;
 use App\Services\Finance\FinanceCaEncaisseService;
 use App\Services\Finance\FinancePeriod;
 use App\Support\Decimal;
@@ -175,6 +176,9 @@ class FinanceCaEncaisseExcelExport
                     self::AMOUNT_COLUMN_INDEX => $this->transactionAmountStyle($isLast),
                     12 => $this->transactionCenterStyle($isLast),
                 ];
+                // UX-R11: a transaction belongs to one order, so its amounts carry that order's currency.
+                $styles[self::PARTIAL_AMOUNT_COLUMN_INDEX]->setFormat($this->moneyFormat($group['currency_code']));
+                $styles[self::AMOUNT_COLUMN_INDEX]->setFormat($this->moneyFormat($group['currency_code']));
                 $writer->addRow(Row::fromValuesWithStyles($values, null, $styles));
                 $currentRow++;
             }
@@ -188,13 +192,15 @@ class FinanceCaEncaisseExcelExport
             }
         }
 
-        $total = $this->caEncaisse->total($organization, $period, $store);
+        $totals = $this->caEncaisse->totalsByCurrency($organization, $period, $store) ?: [CurrencyTotals::platformCurrency() => '0.0000'];
         $writer->addRow(Row::fromValues([]));
-        $writer->addRow(Row::fromValuesWithStyles(
-            ['CA encaissé du mois', '', '', '', '', '', '', '', '', '', '', $this->amount($total), ''],
-            $this->totalLabelStyle(),
-            [self::AMOUNT_COLUMN_INDEX => $this->totalAmountStyle()],
-        ));
+        foreach ($totals as $currency => $total) {
+            $writer->addRow(Row::fromValuesWithStyles(
+                [count($totals) > 1 ? 'CA encaissé du mois ('.$currency.')' : 'CA encaissé du mois', '', '', '', '', '', '', '', '', '', '', $this->amount($total), ''],
+                $this->totalLabelStyle(),
+                [self::AMOUNT_COLUMN_INDEX => $this->totalAmountStyle()->setFormat($this->moneyFormat($currency))],
+            ));
+        }
 
         $writer->close();
 
@@ -223,7 +229,13 @@ class FinanceCaEncaisseExcelExport
     {
         return (new Style)
             ->setCellAlignment(CellAlignment::RIGHT)
-            ->setFormat('#,##0.00" DH"');
+            ->setFormat($this->moneyFormat('MAD'));
+    }
+
+    /** MAD keeps the historical « DH » suffix; any other currency is written with its ISO code. */
+    private function moneyFormat(string $currency): string
+    {
+        return '#,##0.00" '.($currency === 'MAD' ? 'DH' : preg_replace('/[^A-Z]/', '', $currency)).'"';
     }
 
     private function totalAmountStyle(): Style
@@ -266,6 +278,7 @@ class FinanceCaEncaisseExcelExport
                     'customer' => $row['customer'],
                     'amount' => '0.0000',
                     'status_label' => $row['status_label'],
+                    'currency_code' => $row['currency_code'],
                     'payments' => [],
                 ];
             }

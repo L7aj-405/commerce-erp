@@ -1,5 +1,7 @@
 import { Button } from "@/components/ui/Button";
+import type { CurrencySeries } from "@/components/dashboard/DashboardCharts";
 import RoleDashboard from "@/components/dashboard/RoleDashboard";
+import type { MoneyValue } from "@/utils/format";
 import { TextField } from "@/components/ui/form";
 import { useI18n } from "@/i18n";
 import ApplicationShell from "@/layouts/ApplicationShell";
@@ -34,21 +36,21 @@ type Props = {
     executiveDashboard: null | {
         period: { month: string; label: string };
         primary: {
-            net_sales: { value: string; variation: string | null };
-            net_collections: { value: string; variation: string | null };
+            net_sales: { value: MoneyValue; variation: string | null };
+            net_collections: { value: MoneyValue; variation: string | null };
             orders: { value: number; variation: string | null };
-            receivables: { value: string; variation: null };
+            receivables: { value: MoneyValue; variation: null };
         };
         secondary: {
-            average_basket: string;
+            average_basket: MoneyValue;
             partial_orders: number;
             unpaid_orders: number;
-            refunds: string;
-            returns: { count: number; amount: string };
+            refunds: MoneyValue;
+            returns: { count: number; amount: MoneyValue };
             out_of_stock: number;
         };
         charts: {
-            sales_vs_collections: Array<{
+            sales_vs_collections: CurrencySeries<{
                 label: string;
                 sales: string;
                 collections: string;
@@ -58,7 +60,7 @@ type Props = {
                 partially_paid: number;
                 unpaid: number;
             };
-            top_products: Array<{
+            top_products: CurrencySeries<{
                 label: string;
                 value: string;
                 quantity: string;
@@ -66,7 +68,7 @@ type Props = {
         };
         attention: Array<{
             label: string;
-            value: string | number;
+            value: Exclude<MoneyValue, null | undefined>;
             kind: "money" | "count";
             href: string;
         }>;

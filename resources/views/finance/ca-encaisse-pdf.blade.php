@@ -130,7 +130,7 @@
                             <td class="wrap">{{ $line['designation'] }}</td>
                             <td class="wrap">{{ $row['customer'] }}</td>
                             <td class="nowrap">{{ $row['method_label'] }}</td>
-                            <td class="num">{{ $lineIndex === 0 ? $row['amount'].' DH' : '' }}</td>
+                            <td class="num">{{ $lineIndex === 0 ? $row['amount'].' '.($row['unit'] ?? 'DH') : '' }}</td>
                             <td class="wrap">{{ $row['status_label'] }}</td>
                         </tr>
                     @endforeach
@@ -141,7 +141,7 @@
             <tfoot class="total-row">
                 <tr>
                     <td colspan="9">CA encaissé du mois</td>
-                    <td class="num">{{ $section['total'] }} DH</td>
+                    <td class="num">{!! implode('<br>', array_map('e', $section['totals'] ?? [$section['total'].' DH'])) !!}</td>
                     <td></td>
                 </tr>
             </tfoot>

@@ -55,6 +55,7 @@ final class SalesMarginReportService
         ?Store $store = null,
         ?int $salespersonId = null,
         bool $unattributedOnly = false,
+        ?string $currency = null,
     ): array
     {
         if ($store && (int) $store->organization_id !== (int) $organization->getKey()) {
@@ -70,6 +71,7 @@ final class SalesMarginReportService
             ->where('orders.status', SalesOrderStatus::Confirmed->value)
             ->whereBetween('orders.sale_date', [$this->date($from), $this->date($to)])
             ->when($store, fn ($query) => $query->where('orders.store_id', $store->getKey()))
+            ->when($currency, fn ($query) => $query->where('orders.currency_code', $currency))
             ->when($unattributedOnly, fn ($query) => $query->whereNull('orders.salesperson_id'))
             ->when(! $unattributedOnly && $salespersonId !== null, fn ($query) => $query->where('orders.salesperson_id', $salespersonId))
             ->selectRaw("COALESCE(SUM(lines.taxable_amount), 0) as revenue")
@@ -96,6 +98,7 @@ final class SalesMarginReportService
             ->where('returns.status', 'received')
             ->whereBetween(DB::raw('DATE(returns.received_at)'), [$this->date($from), $this->date($to)])
             ->when($store, fn ($query) => $query->where('returns.store_id', $store->getKey()))
+            ->when($currency, fn ($query) => $query->where('source_orders.currency_code', $currency))
             ->when($unattributedOnly, fn ($query) => $query->whereNull('source_orders.salesperson_id'))
             ->when(! $unattributedOnly && $salespersonId !== null, fn ($query) => $query->where('source_orders.salesperson_id', $salespersonId))
             ->selectRaw("COALESCE(SUM(return_lines.taxable_amount), 0) as revenue")

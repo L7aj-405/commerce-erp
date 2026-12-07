@@ -235,6 +235,7 @@ class FinanceInvoiceReadModel
         return [
             'id' => $invoice->id,
             'invoice_number' => $invoice->invoice_number,
+            'currency_code' => $invoice->currency_code,
             'invoice_date' => $invoice->invoice_date->toDateString(),
             'customer_name' => $invoice->customer_name,
             'customer_company' => $invoice->customer_company,

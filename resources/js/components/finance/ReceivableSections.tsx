@@ -22,6 +22,8 @@ export type Aging = {
 export type Forecast = {
     today: string;
     by_currency: Record<string, Record<string, string>>;
+    /** Past the contractual due date but expected later (schedule or promise precedence). */
+    rescheduled_overdue?: Record<string, string>;
     installments: { customer_id: number | null; customer: string; order_id: number; order_number: string; sequence: number; due_date: string; amount: string; outstanding: string; currency_code: string; is_overdue: boolean }[];
     details?: { bucket: string | null; total_rows: number; sums: Record<string, string>; rows: { bucket: string; source: string; customer_id: number | null; customer: string; order_id: number; order_number: string; date: string; amount: string; currency_code: string }[] };
     instrument_totals?: Record<string, { count: number; amount: string }>;
@@ -50,7 +52,7 @@ export function AgingSection({ aging, canExport, query, openingByCurrency = {} }
     return (
         <>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <p className="text-sm text-ink-muted">{t('fc3.aging.asOf')} <strong>{formatBusinessDate(aging.as_of)}</strong> — {t('fc3.aging.note')}</p>
+                <p className="text-sm text-ink-muted">{t('fc3.aging.asOf')} <strong>{formatBusinessDate(aging.as_of)}</strong> — {t('fc3.aging.note')} {t('ux11.aging.contractual')}</p>
                 {canExport && (
                     <div className="flex gap-2">
                         <DownloadLink href={`/finance/clients/creances/balance-agee/export/csv?${query}`} variant="secondary" size="sm">CSV</DownloadLink>
@@ -187,6 +189,11 @@ export function ForecastSection({ forecast, monthEnd }: { forecast: Forecast | n
                             { key: 'undated', label: t('fc3.bucket.undated'), value: forecast.by_currency[currency]?.undated ?? '0', tone: 'muted' },
                         ]} />
                     </div>
+                    {Number(forecast.rescheduled_overdue?.[currency] ?? 0) > 0 && (
+                        <p className="mb-2 rounded-lg bg-sage px-3 py-2 text-[13px] text-ink-muted" data-testid="forecast-rescheduled">
+                            {t('ux11.fc.rescheduled').replace('{amount}', formatMoney(forecast.rescheduled_overdue![currency], currency))}
+                        </p>
+                    )}
                     <div className="grid gap-2 sm:grid-cols-4 xl:grid-cols-7">
                         {BUCKETS.map((bucket) => {
                             const amount = forecast.by_currency[currency]?.[bucket] ?? '0';
