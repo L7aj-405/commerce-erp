@@ -187,7 +187,7 @@ class MultiCurrencyIntegrityTest extends InvoiceRegisterTestCase
         $warehouse = $this->createWarehouse($this->org, 'Dépôt');
         $variant = $this->createProduct($this->org, 'Lampe', 'LMP-1', ['default_sale_price' => '100.0000'])->variants->first();
         $this->openStock($this->owner, $this->org, $warehouse, $variant, '100.0000');
-        $customer = $this->createCustomer($this->org, $this->owner);
+        $customer = $this->createCustomer($this->org, 'Client EUR rentabilité');
         foreach (['MAD' => '3.0000', 'EUR' => '2.0000'] as $currency => $quantity) {
             $order = $this->createDraftOrder($this->owner, $this->org, $this->store, $customer, ['sale_date' => '2026-11-05', 'currency_code' => $currency]);
             $this->addCatalogLine($this->owner, $order, $variant, $warehouse, ['quantity' => $quantity, 'unit_price_excl_tax' => '100.0000']);
@@ -250,7 +250,7 @@ class MultiCurrencyIntegrityTest extends InvoiceRegisterTestCase
     public function test_the_forecast_states_what_is_contractually_overdue_but_expected_later(): void
     {
         $order = $this->sale('1000.0000', 'MAD', null, '2026-11-01');
-        $customer = $this->createCustomer($this->org, $this->owner);
+        $customer = $this->createCustomer($this->org, 'Client prévision');
         DB::table('sales_orders')->where('id', $order->id)->update(['due_date' => '2026-11-20', 'customer_id' => $customer->id]);
         $today = Carbon::parse('2026-11-30');
         $forecast = app(CustomerCollectionForecast::class);
