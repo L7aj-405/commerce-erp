@@ -696,6 +696,18 @@
   },
   {
     "kind": "page",
+    "href": "/settings/finance-experience",
+    "anyOf": [
+      "settings.view",
+      "settings.update"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
     "href": "/email-settings",
     "anyOf": [
       "settings.view",

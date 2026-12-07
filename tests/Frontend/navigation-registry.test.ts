@@ -129,7 +129,7 @@ const ARCHITECTURE: [string, string, [string, string[]][]][] = [
     ['settings', 'Paramètres', [
         ['Organisation', ['/document-profile', '/settings/stores', '/contacts/settings']],
         ['Documents', ['/document-profile/studio', '/document-stamp']],
-        ['Règles commerciales', ['/quotation-settings', '/return-policy', '/customer-credit-settings']],
+        ['Règles commerciales', ['/quotation-settings', '/return-policy', '/customer-credit-settings', '/settings/finance-experience']],
         ['Intégrations', ['/email-settings', '/integrations/woocommerce', '/integrations/woocommerce/stock-tasks', '/settings/ai-mcp']],
     ]],
     ['administration', 'Administration', [
@@ -169,6 +169,8 @@ const SURFACED: Record<string, string[]> = {
     '/sales/exchanges': ['sales_exchanges.view'],
     // FC-03.3-F: the accounting package page is a new destination, authorized by finance.export only.
     '/finance/dossier-comptable': ['finance.export'],
+    // UX-R12: the Finance feature-level screen, readable with the settings permissions (saving needs settings.update).
+    '/settings/finance-experience': ['settings.view', 'settings.update'],
 };
 
 /** Approved alignments with the server: the page now follows exactly these permissions (all of one inner list). */

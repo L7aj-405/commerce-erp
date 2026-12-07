@@ -21,6 +21,7 @@ class Organization extends Model
     {
         return [
             'settings' => 'array',
+            'finance_experience_config' => 'array',
             'fiscal_protection_started_at' => 'datetime',
         ];
     }

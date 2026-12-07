@@ -109,6 +109,7 @@ use App\Http\Controllers\Sales\SalesOrderLifecycleController;
 use App\Http\Controllers\Sales\SalesOrderLineController;
 use App\Http\Controllers\Settings\ActiveSessionController;
 use App\Http\Controllers\Settings\ActivityAuditController;
+use App\Http\Controllers\Settings\FinanceExperienceController;
 use App\Http\Controllers\Settings\InventoryIntegrityController;
 use App\Http\Controllers\Settings\McpConnectionController;
 use App\Http\Controllers\Settings\NotificationPreferenceController;
@@ -316,6 +317,8 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
     Route::put('/document-profile/studio', [DocumentTemplateStudioController::class, 'update'])->name('document-profile.studio.update');
     Route::delete('/document-profile/studio', [DocumentTemplateStudioController::class, 'reset'])->name('document-profile.studio.reset');
     Route::get('/customer-credit-settings', [CustomerCreditController::class, 'policy'])->name('customer-credit-settings.edit');
+    Route::get('/settings/finance-experience', [FinanceExperienceController::class, 'show'])->name('settings.finance-experience.show');
+    Route::put('/settings/finance-experience', [FinanceExperienceController::class, 'update'])->name('settings.finance-experience.update');
     Route::get('/quotation-settings', [QuotationSettingsController::class, 'edit'])->name('quotation-settings.edit');
     Route::put('/quotation-settings', [QuotationSettingsController::class, 'update'])->name('quotation-settings.update');
     Route::get('/email-settings', [OrganizationMailSettingController::class, 'edit'])->name('email-settings.edit');
