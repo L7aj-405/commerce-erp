@@ -1,3 +1,4 @@
+import { useFinanceFeature } from '@/hooks/useFinanceFeature';
 import FinanceFilters, { type FinanceStore } from '@/components/finance/FinanceFilters';
 import { ParentTabs, UNAVAILABLE, useSection } from '@/components/finance/FinanceClientsKit';
 import ReportTrends, { type Trends } from '@/components/finance/ReportTrends';
@@ -44,6 +45,7 @@ export default function FinanceClientsReports({ organization, period, periodLabe
     const { t } = useI18n();
     const section = useSection(['catalog', 'profitability'] as const, 'catalog');
     const [statementCustomer, setStatementCustomer] = useState('');
+    const shows = useFinanceFeature();
     const money = (v: string | null, currency: string) => (v === null ? UNAVAILABLE : formatMoney(v, currency));
     const query = new URLSearchParams({ month: period, ...(storeId ? { store_id: String(storeId) } : {}) }).toString();
     const storeName = stores.find((s) => s.id === storeId)?.name ?? t('common.allStores');
@@ -75,9 +77,11 @@ export default function FinanceClientsReports({ organization, period, periodLabe
 
             {section === 'catalog' && (
                 <>
-                    <Deferred data="trends" fallback={<div className="surface-card mb-5 p-4" aria-busy="true"><SkeletonRows rows={3} /></div>}>
-                        {trends ? <ReportTrends trends={trends} /> : <span />}
-                    </Deferred>
+                    {shows('fin.reports.trends') && (
+                        <Deferred data="trends" fallback={<div className="surface-card mb-5 p-4" aria-busy="true"><SkeletonRows rows={3} /></div>}>
+                            {trends ? <ReportTrends trends={trends} /> : <span />}
+                        </Deferred>
+                    )}
                     <div className="mb-3 flex flex-wrap items-center justify-end gap-x-4 gap-y-1">
                         <details className="group text-xs text-ink-muted">
                             <summary className="cursor-pointer select-none rounded-field px-1 py-0.5 hover:text-ink focus-visible:outline-2 focus-visible:outline-primary">{t('rep.scope.legendTitle')}</summary>
@@ -87,33 +91,37 @@ export default function FinanceClientsReports({ organization, period, periodLabe
                     {/* One canonical destination per report, grouped by the question it answers. */}
                     <div className="grid items-start gap-6 lg:grid-cols-2">
                         <ReportGroup id="rep-accounts" icon={WalletIcon} accent="amber" title={t('ux09.q.owed')}>
-                            <ReportRow icon={ClockAlertIcon} scope="monthEnd" title={t('fc.rec.s.aging')} help={t('fc5.rep.aging.help')} href={`/finance/clients/creances?section=aging&${query}`}
-                                exports={ex(csv(`/finance/clients/creances/balance-agee/export/csv?${query}`), xl(`/finance/clients/creances/balance-agee/export/xlsx?${query}`))} />
-                            <ReportRow icon={HistoryIcon} scope="current" title={t('fc.rec.s.forecasts')} help={t('fc5.rep.forecast.help')} href={`/finance/clients/creances?section=forecasts&${query}`} />
+                            {shows('fin.collection.aging') && <ReportRow icon={ClockAlertIcon} scope="monthEnd" title={t('fc.rec.s.aging')} help={t('fc5.rep.aging.help')} href={`/finance/clients/creances?section=aging&${query}`}
+                                exports={ex(csv(`/finance/clients/creances/balance-agee/export/csv?${query}`), xl(`/finance/clients/creances/balance-agee/export/xlsx?${query}`))} />}
+                            {shows('fin.collection.forecast') && <ReportRow icon={HistoryIcon} scope="current" title={t('fc.rec.s.forecasts')} help={t('fc5.rep.forecast.help')} href={`/finance/clients/creances?section=forecasts&${query}`} />}
                             <ReportRow icon={WalletIcon} scope="current" title={t('fc5.rep.balances')} help={t('fc5.rep.balances.help')} href="/finance/clients/comptes"
                                 exports={ex(csv('/finance/clients/comptes/export/csv'), xl('/finance/clients/comptes/export/xlsx'))} />
                             <ReportRow icon={FileTextIcon} scope="current" title={t('fc5.rep.statements')} help={t('rep.statements.help')} href="" custom={statementPicker} />
-                            <ReportRow icon={ShieldCheckIcon} scope="current" title={t('fc5.rep.credit')} help={t('fc5.rep.credit.help')} href="/finance/clients/credit" />
+                            {shows('fin.risk.credit') && <ReportRow icon={ShieldCheckIcon} scope="current" title={t('fc5.rep.credit')} help={t('fc5.rep.credit.help')} href="/finance/clients/credit" />}
                         </ReportGroup>
                         <div className="flex min-w-0 flex-col gap-6">
+                            {(shows('fin.reports.sales') || shows('fin.reports.vat_reconciliation')) && (
                             <ReportGroup id="rep-sales" icon={TrendUpIcon} accent="blue" title={t('ux09.q.sold')}>
-                                <ReportRow icon={TrendUpIcon} scope="month" title={t('nav.salesReport')} help={t('fc.reports.sales.help')} href={`/finance/ventes?${query}`}
-                                    exports={ex(xl(`/finance/export/xlsx?${query}`), pdf(`/finance/export/pdf?${query}`))} exportNote={t('rep.sales.exportNote')} />
-                                <ReportRow icon={ReceiptIcon} scope="month" title={t('fc5.rep.vat')} help={t('fc5.rep.vat.help')} href={`/finance/clients/facturation?section=invoices&recon=1&${query}`} />
+                                {shows('fin.reports.sales') && <ReportRow icon={TrendUpIcon} scope="month" title={t('nav.salesReport')} help={t('fc.reports.sales.help')} href={`/finance/ventes?${query}`}
+                                    exports={ex(xl(`/finance/export/xlsx?${query}`), pdf(`/finance/export/pdf?${query}`))} exportNote={t('rep.sales.exportNote')} />}
+                                {shows('fin.reports.vat_reconciliation') && <ReportRow icon={ReceiptIcon} scope="month" title={t('fc5.rep.vat')} help={t('fc5.rep.vat.help')} href={`/finance/clients/facturation?section=invoices&recon=1&${query}`} />}
                             </ReportGroup>
+                            )}
                             <ReportGroup id="rep-cash" icon={BanknoteIcon} accent="mint" title={t('ux09.q.received')}>
-                                <ReportRow icon={BanknoteIcon} scope="month" title={t('rep.cash.title')} help={t('fc.reports.cash.help')} href={`/finance/ca-encaisse?${query}`}
-                                    exports={ex(xl(`/finance/ca-encaisse/export/xlsx?${query}`), pdf(`/finance/ca-encaisse/export/pdf?${query}&orientation=landscape`))} />
-                                <ReportRow icon={LandmarkIcon} scope="current" title={t('rep.instruments.title')} help={t('fc5.rep.instruments.help')} href="/finance/clients/instruments" />
+                                {shows('fin.payments.monthly_analysis') && <ReportRow icon={BanknoteIcon} scope="month" title={t('rep.cash.title')} help={t('fc.reports.cash.help')} href={`/finance/ca-encaisse?${query}`}
+                                    exports={ex(xl(`/finance/ca-encaisse/export/xlsx?${query}`), pdf(`/finance/ca-encaisse/export/pdf?${query}&orientation=landscape`))} />}
+                                {shows('fin.payments.instruments') && <ReportRow icon={LandmarkIcon} scope="current" title={t('rep.instruments.title')} help={t('fc5.rep.instruments.help')} href="/finance/clients/instruments" />}
                             </ReportGroup>
+                            {shows('fin.reports.profitability') && (
                             <ReportGroup id="rep-performance" icon={TrendUpIcon} accent="blue" title={t('ux09.q.performance')}>
                                 <ReportRow icon={TrendUpIcon} scope="month" title={t('fc.reports.profitability')} help={t('fc5.profit.note')} href={`/finance/clients/rapports?section=profitability&${query}`}
                                     exports={ex(csv(`/finance/clients/rapports/rentabilite/export/csv?${query}`), xl(`/finance/clients/rapports/rentabilite/export/xlsx?${query}`))} />
                             </ReportGroup>
+                            )}
                             <ReportGroup id="rep-closing" icon={FolderIcon} accent="amber" title={t('ux09.q.closing')}>
                                 {can.export && <ReportRow icon={FolderIcon} scope="month" title={t('rep.pkg.title')} help={`${t('rep.pkg.context').replace('{month}', periodLabel).replace('{store}', storeName)}`} href={`/finance/dossier-comptable?${query}`} />}
-                                <ReportRow icon={HistoryIcon} scope="month" title={t('ux09.journal')} help={t('ux09.journal.help')} href={`/finance/clients/journal?${query}`}
-                                    exports={ex(csv(`/finance/clients/journal/export/csv?${query}`), xl(`/finance/clients/journal/export/xlsx?${query}`))} />
+                                {shows('fin.reports.journal') && <ReportRow icon={HistoryIcon} scope="month" title={t('ux09.journal')} help={t('ux09.journal.help')} href={`/finance/clients/journal?${query}`}
+                                    exports={ex(csv(`/finance/clients/journal/export/csv?${query}`), xl(`/finance/clients/journal/export/xlsx?${query}`))} />}
                             </ReportGroup>
                         </div>
                     </div>

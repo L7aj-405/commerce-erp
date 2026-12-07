@@ -64,7 +64,7 @@ class FinanceExperienceTest extends SalesTestCase
     {
         $this->assertNull($this->org->fresh()->finance_experience_profile);
         $this->assertSame(FinanceFeatureRegistry::ids(), $this->enabled());
-        $this->assertSame(['profile' => null, 'enabled' => FinanceFeatureRegistry::ids(), 'live' => []], $this->shared());
+        $this->assertSame(['profile' => null, 'enabled' => FinanceFeatureRegistry::ids(), 'live' => [], 'simplified' => false], $this->shared());
 
         // An unrecognised stored value fails open.
         DB::table('organizations')->where('id', $this->org->id)->update(['finance_experience_profile' => 'platinum']);

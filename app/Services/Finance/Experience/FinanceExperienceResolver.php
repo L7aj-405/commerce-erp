@@ -32,6 +32,16 @@ final class FinanceExperienceResolver
         };
     }
 
+    /** The three-workspace layout: the daily-management level, or a personalised choice started from it. */
+    public function simplified(Organization $organization): bool
+    {
+        return match ($this->profile($organization)) {
+            FinanceFeatureRegistry::ESSENTIAL => true,
+            FinanceFeatureRegistry::CUSTOM => ($this->customConfig($organization)['base'] ?? null) === FinanceFeatureRegistry::ESSENTIAL,
+            default => false,
+        };
+    }
+
     /**
      * The saved personalised choice; kept while a predefined profile is active so it can be restored.
      *

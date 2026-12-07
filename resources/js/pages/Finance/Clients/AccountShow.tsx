@@ -1,3 +1,4 @@
+import { useFinanceFeature } from '@/hooks/useFinanceFeature';
 import { AdvanceAllocator, OpeningBalanceForm, SettlementForm, TermsForm } from '@/components/finance/CustomerAccountForms';
 import type { FinAccount, OpenOrder } from '@/components/finance/CustomerAccountForms';
 import { InstallmentsTable, PromisesPanel, ScheduleEditor } from '@/components/finance/CustomerCollectionPlan';
@@ -76,6 +77,9 @@ export default function FinanceClientsAccountShow(props: Props) {
     const { t } = useI18n();
     const { customer, position, can } = props;
     const section = useSection(SECTIONS, 'summary');
+    const shows = useFinanceFeature();
+    // A direct link to the schedule of a level that hides both tools still shows the page it asked for.
+    const anyPlan = shows('fin.collection.schedules') || shows('fin.collection.promises');
     const cur = position.currency_code ?? 'MAD';
     const money = (value: string | null | undefined) => (value === null || value === undefined ? UNAVAILABLE : formatMoney(value, cur));
     const flash = usePage<{ errors?: Record<string, string> }>().props.errors ?? {};
@@ -121,17 +125,17 @@ export default function FinanceClientsAccountShow(props: Props) {
                 label={t('fin.acct.tabs')}
             />
             {TAB_OF[section] !== 'situation' && (
-                <SubTabs label={t('fin.acct.tabs')} active={section} items={SUBSECTIONS[TAB_OF[section] as 'movements' | 'followup'].map((key) => ({ key, label: t(SECTION_LABEL[key]), href: `${tabPath}?${withSection(key)}` }))} />
+                <SubTabs label={t('fin.acct.tabs')} active={section} items={SUBSECTIONS[TAB_OF[section] as 'movements' | 'followup'].filter((key) => key !== 'schedule' || section === 'schedule' || shows('fin.collection.schedules') || shows('fin.collection.promises')).map((key) => ({ key, label: t(SECTION_LABEL[key]), href: `${tabPath}?${withSection(key)}` }))} />
             )}
 
             {section === 'summary' && (position.mixed_currency && position.by_currency ? <MixedSummary byCurrency={position.by_currency} /> : <Summary position={position} money={money} />)}
             {section === 'invoices' && <Invoices rows={props.invoices ?? []} count={props.invoicesCount ?? 0} currency={cur} />}
             {section === 'payments' && <Payments {...props} currency={cur} />}
-            {section === 'schedule' && <Schedule customerId={customer.id} orders={props.openOrders ?? []} position={position} currency={cur} installments={props.forecast?.installments ?? []} promises={props.promises ?? []} canManage={Boolean(can.schedules)} />}
+            {section === 'schedule' && <Schedule customerId={customer.id} orders={props.openOrders ?? []} position={position} currency={cur} installments={props.forecast?.installments ?? []} promises={props.promises ?? []} canManage={Boolean(can.schedules)} showSchedules={!anyPlan || shows('fin.collection.schedules')} showPromises={!anyPlan || shows('fin.collection.promises')} />}
             {section === 'statement' && <StatementTab customerId={customer.id} statement={props.statement ?? null} period={props.period} canExport={can.export} />}
             {section === 'terms' && (
                 <div className="space-y-4">
-                    {can.terms ? <TermsForm customerId={customer.id} terms={props.terms ?? null} invoicingPolicy={props.invoicingPolicy} /> : <Alert tone="info">{t('fc2.readOnly')}</Alert>}
+                    {shows('fin.customers.terms') && (can.terms ? <TermsForm customerId={customer.id} terms={props.terms ?? null} invoicingPolicy={props.invoicingPolicy} /> : <Alert tone="info">{t('fc2.readOnly')}</Alert>)}
                     <p className="text-[13px] text-ink-muted">{t('fc2.terms.enforcement')} : <strong>{props.enforcement ?? 'off'}</strong></p>
                     {can.openingBalance && <OpeningBalanceForm customerId={customer.id} currency={cur} />}
                     <Openings customerId={customer.id} rows={props.openings ?? []} canManage={can.openingBalance} />
@@ -194,6 +198,7 @@ function MixedSummary({ byCurrency }: { byCurrency: NonNullable<Position['by_cur
 }
 
 function Summary({ position, money }: { position: Position; money: (v: string | null | undefined) => string }) {
+    const shows = useFinanceFeature();
     const { t } = useI18n();
     const positive = (v: string | null | undefined) => v != null && Number(v) > 0;
     const credit = position.credit_enabled && position.credit_limit != null && Number(position.credit_limit) > 0 && position.credit_exposure != null;
@@ -262,7 +267,7 @@ function Summary({ position, money }: { position: Position; money: (v: string | 
                     ) : <p className="text-[13px] text-ink-muted">{position.net_sales != null && position.net_invoiced != null && Number(position.net_sales) <= 0 ? t('fc.vis.noSales') : t('fc.vis.notComputable')}</p>}
                 </div>
             </section>
-            {credit ? (
+            {shows('fin.risk.credit') && (credit ? (
                 <div className="surface-card p-4">
                     <SectionHeading icon={<ShieldCheckIcon size={15} />} title={t('fc.vis.creditUse')} />
                     <ProgressBar value={creditExceeded ? position.credit_limit : position.credit_exposure} max={position.credit_limit} label={t('fc.vis.creditUseOf')} tone={creditExceeded || Number(position.credit_exposure) / Number(position.credit_limit) >= 0.9 ? 'danger' : 'info'} caption={`${money(position.credit_exposure)} / ${money(position.credit_limit)}`} />
@@ -270,7 +275,7 @@ function Summary({ position, money }: { position: Position; money: (v: string | 
                 </div>
             ) : (
                 <p className="flex items-center gap-2 px-1 text-[13px] text-ink-muted"><ShieldCheckIcon size={15} aria-hidden="true" />{position.credit_enabled ? t('fc.vis.creditNone') : t('fin.acct.creditOff')}</p>
-            )}
+            ))}
 
             {/* 3. Money that sits OUTSIDE the debt: never deducted from it. Only the amounts that exist. */}
             {[position.advances_available, position.refund_obligation, position.pending_instruments].every((v) => v !== null && v !== undefined && Number(v) === 0) ? (
@@ -418,7 +423,7 @@ function Payments(props: Props & { currency: string }) {
     );
 }
 
-function Schedule({ customerId, orders, position, currency, installments, promises, canManage }: { customerId: number; orders: OpenOrder[]; position: Position; currency: string; installments: PlanInstallment[]; promises: Promise_[]; canManage: boolean }) {
+function Schedule({ customerId, orders, position, currency, installments, promises, canManage, showSchedules, showPromises }: { customerId: number; orders: OpenOrder[]; position: Position; currency: string; installments: PlanInstallment[]; promises: Promise_[]; canManage: boolean; showSchedules: boolean; showPromises: boolean }) {
     const returnTo = usePage().url;
     const { t } = useI18n();
     return (
@@ -433,20 +438,20 @@ function Schedule({ customerId, orders, position, currency, installments, promis
                                 <td className="px-4 py-2.5 text-ink-muted">{o.sale_date}</td>
                                 <td className={`px-4 py-2.5 ${o.is_overdue ? 'text-danger' : 'text-ink-muted'}`}>{o.due_date ? formatBusinessDate(o.due_date) : t('fc2.undated')}{o.is_overdue && ` · ${t('fc2.col.overdue')}`}</td>
                                 <td className="num px-4 py-2.5" dir="ltr">{formatMoney(o.remaining, currency)}</td>
-                                <td className="px-4 py-2.5 text-end">{canManage && <ScheduleEditor customerId={customerId} order={o} currency={currency} />}</td>
+                                <td className="px-4 py-2.5 text-end">{canManage && showSchedules && <ScheduleEditor customerId={customerId} order={o} currency={currency} />}</td>
                             </tr>
                         ))}
                     </tbody>
                 </table>
             </TableShell>
-            <p className="mt-3 text-[13px] text-ink-muted">{t('fc2.schedule.note')}</p>
+            {showSchedules && <p className="mt-3 text-[13px] text-ink-muted">{t('fc2.schedule.note')}</p>}
             {installments.length > 0 ? (
                 <div className="mt-5"><InstallmentsTable rows={installments} /></div>
             ) : (
-                <p className="mt-3 text-[13px] text-ink-muted">{t('fin.acct.noInstallments')}</p>
+                showSchedules && <p className="mt-3 text-[13px] text-ink-muted">{t('fin.acct.noInstallments')}</p>
             )}
             {position.bands && <UnbilledAging bands={position.unbilled_bands ?? position.bands} currency={currency} />}
-            <PromisesPanel customerId={customerId} promises={promises} orders={orders} canManage={canManage} currency={currency} />
+            {showPromises && <PromisesPanel customerId={customerId} promises={promises} orders={orders} canManage={canManage} currency={currency} />}
         </>
     );
 }

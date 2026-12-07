@@ -1,3 +1,4 @@
+import { HiddenViewNotice } from '@/components/finance/HiddenViewNotice';
 import { BrandLockup, PRODUCT_NAME } from '@/components/ui/brand';
 import NotificationBell from '@/components/notifications/NotificationBell';
 import SandboxBanner from '@/components/SandboxBanner';
@@ -158,8 +159,8 @@ export default function ApplicationShell({
     const restricted = Boolean(page.props.sandbox?.restricted);
     const homeHref = restricted ? '/test-mode' : '/platform';
     const groups = useMemo(
-        () => visibleNavGroups(buildNavGroups(t, tenant, sandboxActive, supplierInvoicesEnabled), tenant, restricted),
-        [t, tenant, sandboxActive, supplierInvoicesEnabled, restricted],
+        () => visibleNavGroups(buildNavGroups(t, tenant, sandboxActive, supplierInvoicesEnabled), tenant, restricted, page.props.financeExperience, currentPath),
+        [t, tenant, sandboxActive, supplierInvoicesEnabled, restricted, page.props.financeExperience, currentPath],
     );
     const activeMatch = matchActiveNav(groups, currentPath, currentSearch);
     const activeGroup = groups.find((group) => group.key === activeMatch?.groupKey);
@@ -440,6 +441,7 @@ export default function ApplicationShell({
                             </div>
                             {phone && activeGroup?.key === 'finance-clients' && <PhoneGroupTabs group={activeGroup} activeHref={activeMatch?.item.href} />}
                             <PageShortcuts items={shortcuts} />
+                            <HiddenViewNotice />
                             {children}
                         </main>
                     )}

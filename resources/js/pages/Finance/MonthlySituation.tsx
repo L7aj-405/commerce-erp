@@ -1,3 +1,4 @@
+import { useFinanceFeature } from '@/hooks/useFinanceFeature';
 import DatePicker from "@/components/ui/DatePicker";
 import FinanceFilters, {
     type FinanceStore,
@@ -262,6 +263,8 @@ const subtractExact = (left: string, right: string) => {
 };
 
 export default function MonthlySituation(props: Props) {
+    const shows = useFinanceFeature();
+    const projection = shows('fin.closing.treasury_projection');
     const businessToday = useBusinessToday();
     const [clearedOn, setClearedOn] = useState<Record<number, string>>({});
     const { t } = useI18n();
@@ -599,6 +602,7 @@ export default function MonthlySituation(props: Props) {
                 }}
             />
 
+            {shows('fin.closing.month_review') && (
             <section className="surface-card mb-6 p-4">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                     <div>
@@ -704,6 +708,7 @@ export default function MonthlySituation(props: Props) {
                     </div>
                 )}
             </section>
+            )}
 
             <div className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 <MetricCard
@@ -745,6 +750,7 @@ export default function MonthlySituation(props: Props) {
                     value={formatMoney(props.treasury.remaining_outflows)}
                     tone="negative"
                 />
+                {projection && (
                 <MetricCard
                     label={t("finance.monthEnd.forecast")}
                     value={
@@ -764,6 +770,7 @@ export default function MonthlySituation(props: Props) {
                     }
                     unconfigured={props.treasury.projected === null}
                 />
+                )}
             </div>
             <div className="mb-6 grid gap-3 sm:grid-cols-2">
                 <MetricCard
@@ -776,6 +783,7 @@ export default function MonthlySituation(props: Props) {
                             : "neutral"
                     }
                 />
+                {projection && (
                 <MetricCard
                     level="secondary"
                     label={t("finance.monthEnd.shortage")}
@@ -792,6 +800,7 @@ export default function MonthlySituation(props: Props) {
                             : "neutral"
                     }
                 />
+                )}
             </div>
 
             <section
@@ -849,7 +858,7 @@ export default function MonthlySituation(props: Props) {
                 </p>
             </section>
 
-            {props.treasury.mode !== "historical" && (
+            {projection && props.treasury.mode !== "historical" && (
                 <div className="surface-card mb-6 p-4 text-sm">
                     <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
                         <span>{t("finance.monthEnd.currentBalanceShort")}</span>
@@ -1143,6 +1152,7 @@ export default function MonthlySituation(props: Props) {
                 </div>
             )}
 
+            {shows('fin.closing.expected_collections') && (
             <section className="mt-7">
                 <div className="mb-3">
                     <h2 className="text-lg font-semibold">
@@ -1323,6 +1333,7 @@ export default function MonthlySituation(props: Props) {
                     </div>
                 )}
             </section>
+            )}
 
             {props.futureObligations.length > 0 && (
                 <section className="mt-7">
@@ -1709,7 +1720,7 @@ export default function MonthlySituation(props: Props) {
                                     {t("common.edit")}
                                 </Button>
                             )}
-                            {can.manage &&
+                            {shows('fin.closing.supplier_instruments') && can.manage &&
                                 !["paid", "cancelled"].includes(
                                     detail.status,
                                 ) &&

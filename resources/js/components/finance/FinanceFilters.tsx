@@ -20,6 +20,8 @@ type Props = {
     position?: FinancePosition;
     /** `false` on position pages: the reporting month is carried silently (never applied) and its picker is not shown. */
     showMonth?: boolean;
+    /** `false` on organization-wide pages that accept no store filter. */
+    showStore?: boolean;
     period: string;
     storeId: number | null;
     stores: FinanceStore[];
@@ -36,7 +38,7 @@ type Props = {
 };
 
 /** Localised "novembre 2026" / Arabic month label for the period chip. */
-const monthLabel = (month: string, intlLocale: string) => {
+export const monthLabel = (month: string, intlLocale: string) => {
     const [year, m] = month.split('-').map(Number);
     if (!year || !m) return month;
     return new Intl.DateTimeFormat(intlLocale, { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(year, m - 1, 1)));
@@ -48,7 +50,7 @@ const monthLabel = (month: string, intlLocale: string) => {
  * `extra` carries page-specific params. Navigating keeps the user's global
  * active store untouched — this is Finance's own, independent filter.
  */
-export default function FinanceFilters({ path, period, storeId, stores, extra, actions, children, resetExtra, position, showMonth = true, compact = false }: Props) {
+export default function FinanceFilters({ path, period, storeId, stores, extra, actions, children, resetExtra, position, showMonth = true, showStore = true, compact = false }: Props) {
     const { t, locale } = useI18n();
     const [loading, setLoading] = useState(false);
     useEffect(() => () => setLoading(false), []);
@@ -97,14 +99,14 @@ export default function FinanceFilters({ path, period, storeId, stores, extra, a
                         <DatePicker clearable={false} aria-label={t('ctx.position.asOf')} value={position.date} onChange={(value) => value && go({ as_of: value })} className="min-w-[10rem]" />
                     </label>
                 )}
-                <ChoiceFilter
+                {showStore && <ChoiceFilter
                     label={t('common.store')}
                     allLabel={t('common.allStores')}
                     searchable={stores.length > 8}
                     options={stores.map((s) => ({ value: String(s.id), label: `${s.name} · ${s.code}` }))}
                     value={storeId ? String(storeId) : undefined}
                     onChange={(value) => go({ store_id: value ?? '' })}
-                />
+                />}
                 {children}
             </AdvancedFilterBar>
         </div>

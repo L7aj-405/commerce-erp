@@ -1,3 +1,4 @@
+import { useFinanceFeature } from '@/hooks/useFinanceFeature';
 import { parentTabsFor, UNAVAILABLE } from '@/components/finance/FinanceClientsKit';
 import { ContextLinks, Disclosure, MoneyLines, SubTabs } from '@/components/finance/FinanceUi';
 import type { SharedPageProps } from '@/types/app';
@@ -64,7 +65,8 @@ export default function FinanceClientsAccounts({ customers, filters, can, financ
     const page = usePage<SharedPageProps & { errors?: Record<string, string> }>();
     const errors = page.props.errors;
     // Collection tools (receivables, schedules, aging, reminders, forecasts, credit risk) stay one click away, from the same registry the tabs use.
-    const collectionLinks = parentTabsFor('receivables', page.props.tenant.permissions).map((tab) => ({ key: tab.key, label: t(tab.label), href: tab.section ? `${tab.path}?section=${tab.section}` : tab.path }));
+    const collectionLinks = parentTabsFor('receivables', page.props.tenant.permissions, page.props.financeExperience).map((tab) => ({ key: tab.key, label: t(tab.label), href: tab.section ? `${tab.path}?section=${tab.section}` : tab.path }));
+    const shows = useFinanceFeature();
     const columns: ColumnDef[] = [
         { key: 'client', label: t('customers.name'), defaultVisible: true, locked: true },
         { key: 'total', label: t('fc2.col.totalToCollect'), defaultVisible: true },
@@ -75,8 +77,8 @@ export default function FinanceClientsAccounts({ customers, filters, can, financ
         { key: 'netInvoiced', label: t('fc2.col.netInvoiced'), defaultVisible: false },
         { key: 'receivable', label: t('fc2.col.receivable'), defaultVisible: false },
         { key: 'unbilled', label: t('fc2.col.unbilled'), defaultVisible: false },
-        { key: 'instruments', label: t('fc2.col.instruments'), defaultVisible: false },
-        { key: 'credit', label: t('fc2.col.credit'), defaultVisible: false },
+        ...(shows('fin.payments.instruments') ? [{ key: 'instruments', label: t('fc2.col.instruments'), defaultVisible: false }] : []),
+        ...(shows('fin.risk.credit') ? [{ key: 'credit', label: t('fc2.col.credit'), defaultVisible: false }] : []),
         { key: 'actions', label: t('common.actions'), defaultVisible: true, locked: true },
     ];
     const cols = useColumnVisibility('finance.clients.accounts', columns);
@@ -144,7 +146,7 @@ export default function FinanceClientsAccounts({ customers, filters, can, financ
                     onReset={f.reset}
                 >
                     <ChoiceFilter label={t('common.status')} options={['active', 'inactive'].map((v) => ({ value: v, label: statusLabel(v) }))} value={filters.status} onChange={(v) => f.set('status', v)} />
-                    <ChoiceFilter label={t('fc2.col.financialStatus')} options={STATUSES.map((v) => ({ value: v, label: fin(v) }))} value={filters.financial_status} onChange={(v) => f.set('financial_status', v)} />
+                    {(shows('fin.risk.credit') || Boolean(filters.financial_status)) && <ChoiceFilter label={t('fc2.col.financialStatus')} options={STATUSES.map((v) => ({ value: v, label: fin(v) }))} value={filters.financial_status} onChange={(v) => f.set('financial_status', v)} />}
                     <ChoiceFilter label={t('fc2.sort')} options={SORTS.map((v) => ({ value: v, label: t(`fc2.sort.${v}` as TranslationKey) }))} value={filters.sort} onChange={(v) => f.set('sort', v)} />
                     <ChoiceFilter label={t('fc2.sort.dir')} options={[{ value: 'asc', label: '↑' }, { value: 'desc', label: '↓' }]} value={filters.dir} onChange={(v) => f.set('dir', v)} />
                 </AdvancedFilterBar>

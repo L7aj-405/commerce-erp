@@ -49,6 +49,46 @@ final class CustomerFinanceDashboard
         private readonly FinanceReceivablesService $receivables,
     ) {}
 
+    /**
+     * Customer money received and not (yet) applied to an order or an opening balance, per currency. With a period: only the
+     * receipts dated in it.
+     *
+     * @return array<string, string>
+     */
+    public function unallocatedReceipts(Organization $organization, ?Store $store, ?FinancePeriod $period = null): array
+    {
+        $orgId = $organization->getKey();
+
+        return $this->perCurrency(DB::table('payments as p')->leftJoinSub(
+            DB::table('payment_allocations')->where('organization_id', $orgId)->groupBy('payment_id')->select('payment_id')->selectRaw('SUM(amount) as allocated'), 'a', 'a.payment_id', '=', 'p.id')
+            ->where('p.organization_id', $orgId)->where('p.status', 'posted')->whereNotNull('p.customer_id')->when($store, fn ($q) => $q->where('p.store_id', $store->getKey()))
+            ->when($period, fn ($q) => $q->whereDate('p.payment_date', '>=', $period->start->toDateString())->whereDate('p.payment_date', '<=', $period->end->toDateString()))
+            ->groupBy('p.currency_code')->select('p.currency_code')->selectRaw('ROUND(SUM(p.amount - COALESCE(a.allocated, 0) - '.CustomerAdvanceBalance::openingAppliedSql('p').'), 4) as total')->get());
+    }
+
+    /**
+     * Six months of net sales and net receipts, one series per currency (never one axis for two currencies).
+     *
+     * @return list<array{currency: string, points: list<array{month: string, sales: string, collections: string}>}>
+     */
+    public function monthlyTrend(Organization $organization, FinancePeriod $period, ?Store $store): array
+    {
+        $months = [];
+        for ($i = 5; $i >= 0; $i--) {
+            $months[] = FinancePeriod::fromMonth($period->start->copy()->subMonthsNoOverflow($i)->format('Y-m'));
+        }
+        $trend = [];
+        foreach (CurrencyTotals::of($organization) as $currency) {
+            $points = array_map(fn (FinancePeriod $p) => ['month' => $p->month, 'sales' => $this->report->ventesNettesTotal($organization, $p, $store, $currency),
+                'collections' => Decimal::subtract($this->report->encaissementsTotal($organization, $p, $store, $currency), $this->report->refundsTotal($organization, $p, $store, $currency))], $months);
+            if (array_filter($points, fn (array $p) => Decimal::compare($p['sales'], '0') !== 0 || Decimal::compare($p['collections'], '0') !== 0) !== []) {
+                $trend[] = ['currency' => $currency, 'points' => $points];
+            }
+        }
+
+        return $trend;
+    }
+
     /** @return array<string, mixed> */
     public function build(Organization $organization, FinancePeriod $period, ?Store $store, ?FinancePositionDate $position = null): array
     {
@@ -72,10 +112,7 @@ final class CustomerFinanceDashboard
         foreach ($forecast['by_currency'] as $currency => $buckets) {
             $expected[$currency] = Decimal::add(Decimal::add(Decimal::add($buckets['w1'], $buckets['w2']), $buckets['w3']), $buckets['w4']);
         }
-        $advances = $this->perCurrency(DB::table('payments as p')->leftJoinSub(
-            DB::table('payment_allocations')->where('organization_id', $orgId)->groupBy('payment_id')->select('payment_id')->selectRaw('SUM(amount) as allocated'), 'a', 'a.payment_id', '=', 'p.id')
-            ->where('p.organization_id', $orgId)->where('p.status', 'posted')->whereNotNull('p.customer_id')->when($store, fn ($q) => $q->where('p.store_id', $store->getKey()))
-            ->groupBy('p.currency_code')->select('p.currency_code')->selectRaw('ROUND(SUM(p.amount - COALESCE(a.allocated, 0) - '.CustomerAdvanceBalance::openingAppliedSql('p').'), 4) as total')->get());
+        $advances = $this->unallocatedReceipts($organization, $store);
         $instruments = $this->perCurrency(DB::table('customer_payment_instruments')->where('organization_id', $orgId)->whereIn('state', ['received', 'in_portfolio', 'submitted'])
             ->when($store, fn ($q) => $q->where('store_id', $store->getKey()))->groupBy('currency_code')->select('currency_code')->selectRaw('ROUND(SUM(amount), 4) as total')->get());
 
@@ -92,19 +129,7 @@ final class CustomerFinanceDashboard
             $withOverdue += Decimal::compare($e['overdue'], '0') > 0 ? 1 : 0;
         }
 
-        // One trend per currency (never one axis for two currencies).
-        $months = [];
-        for ($i = 5; $i >= 0; $i--) {
-            $months[] = FinancePeriod::fromMonth($period->start->copy()->subMonthsNoOverflow($i)->format('Y-m'));
-        }
-        $trend = [];
-        foreach (CurrencyTotals::of($organization) as $currency) {
-            $points = array_map(fn (FinancePeriod $p) => ['month' => $p->month, 'sales' => $this->report->ventesNettesTotal($organization, $p, $store, $currency),
-                'collections' => Decimal::subtract($this->report->encaissementsTotal($organization, $p, $store, $currency), $this->report->refundsTotal($organization, $p, $store, $currency))], $months);
-            if (array_filter($points, fn (array $p) => Decimal::compare($p['sales'], '0') !== 0 || Decimal::compare($p['collections'], '0') !== 0) !== []) {
-                $trend[] = ['currency' => $currency, 'points' => $points];
-            }
-        }
+        $trend = $this->monthlyTrend($organization, $period, $store);
 
         $salesHt = [];
         foreach ($situation['currencies'] as $currency) {

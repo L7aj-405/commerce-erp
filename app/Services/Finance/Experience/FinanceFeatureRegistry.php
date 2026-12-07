@@ -82,7 +82,7 @@ final class FinanceFeatureRegistry
         'fin.closing.supplier_instruments' => ['closing', 'SA', self::MONTH, ['fin.closing.month_situation'], false, true],
         'fin.closing.expected_collections' => ['closing', 'A', self::MONTH, ['fin.closing.month_situation'], false, true],
         'fin.closing.month_review' => ['closing', 'SA', self::MONTH, ['fin.closing.month_situation'], false, true],
-        'fin.commissions' => ['closing', 'SA', ['commissions.view', 'commissions.manage_rules'], [], false, true],
+        'fin.commissions' => ['closing', 'SA', ['commissions.ledger.view', 'commissions.rules.view'], [], false, true],
     ];
 
     /** @return list<string> */

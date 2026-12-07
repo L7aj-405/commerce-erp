@@ -1,5 +1,6 @@
 import type { TranslationKey } from '@/i18n/translations';
 import type { SharedPageProps } from '@/types/app';
+import { isShown, type FinanceExperience } from '@/utils/financeExperience';
 import type { ReactNode } from 'react';
 
 /**
@@ -26,6 +27,12 @@ export type NavItem = {
     /** Legacy / sibling URLs that belong to this entry: active-state, breadcrumbs and deep links only (never listed twice). */
     aliases?: string[];
     needsStore?: boolean;
+    /** UX-R13: Finance feature that decides whether this entry is displayed (never whether it is authorized). */
+    feature?: string;
+    /** UX-R13: `only` = offered by the three-workspace layout alone; `replaced` = that layout offers a workspace instead. */
+    workspace?: 'only' | 'replaced';
+    /** Name used by the three-workspace layout. */
+    simplifiedLabel?: string;
     /** Served while the session is restricted to Test Mode; every other page redirects away there. */
     testMode?: boolean;
     /** Only for the organization's AI/MCP administrators (`tenant.administers_mcp`, computed by the server). */
@@ -191,11 +198,14 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
             items: [
                 // UX-R04: five destinations. Relocated pages (advances, instruments, credit, journal, receivables, reminders)
                 // stay reachable under their own URLs; they are aliases so the active state and breadcrumbs follow.
-                { href: '/finance/clients', label: t('nav.fin.home'), permission: 'finance.view', icon: <IconChart /> },
+                { href: '/finance/clients', label: t('nav.fin.home'), permission: 'finance.view', workspace: 'replaced', icon: <IconChart /> },
+                // UX-R13: « Activité mensuelle & Comptabilité », first of the three workspaces (replaces Accueil there).
+                { href: '/finance/espaces/activite', aliases: ['/finance/clients'], label: t('fx.ws.activity'), permission: 'finance.view', workspace: 'only', icon: <IconChart /> },
                 // Clients = customer accounts + collection (receivables). Members without customers.view keep the receivables
                 // entry under the same label; the controllers still authorize every page independently.
-                { href: '/finance/clients/comptes', aliases: ['/finance/clients/creances', '/finance/creances', '/finance/clients/credit'], label: t('nav.fin.clients'), permission: 'finance.view', alsoRequires: 'customers.view', icon: <IconUsers /> },
-                { href: '/finance/clients/creances', aliases: ['/finance/creances', '/finance/clients/credit'], label: t('nav.fin.clients'), permission: ['finance.view', 'finance.receivables.view'], hideWith: ['finance.view', 'customers.view'], icon: <IconClockCoins /> },
+                { href: '/finance/clients/comptes', aliases: ['/finance/clients/creances', '/finance/creances', '/finance/clients/credit'], label: t('nav.fin.clients'), simplifiedLabel: t('fx.ws.customers'), permission: 'finance.view', alsoRequires: 'customers.view', icon: <IconUsers /> },
+                { href: '/finance/clients/creances', aliases: ['/finance/creances', '/finance/clients/credit'], label: t('nav.fin.clients'), simplifiedLabel: t('fx.ws.customers'), permission: ['finance.view', 'finance.receivables.view'], hideWith: ['finance.view', 'customers.view'], icon: <IconClockCoins /> },
+                { href: '/finance/espaces/tresorerie', label: t('fx.ws.treasury'), permission: ['financial_accounts.view', 'finance.monthly_situation.view'], workspace: 'only', icon: <IconBank /> },
                 { href: '/finance/clients/encaissements', aliases: ['/finance/encaissements', '/payments', '/finance/clients/avances', '/finance/clients/instruments', '/finance/ca-encaisse'], label: t('nav.fin.payments'), permission: 'finance.view', icon: <IconCoinsIn /> },
                 // A cashier-level user (payments.view, no finance.view) keeps their direct entry to the
                 // store-scoped payments list; Finance users reach it from "Paiements".
@@ -211,15 +221,15 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
             icon: <IconBank />,
             items: [
                 // /finance/personnel is a not-yet-built page: the route stays, it is no longer a menu destination.
-                { href: '/finance', label: t('nav.ia.summary'), permission: 'finance.view', aliases: ['/finance/personnel'], icon: <IconChart /> },
+                { href: '/finance', feature: 'fin.overview.summary', label: t('nav.ia.summary'), permission: 'finance.view', aliases: ['/finance/personnel'], icon: <IconChart /> },
                 { href: '/financial-accounts', label: t('nav.banksCash'), permission: 'financial_accounts.view', icon: <IconBank /> },
                 {
                     key: 'finance-suppliers',
                     label: t('nav.contacts.suppliers'),
                     icon: <IconBuilding />,
                     items: [
-                        { href: SUPPLIER_INVOICES, label: t('nav.supplierInvoices'), permission: 'supplier_invoices.view', icon: <IconInvoice /> },
-                        { href: '/finance/situation-fin-de-mois/echeanciers-fournisseurs', label: t('nav.supplierInstallments'), permission: 'finance.monthly_situation.view', icon: <IconList /> },
+                        { href: SUPPLIER_INVOICES, feature: 'fin.suppliers.invoices', label: t('nav.supplierInvoices'), permission: 'supplier_invoices.view', icon: <IconInvoice /> },
+                        { href: '/finance/situation-fin-de-mois/echeanciers-fournisseurs', feature: 'fin.suppliers.installments', label: t('nav.supplierInstallments'), permission: 'finance.monthly_situation.view', icon: <IconList /> },
                     ],
                 },
                 {
@@ -227,10 +237,10 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
                     label: t('nav.chargesCommissions'),
                     icon: <IconPercent />,
                     items: [
-                        { href: '/finance/situation-fin-de-mois/charges-recurrentes', label: t('nav.recurringCharges'), permission: 'finance.monthly_situation.view', icon: <IconSync /> },
-                        { href: '/finance/commissions', label: t('nav.commissionDashboard'), permission: 'commissions.ledger.view', icon: <IconChart /> },
-                        { href: '/finance/commissions/ledger', label: t('nav.ledger'), permission: 'commissions.ledger.view', icon: <IconList /> },
-                        { href: '/finance/commissions/rules', label: t('nav.rules'), permission: 'commissions.rules.view', icon: <IconSettings /> },
+                        { href: '/finance/situation-fin-de-mois/charges-recurrentes', feature: 'fin.charges.recurring', label: t('nav.recurringCharges'), permission: 'finance.monthly_situation.view', icon: <IconSync /> },
+                        { href: '/finance/commissions', feature: 'fin.commissions', label: t('nav.commissionDashboard'), permission: 'commissions.ledger.view', icon: <IconChart /> },
+                        { href: '/finance/commissions/ledger', feature: 'fin.commissions', label: t('nav.ledger'), permission: 'commissions.ledger.view', icon: <IconList /> },
+                        { href: '/finance/commissions/rules', feature: 'fin.commissions', label: t('nav.rules'), permission: 'commissions.rules.view', icon: <IconSettings /> },
                     ],
                 },
                 {
@@ -239,7 +249,7 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
                     icon: <IconCalendarChart />,
                     items: [
                         // The month-end situation (supplier payments, month review and closing) keeps its own page and exports.
-                        { href: '/finance/situation-fin-de-mois', label: t('nav.monthEndSituation'), permission: 'finance.monthly_situation.view', icon: <IconCalendarChart /> },
+                        { href: '/finance/situation-fin-de-mois', feature: 'fin.closing.month_situation', label: t('nav.monthEndSituation'), permission: 'finance.monthly_situation.view', icon: <IconCalendarChart /> },
                         // Central entry point of the accountant package (movement register, workbook, documents, ZIP).
                         { href: '/finance/dossier-comptable', label: t('nav.accountingPackage'), permission: 'finance.export', icon: <IconInvoice /> },
                     ],
@@ -342,7 +352,12 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
  * Filters by permission, store context and (while the session is restricted to Test Mode) what Test Mode serves,
  * then drops empty sections and groups.
  */
-export function visibleNavGroups(groups: NavGroup[], tenant: Tenant, restricted = false): NavGroup[] {
+export function visibleNavGroups(groups: NavGroup[], tenant: Tenant, restricted = false, experience: FinanceExperience = null, currentPath = ''): NavGroup[] {
+    const simplified = Boolean(experience?.simplified) && !restricted;
+    // The page being read stays listed (highlight, breadcrumbs) even when the level hides it.
+    const displayed = (item: NavItem) =>
+        hrefPath(item.href) === currentPath || (isShown(experience, item.feature) && (item.workspace === undefined || (item.workspace === 'only') === simplified));
+    const named = (item: NavItem): NavItem => (simplified && item.simplifiedLabel ? { ...item, label: item.simplifiedLabel } : item);
     const holds = (permission: string) => tenant.permissions.includes(permission);
     const allowed = (item: NavItem) =>
         hasPermission(tenant, item.permission) &&
@@ -357,10 +372,10 @@ export function visibleNavGroups(groups: NavGroup[], tenant: Tenant, restricted 
             const items: NavEntry[] = [];
             group.items.forEach((entry) => {
                 if (!isNavSection(entry)) {
-                    if (allowed(entry)) items.push(entry);
+                    if (allowed(entry) && displayed(entry)) items.push(named(entry));
                     return;
                 }
-                const visibleItems = entry.items.filter(allowed);
+                const visibleItems = entry.items.filter((item) => allowed(item) && displayed(item)).map(named);
                 if (visibleItems.length > 0) items.push({ ...entry, items: visibleItems });
             });
             return { ...group, items };

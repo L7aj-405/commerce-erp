@@ -1,3 +1,4 @@
+import { useFinanceFeature } from '@/hooks/useFinanceFeature';
 import { withFinanceReturn } from '@/components/shell/FinanceReturnLink';
 import BillingReconciliation, { type Reconciliation } from '@/components/finance/BillingReconciliation';
 import { SectionTabs, useCurrentPath, useSection } from '@/components/finance/FinanceClientsKit';
@@ -81,6 +82,7 @@ export default function FinanceFacturation({ organization, period, periodLabel, 
         { key: 'credit_notes', label: `${t('fc.inv.s.creditNotes')} · ${counts.credit_notes}` },
         { key: 'unbilled', label: t('fc.inv.s.unbilled') },
     ];
+    const shows = useFinanceFeature();
     // Essential columns stay visible at ~1366px; the accounting detail is one click away (per-user preference).
     const columns: ColumnDef[] = [
         { key: 'invoice', label: t('ux21.col.invoice'), defaultVisible: true, locked: true },
@@ -89,8 +91,9 @@ export default function FinanceFacturation({ organization, period, periodLabel, 
         { key: 'net', label: t('ux21.col.netTtc'), defaultVisible: true, locked: true },
         { key: 'remaining', label: t('ux21.col.remaining'), defaultVisible: true, locked: true },
         { key: 'status', label: t('common.status'), defaultVisible: true, locked: true },
-        { key: 'htnet', label: t('ux21.col.htNet'), defaultVisible: false },
-        { key: 'tva', label: t('ux21.col.tva'), defaultVisible: false },
+        ...(shows('fin.tables.accounting_columns')
+            ? [{ key: 'htnet', label: t('ux21.col.htNet'), defaultVisible: false }, { key: 'tva', label: t('ux21.col.tva'), defaultVisible: false }]
+            : []),
         { key: 'gross', label: t('ux21.col.grossTtc'), defaultVisible: false },
         { key: 'credits', label: t('ux21.col.credits'), defaultVisible: false },
         { key: 'collected', label: t('ux21.col.collected'), defaultVisible: false },
@@ -154,7 +157,7 @@ export default function FinanceFacturation({ organization, period, periodLabel, 
             {/* Each register's own filters follow every navigation (tabs, month, store, pages, return from a document). */}
             <FinanceFilters path={path} extra={(next) => ({ section, ...filterParams(filters, next !== period), ...unbilledParams(unbilledFilters, next !== period) })} period={period} storeId={storeId} stores={stores} />
 
-            {section !== 'unbilled' && <BillingReconciliation data={reconciliation} monthText={monthText} storeText={store?.name ?? t('ux21.scope.allStores')} initiallyOpen={reconciliationOpen} />}
+            {section !== 'unbilled' && (shows('fin.reports.vat_reconciliation') || reconciliationOpen) && <BillingReconciliation data={reconciliation} monthText={monthText} storeText={store?.name ?? t('ux21.scope.allStores')} initiallyOpen={reconciliationOpen} />}
             {section !== 'unbilled' && Object.keys(pendingCredit).length > 0 && (
                 <p className="-mt-2 mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-field border border-warning/30 bg-warning-soft px-3 py-2 text-[13px] text-warning" data-testid="pending-credit">
                     <span>{t('ux08.pending')}</span>

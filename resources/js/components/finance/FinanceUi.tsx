@@ -288,11 +288,14 @@ export function MiniBars({ points, labelA, labelB, label, format }: { points: Tr
                 <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="size-2 rounded-full bg-accent/70" />{labelA}</span>
                 <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="size-2 rounded-full bg-success/70" />{labelB}</span>
             </figcaption>
-            <table className="sr-only">
+            {/* A <table> ignores the 1px box of sr-only and widens a phone page: hide a wrapper instead. */}
+            <div className="sr-only">
+            <table>
                 <caption>{label}</caption>
                 <thead><tr><th>{label}</th><th>{labelA}</th><th>{labelB}</th></tr></thead>
                 <tbody>{points.map((p) => <tr key={p.month}><td>{p.month}</td><td>{format(p.a)}</td><td>{format(p.b)}</td></tr>)}</tbody>
             </table>
+            </div>
         </figure>
     );
 }

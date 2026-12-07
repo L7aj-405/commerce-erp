@@ -1,3 +1,4 @@
+import { useFinanceFeature } from '@/hooks/useFinanceFeature';
 import { Amount, Disclosure, FinancePageHeader, Kpi, KpiGroup, MiniBars, MoneyLines, SegmentedBar } from '@/components/finance/FinanceUi';
 import type { CurrencyAmount } from '@/components/finance/FinanceUi';
 import FinanceFilters, { type FinancePosition, type FinanceStore } from '@/components/finance/FinanceFilters';
@@ -71,6 +72,7 @@ function TodoRow({ icon, title, detail, value, href, children }: { icon: ReactNo
  */
 export default function FinanceClientsOverview({ organization, period, periodLabel, storeId, stores, dashboard, position, invoicing, can }: Props) {
     const { t } = useI18n();
+    const shows = useFinanceFeature();
     const b = dashboard.balances;
     const w = dashboard.work;
     const cs = dashboard.current_state;
@@ -85,18 +87,19 @@ export default function FinanceClientsOverview({ organization, period, periodLab
         return q.toString();
     };
     const to = (path: string, extra?: Record<string, string>) => `${path}?${scope(extra)}`;
-    const aging = can.receivables ? to('/finance/clients/creances', { section: 'aging' }) : undefined;
+    const aging = can.receivables ? to('/finance/clients/creances', { section: shows('fin.collection.aging') ? 'aging' : 'receivables' }) : undefined;
     const accountHref = (id: number) => (can.accounts ? `/finance/clients/comptes/${id}?section=summary` : undefined);
     const money = (value: string, currency: string) => formatMoney(value, currency);
     const lines = (map: Record<string, string>): CurrencyAmount[] => Object.entries(map).filter(([, v]) => positive(v)).map(([currency, value]) => ({ currency, value }));
     const refunds = lines(b.refund_by_currency);
     const advances = lines(cs.advances);
     const instruments = lines(cs.pending_instruments);
-    const credit = cs.credit_alerts.over_limit + cs.credit_alerts.blocked;
+    const credit = shows('fin.risk.credit') ? cs.credit_alerts.over_limit + cs.credit_alerts.blocked : 0;
+    const promisesDue = shows('fin.collection.promises') ? w.promises.due : 0;
 
     const overdueRows = Object.entries(w.overdue_customers);
     const undatedRows = Object.entries(w.undated_customers);
-    const hasTodo = overdueRows.length > 0 || w.promises.due > 0 || undatedRows.length > 0;
+    const hasTodo = overdueRows.length > 0 || promisesDue > 0 || undatedRows.length > 0;
     const nothingToDo = !hasTodo && invoicing !== undefined && (invoicing.counts.all ?? 0) === 0;
 
     return (
@@ -177,8 +180,8 @@ export default function FinanceClientsOverview({ organization, period, periodLab
                                 </Disclosure>
                             </TodoRow>
                         ))}
-                        {w.promises.due > 0 && (
-                            <TodoRow icon={<HistoryIcon />} title={fill(t('fin.home.todo.promises'), { n: w.promises.due })} detail={fill(t('fin.home.todo.promisesHint'), { open: w.promises.open }) + (w.promises.without_order > 0 ? ` · ${fill(t('fin.home.todo.promisesNoOrder'), { n: w.promises.without_order })}` : '')} href={can.receivables ? to('/finance/clients/creances', { section: 'reminders' }) : undefined} />
+                        {promisesDue > 0 && (
+                            <TodoRow icon={<HistoryIcon />} title={fill(t('fin.home.todo.promises'), { n: w.promises.due })} detail={fill(t('fin.home.todo.promisesHint'), { open: w.promises.open }) + (w.promises.without_order > 0 ? ` · ${fill(t('fin.home.todo.promisesNoOrder'), { n: w.promises.without_order })}` : '')} href={can.receivables ? to('/finance/clients/creances', { section: shows('fin.collection.reminders') ? 'reminders' : 'receivables' }) : undefined} />
                         )}
                         {undatedRows.map(([currency, n]) => (
                             <TodoRow key={`undated-${currency}`} icon={<CircleAlertIcon />} title={fill(t('fin.home.todo.undated'), { n })} value={<Amount value={b.by_currency[currency]?.undated} currency={currency} strong />} href={aging} />
@@ -223,7 +226,7 @@ export default function FinanceClientsOverview({ organization, period, periodLab
                                 ['refunds', <UndoIcon key="i" />, t('fin.home.aside.refunds'), refunds, to('/finance/clients/encaissements', { section: 'refunds', view: 'obligations' }), t('fin.home.todo.refunds')],
                                 ['instruments', <LandmarkIcon key="i" />, t('fin.home.aside.instruments'), instruments, to('/finance/clients/instruments', { section: 'dues' }), ''],
                             ] as [string, ReactNode, string, CurrencyAmount[], string | undefined, string][]
-                        ).map(([key, icon, label, amounts, href, action]) => (
+                        ).filter(([key]) => key !== 'instruments' || shows('fin.payments.instruments')).map(([key, icon, label, amounts, href, action]) => (
                             <div key={key} className="flex items-center gap-3">
                                 <span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-full bg-sage text-ink-muted [&_svg]:size-[18px]">{icon}</span>
                                 <dt className="min-w-0 flex-1 text-sm text-ink">{href ? <Link href={href} className="hover:underline">{label}</Link> : label}{amounts.length > 0 && action && <span className="block text-[12px] text-ink-muted">{action}</span>}</dt>
@@ -235,9 +238,11 @@ export default function FinanceClientsOverview({ organization, period, periodLab
             </div>
 
             {/* 4 — What happened this month: flows, independent of the position above. */}
+            {(shows('fin.home.month_activity') || shows('fin.home.trend')) && (
             <section aria-labelledby="home-month" className="mt-5">
                 <h2 id="home-month" className="text-base font-semibold text-ink">{fill(t('fin.home.month'), { month: periodLabel })}</h2>
                 <p className="mb-3 mt-1 text-[13px] text-ink-muted">{t('fin.home.month.help')}</p>
+                {shows('fin.home.month_activity') && (
                 <KpiGroup label={fill(t('fin.home.month'), { month: periodLabel })}>
                     <Kpi label={t('fin.home.month.netReceipts')} href={to('/finance/clients/encaissements')} hint={isMoneyPositive(dashboard.flows.refunds) ? `${t('fin.home.month.gross')} ${formatMoney(dashboard.flows.collections_gross)} − ${t('fin.home.month.refunds')} ${formatMoney(dashboard.flows.refunds)}` : undefined}>
                         {Object.keys(dashboard.flows.receipts_by_currency).length > 1
@@ -251,6 +256,8 @@ export default function FinanceClientsOverview({ organization, period, periodLab
                         <Amount value={dashboard.flows.sales_ht} strong />
                     </Kpi>
                 </KpiGroup>
+                )}
+                {shows('fin.home.trend') && (
                 <div className="mt-3">
                     <Disclosure summary={t('fin.home.trend')}>
                         <div className="surface-card space-y-5 p-4">
@@ -269,7 +276,9 @@ export default function FinanceClientsOverview({ organization, period, periodLab
                         </div>
                     </Disclosure>
                 </div>
+                )}
             </section>
+            )}
         </ApplicationShell>
     );
 }

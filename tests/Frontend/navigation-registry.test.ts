@@ -290,7 +290,8 @@ test('a single child permission reaches that page and shows nothing else that is
     const open = hrefs(visible([]));
     assert.deepEqual(open, ['/platform'], 'member-level pages only: no Paramètres for an ordinary member');
     for (const item of flat(registry([]))) {
-        if (!item.permission) continue;
+        // The workspace entries belong to the three-workspace layout, covered by the UX-R13 tests below.
+        if (!item.permission || (item as { workspace?: string }).workspace === 'only') continue;
         const permissions = [[item.permission].flat()[0]!, ...[item.alsoRequires ?? []].flat()];
         const groups = visible(permissions);
         const list = hrefs(groups);
@@ -724,4 +725,52 @@ test('overlays stay below dialogs and sheets', () => {
     assert.match(read('components/shell/MobileNav.tsx'), /fixed inset-x-0 bottom-0 z-30/);
     assert.match(read('components/ui/Sheet.tsx'), /z-\[60\]/);
     assert.match(read('layouts/ApplicationShell.tsx'), /phone && !flush && <MobileNav/, 'POS keeps its full height');
+});
+
+// ---------------------------------------------------------------- UX-R13: the organization's Finance feature level
+
+const level = (hidden: string[], extra: { live?: string[]; simplified?: boolean } = {}) => ({
+    profile: 'custom',
+    // Everything the registry names, minus what the level hides.
+    enabled: [...flat(registry([])), ...Object.values(kit.PARENT_TABS as Record<string, { feature?: string }[]>).flat()]
+        .map((entry) => (entry as { feature?: string }).feature)
+        .filter((id): id is string => Boolean(id) && !hidden.includes(id!)),
+    live: extra.live ?? [],
+    simplified: extra.simplified ?? false,
+});
+const shownAt = (permissions: string[], experience: unknown, path = '') =>
+    nav.visibleNavGroups(registry(permissions), tenant(permissions), false, experience, path) as Group[];
+
+test('without a configured level the menu is unchanged', () => {
+    const all = everyPermission();
+    assert.deepEqual(hrefs(shownAt(all, null)), hrefs(visible(all)));
+});
+
+test('a hidden feature leaves the menu, a live one stays, and the page being read stays listed', () => {
+    const all = everyPermission();
+    const installments = '/finance/situation-fin-de-mois/echeanciers-fournisseurs';
+    const hidden = level(['fin.suppliers.installments', 'fin.commissions']);
+    assert.ok(!hrefs(shownAt(all, hidden)).includes(installments));
+    assert.ok(!hrefs(shownAt(all, hidden)).includes('/finance/commissions'));
+    assert.ok(hrefs(shownAt(all, level(['fin.suppliers.installments'], { live: ['fin.suppliers.installments'] }))).includes(installments));
+    assert.ok(hrefs(shownAt(all, hidden, installments)).includes(installments));
+});
+
+test('the three-workspace layout leads with the workspaces and grants nothing', () => {
+    const all = everyPermission();
+    const groups = shownAt(all, level([], { simplified: true }));
+    const clients = hrefs([group(groups, 'finance-clients')]);
+    assert.deepEqual(clients.slice(0, 3), ['/finance/espaces/activite', '/finance/clients/comptes', '/finance/espaces/tresorerie']);
+    assert.ok(!clients.includes('/finance/clients'));
+    assert.ok(group(groups, 'finance-clients').items.length <= nav.MAX_PRIMARY_ENTRIES);
+    assert.deepEqual(hrefs(shownAt([], level([], { simplified: true }))), ['/platform']);
+    assert.ok(!hrefs(shownAt(all, level([]))).includes('/finance/espaces/activite'));
+});
+
+test('page tabs follow the level and keep the tab being read', () => {
+    const keys = (experience: unknown, active = '') => (kit.parentTabsFor('receivables', ['finance.view'], experience, active) as { key: string }[]).map((tab) => tab.key);
+    const hidden = level(['fin.collection.schedules', 'fin.collection.aging', 'fin.collection.reminders', 'fin.collection.forecast', 'fin.risk.credit']);
+    assert.deepEqual(keys(hidden), ['receivables']);
+    assert.deepEqual(keys(hidden, 'aging'), ['receivables', 'aging']);
+    assert.deepEqual(keys({ ...hidden, live: ['fin.risk.credit'] }), ['receivables', 'credit']);
 });

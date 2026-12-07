@@ -424,6 +424,17 @@
   },
   {
     "kind": "page",
+    "href": "/finance/espaces/activite",
+    "anyOf": [
+      "finance.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
     "href": "/finance/clients/comptes",
     "anyOf": [
       "finance.view"
@@ -441,6 +452,18 @@
     "anyOf": [
       "finance.view",
       "finance.receivables.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/finance/espaces/tresorerie",
+    "anyOf": [
+      "financial_accounts.view",
+      "finance.monthly_situation.view"
     ],
     "allOf": [],
     "needsStore": false,

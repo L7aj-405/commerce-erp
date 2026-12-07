@@ -90,7 +90,7 @@ class HandleInertiaRequests extends Middleware
         ];
     }
 
-    /** @return array{profile: string|null, enabled: list<string>, live: list<string>} */
+    /** @return array{profile: string|null, enabled: list<string>, live: list<string>, simplified: bool} */
     private function financeExperience(User $user, Organization $organization): array
     {
         $resolver = app(FinanceExperienceResolver::class);
@@ -102,6 +102,6 @@ class HandleInertiaRequests extends Middleware
             $live = array_values(array_filter($live, fn (string $id) => array_intersect(FinanceFeatureRegistry::permissions($id), [...$permissions]) !== []));
         }
 
-        return ['profile' => $resolver->profile($organization), 'enabled' => $enabled, 'live' => $live];
+        return ['profile' => $resolver->profile($organization), 'enabled' => $enabled, 'live' => $live, 'simplified' => $resolver->simplified($organization)];
     }
 }

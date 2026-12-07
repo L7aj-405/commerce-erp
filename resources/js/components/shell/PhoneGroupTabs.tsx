@@ -12,7 +12,7 @@ export default function PhoneGroupTabs({ group, activeHref }: { group: NavGroup;
     if (group.items.length < 2) return null;
     return (
         <nav aria-label={t('nav.fin.destinations')} className="-mx-1 mb-3 md:hidden" data-phone-group-tabs>
-            <ul className="grid gap-1" style={{ gridTemplateColumns: `repeat(${group.items.length}, minmax(0, 1fr))` }}>
+            <ul className="grid gap-1" style={{ gridTemplateColumns: `repeat(${group.items.length > 5 ? 3 : group.items.length}, minmax(0, 1fr))` }}>
                 {group.items.map((entry) => {
                     const item = entryItem(entry);
                     const active = item.href === activeHref;
@@ -26,7 +26,7 @@ export default function PhoneGroupTabs({ group, activeHref }: { group: NavGroup;
                                 }`}
                             >
                                 <span aria-hidden="true" className="[&_svg]:size-[18px]">{item.icon}</span>
-                                <span className="max-w-full truncate">{item.label}</span>
+                                <span className={group.items.length > 5 ? 'max-w-full text-center' : 'max-w-full truncate'}>{item.label}</span>
                             </Link>
                         </li>
                     );
