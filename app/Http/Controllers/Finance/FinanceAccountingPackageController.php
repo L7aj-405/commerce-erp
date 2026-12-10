@@ -103,7 +103,7 @@ Le registre de facturation est vide pour ce périmètre ; aucun document n'a ét
             return $files;
         };
 
-        $result = $package->build($organization, $period, $store, $parts, $extra);
+        $result = $package->build($organization, $period, $store, $parts, $extra, $request->user()->hasPermission($organization, 'finance.monthly_situation.view'));
 
         return response()->download($result['path'], 'Dossier_comptable_personnalise_'.$period->month.'.zip', [
             'Content-Type' => 'application/zip',

@@ -125,7 +125,7 @@ class FinanceExportController extends Controller
         $store = $guard->resolveStore($organization, $request->query('store_id'));
 
         return $this->download(
-            $export->build($organization, $period, $store),
+            $export->build($organization, $period, $store, $request->user()->hasPermission($organization, 'finance.monthly_situation.view')),
             "Dossier-comptable-{$period->month}.xlsx",
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         );
@@ -190,7 +190,7 @@ class FinanceExportController extends Controller
         $period = $this->period($request);
         $store = $guard->resolveStore($organization, $request->query('store_id'));
 
-        $result = $export->build($organization, $period, $store);
+        $result = $export->build($organization, $period, $store, null, null, $request->user()->hasPermission($organization, 'finance.monthly_situation.view'));
 
         return response()->download($result['path'], $result['filename'], [
             'Content-Type' => 'application/zip',

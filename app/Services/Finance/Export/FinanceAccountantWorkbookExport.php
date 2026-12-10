@@ -2,6 +2,7 @@
 
 namespace App\Services\Finance\Export;
 
+use App\Enums\FinanceObligationCategory;
 use App\Models\Organization;
 use App\Models\Store;
 use App\Services\Finance\CurrencyTotals;
@@ -14,6 +15,7 @@ use App\Support\SpreadsheetSafeText;
 use DateTimeImmutable;
 use DateTimeZone;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use OpenSpout\Common\Entity\Cell;
 use OpenSpout\Common\Entity\Cell\DateTimeCell;
 use OpenSpout\Common\Entity\Cell\EmptyCell;
@@ -64,7 +66,7 @@ class FinanceAccountantWorkbookExport
     private array $currencies = [];
 
     /** @return string raw XLSX file bytes */
-    public function build(Organization $organization, FinancePeriod $period, ?Store $store): string
+    public function build(Organization $organization, FinancePeriod $period, ?Store $store, bool $withDisbursements = false): string
     {
         $totals = $this->register->totals($organization, $period, $store);
         $situation = $this->report->situation($organization, $period, $store);
@@ -87,6 +89,9 @@ class FinanceAccountantWorkbookExport
             $this->documentsSheet($writer, $period, $docs);
             $this->advancesSheet($writer, $organization, $period, $store, $pending);
             $this->accountsSheet($writer, $totals);
+            if ($withDisbursements) {
+                $this->disbursementsSheet($writer, $organization, $period, $store);
+            }
         } finally {
             $writer->close();
         }
@@ -317,6 +322,48 @@ class FinanceAccountantWorkbookExport
             $writer->addRow(new Row([$this->text('Total en attente'.(count($this->currencies) > 1 ? ' '.$currency : ''), $this->bold()), ...array_fill(0, 5, new EmptyCell(null, null)), $this->money($pendingTotal[$currency], $currency, true)]));
         }
         $this->line($writer, [$this->text('Un instrument en attente n’est pas de l’argent encaissé : il n’apparaît dans les mouvements qu’une fois compensé.')]);
+    }
+
+    /**
+     * GF-07: what left the company in the month — supplier payments and expenses. One row per POSTED outgoing payment (a payment
+     * settling several obligations is listed once, with every obligation it settles), so nothing is counted twice. Only built for
+     * members who may also read the month-end obligations; the customer-side sheets above are unchanged.
+     */
+    private function disbursementsSheet(Writer $writer, Organization $organization, FinancePeriod $period, ?Store $store): void
+    {
+        $sheet = $writer->addNewSheetAndMakeItCurrent();
+        $sheet->setName('Décaissements et charges');
+        foreach ([18, 12, 28, 22, 24, 16, 44, 22, 18] as $i => $w) {
+            $sheet->setColumnWidth($w, $i + 1);
+        }
+        $sheet->setSheetView((new SheetView)->setFreezeRow(2));
+        $writer->addRow(new Row(array_map(fn (string $h) => new StringCell($h, $this->header()), ['Paiement', 'Date', 'Bénéficiaire / fournisseur', 'Mode', 'Compte financier', 'Montant', 'Charges / obligations réglées', 'Référence', $this->withCurrency ? 'Devise' : ''])));
+        $payments = DB::table('finance_outgoing_payments as p')
+            ->leftJoin('financial_accounts as fa', fn ($join) => $join->on('fa.id', '=', 'p.financial_account_id')->on('fa.organization_id', '=', 'p.organization_id'))
+            ->leftJoin('suppliers as s', fn ($join) => $join->on('s.id', '=', 'p.supplier_id')->on('s.organization_id', '=', 'p.organization_id'))
+            ->where('p.organization_id', $organization->getKey())->where('p.status', 'posted')
+            ->when($store, fn ($query) => $query->where('p.store_id', $store->getKey()))
+            ->whereDate('p.payment_date', '>=', $period->start->toDateString())->whereDate('p.payment_date', '<=', $period->end->toDateString())
+            ->orderBy('p.payment_date')->orderBy('p.id')
+            ->get(['p.id', 'p.payment_number', 'p.payment_date', 'p.payment_method', 'p.amount', 'p.currency_code', 'p.reference', 'p.beneficiary_name', 's.name as supplier', 'fa.name as account']);
+        $labels = $payments->isEmpty() ? collect() : DB::table('finance_outgoing_payment_allocations as a')
+            ->join('finance_obligations as o', fn ($join) => $join->on('o.id', '=', 'a.obligation_id')->on('o.organization_id', '=', 'a.organization_id'))
+            ->where('a.organization_id', $organization->getKey())->whereIn('a.outgoing_payment_id', $payments->pluck('id')->all())
+            ->orderBy('o.due_date')->get(['a.outgoing_payment_id', 'o.category', 'o.label', 'o.obligation_number'])->groupBy('outgoing_payment_id');
+        $total = array_fill_keys($this->currencies, '0.0000');
+        foreach ($payments as $payment) {
+            $settled = collect($labels[$payment->id] ?? [])->map(fn ($row) => FinanceObligationCategory::tryFrom((string) $row->category)?->label().' — '.$row->label.' ('.$row->obligation_number.')')->implode(' ; ');
+            $writer->addRow(new Row([
+                $this->text((string) $payment->payment_number), $this->date(substr((string) $payment->payment_date, 0, 10)), $this->text((string) ($payment->supplier ?: $payment->beneficiary_name ?: '—')),
+                $this->text((string) $payment->payment_method), $this->text((string) ($payment->account ?? '')), $this->money((string) $payment->amount, (string) $payment->currency_code),
+                $this->text($settled), $this->text((string) ($payment->reference ?? '')), ...$this->code((string) $payment->currency_code),
+            ]));
+            $total[$payment->currency_code] = Decimal::add($total[$payment->currency_code] ?? '0.0000', (string) $payment->amount);
+        }
+        foreach ($this->currencies as $currency) {
+            $writer->addRow(new Row([$this->text('Total décaissé'.(count($this->currencies) > 1 ? ' '.$currency : ''), $this->bold()), ...array_fill(0, 4, new EmptyCell(null, null)), $this->money($total[$currency] ?? '0.0000', $currency, true)]));
+        }
+        $this->line($writer, [$this->text('Paiements sortants enregistrés dans le mois, à leur date de paiement. Les paiements inversés n’y figurent pas. Ce n’est ni un coût ni un bénéfice : c’est de l’argent sorti.')]);
     }
 
     /** @param array<string, mixed> $totals */

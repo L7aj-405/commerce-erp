@@ -40,7 +40,7 @@ class FinanceCaEncaisseFullPackageExport
      *
      * @return array{path: string, filename: string}
      */
-    public function build(Organization $organization, FinancePeriod $period, ?Store $store, ?array $parts = null, ?\Closure $extra = null): array
+    public function build(Organization $organization, FinancePeriod $period, ?Store $store, ?array $parts = null, ?\Closure $extra = null, bool $withDisbursements = false): array
     {
         $parts = array_values(array_intersect(self::PARTS, $parts ?? self::DEFAULT_PARTS));
         $wants = fn (string $part): bool => in_array($part, $parts, true);
@@ -78,7 +78,7 @@ class FinanceCaEncaisseFullPackageExport
         $closed = false;
 
         try {
-            if ($wants('dossier') && ! $zip->addFromString($root.'Dossier_Comptable_'.$period->month.'.xlsx', $this->dossier->build($organization, $period, $store))) {
+            if ($wants('dossier') && ! $zip->addFromString($root.'Dossier_Comptable_'.$period->month.'.xlsx', $this->dossier->build($organization, $period, $store, $withDisbursements))) {
                 throw new RuntimeException('Impossible d’ajouter le dossier comptable au package ZIP.');
             }
             if ($wants('ca_report') && ! $zip->addFromString($root.'CA_Encaisse_'.$period->month.'.xlsx', $this->caExcel->build($organization, $period, $store))) {

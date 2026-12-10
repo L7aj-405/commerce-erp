@@ -31,7 +31,7 @@ type Props = {
     profitability: Profit | null;
     trends?: Trends;
     statementCustomers: { id: number; display_name: string }[];
-    can: { export: boolean; accounts: boolean };
+    can: { export: boolean; accounts: boolean; monthEnd?: boolean; monthEndExport?: boolean; treasury?: boolean; supplierInvoices?: boolean };
 };
 
 const pct = (rate: string | null) => (rate === null ? UNAVAILABLE : `${(Number(rate) * 100).toFixed(1)} %`);
@@ -118,7 +118,17 @@ export default function FinanceClientsReports({ organization, period, periodLabe
                                     exports={ex(csv(`/finance/clients/rapports/rentabilite/export/csv?${query}`), xl(`/finance/clients/rapports/rentabilite/export/xlsx?${query}`))} />
                             </ReportGroup>
                             )}
+                            {(can.monthEnd || can.supplierInvoices || can.treasury) && (
+                            <ReportGroup id="rep-payable" icon={BanknoteIcon} accent="amber" title={t('gf.rep.payable')}>
+                                {can.monthEnd && <ReportRow icon={BanknoteIcon} scope="month" title={t('gf.exp.title')} help={t('gf.rep.expenses.help')} href={`/finance/depenses?${query}`}
+                                    exports={can.monthEndExport ? [xl(`/finance/situation-fin-de-mois/export/xlsx?${query}`)] : undefined} exportNote={t('gf.rep.expenses.exportNote')} />}
+                                {can.monthEnd && <ReportRow icon={FileTextIcon} scope="current" title={t('nav.supplierInstallments')} help={t('gf.rep.installments.help')} href="/finance/situation-fin-de-mois/echeanciers-fournisseurs" />}
+                                {can.supplierInvoices && <ReportRow icon={ReceiptIcon} scope="current" title={t('nav.supplierInvoices')} help={t('gf.rep.supplierInvoices.help')} href="/finance/factures-fournisseurs" />}
+                                {can.treasury && <ReportRow icon={LandmarkIcon} scope="current" title={t('gf.nav.treasury')} help={t('gf.rep.treasury.help')} href="/finance/espaces/tresorerie" />}
+                            </ReportGroup>
+                            )}
                             <ReportGroup id="rep-closing" icon={FolderIcon} accent="amber" title={t('ux09.q.closing')}>
+                                {can.monthEnd && <ReportRow icon={ShieldCheckIcon} scope="month" title={t('nav.monthEndSituation')} help={t('gf.rep.monthEnd.help')} href={`/finance/situation-fin-de-mois?${query}`} />}
                                 {can.export && <ReportRow icon={FolderIcon} scope="month" title={t('rep.pkg.title')} help={`${t('rep.pkg.context').replace('{month}', periodLabel).replace('{store}', storeName)}`} href={`/finance/dossier-comptable?${query}`} />}
                                 {shows('fin.reports.journal') && <ReportRow icon={HistoryIcon} scope="month" title={t('ux09.journal')} help={t('ux09.journal.help')} href={`/finance/clients/journal?${query}`}
                                     exports={ex(csv(`/finance/clients/journal/export/csv?${query}`), xl(`/finance/clients/journal/export/xlsx?${query}`))} />}
