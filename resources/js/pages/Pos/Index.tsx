@@ -21,6 +21,7 @@ import PosFilters, { emptyFilters, filtersActive, type CatalogueFilters } from '
 import PosReceipt from './PosReceipt';
 import PosReviewModal from './PosReviewModal';
 import PosSuccessToast from './PosSuccessToast';
+import { usePosCampaigns } from './usePosCampaigns';
 import PosSourcingModal from './PosSourcingModal';
 import type { SourcingTransport } from '@/pages/Quotations/Sourcing';
 import { newOperationId } from './pos-shared';
@@ -114,6 +115,13 @@ export default function PosIndex({
     const [activeSale, setActiveSale] = useState<ActiveSale | null>(initialActiveSale);
     const [heldSales, setHeldSales] = useState<HeldSale[]>(initialHeldSales);
     const [filters, setFilters] = useState<CatalogueFilters>(emptyFilters);
+    const { campaigns } = usePosCampaigns();
+    const selectPromotion = useCallback((promotion: number | 'all' | null) => setFilters((current) => ({ ...current, promotion })), []);
+    // A filter on a campaign that has since ended must not leave the catalogue empty and stuck.
+    useEffect(() => {
+        if (typeof filters.promotion === 'number' && !campaigns.some((campaign) => campaign.id === filters.promotion)) selectPromotion(null);
+        if (filters.promotion === 'all' && campaigns.length === 0) selectPromotion(null);
+    }, [campaigns, filters.promotion, selectPromotion]);
     const [panelMode, setPanelMode] = useState<'cart' | 'checkout'>('cart');
     const [reviewData, setReviewData] = useState<ReviewData | null>(null);
     const [reviewError, setReviewError] = useState<string | null>(null);
@@ -687,7 +695,7 @@ export default function PosIndex({
                 {isDesktop ? (
                     /* 3-zone workspace */
                     <div className="flex min-h-0 flex-1 gap-3">
-                        {filtersInline && <PosFilters brands={brands} categories={categories} value={filters} onChange={setFilters} />}
+                        {filtersInline && <PosFilters brands={brands} categories={categories} value={filters} onChange={setFilters} campaigns={campaigns} />}
 
                         <div className="flex min-h-0 min-w-0 flex-1">
                             <PosCatalogue
@@ -696,6 +704,8 @@ export default function PosIndex({
                                 isAdding={(id) => pending.isPending(`product:add:${id}`)}
                                 justAdded={(id) => addedFlash[id] !== undefined}
                                 onAdd={addProduct}
+                                campaigns={campaigns}
+                                onSelectPromotion={selectPromotion}
                             />
                         </div>
 
@@ -750,6 +760,8 @@ export default function PosIndex({
                                 isAdding={(id) => pending.isPending(`product:add:${id}`)}
                                 justAdded={(id) => addedFlash[id] !== undefined}
                                 onAdd={addProduct}
+                                campaigns={campaigns}
+                                onSelectPromotion={selectPromotion}
                             />
                         </div>
 
@@ -857,7 +869,7 @@ export default function PosIndex({
                     </button>
                 }
             >
-                <PosFilters variant="sheet" brands={brands} categories={categories} value={filters} onChange={setFilters} />
+                <PosFilters variant="sheet" brands={brands} categories={categories} value={filters} onChange={setFilters} campaigns={campaigns} />
             </Sheet>
 
             <HeldSalesDrawer

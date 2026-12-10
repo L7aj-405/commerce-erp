@@ -44,8 +44,49 @@ export type ProductResult = {
     default_sale_price: string;
     /** Imported promotion, display only: the original (TTC) price and the discount %. */
     imported_promotion?: { regular_price_incl_tax: string; discount_percent: string } | null;
+    /**
+     * A live ERP campaign that applies to this product (server-evaluated for quantity 1).
+     * `price_incl_tax` is what the customer pays per unit after the campaign.
+     */
+    promotion?: ProductPromotion | null;
     tax_rate: TaxRate | null;
     stock: { on_hand: string; reserved: string; available: string; total_available: string };
+};
+export type ProductPromotion = {
+    id: number;
+    name: string;
+    badge_text: string | null;
+    show_badge: boolean;
+    show_original_price: boolean;
+    background_color: string | null;
+    text_color: string | null;
+    original_price_incl_tax: string;
+    price_incl_tax: string;
+    discount_percent: string;
+};
+/** A live campaign as announced in the POS (announcement bar + filters). */
+export type PosCampaign = {
+    id: number;
+    name: string;
+    public_title: string | null;
+    announcement_text: string | null;
+    badge_text: string | null;
+    filter_label: string | null;
+    background_color: string | null;
+    text_color: string | null;
+    show_announcement_bar: boolean;
+    show_badge: boolean;
+    show_original_price: boolean;
+    show_filter: boolean;
+    ends_at: string | null;
+    product_count: number;
+};
+export type CartLinePromotion = {
+    id: number | null;
+    name: string;
+    /** Promotional part of the line discount, HT and TTC (the rest is the manual discount). */
+    discount_excl_tax: string;
+    discount_incl_tax: string;
 };
 export type CartLine = {
     id: number;
@@ -72,6 +113,8 @@ export type CartLine = {
     tax_name?: string | null;
     discount_type: 'none' | 'fixed' | 'percentage';
     discount_value: string;
+    /** The campaign applied to this line (server-evaluated, snapshotted). null when none. */
+    promotion?: CartLinePromotion | null;
     available?: string;
     local_available?: string;
     total_available?: string;
@@ -120,6 +163,12 @@ export type ActiveSale = {
         merchandise_total: string;
         subtotal_excl_tax: string;
         line_discount_total: string;
+        /** Promotional part of `line_discount_total` (HT). Optional: absent on older payloads. */
+        promotion_discount_total?: string;
+        /** `line_discount_total` minus the promotional part: the manual per-line discounts. */
+        manual_line_discount_total?: string;
+        /** Everything the customer saves, HT: line discounts (promotion + manual) + global discount. */
+        total_savings?: string;
         global_discount_amount: string;
         net_excl_tax: string;
         tax_total: string;

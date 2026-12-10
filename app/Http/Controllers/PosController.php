@@ -46,6 +46,7 @@ use App\Services\Procurement\SupplierCatalogQuery;
 use App\Services\Procurement\SupplierOptionsQuery;
 use App\Services\Procurement\SupplierRecommendationService;
 use App\Services\ProductPriceResolver;
+use App\Services\Promotions\PosPromotionPresenter;
 use App\Services\SalesOrderPaymentCalculator;
 use App\Support\BusinessTime;
 use App\Support\Decimal;
@@ -184,7 +185,25 @@ class PosController extends Controller
         ]);
     }
 
-    public function products(Request $request, ActiveTenantContext $context, ProductPriceResolver $priceResolver): JsonResponse
+    /**
+     * Live campaigns of the active organisation/store, for the POS announcement bar and filters.
+     * Evaluated against the clock on every call, so an ended campaign is simply absent.
+     */
+    public function promotions(Request $request, ActiveTenantContext $context, PosPromotionPresenter $promotions): JsonResponse
+    {
+        [$organization] = $this->operationalContext($request, $context);
+        abort_unless(
+            $request->user()->hasPermission($organization, 'products.view')
+            && $request->user()->hasPermission($organization, 'inventory.view'),
+            403,
+        );
+
+        return response()->json([
+            'data' => $promotions->campaigns((int) $organization->getKey(), $context->store()?->getKey(), SalesOrderSource::Pos->value),
+        ]);
+    }
+
+    public function products(Request $request, ActiveTenantContext $context, ProductPriceResolver $priceResolver, PosPromotionPresenter $promotions): JsonResponse
     {
         [$organization] = $this->operationalContext($request, $context);
         $store = $context->store();
@@ -203,9 +222,12 @@ class PosController extends Controller
             'availability' => ['nullable', 'in:all,in_stock,out_of_stock'],
             'price_min' => ['nullable', 'numeric', 'min:0'],
             'price_max' => ['nullable', 'numeric', 'min:0'],
+            'promotion' => ['nullable', 'string', 'regex:/^(all|[0-9]+)$/'],
             'page' => ['nullable', 'integer', 'min:1'],
         ]);
         $warehouse = $this->warehouse($organization, (int) $filters['warehouse_id']);
+        $storeId = $store?->getKey() ? (int) $store->getKey() : null;
+        $liveCampaigns = $promotions->liveFor((int) $organization->getKey(), $storeId, SalesOrderSource::Pos->value);
 
         // Phase 4: Test Mode reads the Test stock ledger (routed table).
         $balances = InventoryBalance::environmentTable();
@@ -232,6 +254,7 @@ class PosController extends Controller
                     ->when($filters['category_id'] ?? null, fn ($q, $categoryId) => $q->where('default_category_id', $categoryId));
             })
             ->when($filters['barcode'] ?? null, fn ($query, string $barcode) => $query->where('barcode', trim($barcode)))
+            ->when($filters['promotion'] ?? null, fn ($query, string $promotion) => $promotions->constrainCatalogue($query, $promotion, $liveCampaigns, $storeId, SalesOrderSource::Pos->value))
             ->when(isset($filters['price_min']), fn ($query) => $query->where('default_sale_price', '>=', (string) $filters['price_min']))
             ->when(isset($filters['price_max']), fn ($query) => $query->where('default_sale_price', '<=', (string) $filters['price_max']))
             ->when($filters['search'] ?? null, fn ($query, string $search) => $query->where(fn ($query) => $query
@@ -268,7 +291,7 @@ class PosController extends Controller
 
         $defaultTaxRate = $priceResolver->defaultTaxRate($store, $organization->getKey());
 
-        $items = $variants->getCollection()->map(function (ProductVariant $variant) use ($priceResolver, $defaultTaxRate) {
+        $items = $variants->getCollection()->map(function (ProductVariant $variant) use ($priceResolver, $defaultTaxRate, $promotions, $liveCampaigns, $storeId) {
             $balance = $variant->inventoryBalances->first();
             $price = $priceResolver->resolveWith($variant, $defaultTaxRate);
 
@@ -290,6 +313,8 @@ class PosController extends Controller
                 'default_sale_price' => $variant->default_sale_price,
                 // Imported promotion (display only): original price + discount %, or null.
                 'imported_promotion' => $priceResolver->importedPromotion($variant, $price),
+                // A live ERP campaign (server-evaluated, quantity 1); null when none applies.
+                'promotion' => $promotions->productPromotion($variant, $price, $storeId, SalesOrderSource::Pos->value, $liveCampaigns),
                 'tax_rate' => $price['tax_rate_id'] ? ['id' => $price['tax_rate_id'], 'name' => $price['tax_name'], 'rate' => $price['tax_rate_value']] : null,
                 'ht_source' => $price['ht_source'],
                 'tax_config_missing' => $price['config_missing'],
@@ -1221,6 +1246,7 @@ class PosController extends Controller
                 'discount_value' => $line->discount_value,
                 'line_subtotal' => $line->subtotal_excl_tax,
                 'line_discount' => $line->discount_amount,
+                'promotion' => app(PosPromotionPresenter::class)->cartLinePromotion($line),
                 'line_taxable' => $line->taxable_amount,
                 'line_tax_amount' => $line->tax_amount,
                 'line_total' => $line->total_incl_tax,
@@ -1289,6 +1315,9 @@ class PosController extends Controller
                 'merchandise_total' => $summary['merchandise_total'],
                 'subtotal_excl_tax' => $summary['subtotal_excl_tax'],
                 'line_discount_total' => $summary['line_discount_total'],
+                'promotion_discount_total' => $summary['promotion_discount_total'],
+                'manual_line_discount_total' => $summary['manual_line_discount_total'],
+                'total_savings' => $summary['total_savings'],
                 'global_discount_amount' => $summary['global_discount_amount'],
                 'net_excl_tax' => $summary['net_excl_tax'],
                 'tax_total' => $summary['tax_total'],

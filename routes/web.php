@@ -444,6 +444,7 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
     Route::prefix('pos')->name('pos.')->group(function () {
         Route::get('/', [PosController::class, 'index'])->name('index');
         Route::get('/products', [PosController::class, 'products'])->name('products.index');
+        Route::get('/promotions', [PosController::class, 'promotions'])->name('promotions.index');
         Route::get('/customers', [PosController::class, 'customers'])->name('customers.index');
         Route::post('/customers', [PosController::class, 'storeCustomer'])->name('customers.store');
         Route::patch('/customers/{customer}', [PosController::class, 'updateCustomer'])->name('customers.update');

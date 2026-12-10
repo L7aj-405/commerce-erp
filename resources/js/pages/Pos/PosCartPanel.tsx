@@ -324,6 +324,12 @@ export default function PosCartPanel({
                                                     <p className="text-[11px] text-ink-faint line-through"><Money value={line.line_subtotal ?? '0'} currency={currencyCode} /></p>
                                                 )}
                                                 <p className="text-sm font-semibold text-ink tabular-nums"><Money value={line.line_total ?? '0'} currency={currencyCode} /></p>
+                                                {line.promotion && (
+                                                    <p className="mt-0.5 inline-flex max-w-full items-center gap-1 rounded-full bg-danger-soft px-1.5 py-0.5 text-[11px] font-medium text-danger" title={line.promotion.name}>
+                                                        <span className="truncate">{line.promotion.name}</span>
+                                                        <span className="shrink-0 tabular-nums">- <Money value={line.promotion.discount_incl_tax} currency={currencyCode} /></span>
+                                                    </p>
+                                                )}
                                             </div>
                                         </div>
 
@@ -406,11 +412,17 @@ export default function PosCartPanel({
 
                 <dl className={`space-y-1 text-sm tabular-nums transition-opacity ${pending.recalculating ? 'opacity-70' : ''}`}>
                     <div className="flex justify-between"><dt className="text-ink-muted">{t('pos.grossExcl')}</dt><dd><Money value={summary?.subtotal_excl_tax ?? '0'} currency={currencyCode} /></dd></div>
-                    {Number(summary?.line_discount_total ?? 0) > 0 && (
-                        <div className="flex justify-between"><dt className="text-ink-muted">{t('pos.itemDiscountsExcl')}</dt><dd className="text-success">- <Money value={summary?.line_discount_total ?? '0'} currency={currencyCode} /></dd></div>
+                    {Number(summary?.promotion_discount_total ?? 0) > 0 && (
+                        <div className="flex justify-between"><dt className="text-ink-muted">{t('pos.promotionDiscountsExcl')}</dt><dd className="text-success">- <Money value={summary?.promotion_discount_total ?? '0'} currency={currencyCode} /></dd></div>
+                    )}
+                    {Number(summary?.manual_line_discount_total ?? summary?.line_discount_total ?? 0) > 0 && (
+                        <div className="flex justify-between"><dt className="text-ink-muted">{t('pos.itemDiscountsExcl')}</dt><dd className="text-success">- <Money value={summary?.manual_line_discount_total ?? summary?.line_discount_total ?? '0'} currency={currencyCode} /></dd></div>
                     )}
                     {Number(summary?.global_discount_amount ?? 0) > 0 && (
                         <div className="flex justify-between"><dt className="text-ink-muted">{t('pos.globalDiscountExcl')}</dt><dd className="text-success">- <Money value={summary?.global_discount_amount ?? '0'} currency={currencyCode} /></dd></div>
+                    )}
+                    {Number(summary?.total_savings ?? 0) > 0 && Number(summary?.promotion_discount_total ?? 0) > 0 && (
+                        <div className="flex justify-between text-[12px]"><dt className="font-medium text-success">{t('pos.totalSavingsExcl')}</dt><dd className="font-medium text-success"><Money value={summary?.total_savings ?? '0'} currency={currencyCode} /></dd></div>
                     )}
                     <div className="flex justify-between"><dt className="text-ink-muted">{t('pos.vat')}</dt><dd><Money value={summary?.tax_total ?? '0'} currency={currencyCode} /></dd></div>
                     {Number(summary?.shipping_fee ?? 0) > 0 && (
