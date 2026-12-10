@@ -83,6 +83,9 @@ class FinanceWorkspaceController extends Controller
                 'byCategory' => $situation->remainingByCategory($organization, $period, null),
             ] : null,
             // An ESTIMATE, kept apart from the balances: expected collections entered by hand and obligations still due.
+            // GF-06: not available cash — cheques and transfers still in flight, and what customers are expected to pay.
+            'pending' => $overview->pendingInstruments($organization, null, $can['receipts'], $can['obligations']),
+            'upcoming' => $can['receipts'] ? $overview->customerPosition($organization, FinancePeriod::businessToday($organization), FinancePeriod::businessToday($organization), null, false) : null,
             'estimate' => $forecast === null || $forecast['mode'] === 'historical' ? null
                 : array_intersect_key($forecast, array_flip(['expected', 'remaining_outflows', 'projected'])),
             'can' => $can,

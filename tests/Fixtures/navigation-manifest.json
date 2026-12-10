@@ -581,9 +581,10 @@
   },
   {
     "kind": "page",
-    "href": "/financial-accounts",
+    "href": "/finance/espaces/tresorerie",
     "anyOf": [
-      "financial_accounts.view"
+      "financial_accounts.view",
+      "finance.monthly_situation.view"
     ],
     "allOf": [],
     "needsStore": false,
@@ -592,10 +593,9 @@
   },
   {
     "kind": "page",
-    "href": "/finance/espaces/tresorerie",
+    "href": "/financial-accounts",
     "anyOf": [
-      "financial_accounts.view",
-      "finance.monthly_situation.view"
+      "financial_accounts.view"
     ],
     "allOf": [],
     "needsStore": false,

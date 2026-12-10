@@ -167,7 +167,7 @@ final class FinanceOverviewService
      *
      * @return array<string,mixed>
      */
-    private function customerPosition(Organization $organization, CarbonInterface $asOf, CarbonInterface $today, ?Store $store, bool $historical): array
+    public function customerPosition(Organization $organization, CarbonInterface $asOf, CarbonInterface $today, ?Store $store, bool $historical): array
     {
         $exposure = $this->receivables->orderExposureByCurrencyAsOf($organization, Carbon::parse($asOf->toDateString()), $store);
         $result = [
@@ -256,5 +256,28 @@ final class FinanceOverviewService
         $forecast = $this->treasury->forecast($organization, $period, $store);
 
         return array_intersect_key($forecast, array_flip(['expected', 'remaining_outflows', 'overdue', 'projected', 'shortage']));
+    }
+
+    /**
+     * GF-06: instruments still in flight. They are NOT available cash: a cheque only becomes money when it clears. Incoming ones
+     * (received, in portfolio, submitted) come from the customer collection forecast; issued ones from the supplier instruments.
+     *
+     * @return array{incoming: array<string, array{count:int, amount:string}>|null, outgoing: array<string, array{count:int, amount:string}>|null}
+     */
+    public function pendingInstruments(Organization $organization, ?Store $store, bool $incoming, bool $outgoing): array
+    {
+        $in = null;
+        if ($incoming) {
+            $in = $this->collections->build($organization, $store, Carbon::parse(FinancePeriod::businessToday($organization)->toDateString()))['instrument_totals'];
+        }
+        $out = null;
+        if ($outgoing) {
+            $out = DB::table('finance_payment_instruments')->where('organization_id', $organization->getKey())->whereIn('state', ['issued', 'presented'])
+                ->when($store, fn ($query) => $query->where('store_id', $store->getKey()))
+                ->groupBy('currency_code')->orderBy('currency_code')->selectRaw('currency_code, COUNT(*) as n, SUM(amount) as total')->get()
+                ->mapWithKeys(fn ($row) => [(string) $row->currency_code => ['count' => (int) $row->n, 'amount' => Decimal::normalize((string) $row->total)]])->all();
+        }
+
+        return ['incoming' => $in, 'outgoing' => $out];
     }
 }

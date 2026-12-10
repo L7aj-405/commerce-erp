@@ -131,4 +131,20 @@ class FinanceOverviewTest extends PaymentTestCase
         $this->actingAs($this->owner)->get(route('finance.index'))->assertInertia(fn (Assert $page) => $page
             ->where('overview.flows.current.disbursements', ['EUR' => '50.0000', 'MAD' => '300.0000']));
     }
+
+    public function test_the_treasury_workspace_separates_pending_instruments_from_available_cash(): void
+    {
+        $this->openingPosition('1000.0000');
+        $this->actingAs($this->owner)->get('/finance/espaces/tresorerie')->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->component('Finance/Workspaces/Treasury')
+            ->where('accounts.available', ['MAD' => '1000.0000'])
+            ->has('pending.incoming')->has('pending.outgoing')->has('upcoming'));
+    }
+
+    public function test_the_treasury_workspace_withholds_what_the_member_may_not_read(): void
+    {
+        $viewer = $this->member(['finance.view', 'financial_accounts.view']);
+        $this->actingAs($viewer)->get('/finance/espaces/tresorerie')->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('pending.outgoing', null)->where('flows.disbursements', null)->where('obligations', null));
+    }
 }

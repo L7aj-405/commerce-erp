@@ -247,8 +247,9 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
                     label: t('gf.nav.treasury'),
                     icon: <IconBank />,
                     items: [
+                        // GF-06: the single treasury workspace (balances, movements, pending instruments, projection) for every level; the accounts register stays one click away.
+                        { href: '/finance/espaces/tresorerie', label: t('gf.nav.treasury'), permission: ['financial_accounts.view', 'finance.monthly_situation.view'], icon: <IconBank /> },
                         { href: '/financial-accounts', label: t('nav.banksCash'), permission: 'financial_accounts.view', icon: <IconBank /> },
-                        { href: '/finance/espaces/tresorerie', label: t('fx.ws.treasury'), permission: ['financial_accounts.view', 'finance.monthly_situation.view'], workspace: 'only', icon: <IconBank /> },
                     ],
                 },
                 {

@@ -5,7 +5,7 @@ import { ProgressBar } from '@/components/ui/FinanceVisuals';
 import { useI18n } from '@/i18n';
 import ApplicationShell from '@/layouts/ApplicationShell';
 import { amountIn, currenciesOf, formatBusinessDate, formatMoney, type MoneyValue } from '@/utils/format';
-import { Head } from '@inertiajs/react';
+import { Head, Link } from '@inertiajs/react';
 
 type Account = { id: number; name: string; currency_code: string; configured: boolean; balance: string | null };
 type Props = {
@@ -15,11 +15,13 @@ type Props = {
     flows: { receipts: Record<string, { gross: string; refunds: string; net: string }> | null; disbursements: Record<string, string> | null };
     obligations: { kpis: { planned: MoneyValue; paid: MoneyValue; remaining: MoneyValue; overdue: MoneyValue }; byCategory: { category: string; label: string; currency_code: string; amount: string }[] } | null;
     estimate: { expected: MoneyValue; remaining_outflows: MoneyValue; projected: MoneyValue } | null;
+    pending: { incoming: Record<string, { count: number; amount: string }> | null; outgoing: Record<string, { count: number; amount: string }> | null };
+    upcoming: { outstanding: MoneyValue; overdue: MoneyValue; upcoming_30d: MoneyValue } | null;
     can: { accounts: boolean; obligations: boolean; receipts: boolean };
 };
 
 /** UX-R13: Trésorerie & Dépenses. Actual balances and movements first; the estimate stands apart and says so. */
-export default function FinanceTreasuryWorkspace({ organization, period, accounts, flows, obligations, estimate, can }: Props) {
+export default function FinanceTreasuryWorkspace({ organization, period, accounts, flows, obligations, estimate, pending, upcoming, can }: Props) {
     const { t, locale } = useI18n();
     const perCurrency = (map: Record<string, string>) =>
         Object.keys(map).length === 0 ? <Amount value="0" /> : Object.entries(map).map(([currency, value]) => <span key={currency} className="block"><Amount value={value} currency={currency} strong /></span>);
@@ -44,8 +46,8 @@ export default function FinanceTreasuryWorkspace({ organization, period, account
                     <ul className="mt-3 divide-y divide-line">
                         {accounts.rows.map((account) => (
                             <li key={account.id} className="flex items-center justify-between gap-3 py-2 text-sm">
-                                <span className="min-w-0 truncate text-ink">{account.name}</span>
-                                {account.configured ? <Amount value={account.balance} currency={account.currency_code} strong /> : <span className="text-ink-muted">{t('common.notConfigured')}</span>}
+                                <Link href={`/financial-accounts/${account.id}/movements`} className="min-w-0 truncate text-ink underline-offset-2 hover:underline" title={t('gf.tr.statement')}>{account.name}</Link>
+                                {account.configured ? <Amount value={account.balance} currency={account.currency_code} strong /> : <span className="text-ink-muted">{t('gf.tr.openingMissing')}</span>}
                             </li>
                         ))}
                     </ul>
@@ -70,6 +72,19 @@ export default function FinanceTreasuryWorkspace({ organization, period, account
                     ) : null;
                 })}
             </section>
+
+            {(pending.incoming || pending.outgoing || upcoming) && (
+                <section aria-labelledby="ws-pending" className="surface-card mb-5 p-5">
+                    <h2 id="ws-pending" className="text-base font-semibold text-ink">{t('gf.tr.pending')}</h2>
+                    <p className="mb-3 mt-1 text-[13px] text-ink-muted">{t('gf.tr.pending.help')}</p>
+                    <KpiGroup label={t('gf.tr.pending')}>
+                        {pending.incoming && <Kpi label={t('gf.tr.incomingInstruments')} href="/finance/clients/instruments">{Object.keys(pending.incoming).length === 0 ? <Amount value="0" /> : Object.entries(pending.incoming).map(([currency, row]) => <span key={currency} className="block"><Amount value={row.amount} currency={currency} strong /> <span className="text-xs text-ink-muted">({row.count})</span></span>)}</Kpi>}
+                        {pending.outgoing && <Kpi label={t('gf.tr.outgoingInstruments')} href="/finance/situation-fin-de-mois/echeanciers-fournisseurs">{Object.keys(pending.outgoing).length === 0 ? <Amount value="0" /> : Object.entries(pending.outgoing).map(([currency, row]) => <span key={currency} className="block"><Amount value={row.amount} currency={currency} strong /> <span className="text-xs text-ink-muted">({row.count})</span></span>)}</Kpi>}
+                        {upcoming && <Kpi label={t('gf.tr.collectionsOverdue')} href="/finance/clients/creances"><Amount value={upcoming.overdue ?? '0'} /></Kpi>}
+                        {upcoming && <Kpi label={t('gf.ov.upcoming4w')} href="/finance/clients/creances"><Amount value={upcoming.upcoming_30d ?? '0'} /></Kpi>}
+                    </KpiGroup>
+                </section>
+            )}
 
             {obligations && (
                 <section aria-labelledby="ws-topay" className="surface-card mb-5 p-5">
