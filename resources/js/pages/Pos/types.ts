@@ -42,6 +42,8 @@ export type ProductResult = {
     /** True when the HT/VAT split cannot be resolved (no explicit HT, no tax rate). */
     tax_config_missing?: boolean;
     default_sale_price: string;
+    /** Imported promotion, display only: the original (TTC) price and the discount %. */
+    imported_promotion?: { regular_price_incl_tax: string; discount_percent: string } | null;
     tax_rate: TaxRate | null;
     stock: { on_hand: string; reserved: string; available: string; total_available: string };
 };

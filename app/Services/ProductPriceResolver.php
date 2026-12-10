@@ -93,6 +93,48 @@ class ProductPriceResolver
         ];
     }
 
+    /**
+     * The imported (e.g. WooCommerce) promotion of a variant, for DISPLAY only:
+     * the original price struck through next to the selling price.
+     *
+     * Regular and promotional prices are stored on the same basis as the price the
+     * sync made effective (TTC or HT). The discount percentage and the original
+     * price are therefore derived from their RATIO, which is independent of that
+     * basis, and scaled onto the selling price exactly as the resolver reports it —
+     * so the struck-through price is always consistent with the displayed one.
+     *
+     * Returns null unless the variant has a promotional price, the original is
+     * genuinely above it, AND the stored effective price still equals the promo
+     * price — so a stale or manually-edited price never shows a fake discount.
+     * Never mutates stored data and never changes the selling price.
+     *
+     * @param  array<string, mixed>  $resolved  the result of resolve()/resolveWith()
+     * @return array{regular_price_incl_tax: string, discount_percent: string}|null
+     */
+    public function importedPromotion(ProductVariant $variant, array $resolved): ?array
+    {
+        $regular = $this->stored($variant->regular_sale_price);
+        $promo = $this->stored($variant->promotional_sale_price);
+        $selling = $resolved['unit_price_ttc'] ?? null;
+
+        if ($regular === null || $promo === null || $selling === null
+            || Decimal::compare($promo, '0.0000') <= 0 || Decimal::compare($regular, $promo) <= 0) {
+            return null;
+        }
+
+        $effective = $this->stored($variant->public_price_ttc)
+            ?? $this->stored($variant->unit_price_ht)
+            ?? $this->stored($variant->default_sale_price);
+        if ($effective === null || Decimal::compare($effective, $promo) !== 0) {
+            return null;
+        }
+
+        return [
+            'regular_price_incl_tax' => Decimal::divide(Decimal::multiply($selling, $regular), $promo, 4),
+            'discount_percent' => Decimal::divide(Decimal::multiply(Decimal::subtract($regular, $promo), '100.0000'), $regular, 4),
+        ];
+    }
+
     public function defaultTaxRate(?Store $store, int $organizationId): ?TaxRate
     {
         if ($store && $store->default_tax_rate_id) {

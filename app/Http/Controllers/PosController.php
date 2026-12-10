@@ -256,6 +256,7 @@ class PosController extends Controller
                 'product_variants.label', 'product_variants.sku', 'product_variants.reference',
                 'product_variants.barcode', 'product_variants.image_url', 'product_variants.default_sale_price',
                 'product_variants.public_price_ttc', 'product_variants.unit_price_ht', 'product_variants.tax_rate_id',
+                'product_variants.regular_sale_price', 'product_variants.promotional_sale_price',
             ])
             ->selectRaw('COALESCE(organization_stock.total_available, 0) as organization_total_available')
             ->orderByRaw('CASE WHEN COALESCE(organization_stock.total_available, 0) > 0 THEN 0 ELSE 1 END')
@@ -287,6 +288,8 @@ class PosController extends Controller
                 'unit_price_excl_tax' => $price['unit_price_ht'] ?? '0.0000',
                 'unit_price_incl_tax' => $price['unit_price_ttc'] ?? $variant->default_sale_price,
                 'default_sale_price' => $variant->default_sale_price,
+                // Imported promotion (display only): original price + discount %, or null.
+                'imported_promotion' => $priceResolver->importedPromotion($variant, $price),
                 'tax_rate' => $price['tax_rate_id'] ? ['id' => $price['tax_rate_id'], 'name' => $price['tax_name'], 'rate' => $price['tax_rate_value']] : null,
                 'ht_source' => $price['ht_source'],
                 'tax_config_missing' => $price['config_missing'],

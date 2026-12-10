@@ -4,6 +4,7 @@ import { Money, Quantity } from '@/components/pos/primitives';
 import type { PosCardSize } from '@/components/pos/usePosPreferences';
 import { Spinner } from '@/components/ui/Spinner';
 import { useI18n } from '@/i18n';
+import { OriginalPrice, PromoBadge } from './PosPromoPrice';
 import type { ProductResult } from './types';
 
 type Props = {
@@ -79,6 +80,9 @@ export default function PosProductCard({ product, onAdd, pending = false, added 
                 </span>
             )}
 
+            {/* Promotion badge: top-start. Stock / tax badges own top-end, so they never overlap. */}
+            <PromoBadge product={product} className="absolute start-2 top-2 z-10" />
+
             {showImage && (
                 <div className={`${c.aspect} overflow-hidden rounded-field bg-raised`}>
                     <ProductImage name={product.product_name} imageUrl={product.image_url} className="h-full w-full p-1.5" roundedClassName="rounded-none" />
@@ -88,7 +92,10 @@ export default function PosProductCard({ product, onAdd, pending = false, added 
             <div className={`flex flex-1 flex-col ${showImage ? 'mt-2' : ''}`}>
                 <p className={`line-clamp-2 font-semibold text-ink ${c.name}`}>{product.product_name}</p>
                 {size !== 'compact' && product.variant_name && <p className="text-[12px] text-ink-muted">{product.variant_name}</p>}
-                <p className={`mt-1 font-semibold text-ink tabular-nums ${c.price}`}><Money value={product.unit_price_incl_tax} /> <span className="text-[11px] font-medium text-ink-muted">{t('pos.vatIncluded')}</span></p>
+                <p className={`mt-1 flex flex-wrap items-baseline gap-x-1.5 font-semibold tabular-nums ${product.imported_promotion ? 'text-danger' : 'text-ink'} ${c.price}`}>
+                    <span><Money value={product.unit_price_incl_tax} /> <span className="text-[11px] font-medium text-ink-muted">{t('pos.vatIncluded')}</span></span>
+                    <OriginalPrice product={product} className="text-[12px] font-normal" />
+                </p>
                 {(showLocalStock || showCompanyStock) && (
                     <p className={`mt-0.5 text-[12px] leading-4 ${backorder ? 'font-medium text-warning' : 'text-ink-muted'}`}>
                         {backorder ? (

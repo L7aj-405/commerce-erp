@@ -7,6 +7,7 @@ import { useI18n } from '@/i18n';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CatalogueFilters } from './PosFilters';
 import PosProductCard from './PosProductCard';
+import { OriginalPrice, PromoBadge } from './PosPromoPrice';
 import type { ProductResult } from './types';
 
 type Props = {
@@ -320,12 +321,15 @@ export default function PosCatalogue({ warehouseId, filters, isAdding, justAdded
                                                 </td>
                                             )}
                                             <td className={`px-3 ${pad}`}>
-                                                <p className="font-medium text-ink">{product.product_name}</p>
+                                                <p className="font-medium text-ink">{product.product_name} <PromoBadge product={product} className="ms-1 align-middle" /></p>
                                                 {product.variant_name && <p className="text-xs text-ink-muted">{product.variant_name}</p>}
                                             </td>
                                             <td className={`px-3 ${pad} text-ink-muted`}>{product.sku ?? '—'}</td>
                                             <td className={`px-3 ${pad} text-ink-muted`}>{product.brand?.name ?? '—'}</td>
-                                            <td className={`px-3 ${pad} text-end font-medium text-ink`}><Money value={product.unit_price_incl_tax} /></td>
+                                            <td className={`px-3 ${pad} text-end font-medium ${product.imported_promotion ? 'text-danger' : 'text-ink'}`}>
+                                                <Money value={product.unit_price_incl_tax} />
+                                                <OriginalPrice product={product} className="block text-xs font-normal" />
+                                            </td>
                                             {showLocalStock && <td className={`px-3 ${pad} text-end ${local > 0 ? 'text-success' : 'text-warning'}`}><Quantity value={product.stock.available} /></td>}
                                             {showCompanyStock && (
                                                 <td className={`px-3 ${pad} text-end ${total > 0 ? 'text-ink-muted' : 'text-warning'}`}>
