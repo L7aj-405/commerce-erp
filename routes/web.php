@@ -84,6 +84,7 @@ use App\Http\Controllers\Payments\FinancialAccountController;
 use App\Http\Controllers\Payments\PaymentController;
 use App\Http\Controllers\PlatformController;
 use App\Http\Controllers\PosController;
+use App\Http\Controllers\Promotions\PromotionController;
 use App\Http\Controllers\Procurement\OutOfStockArticleController;
 use App\Http\Controllers\Procurement\ProcurementController;
 use App\Http\Controllers\Procurement\PurchaseOrderController;
@@ -440,6 +441,21 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
     Route::delete('/document-stamp', [OrganizationDocumentStampController::class, 'destroy'])->name('document-stamp.destroy');
     Route::get('/document-stamp/image', [OrganizationDocumentStampController::class, 'image'])->name('document-stamp.image');
     Route::get('/document-stamp/preview', [OrganizationDocumentStampController::class, 'preview'])->name('document-stamp.preview');
+
+    Route::prefix('promotions')->name('promotions.')->group(function () {
+        Route::get('/', [PromotionController::class, 'index'])->name('index');
+        Route::get('/create', [PromotionController::class, 'create'])->name('create');
+        Route::get('/search', [PromotionController::class, 'search'])->name('search');
+        Route::post('/', [PromotionController::class, 'store'])->name('store');
+        Route::get('/{promotion}/edit', [PromotionController::class, 'edit'])->name('edit');
+        Route::patch('/{promotion}', [PromotionController::class, 'update'])->name('update');
+        Route::post('/{promotion}/duplicate', [PromotionController::class, 'duplicate'])->name('duplicate');
+        Route::post('/{promotion}/activate', [PromotionController::class, 'activate'])->name('activate');
+        Route::post('/{promotion}/pause', [PromotionController::class, 'pause'])->name('pause');
+        Route::post('/{promotion}/archive', [PromotionController::class, 'archive'])->name('archive');
+        Route::get('/{promotion}/preview', [PromotionController::class, 'preview'])->name('preview');
+        Route::get('/{promotion}/preview/rows', [PromotionController::class, 'previewRows'])->name('preview.rows');
+    });
 
     Route::prefix('pos')->name('pos.')->group(function () {
         Route::get('/', [PosController::class, 'index'])->name('index');

@@ -66,23 +66,7 @@ class PromotionEligibilityQuery
         $this->constrainTargeting($variants, $promotion);
 
         if ($promotion->conflict_mode === PromotionConflictMode::ExcludeExisting) {
-            // Imported promotion: a promotional price strictly below the regular one that is still the effective price.
-            $variants->whereNot(function (Builder $q) {
-                $q->whereNotNull('product_variants.promotional_sale_price')
-                    ->whereNotNull('product_variants.regular_sale_price')
-                    ->whereColumn('product_variants.regular_sale_price', '>', 'product_variants.promotional_sale_price')
-                    ->where(function (Builder $effective) {
-                        $effective->whereColumn('product_variants.public_price_ttc', 'product_variants.promotional_sale_price')
-                            ->orWhere(function (Builder $ht) {
-                                $ht->whereNull('product_variants.public_price_ttc')
-                                    ->whereColumn('product_variants.unit_price_ht', 'product_variants.promotional_sale_price');
-                            })
-                            ->orWhere(function (Builder $legacy) {
-                                $legacy->whereNull('product_variants.public_price_ttc')->whereNull('product_variants.unit_price_ht')
-                                    ->whereColumn('product_variants.default_sale_price', 'product_variants.promotional_sale_price');
-                            });
-                    });
-            });
+            $variants->whereNot(fn (Builder $q) => $this->whereImportedPromotion($q));
 
             foreach ($liveCampaigns as $older) {
                 if ($older->getKey() === $promotion->getKey()
@@ -95,6 +79,28 @@ class PromotionEligibilityQuery
         }
 
         return $variants;
+    }
+
+    /**
+     * Variants carrying an imported (e.g. WooCommerce) promotion: a promotional price strictly below
+     * the regular one that is still the effective price. Mirrors ProductPriceResolver::importedPromotion().
+     */
+    public function whereImportedPromotion(Builder $q): Builder
+    {
+        return $q->whereNotNull('product_variants.promotional_sale_price')
+            ->whereNotNull('product_variants.regular_sale_price')
+            ->whereColumn('product_variants.regular_sale_price', '>', 'product_variants.promotional_sale_price')
+            ->where(function (Builder $effective) {
+                $effective->whereColumn('product_variants.public_price_ttc', 'product_variants.promotional_sale_price')
+                    ->orWhere(function (Builder $ht) {
+                        $ht->whereNull('product_variants.public_price_ttc')
+                            ->whereColumn('product_variants.unit_price_ht', 'product_variants.promotional_sale_price');
+                    })
+                    ->orWhere(function (Builder $legacy) {
+                        $legacy->whereNull('product_variants.public_price_ttc')->whereNull('product_variants.unit_price_ht')
+                            ->whereColumn('product_variants.default_sale_price', 'product_variants.promotional_sale_price');
+                    });
+            });
     }
 
     private function isOlder(Promotion $candidate, Promotion $than): bool
