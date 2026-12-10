@@ -504,6 +504,17 @@
   },
   {
     "kind": "page",
+    "href": "/finance/depenses",
+    "anyOf": [
+      "finance.monthly_situation.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
     "href": "/finance/factures-fournisseurs",
     "anyOf": [
       "supplier_invoices.view"

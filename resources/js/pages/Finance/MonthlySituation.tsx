@@ -9,6 +9,7 @@ import { useFreshAuth } from "@/components/auth/FreshAuthProvider";
 import { Button, ButtonLink, DownloadLink } from "@/components/ui/Button";
 import EmptyState from "@/components/ui/EmptyState";
 import { MetricCard } from "@/components/ui/MetricCard";
+import { Amount, Kpi, KpiGroup } from "@/components/finance/FinanceUi";
 import PageHeader from "@/components/ui/PageHeader";
 import { AdvancedFilterBar, ChoiceFilter, FilterSearch } from "@/components/ui/AdvancedFilterBar";
 import type { FilterChip } from "@/components/ui/AdvancedFilterBar";
@@ -229,6 +230,8 @@ type Props = {
     can: { manage: boolean; pay: boolean; export: boolean; reopen?: boolean };
     treasury: Treasury;
     expectedCollections: ExpectedCollection[];
+    view?: "closing" | "expenses";
+    supplierSummary?: { beneficiary: string; currency_code: string; planned: string; paid: string; remaining: string; overdue: string; committed: string; next_due_date: string | null; obligation_count: number }[];
     receivableOrders: ReceivableOrder[];
     collectionAllocationOptions: AllocationOption[];
     monthReview: MonthReview;
@@ -264,7 +267,8 @@ const subtractExact = (left: string, right: string) => {
 
 export default function MonthlySituation(props: Props) {
     const shows = useFinanceFeature();
-    const projection = shows('fin.closing.treasury_projection');
+    const expenses = props.view === "expenses";
+    const projection = !expenses && shows('fin.closing.treasury_projection');
     const businessToday = useBusinessToday();
     const [clearedOn, setClearedOn] = useState<Record<number, string>>({});
     const { t } = useI18n();
@@ -525,10 +529,10 @@ export default function MonthlySituation(props: Props) {
 
     return (
         <ApplicationShell wide>
-            <Head title={t("finance.monthEnd.title")} />
+            <Head title={expenses ? t("gf.exp.title") : t("finance.monthEnd.title")} />
             <PageHeader
-                title={t("finance.monthEnd.title")}
-                description={`${props.organization.name} · ${props.periodLabel} · ${t("finance.monthEnd.description")}`}
+                title={expenses ? t("gf.exp.title") : t("finance.monthEnd.title")}
+                description={`${props.organization.name} · ${props.periodLabel} · ${expenses ? t("gf.exp.description") : t("finance.monthEnd.description")}`}
                 actions={
                     <>
                         <ButtonLink
@@ -551,7 +555,7 @@ export default function MonthlySituation(props: Props) {
                                 {t("common.exportExcel")}
                             </DownloadLink>
                         )}
-                        {can.manage && (
+                        {can.manage && !expenses && (
                             <Button
                                 variant="secondary"
                                 onClick={() => {
@@ -590,7 +594,7 @@ export default function MonthlySituation(props: Props) {
             />
 
             <FinanceFilters
-                path="/finance/situation-fin-de-mois"
+                path={expenses ? "/finance/depenses" : "/finance/situation-fin-de-mois"}
                 period={period}
                 storeId={storeId}
                 stores={stores}
@@ -602,7 +606,7 @@ export default function MonthlySituation(props: Props) {
                 }}
             />
 
-            {shows('fin.closing.month_review') && (
+            {!expenses && shows('fin.closing.month_review') && (
             <section className="surface-card mb-6 p-4">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                     <div>
@@ -710,6 +714,19 @@ export default function MonthlySituation(props: Props) {
             </section>
             )}
 
+            {expenses && (
+                <>
+                    <KpiGroup label={t("gf.exp.title")}>
+                        <Kpi label={t("gf.exp.recorded")} emphasis><Amount value={kpis.planned} strong /></Kpi>
+                        <Kpi label={t("gf.exp.paid")}><Amount value={kpis.paid} /></Kpi>
+                        <Kpi label={t("gf.exp.unpaid")} emphasis><Amount value={kpis.remaining} strong /></Kpi>
+                        <Kpi label={t("gf.exp.overdue")}><Amount value={kpis.overdue} tone={isMoneyPositive(kpis.overdue) ? "danger" : undefined} /></Kpi>
+                    </KpiGroup>
+                    <div className="mb-6" />
+                </>
+            )}
+            {!expenses && (
+            <>
             <div className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                 <MetricCard
                     label={
@@ -802,6 +819,39 @@ export default function MonthlySituation(props: Props) {
                 />
                 )}
             </div>
+            </>
+            )}
+
+            {expenses && (props.supplierSummary?.length ?? 0) > 0 && (
+                <section className="surface-card mb-6 overflow-x-auto p-0" aria-labelledby="gf-suppliers">
+                    <h2 id="gf-suppliers" className="px-4 pt-4 text-sm font-semibold">{t("gf.exp.suppliers")} · {props.periodLabel}</h2>
+                    <p className="px-4 pb-2 pt-1 text-xs text-ink-muted">{t("gf.exp.suppliers.help")}</p>
+                    <table className="w-full text-sm">
+                        <thead className="text-start text-xs text-ink-muted">
+                            <tr>
+                                <th className="px-4 py-2 text-start">{t("gf.exp.supplier")}</th>
+                                <th className="px-4 py-2 text-end">{t("gf.exp.recorded")}</th>
+                                <th className="px-4 py-2 text-end">{t("gf.exp.paid")}</th>
+                                <th className="px-4 py-2 text-end">{t("gf.exp.unpaid")}</th>
+                                <th className="px-4 py-2 text-end">{t("gf.exp.overdue")}</th>
+                                <th className="px-4 py-2 text-start">{t("gf.exp.nextDue")}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {props.supplierSummary!.map((row) => (
+                                <tr key={`${row.beneficiary}-${row.currency_code}`} className="border-t border-line">
+                                    <td className="px-4 py-2">{row.beneficiary}</td>
+                                    <td className="px-4 py-2 text-end"><Amount value={row.planned} currency={row.currency_code} /></td>
+                                    <td className="px-4 py-2 text-end"><Amount value={row.paid} currency={row.currency_code} /></td>
+                                    <td className="px-4 py-2 text-end"><Amount value={row.remaining} currency={row.currency_code} strong /></td>
+                                    <td className="px-4 py-2 text-end"><Amount value={row.overdue} currency={row.currency_code} tone={Number(row.overdue) > 0 ? "danger" : undefined} /></td>
+                                    <td className="px-4 py-2">{row.next_due_date ?? "—"}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </section>
+            )}
 
             <section
                 className="surface-card mb-6 overflow-hidden p-0"
@@ -1152,7 +1202,7 @@ export default function MonthlySituation(props: Props) {
                 </div>
             )}
 
-            {shows('fin.closing.expected_collections') && (
+            {!expenses && shows('fin.closing.expected_collections') && (
             <section className="mt-7">
                 <div className="mb-3">
                     <h2 className="text-lg font-semibold">

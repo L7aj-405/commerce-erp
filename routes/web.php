@@ -890,6 +890,8 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::get('/espaces/tresorerie', [FinanceWorkspaceController::class, 'treasury'])->name('workspaces.treasury');
         Route::get('/dossier-comptable/export', [FinanceAccountingPackageController::class, 'export'])->middleware('throttle:10,1')->name('accounting-package.export');
         Route::get('/situation-fin-de-mois', [FinanceMonthlySituationController::class, 'index'])->name('monthly-situation.index');
+        // GF-04/05: the same obligation register and actions without the month-end closing panels.
+        Route::get('/depenses', [FinanceMonthlySituationController::class, 'index'])->name('expenses');
         Route::get('/situation-fin-de-mois/export/xlsx', [FinanceMonthReviewController::class, 'export'])
             ->middleware('throttle:10,1')->name('monthly-situation.export.xlsx');
         Route::post('/situation-fin-de-mois/review', [FinanceMonthReviewController::class, 'review'])->name('monthly-situation.review');

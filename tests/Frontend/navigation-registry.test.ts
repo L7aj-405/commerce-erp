@@ -114,7 +114,7 @@ const ARCHITECTURE: [string, string, [string, string[]][]][] = [
     ['finance', 'Finance', [
         ["Vue d'ensemble", ['/finance']],
         ['Revenus & Clients', ['/finance/clients/comptes', '/finance/clients/encaissements', '/finance/clients/facturation', '/finance/clients/creances', '/finance/clients']],
-        ['Dépenses & Fournisseurs', ['/finance/factures-fournisseurs', '/finance/situation-fin-de-mois/echeanciers-fournisseurs', '/finance/situation-fin-de-mois/charges-recurrentes', '/finance/commissions', '/finance/commissions/ledger', '/finance/commissions/rules']],
+        ['Dépenses & Fournisseurs', ['/finance/depenses', '/finance/factures-fournisseurs', '/finance/situation-fin-de-mois/echeanciers-fournisseurs', '/finance/situation-fin-de-mois/charges-recurrentes', '/finance/commissions', '/finance/commissions/ledger', '/finance/commissions/rules']],
         ['Trésorerie', ['/financial-accounts']],
         ['Rapports & Documents', ['/finance/clients/rapports', '/finance/situation-fin-de-mois', '/finance/dossier-comptable']],
     ]],
@@ -163,6 +163,8 @@ const SURFACED: Record<string, string[]> = {
     '/finance/dossier-comptable': ['finance.export'],
     // UX-R12: the Finance feature-level screen, readable with the settings permissions (saving needs settings.update).
     '/settings/finance-experience': ['settings.view', 'settings.update'],
+    // GF-04/05: the expenses & disbursements register (same permission as the month-end situation).
+    '/finance/depenses': ['finance.monthly_situation.view'],
 };
 
 /** Approved alignments with the server: the page now follows exactly these permissions (all of one inner list). */

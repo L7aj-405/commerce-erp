@@ -69,7 +69,11 @@ class FinanceMonthlySituationController extends Controller
             ->map(fn ($order) => ['id' => $order->id, 'number' => $order->order_number, 'customer' => $order->customer?->company_name ?: $order->customer?->display_name ?: '—',
                 'outstanding' => Decimal::normalize((string) $order->outstanding_raw), 'currency_code' => $order->currency_code]);
 
+        $expenses = $request->routeIs('finance.expenses');
+
         return Inertia::render('Finance/MonthlySituation', [
+            'view' => $expenses ? 'expenses' : 'closing',
+            'supplierSummary' => $expenses ? $situation->supplierSummary($organization, $period, $store) : [],
             'organization' => $organization->only(['id', 'name']),
             'period' => $period->month,
             'periodLabel' => $period->label(),
