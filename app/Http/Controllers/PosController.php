@@ -40,6 +40,7 @@ use App\Services\AuditLogger;
 use App\Services\CustomerManager;
 use App\Services\Pos\PosCartSourcing;
 use App\Services\Pos\PosDraftLifecycle;
+use App\Services\Pos\PosDraftPriceRevalidator;
 use App\Services\Pos\PosLocations;
 use App\Services\PosDraftCheckoutCalculator;
 use App\Services\Procurement\SupplierCatalogQuery;
@@ -160,6 +161,7 @@ class PosController extends Controller
             // Set by a finalization rejected for a stock conflict: the operator is
             // back on the SAME cart, with the affected articles listed.
             'stockConflict' => $request->session()->get('pos.stock_conflict'),
+            'priceChange' => $request->session()->get('pos.price_change'),
             'financialAccounts' => $financialAccounts,
             'brands' => Brand::query()->where('organization_id', $organization->getKey())->where('status', CatalogStatus::Active->value)->orderBy('name')->get(['id', 'name']),
             'categories' => Category::query()->where('organization_id', $organization->getKey())->where('status', CatalogStatus::Active->value)->orderBy('name')->get(['id', 'name']),
@@ -755,13 +757,32 @@ class PosController extends Controller
         return app(PosDraftLifecycle::class);
     }
 
-    public function complete(CompletePosSaleRequest $request, ActiveTenantContext $context, CreatePosSaleAction $action): RedirectResponse|JsonResponse
+    public function complete(CompletePosSaleRequest $request, ActiveTenantContext $context, CreatePosSaleAction $action, PosDraftPriceRevalidator $revalidator): RedirectResponse|JsonResponse
     {
         [$organization, $store] = $this->operationalContext($request, $context);
         $data = $request->validated();
 
         foreach (['sales_orders.create', 'sales_orders.update', 'sales_orders.confirm', 'payments.create'] as $permission) {
             abort_unless($request->user()->hasPermission($organization, $permission), 403);
+        }
+
+        // Promotions may have started or ended since the lines were added: re-price the draft now and
+        // refuse to charge an amount the seller has not seen (the draft itself is already updated).
+        if (isset($data['order_id'])) {
+            $check = $revalidator->revalidate($request->user(), $organization, $store, (int) $data['order_id']);
+            $seenDifferent = isset($data['expected_total']) && Decimal::compare(Decimal::normalize($data['expected_total']), $check['new_total']) !== 0;
+            if ($check['changed'] || $seenDifferent) {
+                $payload = [
+                    'previous_total' => isset($data['expected_total']) ? Decimal::normalize($data['expected_total']) : $check['previous_total'],
+                    'new_total' => $check['new_total'],
+                    'changes' => $check['changes'],
+                ];
+                if ($request->expectsJson()) {
+                    return response()->json(['message' => 'Le prix du panier a changé.', 'price_change' => $payload], 409);
+                }
+
+                return redirect()->route('pos.index')->with('pos.price_change', $payload);
+            }
         }
 
         try {

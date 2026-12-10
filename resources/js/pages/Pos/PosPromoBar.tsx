@@ -59,7 +59,7 @@ export default function PosPromoBar({ campaigns, active, onSelect }: Props) {
                                 campaign.background_color ? 'border-transparent' : 'border-danger/30 bg-danger-soft text-danger'
                             } ${selected ? 'ring-2 ring-primary/40 ring-offset-1' : 'hover:brightness-95'}`}
                         >
-                            <span className="truncate">{announcementOf(campaign)}</span>
+                            <span dir="auto" className="truncate">{announcementOf(campaign)}</span>
                             <span className="rounded-full bg-black/10 px-1.5 text-[11px] tabular-nums" aria-label={t('pos.promo.productCount')}>
                                 {campaign.product_count}
                             </span>

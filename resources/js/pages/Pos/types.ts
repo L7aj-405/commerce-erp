@@ -81,6 +81,20 @@ export type PosCampaign = {
     ends_at: string | null;
     product_count: number;
 };
+/** Checkout refused because a promotion started/ended since the cart was priced; the cart is already re-priced. */
+export type PriceChange = {
+    previous_total: string;
+    new_total: string;
+    changes: Array<{
+        line_id: number;
+        description: string;
+        reason: 'expired' | 'changed' | 'started' | 'ended';
+        previous_promotion: string | null;
+        new_promotion: string | null;
+        previous_discount: string;
+        new_discount: string;
+    }>;
+};
 export type CartLinePromotion = {
     id: number | null;
     name: string;

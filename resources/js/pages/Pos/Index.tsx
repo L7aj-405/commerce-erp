@@ -21,13 +21,14 @@ import PosFilters, { emptyFilters, filtersActive, type CatalogueFilters } from '
 import PosReceipt from './PosReceipt';
 import PosReviewModal from './PosReviewModal';
 import PosSuccessToast from './PosSuccessToast';
+import PosPriceChangeDialog from './PosPriceChangeDialog';
 import { usePosCampaigns } from './usePosCampaigns';
 import PosSourcingModal from './PosSourcingModal';
 import type { SourcingTransport } from '@/pages/Quotations/Sourcing';
 import { newOperationId } from './pos-shared';
 import { useCustomerCheckoutGuard } from './useCustomerCheckoutGuard';
 import type { Account, CheckoutState, PosPending, ReviewData } from './pos-shared';
-import type { ActiveSale, CartLine, Customer, HeldSale, Option, ProductResult, StockConflict, Supplier, Warehouse } from './types';
+import type { ActiveSale, CartLine, Customer, HeldSale, Option, PriceChange, ProductResult, StockConflict, Supplier, Warehouse } from './types';
 
 type Store = { id: number; name: string; code: string };
 type CompletedOrder = {
@@ -85,6 +86,8 @@ type Props = {
     completedOrder: CompletedOrder | null;
     /** Finalization rejected because stock changed since the cart was opened. */
     stockConflict: StockConflict | null;
+    /** Finalization refused because a promotion changed the amount; the cart was re-priced. */
+    priceChange: PriceChange | null;
 };
 
 const PRINT_FLAG = 'pos.print_receipt';
@@ -104,6 +107,7 @@ export default function PosIndex({
     financialAccounts,
     completedOrder,
     stockConflict: initialStockConflict,
+    priceChange: initialPriceChange,
 }: Props) {
     const { t } = useI18n();
     const confirm = useConfirm();
@@ -136,6 +140,16 @@ export default function PosIndex({
     const [mobileCartOpen, setMobileCartOpen] = useState(false);
     const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
     const [stockConflict, setStockConflict] = useState<StockConflict | null>(initialStockConflict);
+    const [priceChange, setPriceChange] = useState<PriceChange | null>(initialPriceChange);
+    useEffect(() => {
+        setPriceChange(initialPriceChange);
+        if (initialPriceChange) {
+            setReviewData(null);
+            setCompleting(false);
+            setPanelMode('cart');
+            setMobileCartOpen(true);
+        }
+    }, [initialPriceChange]);
     const [sourcingOpen, setSourcingOpen] = useState(false);
     const [converting, setConverting] = useState(false);
 
@@ -580,6 +594,8 @@ export default function PosIndex({
             {
                 client_operation_id: operationIdRef.current,
                 order_id: activeSaleRef.current.id,
+                // What the seller reviewed: the server refuses to charge a different amount.
+                expected_total: reviewData.totals.total,
                 fulfillment_mode: reviewData.fulfillment_mode,
                 fulfillment_origin: reviewData.fulfillment_origin,
                 payments: reviewData.payments.map((payment) => ({
@@ -909,6 +925,8 @@ export default function PosIndex({
                     onConfirm={confirmSale}
                 />
             )}
+
+            <PosPriceChangeDialog change={priceChange} currencyCode={currencyCode} onAcknowledge={() => setPriceChange(null)} />
 
             {completedOrder && successVisible && (
                 <PosSuccessToast
