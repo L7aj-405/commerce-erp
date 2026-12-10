@@ -195,6 +195,7 @@ type Paginator = {
     to: number | null;
     total: number;
 };
+type DebtBuckets = { total: MoneyValue; overdue: MoneyValue; this_month: MoneyValue; next_month: MoneyValue; later: MoneyValue };
 type Props = {
     organization: { id: number; name: string };
     period: string;
@@ -232,6 +233,7 @@ type Props = {
     expectedCollections: ExpectedCollection[];
     view?: "closing" | "expenses";
     overdueNow?: MoneyValue;
+    supplierDebt?: { suppliers: DebtBuckets; charges: DebtBuckets } | null;
     supplierSummary?: { beneficiary: string; currency_code: string; planned: string; paid: string; remaining: string; overdue: string; committed: string; next_due_date: string | null; obligation_count: number }[];
     receivableOrders: ReceivableOrder[];
     collectionAllocationOptions: AllocationOption[];
@@ -723,6 +725,23 @@ export default function MonthlySituation(props: Props) {
                         <Kpi label={t("gf.exp.unpaid")} emphasis><Amount value={kpis.remaining} strong /></Kpi>
                         <Kpi label={t("gf.exp.overdue")}><Amount value={props.overdueNow ?? kpis.overdue} tone={isMoneyPositive(props.overdueNow ?? kpis.overdue) ? "danger" : undefined} /></Kpi>
                     </KpiGroup>
+                    {props.supplierDebt && (
+                        <section aria-labelledby="exp-debt" className="mt-5">
+                            <h2 id="exp-debt" className="mb-3 text-sm font-semibold text-ink">{t("gf.exp.supplierDebt")}</h2>
+                            <KpiGroup label={t("gf.ov.supTotal")}>
+                                <Kpi label={t("gf.ov.supTotal")} emphasis><Amount value={props.supplierDebt.suppliers.total} strong /></Kpi>
+                                <Kpi label={t("gf.ov.supOverdue")}><Amount value={props.supplierDebt.suppliers.overdue} tone={isMoneyPositive(props.supplierDebt.suppliers.overdue) ? "danger" : undefined} /></Kpi>
+                                <Kpi label={t("gf.ov.supThisMonth")}><Amount value={props.supplierDebt.suppliers.this_month} /></Kpi>
+                                <Kpi label={t("gf.ov.supNextMonth")}><Amount value={props.supplierDebt.suppliers.next_month} /></Kpi>
+                                <Kpi label={t("gf.ov.supLater")}><Amount value={props.supplierDebt.suppliers.later} /></Kpi>
+                            </KpiGroup>
+                            <div className="mt-3" />
+                            <KpiGroup label={t("gf.exp.chargesDebt")}>
+                                <Kpi label={t("gf.ov.chargesTotal")}><Amount value={props.supplierDebt.charges.total} /></Kpi>
+                                <Kpi label={t("gf.ov.chargesOverdue")}><Amount value={props.supplierDebt.charges.overdue} tone={isMoneyPositive(props.supplierDebt.charges.overdue) ? "danger" : undefined} /></Kpi>
+                            </KpiGroup>
+                        </section>
+                    )}
                     <div className="mb-6" />
                 </>
             )}

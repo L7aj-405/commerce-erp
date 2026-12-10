@@ -8,6 +8,7 @@ import { Head, Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
 type Flows = { receipts: MoneyValue; receipts_gross: MoneyValue; refunds: MoneyValue; disbursements: MoneyValue; net_movement: MoneyValue };
+type DebtBuckets = { total: MoneyValue; overdue: MoneyValue; this_month: MoneyValue; next_month: MoneyValue; later: MoneyValue };
 type Overview = {
     mode: 'historical' | 'current' | 'future';
     cash: {
@@ -20,11 +21,11 @@ type Overview = {
     } | null;
     flows: { current: Flows; previous: Flows; disbursements_visible: boolean };
     positions: {
-        customers: { outstanding: MoneyValue; unpaid_count: number; partial_count: number; overdue: MoneyValue; upcoming_30d: MoneyValue; undated: MoneyValue; truncated?: boolean } | null;
-        suppliers: { month_planned: MoneyValue; month_paid: MoneyValue; month_remaining: MoneyValue; overdue: MoneyValue; suppliers_outstanding: MoneyValue; charges_outstanding: MoneyValue } | null;
+        customers: { outstanding: MoneyValue; unpaid_count: number; partial_count: number; opening_debt: MoneyValue | null; total_to_collect: MoneyValue | null; opening_store_scoped: boolean; overdue: MoneyValue | null; expected_overdue: MoneyValue | null; promised_later: MoneyValue | null; upcoming_30d: MoneyValue | null; undated: MoneyValue | null; truncated?: boolean } | null;
+        suppliers: { suppliers: DebtBuckets; charges: DebtBuckets } | null;
     };
     activity: { current: { ventes_nettes: MoneyValue; facturation: MoneyValue }; previous: { ventes_nettes: MoneyValue; facturation: MoneyValue } };
-    forecast: { expected: MoneyValue; remaining_outflows: MoneyValue; overdue: MoneyValue; projected: MoneyValue; shortage: MoneyValue } | null;
+    forecast: { expected: MoneyValue; remaining_outflows: MoneyValue; overdue: MoneyValue; projected: MoneyValue | null; shortage: MoneyValue | null } | null;
 };
 type Props = {
     organization: { id: number; name: string };
@@ -137,17 +138,38 @@ export default function FinanceOverview({ organization, period, storeId, stores,
                                     <Kpi label={t('gf.ov.owedByCustomers')} href={to('/finance/clients/creances')} emphasis hint={`${customers.unpaid_count + customers.partial_count} ${t('gf.ov.openOrders')}`}>
                                         <Amount value={customers.outstanding} strong />
                                     </Kpi>
-                                    {!historical && (
-                                        <Kpi label={t('gf.ov.overdue')} href={to('/finance/clients/creances', { bucket: 'overdue' })}>
-                                            <Amount value={customers.overdue ?? '0'} tone={isMoneyNonZero(customers.overdue) ? 'danger' : undefined} />
+                                    {customers.opening_debt !== null && (
+                                        <Kpi label={t('gf.ov.customerOpening')} href={to('/finance/clients/creances', { section: 'aging' })}>
+                                            <Amount value={customers.opening_debt} />
+                                        </Kpi>
+                                    )}
+                                    {customers.total_to_collect !== null && (
+                                        <Kpi label={t('gf.ov.customerTotal')} emphasis>
+                                            <Amount value={customers.total_to_collect} strong />
+                                        </Kpi>
+                                    )}
+                                    {customers.overdue !== null && (
+                                        <Kpi label={t('gf.ov.overdueContract')} href={to('/finance/clients/creances', { section: 'aging' })}>
+                                            <Amount value={customers.overdue} tone={isMoneyNonZero(customers.overdue) ? 'danger' : undefined} />
                                         </Kpi>
                                     )}
                                     {!historical && (
-                                        <Kpi label={t('gf.ov.upcoming4w')} href={to('/finance/clients/creances')}>
+                                        <Kpi label={t('gf.ov.upcoming4w')} href={to('/finance/clients/creances', { section: 'forecasts' })}>
                                             <Amount value={customers.upcoming_30d ?? '0'} />
                                         </Kpi>
                                     )}
                                 </KpiGroup>
+                                {!historical && (isMoneyNonZero(customers.promised_later) || isMoneyNonZero(customers.expected_overdue)) && (
+                                    <ul className="mt-3 space-y-1 text-xs text-ink-muted">
+                                        {isMoneyNonZero(customers.promised_later) && (
+                                            <li>{t('gf.ov.promisedLater')} : <Link href={to('/finance/clients/creances', { section: 'forecasts' })} className="underline underline-offset-2"><Amount value={customers.promised_later ?? '0'} /></Link></li>
+                                        )}
+                                        {isMoneyNonZero(customers.expected_overdue) && (
+                                            <li>{t('gf.ov.expectedOverdue')} : <Link href={to('/finance/clients/creances', { section: 'forecasts', bucket: 'overdue' })} className="underline underline-offset-2"><Amount value={customers.expected_overdue ?? '0'} /></Link></li>
+                                        )}
+                                    </ul>
+                                )}
+                                {customers.opening_store_scoped && <p className="mt-2 text-xs text-ink-muted">{t('gf.ov.openingScoped')}</p>}
                                 {customers.truncated && <p className="mt-2 text-xs text-ink-muted">{t('gf.ov.truncated')}</p>}
                                 <p className="mt-3 text-xs">
                                     <Link href={to('/finance/clients')} className="text-ink-muted underline underline-offset-2 hover:text-ink">{t('gf.nav.customerSummary')}</Link>
@@ -158,14 +180,29 @@ export default function FinanceOverview({ organization, period, storeId, stores,
                             <section aria-labelledby="ov-suppliers" className="surface-card p-5">
                                 <h3 id="ov-suppliers" className="mb-3 text-sm font-semibold text-ink">{t('gf.ov.suppliers')}</h3>
                                 <KpiGroup label={t('gf.ov.suppliers')}>
-                                    <Kpi label={t('gf.ov.owedToSuppliers')} href={to('/finance/situation-fin-de-mois/echeanciers-fournisseurs')} emphasis>
-                                        <Amount value={suppliers.suppliers_outstanding} strong />
+                                    <Kpi label={t('gf.ov.supTotal')} href={to('/finance/depenses', { category: 'supplier' })} emphasis>
+                                        <Amount value={suppliers.suppliers.total} strong />
                                     </Kpi>
-                                    <Kpi label={t('gf.ov.overdue')} href={to('/finance/situation-fin-de-mois/echeanciers-fournisseurs')}>
-                                        <Amount value={suppliers.overdue} tone={isMoneyNonZero(suppliers.overdue) ? 'danger' : undefined} />
+                                    <Kpi label={t('gf.ov.supOverdue')} href={to('/finance/depenses', { category: 'supplier', status: 'overdue' })}>
+                                        <Amount value={suppliers.suppliers.overdue} tone={isMoneyNonZero(suppliers.suppliers.overdue) ? 'danger' : undefined} />
                                     </Kpi>
-                                    <Kpi label={t('gf.ov.otherCharges')} href={to('/finance/situation-fin-de-mois/charges-recurrentes')}>
-                                        <Amount value={suppliers.charges_outstanding} />
+                                    <Kpi label={t('gf.ov.supThisMonth')} href={to('/finance/depenses', { category: 'supplier' })}>
+                                        <Amount value={suppliers.suppliers.this_month} />
+                                    </Kpi>
+                                    <Kpi label={t('gf.ov.supNextMonth')}>
+                                        <Amount value={suppliers.suppliers.next_month} />
+                                    </Kpi>
+                                    <Kpi label={t('gf.ov.supLater')}>
+                                        <Amount value={suppliers.suppliers.later} />
+                                    </Kpi>
+                                </KpiGroup>
+                                <h4 className="mb-2 mt-4 text-[13px] font-semibold text-ink">{t('gf.ov.chargesTotal')}</h4>
+                                <KpiGroup label={t('gf.ov.chargesTotal')}>
+                                    <Kpi label={t('gf.ov.chargesTotal')} href={to('/finance/depenses')}>
+                                        <Amount value={suppliers.charges.total} />
+                                    </Kpi>
+                                    <Kpi label={t('gf.ov.chargesOverdue')} href={to('/finance/depenses', { status: 'overdue' })}>
+                                        <Amount value={suppliers.charges.overdue} tone={isMoneyNonZero(suppliers.charges.overdue) ? 'danger' : undefined} />
                                     </Kpi>
                                 </KpiGroup>
                             </section>
@@ -211,9 +248,11 @@ export default function FinanceOverview({ organization, period, storeId, stores,
                     <KpiGroup label={t('gf.ov.forecast')}>
                         <Kpi label={t('gf.ov.forecast.expected')}><Amount value={forecast.expected} /></Kpi>
                         <Kpi label={t('gf.ov.forecast.outflows')}><Amount value={forecast.remaining_outflows} /></Kpi>
-                        <Kpi label={t('gf.ov.forecast.projected')} hint={forecast.projected === null ? t('gf.ov.forecast.unavailable') : undefined}>
-                            <Amount value={forecast.projected} strong />
-                        </Kpi>
+                        {can.accounts && (
+                            <Kpi label={t('gf.ov.forecast.projected')} hint={forecast.projected === null ? t('gf.ov.forecast.unavailable') : undefined}>
+                                <Amount value={forecast.projected} strong />
+                            </Kpi>
+                        )}
                     </KpiGroup>
                 </Disclosure>
             )}

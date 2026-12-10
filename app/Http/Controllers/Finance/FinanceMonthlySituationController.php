@@ -75,6 +75,7 @@ class FinanceMonthlySituationController extends Controller
         return Inertia::render('Finance/MonthlySituation', [
             'view' => $expenses ? 'expenses' : 'closing',
             'supplierSummary' => $expenses ? $situation->supplierSummary($organization, $period, $store) : [],
+            'supplierDebt' => $expenses ? app(FinanceOverviewService::class)->supplierPosition($organization, $period, $store) : null,
             'overdueNow' => $expenses ? app(FinanceOverviewService::class)->overdueNow($organization, $period, $store) : null,
             'organization' => $organization->only(['id', 'name']),
             'period' => $period->month,

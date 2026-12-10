@@ -58,6 +58,17 @@ class FinanceAccessGuard
         abort_unless($user->hasPermission($organization, 'finance.monthly_situation.export'), 403);
     }
 
+    /**
+     * The accountant package's « Décaissements et charges » sheet lists outgoing payments and the obligations they settle: month-end
+     * data. It is added only for a member who may read that data AND export it (the same pair the month-end Excel export demands),
+     * on every entry point (dossier, full package, personalised package); everybody else gets the package they always got.
+     */
+    public function mayExportDisbursements(User $user, Organization $organization): bool
+    {
+        return $user->hasPermission($organization, 'finance.monthly_situation.view')
+            && $user->hasPermission($organization, 'finance.monthly_situation.export');
+    }
+
     public function authorizeOutgoingPaymentManage(User $user, Organization $organization): void
     {
         abort_unless($user->hasPermission($organization, 'finance.outgoing_payments.manage'), 403);

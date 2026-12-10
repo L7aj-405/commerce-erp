@@ -62,7 +62,7 @@ class FinanceWorkspaceController extends Controller
         $period = $this->period($request, $organization);
 
         $position = $can['accounts'] ? $balances->organizationPosition($organization, FinancePeriod::businessToday($organization)) : null;
-        $forecast = $can['obligations'] ? $treasury->forecast($organization, $period, null) : null;
+        $forecast = $can['obligations'] ? $overview->treasuryEstimate($organization, $period, null, $can['accounts'], ['mode', 'expected', 'remaining_outflows', 'projected']) : null;
 
         return Inertia::render('Finance/Workspaces/Treasury', [
             'organization' => $organization->only(['id', 'name']),
@@ -87,7 +87,7 @@ class FinanceWorkspaceController extends Controller
             'pending' => $overview->pendingInstruments($organization, null, $can['receipts'], $can['obligations']),
             'upcoming' => $can['receipts'] ? $overview->customerPosition($organization, FinancePeriod::businessToday($organization), FinancePeriod::businessToday($organization), null, false) : null,
             'estimate' => $forecast === null || $forecast['mode'] === 'historical' ? null
-                : array_intersect_key($forecast, array_flip(['expected', 'remaining_outflows', 'projected'])),
+                : array_diff_key($forecast, ['mode' => true]),
             'can' => $can,
         ]);
     }

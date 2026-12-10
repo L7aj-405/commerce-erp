@@ -11,4 +11,7 @@ Documented instead of faked. Each item is a product limit of the current data mo
 - **Multi-currency**: amounts are never summed across currencies; non-MAD data is shown per currency.
 - **Pending cheques/effects** are listed separately and never counted as available cash.
 - **Supplier invoices vs obligations**: installments are `finance_obligations`; only obligations are totalled, so nothing is double counted. Supplier-invoice entries respect the SupplierInvoiceSettings kill switch.
-- **Overdue suppliers**: the headline comes from the per-supplier summary (due date passed and unpaid at the end of the period or today), not the month-end KPI that counts only what was late before the month started.
+- **Supplier debt vs other charges**: supplier debt is the category « supplier » (installments included), split into overdue / this month / next month / later and never limited to the selected month. Rent, taxes and other categories are « autres charges d'exploitation », reported separately.
+- **Customer balances**: the order exposure excludes opening-balance debt; the overview shows it as its own line and adds it in « Total à encaisser ». Opening balances are organization-wide, so they are withheld under a store filter. Contractual overdue (Balance âgée) is never reduced by a promise or schedule; those only move the forecast dates and are shown beside it.
+- **Treasury projection** needs `financial_accounts.view`: without it `projected`, `shortage` and balances are null in every payload; expected collections and obligations stay readable.
+- **Disbursements sheet** in the accountant package requires `finance.monthly_situation.view` AND `finance.monthly_situation.export` on every entry point.

@@ -15,9 +15,9 @@ type Props = {
     accounts: { as_of: string; rows: Account[]; available: Record<string, string>; unconfigured: number } | null;
     flows: { receipts: Record<string, { gross: string; refunds: string; net: string }> | null; disbursements: Record<string, string> | null };
     obligations: { kpis: { planned: MoneyValue; paid: MoneyValue; remaining: MoneyValue; overdue: MoneyValue }; byCategory: { category: string; label: string; currency_code: string; amount: string }[] } | null;
-    estimate: { expected: MoneyValue; remaining_outflows: MoneyValue; projected: MoneyValue } | null;
+    estimate: { expected: MoneyValue; remaining_outflows: MoneyValue; projected?: MoneyValue | null } | null;
     pending: { incoming: Record<string, { count: number; amount: string }> | null; outgoing: Record<string, { count: number; amount: string }> | null };
-    upcoming: { outstanding: MoneyValue; overdue: MoneyValue; upcoming_30d: MoneyValue } | null;
+    upcoming: { outstanding: MoneyValue; expected_overdue: MoneyValue | null; upcoming_30d: MoneyValue | null } | null;
     can: { accounts: boolean; obligations: boolean; receipts: boolean };
 };
 
@@ -84,8 +84,8 @@ export default function FinanceTreasuryWorkspace({ organization, period, account
                     <KpiGroup label={t('gf.tr.pending')}>
                         {pending.incoming && <Kpi label={t('gf.tr.incomingInstruments')} href="/finance/clients/instruments">{Object.keys(pending.incoming).length === 0 ? <Amount value="0" /> : Object.entries(pending.incoming).map(([currency, row]) => <span key={currency} className="block"><Amount value={row.amount} currency={currency} strong /> <span className="text-xs text-ink-muted">({row.count})</span></span>)}</Kpi>}
                         {pending.outgoing && <Kpi label={t('gf.tr.outgoingInstruments')} href="/finance/situation-fin-de-mois/echeanciers-fournisseurs">{Object.keys(pending.outgoing).length === 0 ? <Amount value="0" /> : Object.entries(pending.outgoing).map(([currency, row]) => <span key={currency} className="block"><Amount value={row.amount} currency={currency} strong /> <span className="text-xs text-ink-muted">({row.count})</span></span>)}</Kpi>}
-                        {upcoming && <Kpi label={t('gf.tr.collectionsOverdue')} href="/finance/clients/creances"><Amount value={upcoming.overdue ?? '0'} /></Kpi>}
-                        {upcoming && <Kpi label={t('gf.ov.upcoming4w')} href="/finance/clients/creances"><Amount value={upcoming.upcoming_30d ?? '0'} /></Kpi>}
+                        {upcoming && <Kpi label={t('gf.tr.collectionsOverdue')} href="/finance/clients/creances?section=forecasts&bucket=overdue"><Amount value={upcoming.expected_overdue ?? '0'} /></Kpi>}
+                        {upcoming && <Kpi label={t('gf.ov.upcoming4w')} href="/finance/clients/creances?section=forecasts"><Amount value={upcoming.upcoming_30d ?? '0'} /></Kpi>}
                     </KpiGroup>
                 </section>
             )}
@@ -115,7 +115,7 @@ export default function FinanceTreasuryWorkspace({ organization, period, account
                     <h2 id="ws-estimate" className="text-base font-semibold text-ink">{t('fx.ws.estimate')}</h2>
                     <p className="mb-3 mt-1 text-[13px] text-ink-muted">{t('fx.ws.estimate.help')}</p>
                     <dl className="space-y-1 text-sm">
-                        {([[t('fx.ws.expectedIn'), estimate.expected], [t('fx.ws.expectedOut'), estimate.remaining_outflows], [t('fx.ws.projected'), estimate.projected]] as [string, MoneyValue][]).map(([label, value]) => (
+                        {([[t('fx.ws.expectedIn'), estimate.expected], [t('fx.ws.expectedOut'), estimate.remaining_outflows], [t('fx.ws.projected'), estimate.projected ?? null]] as [string, MoneyValue | null][]).filter(([, value], index) => index < 2 || (can.accounts && value !== null)).map(([label, value]) => (
                             <div key={label} className="flex items-center justify-between gap-3"><dt className="text-ink-muted">{label}</dt><dd><Amount value={value} strong /></dd></div>
                         ))}
                     </dl>

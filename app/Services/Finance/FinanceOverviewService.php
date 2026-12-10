@@ -37,6 +37,8 @@ final class FinanceOverviewService
         private readonly CustomerCollectionForecast $collections,
         private readonly FinanceMonthlySituationService $obligations,
         private readonly FinanceTreasuryForecastService $treasury,
+        private readonly CustomerAgingReport $aging,
+        private readonly CustomerFinancialPositionService $customerPositions,
     ) {}
 
     /** @return array<string,mixed> */
@@ -58,11 +60,11 @@ final class FinanceOverviewService
             'cash' => $can['accounts'] ? $this->cash($organization, $asOf, $store) : null,
             'flows' => $this->flows($organization, $period, $previous, $store, $can['obligations']),
             'positions' => [
-                'customers' => $can['receivables'] ? $this->customerPosition($organization, $asOf, $today, $store, $historical) : null,
+                'customers' => $can['receivables'] ? $this->customerPosition($organization, $asOf, $today, $store, $historical, true) : null,
                 'suppliers' => $can['obligations'] ? $this->supplierPosition($organization, $period, $store) : null,
             ],
             'activity' => $this->activity($organization, $period, $previous, $store),
-            'forecast' => $can['obligations'] && ! $historical ? $this->forecast($organization, $period, $store) : null,
+            'forecast' => $can['obligations'] && ! $historical ? $this->forecast($organization, $period, $store, $can['accounts']) : null,
         ];
     }
 
@@ -167,17 +169,40 @@ final class FinanceOverviewService
      *
      * @return array<string,mixed>
      */
-    public function customerPosition(Organization $organization, CarbonInterface $asOf, CarbonInterface $today, ?Store $store, bool $historical): array
+    public function customerPosition(Organization $organization, CarbonInterface $asOf, CarbonInterface $today, ?Store $store, bool $historical, bool $withContract = false): array
     {
         $exposure = $this->receivables->orderExposureByCurrencyAsOf($organization, Carbon::parse($asOf->toDateString()), $store);
         $result = [
+            // Order exposure (what open orders still owe) — opening-balance debt is NOT in it: it is a separate, undated line below.
             'outstanding' => $exposure['total'],
             'unpaid_count' => $exposure['status_counts']['unpaid'] ?? 0,
             'partial_count' => $exposure['status_counts']['partially_paid'] ?? 0,
+            'opening_debt' => null,
+            'total_to_collect' => null,
+            'opening_store_scoped' => $store !== null,
+            // Contractual overdue (Balance âgée: invoice / order due dates). A promise or a schedule never removes it.
             'overdue' => null,
+            // Where a promise or schedule says it will be paid: forecast dates, shown beside — never instead of — the contractual figure.
+            'expected_overdue' => null,
+            'promised_later' => null,
             'upcoming_30d' => null,
             'undated' => null,
         ];
+        if ($withContract) {
+            $asOfDay = Carbon::parse($asOf->toDateString());
+            // Opening balances belong to the organization, not to a store: with a store filter they cannot be attributed, so they are withheld.
+            if ($store === null) {
+                $opening = $this->customerPositions->openingDebtByCurrency($organization, $asOfDay);
+                $result['opening_debt'] = CurrencyTotals::present($opening);
+                $total = self::byCurrency($exposure['total']);
+                foreach ($opening as $currency => $amount) {
+                    $total[$currency] = Decimal::add($total[$currency] ?? '0.0000', $amount);
+                }
+                $result['total_to_collect'] = CurrencyTotals::present($total);
+            }
+            $totals = $this->aging->build($organization, $store, $asOfDay, 1)['totals'];
+            $result['overdue'] = CurrencyTotals::present(array_filter(array_map(fn (array $t) => $t['overdue'], $totals), fn (string $v) => Decimal::compare($v, '0') !== 0));
+        }
         if ($historical) {
             return $result;
         }
@@ -193,7 +218,8 @@ final class FinanceOverviewService
             },
             $forecast['by_currency'],
         ), fn (string $v) => Decimal::compare($v, '0') !== 0));
-        $result['overdue'] = $pick(['overdue']);
+        $result['expected_overdue'] = $pick(['overdue']);
+        $result['promised_later'] = CurrencyTotals::present(array_filter($forecast['rescheduled_overdue'] ?? [], fn (string $v) => Decimal::compare($v, '0') !== 0));
         // The next four 7-day windows ≈ the next 28 days: the forecast's own buckets, never re-dated here.
         $result['upcoming_30d'] = $pick(['w1', 'w2', 'w3', 'w4']);
         $result['undated'] = $pick(['undated']);
@@ -209,28 +235,21 @@ final class FinanceOverviewService
      *
      * @return array<string,mixed>
      */
-    private function supplierPosition(Organization $organization, FinancePeriod $period, ?Store $store): array
+    public function supplierPosition(Organization $organization, FinancePeriod $period, ?Store $store): array
     {
-        $kpis = $this->obligations->kpis($organization, $period, $store);
-        $overdue = $this->overdueNow($organization, $period, $store);
-        $bySupplier = [];
-        $byCharge = [];
-        foreach ($this->obligations->remainingByCategory($organization, $period, $store) as $row) {
-            if ($row['category'] === 'supplier') {
-                $bySupplier[$row['currency_code']] = Decimal::add($bySupplier[$row['currency_code']] ?? '0.0000', $row['amount']);
-            } else {
-                $byCharge[$row['currency_code']] = Decimal::add($byCharge[$row['currency_code']] ?? '0.0000', $row['amount']);
+        $debt = $this->obligations->debtByDueDate($organization, $period, $store);
+        $present = function (array $side): array {
+            $out = [];
+            foreach (['total', 'overdue', 'this_month', 'next_month', 'later'] as $key) {
+                $out[$key] = CurrencyTotals::present(array_filter(array_map(fn (array $r) => $r[$key], $side), fn (string $v) => Decimal::compare($v, '0') !== 0));
             }
-        }
 
-        return [
-            'month_planned' => $kpis['planned'],
-            'month_paid' => $kpis['paid'],
-            'month_remaining' => $kpis['remaining'],
-            'overdue' => $overdue,
-            'suppliers_outstanding' => $bySupplier === [] ? '0.0000' : CurrencyTotals::present($bySupplier),
-            'charges_outstanding' => $byCharge === [] ? '0.0000' : CurrencyTotals::present($byCharge),
-        ];
+            return $out;
+        };
+
+        // Supplier debt (category « supplier », supplier-invoice installments included) and the other operating charges are two
+        // separate groups, each split by due date and reconciling to its own total. Neither is limited to the selected month.
+        return ['suppliers' => $present($debt['suppliers']), 'charges' => $present($debt['charges'])];
     }
 
     /**
@@ -268,11 +287,37 @@ final class FinanceOverviewService
      *
      * @return array<string,mixed>
      */
-    private function forecast(Organization $organization, FinancePeriod $period, ?Store $store): array
+    private function forecast(Organization $organization, FinancePeriod $period, ?Store $store, bool $canSeeBalances): array
     {
-        $forecast = $this->treasury->forecast($organization, $period, $store);
+        return $this->treasuryEstimate($organization, $period, $store, $canSeeBalances, ['expected', 'remaining_outflows', 'overdue', 'projected', 'shortage']);
+    }
 
-        return array_intersect_key($forecast, array_flip(['expected', 'remaining_outflows', 'overdue', 'projected', 'shortage']));
+    /**
+     * The treasury forecast, safe for a reader who may see obligations but not bank balances. `projected` and `shortage` are
+     * DERIVED from the balances (balance + expected − outflows), so without `financial_accounts.view` they are null: a difference
+     * or a total computed from a restricted figure reveals that figure. Expected collections and obligations stay readable on their own.
+     *
+     * @param  list<string>  $keys
+     * @return array<string,mixed>
+     */
+    public function treasuryEstimate(Organization $organization, FinancePeriod $period, ?Store $store, bool $canSeeBalances, array $keys): array
+    {
+        $forecast = array_intersect_key($this->treasury->forecast($organization, $period, $store), array_flip($keys));
+        if (! $canSeeBalances) {
+            foreach (['projected', 'shortage', 'available', 'balance'] as $derived) {
+                if (array_key_exists($derived, $forecast)) {
+                    $forecast[$derived] = null;
+                }
+            }
+        }
+
+        return $forecast;
+    }
+
+    /** @return array<string,string> a presented figure (plain string in the platform currency, otherwise a per-currency map) as a map */
+    private static function byCurrency(string|array $value): array
+    {
+        return is_array($value) ? $value : [CurrencyTotals::platformCurrency() => $value];
     }
 
     /**

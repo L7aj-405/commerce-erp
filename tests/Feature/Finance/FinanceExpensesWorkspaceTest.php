@@ -80,6 +80,8 @@ class FinanceExpensesWorkspaceTest extends PaymentTestCase
         $this->actingAs($this->owner)->get(route('finance.expenses'))->assertInertia(fn (Assert $page) => $page
             ->where('overdueNow', '4500.0000')->where('supplierSummary.0.overdue', '4500.0000'));
         $this->actingAs($this->owner)->get(route('finance.index'))->assertInertia(fn (Assert $page) => $page
-            ->where('overview.positions.suppliers.overdue', '4500.0000'));
+            // Rent is an operating charge: overdue in the charges group, never in the supplier debt.
+            ->where('overview.positions.suppliers.suppliers.overdue', '0.0000')
+            ->where('overview.positions.suppliers.charges.overdue', '4500.0000'));
     }
 }
