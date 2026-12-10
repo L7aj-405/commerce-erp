@@ -8,6 +8,9 @@ name: Hotfix validation
 #
 # FC-03.3-R: the same complete-suite job also runs for the Finance remediation pull request (it targets staging),
 # so the integrated Finance + POS revision gets the complete MySQL coverage before main or production approval.
+#
+# Production release: the security-dependency hotfix (fix/pre-release-security-dependencies -> staging) and the
+# release pull request (staging -> main, head_ref "staging") also get the complete MySQL suite.
 
 on:
   pull_request:
@@ -27,7 +30,7 @@ concurrency:
 jobs:
   mysql-full:
     name: MySQL 8.4 tests (complete suite)
-    if: contains(fromJSON('["hotfix/pos-transaction-integrity", "fix/fc-03-3-r-financial-integrity", "feat/fc-03-3-so-return-visibility", "feat/fc-03-3-sales-ux-finalization", "feat/fc-03-3-financial-visual-refinement", "feat/fc-03-3-monthly-accounting-package", "feat/ux-19-financial-context", "feat/ux-20-unified-collections", "feat/ux-21-invoicing-vat-redesign", "feat/ux-r04-r06-finance-foundation", "feat/gf-01-09-unified-finance"]'), github.head_ref)
+    if: contains(fromJSON('["hotfix/pos-transaction-integrity", "fix/fc-03-3-r-financial-integrity", "feat/fc-03-3-so-return-visibility", "feat/fc-03-3-sales-ux-finalization", "feat/fc-03-3-financial-visual-refinement", "feat/fc-03-3-monthly-accounting-package", "feat/ux-19-financial-context", "feat/ux-20-unified-collections", "feat/ux-21-invoicing-vat-redesign", "feat/ux-r04-r06-finance-foundation", "feat/gf-01-09-unified-finance", "fix/pre-release-security-dependencies", "staging"]'), github.head_ref)
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
