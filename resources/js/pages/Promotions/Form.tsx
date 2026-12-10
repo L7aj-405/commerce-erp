@@ -28,6 +28,8 @@ type Detail = PromotionSummary & {
     status: string;
     channels: string[];
     tiers: Array<{ min_quantity: number; type: Tier['type']; value: string }>;
+    min_purchase?: string | null;
+    allows_manual_discount?: boolean;
     bonus: { buy_quantity: number; get_quantity: number; bonus_variant_id: number | null; bonus_mode: 'auto' | 'confirm'; bonus_label: string | null } | null;
     include: Targets;
     exclude: Targets;
@@ -167,6 +169,9 @@ export default function PromotionForm({ promotion, options, can }: Props) {
         get_quantity: String(promotion?.bonus?.get_quantity ?? 1),
         bonus_variant_id: (promotion?.bonus?.bonus_variant_id ?? null) as number | null,
         bonus_mode: (promotion?.bonus?.bonus_mode ?? 'auto') as 'auto' | 'confirm',
+        // Basket campaigns: minimum purchase (TTC). Any campaign: may a seller add a manual discount on top?
+        min_purchase: promotion?.min_purchase ? String(Number(promotion.min_purchase)) : '',
+        allows_manual_discount: promotion?.allows_manual_discount ?? true,
         include: promotion?.include ?? emptyTargets(),
         exclude: promotion?.exclude ?? emptyTargets(),
         appearance: {
@@ -188,6 +193,8 @@ export default function PromotionForm({ promotion, options, can }: Props) {
     const setTargets = (kind: 'include' | 'exclude', key: TargetKey, ids: number[]) => setData(kind, { ...data[kind], [key]: ids });
     const isTier = data.type === 'quantity_tier';
     const isBonus = data.type === 'buy_x_get_y';
+    const isCart = data.type === 'cart_percentage' || data.type === 'cart_fixed';
+    const isPercent = data.type === 'percentage' || data.type === 'cart_percentage';
     const saved = promotion !== null && !form.isDirty;
 
     function submit(event: FormEvent) {
@@ -197,6 +204,7 @@ export default function PromotionForm({ promotion, options, can }: Props) {
             starts_at: payload.starts_at || null,
             ends_at: payload.ends_at || null,
             value: isTier || isBonus ? null : payload.value,
+            min_purchase: isCart ? payload.min_purchase || '0' : null,
             tiers: isTier ? payload.tiers : [],
             buy_quantity: isBonus ? payload.buy_quantity : null,
             get_quantity: isBonus ? payload.get_quantity : null,
@@ -217,7 +225,7 @@ export default function PromotionForm({ promotion, options, can }: Props) {
     const bg = data.appearance.background_color || '#c8343a';
     const fg = data.appearance.text_color || '#ffffff';
     const announcement = data.appearance.announcement_text || data.appearance.public_title || data.name || t('promo.form.previewName');
-    const badge = data.appearance.badge_text || (isBonus ? `${Number(data.buy_quantity) || 0}+${Number(data.get_quantity) || 0}` : data.type === 'percentage' && data.value ? `-${Number(data.value)}%` : t('promo.form.previewBadge'));
+    const badge = data.appearance.badge_text || (isBonus ? `${Number(data.buy_quantity) || 0}+${Number(data.get_quantity) || 0}` : isPercent && data.value ? `-${Number(data.value)}%` : t('promo.form.previewBadge'));
     const exampleBefore = 100;
     const exampleAfter = data.type === 'percentage' ? exampleBefore * (1 - Math.min(Number(data.value) || 0, 100) / 100) : data.type === 'fixed_amount' ? Math.max(exampleBefore - (Number(data.value) || 0), 0) : data.type === 'fixed_price' ? Number(data.value) || exampleBefore : exampleBefore;
 
@@ -253,8 +261,8 @@ export default function PromotionForm({ promotion, options, can }: Props) {
                             </label>
                             <label className={label}>
                                 {t('promo.form.type')}
-                                <select value={data.type} onChange={(event) => setData('type', event.target.value as PromotionSummary['type'])} className={select}>
-                                    {(['percentage', 'fixed_amount', 'fixed_price', 'quantity_tier', 'buy_x_get_y'] as const).map((type) => (
+                                <select value={data.type} onChange={(event) => { const next = event.target.value as PromotionSummary['type']; setData((current) => ({ ...current, type: next, conflict_mode: (next === 'cart_percentage' || next === 'cart_fixed') && current.conflict_mode === 'best_offer' ? 'exclude_existing' : current.conflict_mode })); }} className={select}>
+                                    {(['percentage', 'fixed_amount', 'fixed_price', 'quantity_tier', 'buy_x_get_y', 'cart_percentage', 'cart_fixed'] as const).map((type) => (
                                         <option key={type} value={type}>{tt(`promo.type.${type}`)}</option>
                                     ))}
                                 </select>
@@ -295,11 +303,11 @@ export default function PromotionForm({ promotion, options, can }: Props) {
                             {!isTier && !isBonus && (
                                 <>
                                     <label className={label}>
-                                        {data.type === 'percentage' ? t('promo.form.percent') : data.type === 'fixed_price' ? t('promo.form.newPrice') : t('promo.form.amount')}
+                                        {isPercent ? t('promo.form.percent') : data.type === 'fixed_price' ? t('promo.form.newPrice') : t('promo.form.amount')}
                                         <input value={data.value} onChange={(event) => setData('value', event.target.value)} inputMode="decimal" dir="ltr" className={field} required />
                                         {err('value') && <span className="text-[12px] text-danger">{err('value')}</span>}
                                     </label>
-                                    {data.type !== 'percentage' && (
+                                    {!isPercent && (
                                         <label className={label}>
                                             {t('promo.form.basis')}
                                             <select value={data.amount_basis} onChange={(event) => setData('amount_basis', event.target.value as 'ttc' | 'ht')} className={select}>
@@ -370,10 +378,22 @@ export default function PromotionForm({ promotion, options, can }: Props) {
                                 {err('ends_at') && <span className="text-[12px] text-danger">{err('ends_at')}</span>}
                             </label>
                         </div>
+                        {isCart && (
+                            <label className={label}>
+                                {t('promo.form.minPurchase')}
+                                <input value={data.min_purchase} onChange={(event) => setData('min_purchase', event.target.value)} inputMode="decimal" dir="ltr" className={field} placeholder="0" />
+                                <span className="mt-1 block text-[12px] font-normal text-ink-muted">{t('promo.form.minPurchaseHelp')}</span>
+                                {err('min_purchase') && <span className="text-[12px] text-danger">{err('min_purchase')}</span>}
+                            </label>
+                        )}
+                        <label className="flex items-start gap-2 text-sm text-ink">
+                            <input type="checkbox" checked={data.allows_manual_discount} onChange={(event) => setData('allows_manual_discount', event.target.checked)} className="mt-0.5" />
+                            <span>{t('promo.form.allowManual')}<span className="block text-[12px] text-ink-muted">{t('promo.form.allowManualHelp')}</span></span>
+                        </label>
                         <label className={label}>
                             {t('promo.form.conflictMode')}
                             <select value={data.conflict_mode} onChange={(event) => setData('conflict_mode', event.target.value)} className={select}>
-                                {(['exclude_existing', 'cumulative', 'best_offer'] as const).map((mode) => <option key={mode} value={mode}>{tt(`promo.mode.${mode}.label`)}</option>)}
+                                {(isCart ? (['exclude_existing', 'cumulative'] as const) : (['exclude_existing', 'cumulative', 'best_offer'] as const)).map((mode) => <option key={mode} value={mode}>{tt(`promo.mode.${mode}.label`)}</option>)}
                             </select>
                             <span className="mt-1 block text-[12px] font-normal text-ink-muted">{tt(`promo.mode.${data.conflict_mode}.effect`)}</span>
                         </label>

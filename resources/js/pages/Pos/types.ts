@@ -112,7 +112,7 @@ export type PriceChange = {
     changes: Array<{
         line_id: number | null;
         description: string;
-        reason: 'expired' | 'changed' | 'started' | 'ended' | 'bonus_added' | 'bonus_changed' | 'bonus_removed';
+        reason: 'expired' | 'changed' | 'started' | 'ended' | 'bonus_added' | 'bonus_changed' | 'bonus_removed' | 'cart_started' | 'cart_changed' | 'cart_ended';
         previous_promotion: string | null;
         new_promotion: string | null;
         previous_discount: string;
@@ -212,6 +212,10 @@ export type ActiveSale = {
         /** Everything the customer saves, HT: line discounts (promotion + manual) + global discount. */
         total_savings?: string;
         global_discount_amount: string;
+        /** Basket promotion earned by the cart (HT) and, when a threshold is not yet reached, what is missing. */
+        cart_promotion_amount?: string;
+        cart_promotion_name?: string | null;
+        cart_promotion_pending?: { promotion_id: number; name: string; min_purchase: string; missing_incl_tax: string } | null;
         net_excl_tax: string;
         tax_total: string;
         shipping_fee: string;
@@ -232,4 +236,17 @@ export type HeldSale = {
 export type StockConflict = {
     message: string;
     lines: Array<{ line_id: number; product_variant_id: number; product: string; requested: string; available: string; missing: string }>;
+};
+
+/** The server's request for confirmation before a manual discount is stacked on an already promoted article. */
+export type AdditionalDiscountConfirmation = {
+    message: string;
+    product: string | null;
+    quantity: string;
+    original_unit_price_incl_tax: string;
+    existing_promotions: { name: string; discount_amount: string | null }[];
+    additional_discount: { type: 'fixed' | 'percentage' | 'none'; value: string };
+    total_discount_excl_tax: string;
+    final_total_incl_tax: string;
+    final_unit_price_incl_tax: string;
 };

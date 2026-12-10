@@ -453,7 +453,15 @@ export default function PosCartPanel({
                     {Number(summary?.global_discount_amount ?? 0) > 0 && (
                         <div className="flex justify-between"><dt className="text-ink-muted">{t('pos.globalDiscountExcl')}</dt><dd className="text-success">- <Money value={summary?.global_discount_amount ?? '0'} currency={currencyCode} /></dd></div>
                     )}
-                    {Number(summary?.total_savings ?? 0) > 0 && Number(summary?.promotion_discount_total ?? 0) > 0 && (
+                    {Number(summary?.cart_promotion_amount ?? 0) > 0 && (
+                        <div className="flex justify-between" data-testid="pos-cart-promotion"><dt className="text-ink-muted"><span dir="auto">{summary?.cart_promotion_name ?? t('pos.cartPromotionExcl')}</span> <span className="text-[11px]">({t('pos.cartPromotionExcl')})</span></dt><dd className="text-success">- <Money value={summary?.cart_promotion_amount ?? '0'} currency={currencyCode} /></dd></div>
+                    )}
+                    {summary?.cart_promotion_pending && (
+                        <div className="rounded-lg border border-dashed border-line px-2.5 py-1.5 text-[12px] text-ink-muted" data-testid="pos-cart-promotion-pending">
+                            {t('pos.cartPromotionPending')} <span className="font-semibold text-ink tabular-nums"><Money value={summary.cart_promotion_pending.missing_incl_tax} currency={currencyCode} /></span> — <span dir="auto">{summary.cart_promotion_pending.name}</span>
+                        </div>
+                    )}
+                    {Number(summary?.total_savings ?? 0) > 0 && (Number(summary?.promotion_discount_total ?? 0) > 0 || Number(summary?.cart_promotion_amount ?? 0) > 0) && (
                         <div className="flex justify-between text-[12px]"><dt className="font-medium text-success">{t('pos.totalSavingsExcl')}</dt><dd className="font-medium text-success"><Money value={summary?.total_savings ?? '0'} currency={currencyCode} /></dd></div>
                     )}
                     <div className="flex justify-between"><dt className="text-ink-muted">{t('pos.vat')}</dt><dd><Money value={summary?.tax_total ?? '0'} currency={currencyCode} /></dd></div>

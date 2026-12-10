@@ -9,7 +9,7 @@ import { useI18n } from '@/i18n';
 import PosLayout from '@/layouts/PosLayout';
 import { Head, Link, router } from '@inertiajs/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { abandonEmptyCartKeepalive, isStaleDraftError, posJson } from './api';
+import { abandonEmptyCartKeepalive, isStaleDraftError, posJson, type PosRequestError } from './api';
 import HeldSalesDrawer from './HeldSalesDrawer';
 import PosCartPanel from './PosCartPanel';
 import PosCatalogue from './PosCatalogue';
@@ -21,6 +21,7 @@ import PosFilters, { emptyFilters, filtersActive, type CatalogueFilters } from '
 import PosReceipt from './PosReceipt';
 import PosReviewModal from './PosReviewModal';
 import PosSuccessToast from './PosSuccessToast';
+import PosAdditionalDiscountDialog from './PosAdditionalDiscountDialog';
 import PosPriceChangeDialog from './PosPriceChangeDialog';
 import { usePosCampaigns } from './usePosCampaigns';
 import PosSourcingModal from './PosSourcingModal';
@@ -28,7 +29,7 @@ import type { SourcingTransport } from '@/pages/Quotations/Sourcing';
 import { newOperationId } from './pos-shared';
 import { useCustomerCheckoutGuard } from './useCustomerCheckoutGuard';
 import type { Account, CheckoutState, PosPending, ReviewData } from './pos-shared';
-import type { ActiveSale, BonusOffer, CartLine, Customer, HeldSale, Option, PriceChange, ProductResult, StockConflict, Supplier, Warehouse } from './types';
+import type { ActiveSale, AdditionalDiscountConfirmation, BonusOffer, CartLine, Customer, HeldSale, Option, PriceChange, ProductResult, StockConflict, Supplier, Warehouse } from './types';
 
 type Store = { id: number; name: string; code: string };
 type CompletedOrder = {
@@ -141,6 +142,8 @@ export default function PosIndex({
     const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
     const [stockConflict, setStockConflict] = useState<StockConflict | null>(initialStockConflict);
     const [priceChange, setPriceChange] = useState<PriceChange | null>(initialPriceChange);
+    // A manual discount asked on an article that already has a promotion waits here for the seller's confirmation.
+    const [extraDiscount, setExtraDiscount] = useState<{ lineId: number; overrides: Record<string, string | number | boolean | null>; confirmation: AdditionalDiscountConfirmation } | null>(null);
     useEffect(() => {
         setPriceChange(initialPriceChange);
         if (initialPriceChange) {
@@ -283,7 +286,7 @@ export default function PosIndex({
         return activeSaleRef.current?.lines.find((line) => line.id === lineId) ?? fallback;
     }
 
-    function lineBody(line: CartLine, overrides: Record<string, string | number | null>) {
+    function lineBody(line: CartLine, overrides: Record<string, string | number | boolean | null>) {
         return {
             line_type: line.line_type,
             product_variant_id: line.product_variant_id ?? null,
@@ -323,7 +326,7 @@ export default function PosIndex({
     }
 
     /** Serialised, latest-wins per line: rapid +/- or discount edits never land out of order. */
-    function enqueueLineWrite(lineId: number, overrides: Record<string, string | number | null>, optimistic?: number) {
+    function enqueueLineWrite(lineId: number, overrides: Record<string, string | number | boolean | null>, optimistic?: number) {
         const key = `line:update:${lineId}`;
         if (optimistic !== undefined) {
             setOptimisticQty((current) => ({ ...current, [lineId]: optimistic }));
@@ -338,6 +341,11 @@ export default function PosIndex({
                 }
             } catch (error) {
                 setOptimisticQty((current) => omitKey(current, lineId));
+                const failure = error as PosRequestError;
+                if (failure.status === 409 && failure.code === 'additional_discount_confirmation_required' && failure.payload?.confirmation) {
+                    setExtraDiscount({ lineId, overrides, confirmation: { ...(failure.payload.confirmation as Omit<AdditionalDiscountConfirmation, 'message'>), message: String(failure.payload.message ?? '') } });
+                    return;
+                }
                 toast.error(posErrorMessage(error, t('pos.operationFailed')));
             } finally {
                 pending.stop(key);
@@ -939,6 +947,17 @@ export default function PosIndex({
             )}
 
             <PosPriceChangeDialog change={priceChange} currencyCode={currencyCode} onAcknowledge={() => setPriceChange(null)} />
+            <PosAdditionalDiscountDialog
+                confirmation={extraDiscount?.confirmation ?? null}
+                currencyCode={currencyCode}
+                onCancel={() => setExtraDiscount(null)}
+                onConfirm={() => {
+                    if (!extraDiscount) return;
+                    const pendingRequest = extraDiscount;
+                    setExtraDiscount(null);
+                    enqueueLineWrite(pendingRequest.lineId, { ...pendingRequest.overrides, confirm_additional_discount: true });
+                }}
+            />
 
             {completedOrder && successVisible && (
                 <PosSuccessToast
