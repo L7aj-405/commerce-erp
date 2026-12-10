@@ -25,7 +25,12 @@ class PromotionRequest extends FormRequest
         return [
             'name' => ['required', 'string', 'max:160'],
             'type' => ['required', Rule::enum(PromotionType::class)],
-            'value' => [Rule::requiredIf($type !== PromotionType::QuantityTier->value), 'nullable', 'decimal:0,4', 'gt:0',
+            // Buy X get Y: "buy N, get M free", optionally a different bonus article, automatic or confirmed.
+            'buy_quantity' => [Rule::requiredIf($type === PromotionType::BuyXGetY->value), 'nullable', 'integer', 'min:1', 'max:1000'],
+            'get_quantity' => [Rule::requiredIf($type === PromotionType::BuyXGetY->value), 'nullable', 'integer', 'min:1', 'max:1000'],
+            'bonus_variant_id' => ['nullable', 'integer', 'min:1'],
+            'bonus_mode' => ['nullable', Rule::in(['auto', 'confirm'])],
+            'value' => [Rule::requiredIf(! in_array($type, [PromotionType::QuantityTier->value, PromotionType::BuyXGetY->value], true)), 'nullable', 'decimal:0,4', 'gt:0',
                 $type === PromotionType::Percentage->value ? 'lte:100' : 'lte:99999999'],
             'amount_basis' => ['nullable', Rule::in(['ttc', 'ht'])],
             'conflict_mode' => ['nullable', Rule::enum(PromotionConflictMode::class)],

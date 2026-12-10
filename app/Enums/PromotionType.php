@@ -4,7 +4,7 @@ namespace App\Enums;
 
 /**
  * Promotion mechanics. Each case is only added once its engine, UI and tests ship —
- * Buy X get Y, bonus products and cart-level discounts arrive in later phases.
+ * cart-level discounts arrive in a later phase.
  */
 enum PromotionType: string
 {
@@ -12,4 +12,6 @@ enum PromotionType: string
     case FixedAmount = 'fixed_amount';
     case FixedPrice = 'fixed_price';
     case QuantityTier = 'quantity_tier';
+    /** Buy X get Y: free bonus lines, no price change on the paid line. */
+    case BuyXGetY = 'buy_x_get_y';
 }

@@ -58,14 +58,18 @@ class PromotionManager
             $type = PromotionType::from($data['type']);
             $promotion->name = trim($data['name']);
             $promotion->type = $type;
-            $promotion->value = $type === PromotionType::QuantityTier ? null : $data['value'];
+            $promotion->value = in_array($type, [PromotionType::QuantityTier, PromotionType::BuyXGetY], true) ? null : $data['value'];
             $promotion->amount_basis = $data['amount_basis'] ?? 'ttc';
             $promotion->conflict_mode = PromotionConflictMode::from($data['conflict_mode'] ?? PromotionConflictMode::ExcludeExisting->value);
             $promotion->applies_to_all = (bool) ($data['applies_to_all'] ?? false);
             $promotion->channels = ($data['channels'] ?? []) === [] ? null : array_values($data['channels']);
             $promotion->starts_at = $data['starts_at'] ?? null;
             $promotion->ends_at = $data['ends_at'] ?? null;
-            $promotion->conditions = $type === PromotionType::QuantityTier ? ['tiers' => array_values($data['tiers'] ?? [])] : null;
+            $promotion->conditions = match ($type) {
+                PromotionType::QuantityTier => ['tiers' => array_values($data['tiers'] ?? [])],
+                PromotionType::BuyXGetY => $this->bonusRule($organization->getKey(), $data),
+                default => null,
+            };
             $promotion->appearance = $this->appearance($data['appearance'] ?? []);
             $promotion->updated_by = $actor->getKey();
             $promotion->save();
@@ -166,6 +170,27 @@ class PromotionManager
                 }
             }
         }
+    }
+
+    /**
+     * The Buy X get Y rule. A different bonus article must be an active article of THIS organisation.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function bonusRule(int $organizationId, array $data): array
+    {
+        $bonusVariantId = ! empty($data['bonus_variant_id']) ? (int) $data['bonus_variant_id'] : null;
+        if ($bonusVariantId !== null && ! ProductVariant::query()->where('organization_id', $organizationId)->whereKey($bonusVariantId)->exists()) {
+            throw ValidationException::withMessages(['bonus_variant_id' => 'L’article offert est introuvable.']);
+        }
+
+        return [
+            'buy_quantity' => (int) $data['buy_quantity'],
+            'get_quantity' => (int) $data['get_quantity'],
+            'bonus_variant_id' => $bonusVariantId,
+            'bonus_mode' => ($data['bonus_mode'] ?? 'auto') === 'confirm' ? 'confirm' : 'auto',
+        ];
     }
 
     private function target(Promotion $promotion, PromotionTargetType $type, int $id, bool $exclusion): void

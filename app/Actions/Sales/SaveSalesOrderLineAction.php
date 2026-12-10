@@ -19,6 +19,7 @@ use App\Services\AuditLogger;
 use App\Services\PosStockAllocator;
 use App\Services\PriceCalculator;
 use App\Services\ProductPriceResolver;
+use App\Services\Promotions\PromotionBonusService;
 use App\Services\Promotions\PromotionOutcome;
 use App\Services\Promotions\PromotionPricingEngine;
 use App\Services\SalesLineCalculator;
@@ -39,6 +40,7 @@ class SaveSalesOrderLineAction
         private readonly ProductPriceResolver $priceResolver,
         private readonly PriceCalculator $prices,
         private readonly PromotionPricingEngine $promotions,
+        private readonly PromotionBonusService $bonus,
     ) {}
 
     /** @param array<string, mixed> $data */
@@ -54,6 +56,10 @@ class SaveSalesOrderLineAction
             if ($line) {
                 $line = SalesOrderLine::query()->where('organization_id', $order->organization_id)
                     ->where('sales_order_id', $order->getKey())->whereKey($line->getKey())->firstOrFail();
+                if ($line->is_bonus) {
+                    // An "Offert" line is derived from the paid line that earned it; it is never edited by hand.
+                    throw ValidationException::withMessages(['line' => 'Une ligne offerte est gérée automatiquement : modifiez l’article acheté.']);
+                }
                 $this->guardSupplierRequirements($line, $data);
             }
             $type = SalesOrderLineType::from($data['line_type']);
@@ -168,6 +174,8 @@ class SaveSalesOrderLineAction
                 }
             }
             $this->totals->recalculate($order);
+            // Buy X get Y: bonus lines follow the paid lines (added, resized or removed).
+            $this->bonus->sync($actor, $order);
 
             return $line->load('allocations.warehouse');
         });

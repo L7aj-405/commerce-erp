@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Promotions;
 
 use App\Enums\PromotionTargetType;
+use App\Enums\PromotionType;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Promotions\PromotionRequest;
 use App\Models\Brand;
@@ -218,6 +219,15 @@ class PromotionController extends Controller
             'status' => $p->status->value,
             'channels' => $p->channels ?? [],
             'tiers' => $p->conditions['tiers'] ?? [],
+            'bonus' => $p->type === PromotionType::BuyXGetY ? [
+                'buy_quantity' => (int) ($p->conditions['buy_quantity'] ?? 1),
+                'get_quantity' => (int) ($p->conditions['get_quantity'] ?? 1),
+                'bonus_variant_id' => $p->conditions['bonus_variant_id'] ?? null,
+                'bonus_mode' => $p->conditions['bonus_mode'] ?? 'auto',
+                'bonus_label' => isset($p->conditions['bonus_variant_id'])
+                    ? ProductVariant::query()->where('organization_id', $p->organization_id)->whereKey($p->conditions['bonus_variant_id'])->value('sku')
+                    : null,
+            ] : null,
             'include' => $group(false),
             'exclude' => $group(true),
             'target_labels' => $labels,

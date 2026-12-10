@@ -73,7 +73,8 @@ class PromotionPricingEngine
 
         $promotions ??= $this->livePromotions((int) $variant->organization_id, $now);
         $candidates = $promotions
-            ->filter(fn (Promotion $p) => $p->isLive($now) && $this->eligible($p, $variant, $storeId, $channel))
+            // Buy X get Y never changes the price of the paid line: it grants bonus lines (PromotionBonusService).
+            ->filter(fn (Promotion $p) => $p->type !== PromotionType::BuyXGetY && $p->isLive($now) && $this->eligible($p, $variant, $storeId, $channel))
             ->sortBy([['activated_at', 'asc'], ['id', 'asc']])
             ->values();
 

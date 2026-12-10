@@ -14,6 +14,7 @@ use App\Models\Store;
 use App\Models\User;
 use App\Services\PosDraftCheckoutCalculator;
 use App\Services\ProductPriceResolver;
+use App\Services\Promotions\PromotionBonusService;
 use App\Services\Promotions\PromotionPricingEngine;
 use App\Support\Decimal;
 use Illuminate\Support\Collection;
@@ -35,6 +36,7 @@ class PosDraftPriceRevalidator
         private readonly ProductPriceResolver $resolver,
         private readonly SaveSalesOrderLineAction $saveLine,
         private readonly PosDraftCheckoutCalculator $summary,
+        private readonly PromotionBonusService $bonus,
     ) {}
 
     /**
@@ -80,6 +82,10 @@ class PosDraftPriceRevalidator
                 $changes[] = $change;
             }
 
+            // Bonus lines follow the (re-priced) paid lines and the campaigns still live now.
+            foreach ($this->bonus->sync($actor, $draft)['changes'] as $bonusChange) {
+                $changes[] = $bonusChange + ['previous_discount' => '0.0000', 'new_discount' => '0.0000', 'line_id' => null];
+            }
             $newTotal = $changes === [] ? $previousTotal : $this->summary->summary($draft->fresh('lines'))['total'];
 
             return [
@@ -100,7 +106,7 @@ class PosDraftPriceRevalidator
     private function staleness(SalesOrder $draft, SalesOrderLine $line, $live, $now): ?array
     {
         $variant = $line->productVariant;
-        if ($line->line_type !== SalesOrderLineType::Catalog || ! $variant || $line->tax_unresolved) {
+        if ($line->is_bonus || $line->line_type !== SalesOrderLineType::Catalog || ! $variant || $line->tax_unresolved) {
             return null;
         }
 
