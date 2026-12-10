@@ -113,7 +113,7 @@ const ARCHITECTURE: [string, string, [string, string[]][]][] = [
     // GF-01: ONE Finance module, five destinations (sections). Customer money and supplier money keep separate destinations.
     ['finance', 'Finance', [
         ["Vue d'ensemble", ['/finance']],
-        ['Revenus & Clients', ['/finance/clients/comptes', '/finance/clients/encaissements', '/finance/clients/facturation', '/finance/clients/creances']],
+        ['Revenus & Clients', ['/finance/clients/comptes', '/finance/clients/encaissements', '/finance/clients/facturation', '/finance/clients/creances', '/finance/clients']],
         ['Dépenses & Fournisseurs', ['/finance/factures-fournisseurs', '/finance/situation-fin-de-mois/echeanciers-fournisseurs', '/finance/situation-fin-de-mois/charges-recurrentes', '/finance/commissions', '/finance/commissions/ledger', '/finance/commissions/rules']],
         ['Trésorerie', ['/financial-accounts']],
         ['Rapports & Documents', ['/finance/clients/rapports', '/finance/situation-fin-de-mois', '/finance/dossier-comptable']],
@@ -178,8 +178,6 @@ const REALIGNED: Record<string, string[][]> = {
  * entry (finance.view + customers.view) reach it through that entry (alias → highlighted); everyone else keeps the
  * standalone entry. Its permission set is unchanged: [finance.view | finance.receivables.view].
  */
-/** GF-01: the former customer home is now an alias of the single Finance overview. */
-const ALIASED_INTO: Record<string, string> = { '/finance/clients': '/finance' };
 /** Organization-wide AI/MCP moved behind the administrator rule; every member keeps the account-menu entry. */
 const AI_MCP = '/settings/ai-mcp';
 
@@ -224,10 +222,6 @@ test('no authorized destination disappears and nothing new opens up, for isolate
             const now = new Set(hrefs(visible(permissions, opts)));
             for (const href of old) {
                 if (RELOCATED.includes(href) || href in REALIGNED || (href === AI_MCP && !opts.admin)) continue;
-                if (href in ALIASED_INTO) {
-                    assert.ok(now.has(ALIASED_INTO[href]!), `lost ${href} (now ${ALIASED_INTO[href]}) for [${permissions}] ${JSON.stringify(opts)}`);
-                    continue;
-                }
                 assert.ok(now.has(href), `lost ${href} for [${permissions}] ${JSON.stringify(opts)}`);
             }
             for (const [href, sets] of Object.entries(REALIGNED)) {
@@ -248,12 +242,6 @@ const MOVED_ALIASES: Record<string, string> = { '/finance/ca-encaisse': '/financ
 test('every retained destination keeps its permission, AND / hide / store conditions and legacy aliases', () => {
     const current = new Map(flat(registry([])).map((i) => [i.href, i]));
     for (const old of baseline.items.filter((i) => !RELOCATED.includes(i.href) && i.href !== AI_MCP)) {
-        if (old.href in ALIASED_INTO) {
-            const target = current.get(ALIASED_INTO[old.href]!);
-            assert.ok(target?.aliases?.includes(old.href), `${old.href} is no longer an alias of ${ALIASED_INTO[old.href]}`);
-            assert.deepEqual(target!.permission, old.permission, `${old.href} permission`);
-            continue;
-        }
         const item = current.get(old.href);
         assert.ok(item, `${old.href} is gone`);
         const fields =
@@ -328,7 +316,7 @@ test('isolated profiles: import, own commissions, payments, finance, inventory a
     const finance = visible(['finance.view']);
     // finance.view alone (no customers.view): no « Situation des clients », but collections, invoicing and receivables stay.
     assert.deepEqual(group(finance, 'finance').items.map((e) => e.label), ["Vue d'ensemble", 'Revenus & Clients', 'Rapports & Documents']);
-    assert.deepEqual(hrefs(visible(['finance.view', 'customers.view'])).filter((h) => h.startsWith('/finance/clients')), ['/finance/clients/comptes', '/finance/clients/encaissements', '/finance/clients/facturation', '/finance/clients/creances', '/finance/clients/rapports']);
+    assert.deepEqual(hrefs(visible(['finance.view', 'customers.view'])).filter((h) => h.startsWith('/finance/clients')), ['/finance/clients/comptes', '/finance/clients/encaissements', '/finance/clients/facturation', '/finance/clients/creances', '/finance/clients', '/finance/clients/rapports']);
     assert.deepEqual(hrefs(visible(['finance.receivables.view', 'customers.view'])).filter((h) => h.startsWith('/finance/clients')), ['/finance/clients/creances'], 'receivables-only member keeps access');
     assert.deepEqual(shape(finance, 'finance')[0], ["Vue d'ensemble", ['/finance']]);
 

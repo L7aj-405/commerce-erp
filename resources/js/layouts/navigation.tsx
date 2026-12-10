@@ -204,8 +204,7 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
                     icon: <IconChart />,
                     items: [
                         // /finance/personnel is a not-yet-built page: the route stays, it is no longer a menu destination.
-                        // /finance/clients (the former customer home) now opens the same overview.
-                        { href: '/finance', label: t('gf.nav.overview'), permission: 'finance.view', workspace: 'replaced', aliases: ['/finance/personnel', '/finance/clients'], icon: <IconChart /> },
+                        { href: '/finance', label: t('gf.nav.overview'), permission: 'finance.view', workspace: 'replaced', aliases: ['/finance/personnel'], icon: <IconChart /> },
                         // UX-R13: « Activité mensuelle & Comptabilité », first of the three workspaces (replaces the overview there).
                         { href: '/finance/espaces/activite', label: t('fx.ws.activity'), permission: 'finance.view', workspace: 'only', icon: <IconChart /> },
                     ],
@@ -223,6 +222,9 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
                         { href: '/finance/clients/facturation', aliases: ['/finance/facturation'], label: t('nav.ia.invoicing'), permission: 'finance.view', icon: <IconInvoice /> },
                         // Receivables keep their own entry: a member holding only finance.receivables.view still reaches them.
                         { href: '/finance/clients/creances', aliases: ['/finance/creances', '/finance/clients/credit'], label: t('gf.nav.receivables'), permission: ['finance.view', 'finance.receivables.view'], icon: <IconClockCoins /> },
+                        // The customer-finance summary (position date, refund obligations, orders to invoice) is no longer a menu
+                        // destination: it is opened from the overview's customer card, and keeps its URL, highlight and breadcrumbs.
+                        { href: '/finance/clients', contextual: true, workspace: 'replaced', label: t('gf.nav.customerSummary'), permission: 'finance.view', icon: <IconChart /> },
                     ],
                 },
                 {

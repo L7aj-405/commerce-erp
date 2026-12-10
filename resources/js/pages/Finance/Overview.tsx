@@ -147,6 +147,9 @@ export default function FinanceOverview({ organization, period, storeId, stores,
                                     )}
                                 </KpiGroup>
                                 {customers.truncated && <p className="mt-2 text-xs text-ink-muted">{t('gf.ov.truncated')}</p>}
+                                <p className="mt-3 text-xs">
+                                    <Link href={to('/finance/clients')} className="text-ink-muted underline underline-offset-2 hover:text-ink">{t('gf.nav.customerSummary')}</Link>
+                                </p>
                             </section>
                         )}
                         {suppliers && (
