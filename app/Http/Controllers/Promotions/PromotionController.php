@@ -16,6 +16,7 @@ use App\Models\Store;
 use App\Services\ActiveTenantContext;
 use App\Services\Promotions\PromotionActivationPreview;
 use App\Services\Promotions\PromotionManager;
+use App\Support\Decimal;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -219,6 +220,8 @@ class PromotionController extends Controller
             'status' => $p->status->value,
             'channels' => $p->channels ?? [],
             'tiers' => $p->conditions['tiers'] ?? [],
+            'min_purchase' => $p->type->isCart() ? Decimal::normalize((string) ($p->conditions['min_purchase'] ?? '0')) : null,
+            'allows_manual_discount' => (bool) $p->allows_manual_discount,
             'bonus' => $p->type === PromotionType::BuyXGetY ? [
                 'buy_quantity' => (int) ($p->conditions['buy_quantity'] ?? 1),
                 'get_quantity' => (int) ($p->conditions['get_quantity'] ?? 1),

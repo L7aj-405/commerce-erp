@@ -8,6 +8,7 @@ use App\Models\SalesOrder;
 use App\Models\SalesOrderLine;
 use App\Models\User;
 use App\Services\PosDraftCheckoutCalculator;
+use App\Services\Promotions\CartPromotionService;
 use App\Services\SalesLineCalculator;
 use App\Services\SalesOrderTotalsCalculator;
 use App\Support\Decimal;
@@ -36,6 +37,7 @@ final class PosCartCommercialTerms
         private readonly SalesLineCalculator $lineCalculator,
         private readonly SalesOrderTotalsCalculator $totals,
         private readonly PosDraftCheckoutCalculator $posSummary,
+        private readonly CartPromotionService $cartPromotion,
     ) {}
 
     public function apply(User $actor, SalesOrder $cart): void
@@ -46,6 +48,9 @@ final class PosCartCommercialTerms
 
     private function applyGlobalDiscount(SalesOrder $order): void
     {
+        // The basket promotion is re-evaluated one last time against the clock, then baked into the lines below.
+        $this->cartPromotion->sync($order->unsetRelation('lines'));
+        $cartShares = $this->posSummary->cartPromotionShares($order, $order->loadMissing('lines')->lines->values());
         $distribution = $this->posSummary->distributedLineDiscounts($order);
         if ($distribution === []) {
             return;
@@ -76,6 +81,32 @@ final class PosCartCommercialTerms
         }
 
         $this->totals->recalculate($order->fresh());
+        $this->sealCartPromotion($order, $cartShares);
+    }
+
+    /**
+     * The basket discount now lives in the lines' own discount amounts (so invoices, returns and credit notes see
+     * each line's net). Seal the record: the per-line allocation is kept in the immutable snapshot and the flag
+     * stops the discount from being taken a second time.
+     *
+     * @param  list<string>  $cartShares
+     */
+    private function sealCartPromotion(SalesOrder $order, array $cartShares): void
+    {
+        $snapshot = $order->cart_promotion_snapshot;
+        if (! is_array($snapshot) || ($snapshot['baked'] ?? false) || Decimal::compare((string) $order->cart_promotion_amount, '0') <= 0) {
+            return;
+        }
+        $allocation = [];
+        foreach ($order->lines->values() as $i => $line) {
+            if (isset($cartShares[$i]) && Decimal::compare($cartShares[$i], '0') > 0) {
+                $allocation[(string) $line->getKey()] = $cartShares[$i];
+            }
+        }
+        $snapshot['baked'] = true;
+        $snapshot['allocation'] = $allocation;
+        $order->cart_promotion_snapshot = $snapshot;
+        $order->save();
     }
 
     private function applyShippingLine(User $actor, SalesOrder $order): void

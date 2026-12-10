@@ -14,6 +14,7 @@ use App\Models\Store;
 use App\Models\User;
 use App\Services\PosDraftCheckoutCalculator;
 use App\Services\ProductPriceResolver;
+use App\Services\Promotions\CartPromotionService;
 use App\Services\Promotions\PromotionBonusService;
 use App\Services\Promotions\PromotionPricingEngine;
 use App\Support\Decimal;
@@ -37,6 +38,7 @@ class PosDraftPriceRevalidator
         private readonly SaveSalesOrderLineAction $saveLine,
         private readonly PosDraftCheckoutCalculator $summary,
         private readonly PromotionBonusService $bonus,
+        private readonly CartPromotionService $cartPromotion,
     ) {}
 
     /**
@@ -85,6 +87,22 @@ class PosDraftPriceRevalidator
             // Bonus lines follow the (re-priced) paid lines and the campaigns still live now.
             foreach ($this->bonus->sync($actor, $draft)['changes'] as $bonusChange) {
                 $changes[] = $bonusChange + ['previous_discount' => '0.0000', 'new_discount' => '0.0000', 'line_id' => null];
+            }
+            // The basket discount follows the re-priced lines and the campaigns live now (threshold, expiry).
+            $previousCartName = $draft->cart_promotion_name;
+            $cart = $this->cartPromotion->sync($draft->unsetRelation('lines'));
+            if ($cart['changed']) {
+                $started = Decimal::compare($cart['previous_amount'], '0') <= 0;
+                $ended = Decimal::compare($cart['amount'], '0') <= 0;
+                $changes[] = [
+                    'line_id' => null,
+                    'description' => $cart['name'] ?? $draft->cart_promotion_name ?? 'Remise panier',
+                    'reason' => $started ? 'cart_started' : ($ended ? 'cart_ended' : 'cart_changed'),
+                    'previous_promotion' => $started ? null : $previousCartName,
+                    'previous_discount' => $cart['previous_amount'],
+                    'new_promotion' => $cart['name'],
+                    'new_discount' => $cart['amount'],
+                ];
             }
             $newTotal = $changes === [] ? $previousTotal : $this->summary->summary($draft->fresh('lines'))['total'];
 

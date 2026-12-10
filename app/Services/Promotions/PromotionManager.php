@@ -16,6 +16,7 @@ use App\Models\PromotionTarget;
 use App\Models\Store;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Support\Decimal;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -65,7 +66,9 @@ class PromotionManager
             $promotion->channels = ($data['channels'] ?? []) === [] ? null : array_values($data['channels']);
             $promotion->starts_at = $data['starts_at'] ?? null;
             $promotion->ends_at = $data['ends_at'] ?? null;
+            $promotion->allows_manual_discount = (bool) ($data['allows_manual_discount'] ?? true);
             $promotion->conditions = match ($type) {
+                PromotionType::CartPercentage, PromotionType::CartFixed => ['min_purchase' => Decimal::normalize((string) ($data['min_purchase'] ?? '0'))],
                 PromotionType::QuantityTier => ['tiers' => array_values($data['tiers'] ?? [])],
                 PromotionType::BuyXGetY => $this->bonusRule($organization->getKey(), $data),
                 default => null,
@@ -162,7 +165,7 @@ class PromotionManager
      */
     private function syncTargets(Promotion $promotion, array $include, array $exclude): void
     {
-        PromotionTarget::query()->where('promotion_id', $promotion->getKey())->delete();
+        PromotionTarget::query()->where('organization_id', $promotion->organization_id)->where('promotion_id', $promotion->getKey())->delete();
         foreach ([[$include, false], [$exclude, true]] as [$groups, $exclusion]) {
             foreach ($groups as $type => $ids) {
                 foreach (array_unique(array_map('intval', $ids)) as $id) {

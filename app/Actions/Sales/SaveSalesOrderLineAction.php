@@ -9,6 +9,7 @@ use App\Enums\SalesOrderLineType;
 use App\Enums\SupplierProcurementStatus;
 use App\Enums\WarehouseStatus;
 use App\Models\ProductVariant;
+use App\Models\Promotion;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderInventoryAllocation;
 use App\Models\SalesOrderLine;
@@ -19,12 +20,14 @@ use App\Services\AuditLogger;
 use App\Services\PosStockAllocator;
 use App\Services\PriceCalculator;
 use App\Services\ProductPriceResolver;
+use App\Services\Promotions\CartPromotionService;
 use App\Services\Promotions\PromotionBonusService;
 use App\Services\Promotions\PromotionOutcome;
 use App\Services\Promotions\PromotionPricingEngine;
 use App\Services\SalesLineCalculator;
 use App\Services\SalesOrderTotalsCalculator;
 use App\Support\Decimal;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -41,6 +44,7 @@ class SaveSalesOrderLineAction
         private readonly PriceCalculator $prices,
         private readonly PromotionPricingEngine $promotions,
         private readonly PromotionBonusService $bonus,
+        private readonly CartPromotionService $cartPromotion,
     ) {}
 
     /** @param array<string, mixed> $data */
@@ -120,6 +124,9 @@ class SaveSalesOrderLineAction
                 $type === SalesOrderLineType::Catalog,
                 $promotion?->discountAmount ?? '0',
             );
+            if ($quotedPromotion === null && $type === SalesOrderLineType::Catalog && $variant && ! $taxUnresolved) {
+                $this->guardAdditionalDiscount($order, $variant, $line, $data, $discountType, $promotion, $calculated, Decimal::normalize($unitPrice), $taxRate);
+            }
             if ($promotion?->hasDiscount()) {
                 $this->audit->record('sales_order.promotion_applied', $actor, $order->organization, $order->store, $order, newValues: [
                     'order_number' => $order->order_number, 'product_variant_id' => $snapshot['product_variant_id'],
@@ -183,6 +190,8 @@ class SaveSalesOrderLineAction
             $this->totals->recalculate($order);
             // Buy X get Y: bonus lines follow the paid lines (added, resized or removed).
             $this->bonus->sync($actor, $order);
+            // Basket promotions follow the cart total (threshold reached / lost).
+            $this->cartPromotion->sync($order->unsetRelation('lines'));
 
             return $line->load('allocations.warehouse');
         });
@@ -373,5 +382,62 @@ class SaveSalesOrderLineAction
             'product_variant_id' => null, 'product_name' => $data['description'], 'variant_name' => null,
             'sku' => null, 'reference' => $data['reference'] ?? null, 'unit_label' => $data['unit_label'] ?? null,
         ], $ht, $rate, $tax?->name, false, null, null];
+    }
+
+    /**
+     * A manual discount on an article that already benefits from a promotion (a campaign or an imported
+     * WooCommerce promotion) is an extra the seller must confirm explicitly, and only if the campaign's
+     * stacking rule allows it. Re-saving a line whose manual discount is unchanged (quantity edits) asks nothing.
+     * Refused server-side whatever the client does: the confirmation flag is checked here, not in the UI.
+     *
+     * @param  array<string, mixed>  $data
+     * @param  array<string, string>  $calculated
+     */
+    private function guardAdditionalDiscount(SalesOrder $order, ProductVariant $variant, ?SalesOrderLine $line, array $data, SalesOrderDiscountType $discountType, ?PromotionOutcome $promotion, array $calculated, string $unitExclTax, string $taxRate): void
+    {
+        $requested = Decimal::normalize((string) ($data['discount_value'] ?? '0'));
+        if ($discountType === SalesOrderDiscountType::None || Decimal::compare($requested, '0.0000') <= 0) {
+            return;
+        }
+        if ($line && $line->discount_type === $discountType && Decimal::compare((string) $line->discount_value, $requested) === 0) {
+            return;
+        }
+        $imported = $this->priceResolver->importedPromotion($variant, $this->priceResolver->resolve($variant, $order->store));
+        if (! $promotion?->hasDiscount() && $imported === null) {
+            return;
+        }
+
+        $ids = $promotion ? array_column($promotion->applied, 'promotion_id') : [];
+        $blocking = $ids === [] ? collect() : Promotion::query()->withoutGlobalScopes()
+            ->where('organization_id', $order->organization_id)->whereIn('id', $ids)->where('allows_manual_discount', false)->pluck('name');
+        if ($blocking->isNotEmpty()) {
+            throw ValidationException::withMessages([
+                'discount_type' => 'La promotion « '.$blocking->implode(', ').' » n’autorise pas de remise supplémentaire sur cet article.',
+            ]);
+        }
+
+        if (filter_var($data['confirm_additional_discount'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+            return;
+        }
+
+        $quantity = (string) $data['quantity'];
+        $incl = fn (string $excl) => Decimal::add($excl, Decimal::percentage($excl, $taxRate));
+        $original = $imported['regular_price_incl_tax'] ?? $incl($unitExclTax);
+        throw new HttpResponseException(response()->json([
+            'code' => 'additional_discount_confirmation_required',
+            'message' => 'Cet article bénéficie déjà d’une promotion. Souhaitez-vous appliquer une remise supplémentaire ?',
+            'confirmation' => [
+                'product' => $variant->product?->name,
+                'quantity' => Decimal::normalize($quantity),
+                'original_unit_price_incl_tax' => Decimal::normalize((string) $original),
+                'existing_promotions' => $promotion?->hasDiscount()
+                    ? array_map(fn (array $p) => ['name' => $p['name'], 'discount_amount' => $p['discount_amount']], $promotion->applied)
+                    : [['name' => 'Promotion importée', 'discount_amount' => null]],
+                'additional_discount' => ['type' => $discountType->value, 'value' => $requested],
+                'total_discount_excl_tax' => Decimal::normalize((string) $calculated['discount_amount']),
+                'final_total_incl_tax' => Decimal::normalize((string) $calculated['total_incl_tax']),
+                'final_unit_price_incl_tax' => Decimal::divide((string) $calculated['total_incl_tax'], $quantity, 4),
+            ],
+        ], 409));
     }
 }

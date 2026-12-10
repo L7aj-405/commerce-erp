@@ -515,6 +515,20 @@ class PosController extends Controller
             $order->pos_warehouse_id = $warehouse->getKey();
         }
 
+        if (array_key_exists('global_discount_type', $data)
+            && ($data['global_discount_type'] ?? 'none') !== 'none' && Decimal::compare((string) ($data['global_discount_value'] ?? '0'), '0') > 0) {
+            // A manual discount on the whole cart needs the discount permission (checked here, not only hidden in the UI) ...
+            abort_unless($request->user()->hasPermission($organization, 'sales_orders.apply_discount'), 403);
+            // ... and every campaign already earned by this cart must allow a discount on top.
+            $ids = $order->lines()->whereNotNull('promotion_id')->pluck('promotion_id')
+                ->merge(collect($order->cart_promotion_snapshot['campaigns'] ?? [])->pluck('promotion_id'))->unique()->values()->all();
+            $blocking = $ids === [] ? collect() : Promotion::query()->withoutGlobalScopes()->where('organization_id', $order->organization_id)
+                ->whereIn('id', $ids)->where('allows_manual_discount', false)->pluck('name');
+            if ($blocking->isNotEmpty()) {
+                throw ValidationException::withMessages(['global_discount_type' => 'La promotion « '.$blocking->implode(', ').' » n’autorise pas de remise supplémentaire sur le panier.']);
+            }
+        }
+
         if (array_key_exists('global_discount_type', $data)) {
             $order->pos_global_discount_type = $data['global_discount_type'] ?? SalesOrderDiscountType::None->value;
             $order->pos_global_discount_value = Decimal::normalize((string) ($data['global_discount_value'] ?? '0'));
@@ -1009,6 +1023,7 @@ class PosController extends Controller
             'tax_rate_id' => ['nullable', 'integer'],
             'discount_type' => ['required', 'in:none,fixed,percentage'],
             'discount_value' => ['nullable', 'decimal:0,4', 'gte:0'],
+            'confirm_additional_discount' => ['nullable', 'boolean'],
         ]);
 
         $data['quantity'] = Decimal::normalize($data['quantity']);
@@ -1368,6 +1383,10 @@ class PosController extends Controller
                 'manual_line_discount_total' => $summary['manual_line_discount_total'],
                 'total_savings' => $summary['total_savings'],
                 'global_discount_amount' => $summary['global_discount_amount'],
+                'cart_promotion_amount' => $summary['cart_promotion_amount'],
+                'cart_promotion_name' => $summary['cart_promotion_name'],
+                // Basket campaign not yet earned: what is still missing (shown as "add X to unlock").
+                'cart_promotion_pending' => $order->status === SalesOrderStatus::Draft ? ($order->cart_promotion_snapshot['pending'] ?? null) : null,
                 'net_excl_tax' => $summary['net_excl_tax'],
                 'tax_total' => $summary['tax_total'],
                 'shipping_fee' => $summary['shipping_fee'],

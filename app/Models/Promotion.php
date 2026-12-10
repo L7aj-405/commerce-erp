@@ -30,6 +30,7 @@ class Promotion extends Model
             'appearance' => 'array',
             'applies_to_all' => 'boolean',
             'sync_to_woocommerce' => 'boolean',
+            'allows_manual_discount' => 'boolean',
             'starts_at' => 'datetime',
             'ends_at' => 'datetime',
             'activated_at' => 'datetime',

@@ -74,7 +74,7 @@ class PromotionPricingEngine
         $promotions ??= $this->livePromotions((int) $variant->organization_id, $now);
         $candidates = $promotions
             // Buy X get Y never changes the price of the paid line: it grants bonus lines (PromotionBonusService).
-            ->filter(fn (Promotion $p) => $p->type !== PromotionType::BuyXGetY && $p->isLive($now) && $this->eligible($p, $variant, $storeId, $channel))
+            ->filter(fn (Promotion $p) => $p->type->changesLinePrice() && $p->isLive($now) && $this->eligible($p, $variant, $storeId, $channel))
             ->sortBy([['activated_at', 'asc'], ['id', 'asc']])
             ->values();
 
@@ -277,7 +277,7 @@ class PromotionPricingEngine
 
         $subtotal = Decimal::multiply($qty, $unit);
         $discount = match ($type) {
-            PromotionType::Percentage => Decimal::percentage($subtotal, Decimal::compare($value, '100.0000') > 0 ? '100.0000' : $value),
+            PromotionType::Percentage => $this->percentageDiscount($subtotal, Decimal::compare($value, '100.0000') > 0 ? '100.0000' : $value, $taxRate),
             PromotionType::FixedAmount => Decimal::multiply($qty, $this->toExclTax($value, $promotion->amount_basis, $taxRate)),
             PromotionType::FixedPrice => $this->fixedPriceDiscount($value, $promotion->amount_basis, $taxRate, $unit, $qty),
             default => '0.0000',
@@ -291,6 +291,22 @@ class PromotionPricingEngine
         }
 
         return [$discount, $tier];
+    }
+
+    /**
+     * A percentage off is taken on the price the customer SEES (TTC) and carried back to HT, so "1 000 DH, 5 % off"
+     * is exactly 950.00 TTC: taking 5 % of the rounded HT (833.3333) would leave the customer 0.0001 short.
+     * Identical to a plain HT percentage whenever the HT price is exact or the rate is zero.
+     */
+    private function percentageDiscount(string $subtotal, string $percent, string $taxRate): string
+    {
+        if (Decimal::compare($taxRate, '0.0000') <= 0) {
+            return Decimal::percentage($subtotal, $percent);
+        }
+        $gross = Decimal::add($subtotal, Decimal::percentage($subtotal, $taxRate));
+        $netGross = Decimal::subtract($gross, Decimal::percentage($gross, $percent));
+
+        return Decimal::subtract($subtotal, $this->prices->exclusive($netGross, $taxRate));
     }
 
     private function fixedPriceDiscount(string $value, string $basis, string $taxRate, string $unit, string $qty): string

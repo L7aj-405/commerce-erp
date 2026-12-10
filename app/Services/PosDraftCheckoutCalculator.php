@@ -5,7 +5,9 @@ namespace App\Services;
 use App\Enums\SalesOrderDiscountType;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderLine;
+use App\Services\Promotions\DiscountAllocator;
 use App\Support\Decimal;
+use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -32,7 +34,9 @@ class PosDraftCheckoutCalculator
             'line_discount_total' => $breakdown['item_discount_total'],
             'promotion_discount_total' => $breakdown['promotion_discount_total'],
             'manual_line_discount_total' => Decimal::subtract($breakdown['item_discount_total'], $breakdown['promotion_discount_total']),
-            'total_savings' => Decimal::add($breakdown['item_discount_total'], $breakdown['global_discount_amount']),
+            'total_savings' => Decimal::add(Decimal::add($breakdown['item_discount_total'], $breakdown['global_discount_amount']), $breakdown['cart_promotion_amount']),
+            'cart_promotion_amount' => $breakdown['cart_promotion_amount'],
+            'cart_promotion_name' => $breakdown['cart_promotion_amount'] === '0.0000' ? null : $order->cart_promotion_name,
             'global_discount_type' => (string) ($order->pos_global_discount_type ?? 'none'),
             'global_discount_value' => Decimal::normalize((string) ($order->pos_global_discount_value ?? '0')),
             'global_discount_amount' => $breakdown['global_discount_amount'],
@@ -60,7 +64,9 @@ class PosDraftCheckoutCalculator
             $itemDiscount = Decimal::add($itemDiscount, $line->discount_amount);
             $promotionDiscount = Decimal::add($promotionDiscount, $this->promotionDiscount($line));
         }
-
+        $cartShares = $this->cartPromotionShares($order, $order->lines->values());
+        $cartPromotion = array_reduce($cartShares, fn (string $carry, string $share) => Decimal::add($carry, $share), '0.0000');
+        $globalDiscount = $this->globalDiscountAmount($order, $cartPromotion);
         $globalDiscount = $this->globalDiscountAmount($order);
 
         $net = '0.0000';
@@ -87,6 +93,7 @@ class PosDraftCheckoutCalculator
             'gross_excl_tax' => $gross,
             'item_discount_total' => $itemDiscount,
             'promotion_discount_total' => $promotionDiscount,
+            'cart_promotion_amount' => $cartPromotion,
             'global_discount_amount' => $globalDiscount,
             'net_excl_tax' => $net,
             'tax_total' => $tax,
@@ -95,7 +102,7 @@ class PosDraftCheckoutCalculator
         ];
     }
 
-    /** @return array<int, array{line: SalesOrderLine, discount_type: string, discount_value: string}> */
+    /** @return array<int, array{line: SalesOrderLine, discount_type: string, discount_value: string, promotion_discount: string}> */
     public function distributedLineDiscounts(SalesOrder $order): array
     {
         $order->loadMissing('lines');
@@ -104,8 +111,10 @@ class PosDraftCheckoutCalculator
             return [];
         }
 
-        $globalDiscount = $this->globalDiscountAmount($order);
-        if (Decimal::compare($globalDiscount, '0.0000') === 0) {
+        $cartShares = $this->cartPromotionShares($order, $lines);
+        $cartTotal = array_reduce($cartShares, fn (string $carry, string $share) => Decimal::add($carry, $share), '0.0000');
+        $manualDiscount = $this->globalDiscountAmount($order, $cartTotal);
+        if (Decimal::compare($manualDiscount, '0.0000') === 0 && Decimal::compare($cartTotal, '0.0000') === 0) {
             return $lines->map(fn (SalesOrderLine $line) => [
                 'line' => $line,
                 'discount_type' => $line->discount_type->value,
@@ -114,76 +123,78 @@ class PosDraftCheckoutCalculator
             ])->all();
         }
 
-        $remaining = $globalDiscount;
-        $base = $this->netExclTaxBase($order);
-        if (Decimal::compare($base, '0.0000') <= 0) {
+        $base = Decimal::subtract($this->netExclTaxBase($order), $cartTotal);
+        if (Decimal::compare($manualDiscount, '0.0000') > 0 && Decimal::compare($base, '0.0000') <= 0) {
             throw ValidationException::withMessages([
                 'discount' => 'La remise globale nécessite au moins une ligne positive dans le panier.',
             ]);
         }
 
+        // 1) the manual cart discount, on what each line still holds once the basket promotion is taken off
+        $remainders = $lines->map(fn (SalesOrderLine $line, int $i) => Decimal::subtract($line->taxable_amount, $cartShares[$i]))->all();
+        $manualShares = DiscountAllocator::allocate($remainders, $manualDiscount);
+
         $result = [];
-        $lastIndex = $lines->count() - 1;
-
-        foreach ($lines as $index => $line) {
-            $maxAdditional = Decimal::subtract($line->subtotal_excl_tax, $line->discount_amount);
-            // Exact decimal proportional share — $base is already verified > 0
-            // above, so no float zero-guard is needed here.
-            $allocated = $index === $lastIndex
-                ? $remaining
-                : $this->min(
-                    $maxAdditional,
-                    Decimal::multiply(Decimal::divide($line->taxable_amount, $base, 4), $globalDiscount),
-                );
-
-            if ($index !== $lastIndex && Decimal::compare($allocated, $remaining) > 0) {
-                $allocated = $remaining;
-            }
-
-            $newDiscount = Decimal::add($line->discount_amount, $allocated);
+        foreach ($lines as $i => $line) {
+            $newDiscount = Decimal::add(Decimal::add($line->discount_amount, $cartShares[$i]), $manualShares[$i]);
             if (Decimal::compare($newDiscount, $line->subtotal_excl_tax) > 0) {
                 $newDiscount = $line->subtotal_excl_tax;
             }
-
-            $remaining = Decimal::subtract($remaining, Decimal::subtract($newDiscount, $line->discount_amount));
-
+            $promotion = $this->promotionDiscount($line);
             $result[] = [
                 'line' => $line,
                 'discount_type' => SalesOrderDiscountType::Fixed->value,
-                'discount_value' => $newDiscount,
+                // The allocation works on TOTAL line discounts (promotion included). Callers hand the
+                // value to SalesLineCalculator together with the promotion part, so expose the MANUAL
+                // value (total minus promotion) and the promotion separately — the line total is unchanged.
+                'discount_value' => Decimal::subtract($newDiscount, $promotion),
+                'promotion_discount' => $promotion,
             ];
         }
 
-        // Reconciliation pass: each line's own subtotal is a hard ceiling on
-        // how much of it can be discounted, and the proportional pass above
-        // can round the earlier lines' shares down just enough that the last
-        // line's ceiling can't absorb 100% of what's left (worst case: the
-        // discount equals the full subtotal). Total capacity across every
-        // line always equals `$base`, which callers cap the discount at
-        // (see globalDiscountAmount()/bounded()), so walking backward and
-        // topping up whichever line still has headroom always fully absorbs
-        // the leftover — the allocations must sum to exactly $globalDiscount,
-        // never 99.9999 / 100.0001.
-        for ($i = count($result) - 1; $i >= 0 && Decimal::compare($remaining, '0.0000') > 0; $i--) {
-            $headroom = Decimal::subtract($result[$i]['line']->subtotal_excl_tax, $result[$i]['discount_value']);
-            if (Decimal::compare($headroom, '0.0000') <= 0) {
+        return $result;
+    }
+
+    /**
+     * The basket promotion's share of each line (HT), in line order: the stored campaigns (sync-ed by
+     * CartPromotionService on every cart change) allocated over the lines each one targets. Zero once the
+     * discount has been baked into the lines at checkout, so it can never be taken twice.
+     *
+     * @param  Collection<int, SalesOrderLine>  $lines
+     * @return list<string>
+     */
+    public function cartPromotionShares(SalesOrder $order, $lines): array
+    {
+        $shares = array_fill(0, $lines->count(), '0.0000');
+        $snapshot = $order->cart_promotion_snapshot;
+        if (! is_array($snapshot) || ($snapshot['baked'] ?? false) || Decimal::compare((string) ($order->cart_promotion_amount ?? '0'), '0') <= 0) {
+            return $shares;
+        }
+
+        $ids = $lines->map(fn (SalesOrderLine $line) => (int) $line->getKey())->all();
+        foreach ($snapshot['campaigns'] ?? [] as $campaign) {
+            if (isset($campaign['shares']) && is_array($campaign['shares'])) {
+                // The exact per-line shares computed when the cart last changed, bounded by what each line still holds.
+                foreach ($lines as $i => $line) {
+                    $share = Decimal::normalize((string) ($campaign['shares'][(string) $line->getKey()] ?? '0'));
+                    $room = Decimal::subtract($line->taxable_amount, $shares[$i]);
+                    $shares[$i] = Decimal::add($shares[$i], Decimal::compare($share, $room) > 0 ? $room : $share);
+                }
+
                 continue;
             }
-            $topUp = $this->min($headroom, $remaining);
-            $result[$i]['discount_value'] = Decimal::add($result[$i]['discount_value'], $topUp);
-            $remaining = Decimal::subtract($remaining, $topUp);
+            $capacities = [];
+            foreach ($lines as $i => $line) {
+                $eligible = in_array((int) $line->getKey(), array_map('intval', $campaign['line_ids'] ?? []), true) && ! $line->is_bonus;
+                $capacities[$i] = $eligible ? Decimal::subtract($line->taxable_amount, $shares[$i]) : '0.0000';
+            }
+            foreach (DiscountAllocator::allocate($capacities, Decimal::normalize((string) ($campaign['amount'] ?? '0'))) as $i => $share) {
+                $shares[$i] = Decimal::add($shares[$i], $share);
+            }
         }
+        unset($ids);
 
-        // The allocation above works on TOTAL line discounts (promotion included). Callers hand the
-        // value to SalesLineCalculator together with the promotion part, so expose the MANUAL value
-        // (total minus promotion) and the promotion separately — the line total is unchanged.
-        foreach ($result as $i => $item) {
-            $promotion = $this->promotionDiscount($item['line']);
-            $result[$i]['promotion_discount'] = $promotion;
-            $result[$i]['discount_value'] = Decimal::subtract($item['discount_value'], $promotion);
-        }
-
-        return $result;
+        return $shares;
     }
 
     private function promotionDiscount(SalesOrderLine $line): string
@@ -196,11 +207,11 @@ class PosDraftCheckoutCalculator
      * A percentage is taken off the net HT base (line subtotals minus per-line
      * discounts) so it behaves like the fixed amount and never over-discounts tax.
      */
-    private function globalDiscountAmount(SalesOrder $order): string
+    private function globalDiscountAmount(SalesOrder $order, string $cartPromotion = '0.0000'): string
     {
         $type = SalesOrderDiscountType::tryFrom((string) ($order->pos_global_discount_type ?? 'none')) ?? SalesOrderDiscountType::None;
         $value = Decimal::normalize((string) ($order->pos_global_discount_value ?? '0'));
-        $base = $this->netExclTaxBase($order);
+        $base = Decimal::subtract($this->netExclTaxBase($order), $cartPromotion);
 
         return match ($type) {
             SalesOrderDiscountType::None => '0.0000',
@@ -226,10 +237,5 @@ class PosDraftCheckoutCalculator
         }
 
         return Decimal::compare($value, $max) > 0 ? $max : $value;
-    }
-
-    private function min(string $left, string $right): string
-    {
-        return Decimal::compare($left, $right) <= 0 ? $left : $right;
     }
 }

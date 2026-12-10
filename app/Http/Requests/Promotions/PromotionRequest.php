@@ -31,9 +31,14 @@ class PromotionRequest extends FormRequest
             'bonus_variant_id' => ['nullable', 'integer', 'min:1'],
             'bonus_mode' => ['nullable', Rule::in(['auto', 'confirm'])],
             'value' => [Rule::requiredIf(! in_array($type, [PromotionType::QuantityTier->value, PromotionType::BuyXGetY->value], true)), 'nullable', 'decimal:0,4', 'gt:0',
-                $type === PromotionType::Percentage->value ? 'lte:100' : 'lte:99999999'],
+                in_array($type, [PromotionType::Percentage->value, PromotionType::CartPercentage->value], true) ? 'lte:100' : 'lte:99999999'],
+            // Basket campaigns: minimum purchase (TTC) and whether a seller may add a manual discount on top.
+            'min_purchase' => ['nullable', 'decimal:0,4', 'min:0', 'lte:99999999'],
+            'allows_manual_discount' => ['nullable', 'boolean'],
             'amount_basis' => ['nullable', Rule::in(['ttc', 'ht'])],
-            'conflict_mode' => ['nullable', Rule::enum(PromotionConflictMode::class)],
+            'conflict_mode' => ['nullable', Rule::enum(PromotionConflictMode::class),
+                // A basket discount does not replace a line price: there is no "best offer" to compare.
+                in_array($type, [PromotionType::CartPercentage->value, PromotionType::CartFixed->value], true) ? Rule::notIn([PromotionConflictMode::BestOffer->value]) : 'nullable'],
             'applies_to_all' => ['nullable', 'boolean'],
             'channels' => ['nullable', 'array'],
             'channels.*' => [Rule::in(array_map(fn (SalesOrderSource $s) => $s->value, SalesOrderSource::cases()))],

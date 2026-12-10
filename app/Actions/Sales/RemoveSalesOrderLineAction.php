@@ -6,6 +6,7 @@ use App\Actions\Sales\Concerns\AuthorizesSalesAction;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderLine;
 use App\Models\User;
+use App\Services\Promotions\CartPromotionService;
 use App\Services\Promotions\PromotionBonusService;
 use App\Services\SalesOrderTotalsCalculator;
 use Illuminate\Support\Facades\DB;
@@ -18,6 +19,7 @@ class RemoveSalesOrderLineAction
     public function __construct(
         private readonly SalesOrderTotalsCalculator $totals,
         private readonly PromotionBonusService $bonus,
+        private readonly CartPromotionService $cartPromotion,
     ) {}
 
     public function execute(User $actor, SalesOrder $order, SalesOrderLine $line): void
@@ -44,6 +46,8 @@ class RemoveSalesOrderLineAction
             $line->delete();
             $this->totals->recalculate($order);
             $this->bonus->sync($actor, $order);
+            // Basket promotions follow the cart total (threshold reached / lost).
+            $this->cartPromotion->sync($order->unsetRelation('lines'));
         });
     }
 }

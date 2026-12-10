@@ -43,6 +43,8 @@ class Invoice extends Model
             'due_date' => 'date',
             'subtotal_excl_tax' => 'decimal:4',
             'discount_total' => 'decimal:4',
+            'cart_promotion_amount' => 'decimal:4',
+            'cart_promotion_snapshot' => 'array',
             'tax_total' => 'decimal:4',
             'total_incl_tax' => 'decimal:4',
             'issued_at' => 'datetime',

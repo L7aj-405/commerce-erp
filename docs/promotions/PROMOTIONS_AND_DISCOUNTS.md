@@ -31,6 +31,8 @@ a campaign past its `ends_at` simply stops matching everywhere (POS bar, filters
 | `fixed_price` | unit price becomes the value | — |
 | `quantity_tier` | the best tier reached by the line quantity | `tiers[]` |
 | `buy_x_get_y` | free "Offert" lines; **never changes the paid line's price** | `buy_quantity`, `get_quantity`, `bonus_variant_id?`, `bonus_mode: auto|confirm` |
+| `cart_percentage` | % off the eligible lines of the **cart** once a minimum purchase is reached | `min_purchase` (TTC) |
+| `cart_fixed` | fixed amount off the eligible lines of the cart once a minimum purchase is reached | `min_purchase` (TTC) |
 
 Targets: all catalogue, or products / variants / categories (sub-categories included) / brands / stores,
 with explicit exclusions that always win. Channels (`pos`, `manual`, …) restrict where it applies.
@@ -60,6 +62,45 @@ A manual **price override** (`sales_orders.override_price`, audited) opts the li
 Every document line stores `promotion_id`, `promotion_name`, `promotion_discount_amount` and
 `promotion_snapshot` (version 1: rule, evaluation time, base/net unit price, applied and excluded
 campaigns). The snapshot is written once; issued documents are never re-evaluated.
+
+## 3b. Basket (cart-level) promotions
+
+`CartPromotionService` derives the cart's earned discount from its lines and the campaigns live now, under the
+order lock, on every line change and again at checkout; the result is stored on the draft
+(`sales_orders.cart_promotion_*`: amount HT, campaign names, and a snapshot with the campaigns, the eligible
+lines, the exact per-line HT shares and any unreached threshold).
+
+* **Eligible base** = the cart's catalogue lines that match the campaign targeting, minus bonus lines and delivery.
+  Threshold = the eligible lines' TTC after line discounts (`conditions.min_purchase`). When it is not reached the
+  cart shows "Plus que X DH" for the campaign.
+* **Amounts**: percentage = % of the eligible HT base. Fixed = a TTC (or HT) amount; a TTC amount is converted with the
+  eligible lines' blended rate and then **adjusted to the 0.0001** so the cart total drops by exactly that amount
+  (per-line VAT rounding never leaves a sub-cent balance). Never more than the base.
+* **Stacking** (the campaign's conflict mode): `exclude_existing` (default) leaves out lines that already carry a price
+  campaign or an imported WooCommerce promotion and yields to a basket campaign that already applied; `cumulative`
+  takes the lines as they stand, on top of whatever applied before. `best_offer` is not offered for baskets (a basket
+  discount replaces no price, so there is nothing to compare) and is rejected by the admin request.
+* **Manual discounts**: `sales_orders.apply_discount` is enforced server-side for the cart discount too. The manual cart
+  discount is taken from what the lines still hold after the basket promotion, allocated by the same
+  `DiscountAllocator`. A campaign with `allows_manual_discount = false` refuses any manual discount on its lines/cart (422).
+* **Allocation and tax**: the discount is allocated over the eligible lines *before tax* in proportion to their taxable
+  amount (exact decimals; the last line takes the remainder), so HT, VAT and TTC stay consistent per line.
+* **At checkout** the discount is baked into each line's discount amount (so invoices, returns and credit notes read each
+  line's net), the per-line allocation is stored in the snapshot and the record is sealed (`baked`), which also stops it
+  from ever being taken twice. If the campaign ended or the threshold was lost since the seller saw the total, checkout is
+  refused with the 409 price-change dialog (`cart_started | cart_changed | cart_ended`).
+* **Invoices** copy `cart_promotion_*` (amount limited to the lines the invoice bills, pro rata for partly returned lines).
+* Scope: POS carts (draft sales). Sales orders/Devis edited outside the POS use line promotions and manual discounts.
+
+## 3c. Manual discounts on an already promoted article
+
+The seller can add a manual discount (permission `sales_orders.apply_discount`) to any line. When the article already has
+a campaign or an imported promotion the server answers **409 `additional_discount_confirmation_required`** with the
+original price, the promotions in force, the extra discount asked, the total discount and the final TTC price; the POS
+shows the confirmation dialog ("Cet article bénéficie déjà d’une promotion. Souhaitez-vous appliquer une remise
+supplémentaire ?"). Only a request carrying `confirm_additional_discount` is applied, and only if no applied campaign
+forbids it (`allows_manual_discount`, else 422). No dialog is shown merely for adding a promotional article, and
+re-saving an unchanged discount (quantity edits) asks nothing.
 
 ## 4. Buy X get Y bonus lines
 
@@ -100,7 +141,8 @@ and issued documents are never touched.
 | Invoice | copies the promotion trail and `is_bonus`; the promotional discount follows the retained share |
 | Items added to a completed POS sale | new items get today's campaigns; existing lines are untouched |
 | Exchange simulation / creation | replacement priced through `CataloguePromotionPricing`; fulfilment recomputes from the real addendum |
-| Returns / credit notes | refund what was paid on the line (net of promotion); bonus lines refund 0 |
+| Returns / credit notes | refund what was paid on the line (net of promotion **and of its basket-discount share**); bonus lines refund 0. The return screen shows original price, discount, paid price and refundable amount |
+| Exchanges | the returned article is valued at what was paid (historical snapshot), the replacement at the live price |
 | Invoice correction lines | not promoted (they correct an existing invoice) |
 
 ## 7. Security
@@ -121,4 +163,5 @@ and issued documents are never touched.
 * POS price min/max filters use `default_sale_price` (basis-mixed, as before this work).
 * Bonus VAT: a free item carries 0 VAT; a jurisdiction that taxes free goods would need a rule on top.
 * Quantity-tier promotions evaluate the quantity of ONE line, not the whole cart of one article.
-* Cart-level (basket) promotions are not part of this release.
+* Basket promotions apply to POS carts; `best_offer` is not available for them.
+* A fixed basket amount is exact for a single-rate cart; across mixed VAT rates it is exact to 0.0001 of the TTC total but the VAT split follows the allocation.

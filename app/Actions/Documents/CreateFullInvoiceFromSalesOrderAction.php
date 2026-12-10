@@ -143,6 +143,27 @@ class CreateFullInvoiceFromSalesOrderAction
                 $invoice->{$field} = $value;
             }
             $invoice->netted_returns = $this->coverage->snapshot($netted);
+            // Basket promotion: the immutable record of what the cart earned, limited to the lines this invoice bills.
+            $cart = $order->cart_promotion_snapshot;
+            if (is_array($cart) && Decimal::compare((string) $order->cart_promotion_amount, '0') > 0) {
+                $allocation = $cart['allocation'] ?? null;
+                $billed = (string) $order->cart_promotion_amount;
+                if ($allocation !== null) {
+                    // Only what the retained quantities of each line carry (a partly returned line keeps its share pro rata).
+                    $billed = '0.0000';
+                    foreach ($retained as $lineId => $values) {
+                        $source = $order->lines->firstWhere('id', $lineId);
+                        $share = (string) ($allocation[(string) $lineId] ?? '0');
+                        if ($source && Decimal::compare((string) $source->quantity, '0') > 0) {
+                            $billed = Decimal::add($billed, Decimal::divide(Decimal::multiply($share, $values['quantity']), (string) $source->quantity, 4));
+                        }
+                    }
+                }
+                $invoice->cart_promotion_id = $order->cart_promotion_id;
+                $invoice->cart_promotion_name = $order->cart_promotion_name;
+                $invoice->cart_promotion_amount = Decimal::normalize($billed);
+                $invoice->cart_promotion_snapshot = $cart;
+            }
             $invoice->notes = $data['notes'] ?? null;
             $invoice->seller_snapshot = $this->sellerProfile->snapshot($order->organization, $order->store);
             $invoice->template_version = $this->templates->currentInvoiceVersion();

@@ -122,7 +122,11 @@ class PosPromotionPricingTest extends PosTestCase
     public function test_a_manual_discount_stacks_on_top_of_the_promotion_and_stays_separate(): void
     {
         $this->promo(['value' => '20.0000']); // 200 -> 40 off
-        $line = $this->addLine($this->variant(), '2', ['discount_type' => 'fixed', 'discount_value' => '10.0000']);
+        $variant = $this->variant();
+        // A manual discount on an article that already has a promotion is an explicit, confirmed extra.
+        $this->actingAs($this->owner)->postJson("/pos/drafts/{$this->draft->id}/lines", $this->posCatalogLine($variant, ['warehouse_id' => $this->warehouse->getKey(), 'quantity' => '2', 'discount_type' => 'fixed', 'discount_value' => '10.0000']))
+            ->assertStatus(409)->assertJsonPath('code', 'additional_discount_confirmation_required');
+        $line = $this->addLine($variant, '2', ['discount_type' => 'fixed', 'discount_value' => '10.0000', 'confirm_additional_discount' => true]);
 
         $this->assertSame('50.0000', $line->discount_amount);
         $this->assertSame('40.0000', $line->promotion_discount_amount);

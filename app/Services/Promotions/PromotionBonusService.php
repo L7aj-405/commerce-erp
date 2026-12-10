@@ -58,7 +58,7 @@ class PromotionBonusService
     public function sync(User $actor, SalesOrder $order, array $accept = []): array
     {
         return DB::transaction(function () use ($actor, $order, $accept) {
-            $order = SalesOrder::query()->whereKey($order->getKey())->lockForUpdate()->with('store')->firstOrFail();
+            $order = SalesOrder::query()->where('organization_id', $order->organization_id)->whereKey($order->getKey())->lockForUpdate()->with('store')->firstOrFail();
             if (! $order->isCommerciallyEditable()) {
                 return ['changes' => [], 'offers' => []];
             }

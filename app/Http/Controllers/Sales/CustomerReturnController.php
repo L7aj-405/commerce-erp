@@ -108,6 +108,11 @@ class CustomerReturnController extends Controller
             'order' => [...$order->only(['id', 'order_number', 'customer_name', 'fulfilled_at', 'currency_code']), 'invoices' => $order->invoices()->whereIn('status', ['issued', 'superseded'])->get(['id', 'invoice_number', 'status'])],
             'policy' => $policies->evaluate($order),
             'lines' => $order->lines->map(fn ($line) => [...$line->only(['id', 'product_name', 'variant_name', 'sku', 'reference', 'unit_label', 'quantity', 'unit_price_incl_tax', 'total_incl_tax']),
+                // What was really paid per unit (every discount of the original sale, promotions included, already taken off):
+                // a return refunds THIS, never today's catalogue price. Estimate for the screen; the server recomputes.
+                'paid_unit_incl_tax' => Decimal::compare((string) $line->quantity, '0') > 0 ? Decimal::divide((string) $line->total_incl_tax, (string) $line->quantity, 4) : '0.0000',
+                'promotion_name' => $line->promotion_name,
+                'is_bonus' => (bool) $line->is_bonus,
                 'delivered' => $availability['lines'][$line->id]['delivered'], 'already_returned' => $availability['lines'][$line->id]['claimed'], 'returnable' => $availability['lines'][$line->id]['returnable'],
                 'stock' => $line->product_variant_id !== null, 'default_warehouse_id' => $options[$line->id]['default'], 'warehouse_ids' => $options[$line->id]['allowed'],
                 'requires_destination' => $line->product_variant_id !== null && $options[$line->id]['default'] === null])->values(),

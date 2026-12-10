@@ -110,9 +110,9 @@ class PromotionActivationPreview
         $rate = (string) $resolved['tax_rate_value'];
         $ht = (string) $resolved['unit_price_ht'];
         $before = $this->engine->price($variant, null, self::CHANNEL, '1', $ht, $rate, $resolved, $now, $live);
-        if ($candidate->type === PromotionType::BuyXGetY) {
-            // Buy X get Y leaves every price untouched: what the preview shows is whether the product
-            // would earn a bonus and the "buy X get Y" rule.
+        if ($candidate->type === PromotionType::BuyXGetY || $candidate->type->isCart()) {
+            // Buy X get Y and basket campaigns leave every product price untouched: the preview shows whether the
+            // product takes part (a product already promoted is excluded by default) and the rule itself.
             $imported = $this->resolver->importedPromotion($variant, $resolved);
             $reason = null;
             if ($candidate->conflict_mode === PromotionConflictMode::ExcludeExisting) {
@@ -120,7 +120,7 @@ class PromotionActivationPreview
             }
             $catalogue = (string) ($resolved['unit_price_ttc'] ?? $this->prices->inclusive($ht, $rate));
             $current = $this->prices->inclusive($before->netUnitExclTax, $rate);
-            $rule = app(PromotionBonusService::class)->rule($candidate);
+            $rule = $candidate->type === PromotionType::BuyXGetY ? app(PromotionBonusService::class)->rule($candidate) : null;
 
             return $base + [
                 'status' => $reason === null ? 'eligible' : 'excluded',
@@ -129,8 +129,9 @@ class PromotionActivationPreview
                 'current_price' => $current,
                 'resulting_price' => $current,
                 'discount_percent' => '0.0000',
-                'bonus' => ['buy' => $rule['buy'], 'get' => $rule['get']],
-            ];
+            ] + ($rule !== null ? ['bonus' => ['buy' => $rule['buy'], 'get' => $rule['get']]] : [
+                'cart' => ['type' => $candidate->type->value, 'value' => Decimal::normalize((string) $candidate->value), 'min_purchase' => Decimal::normalize((string) ($candidate->conditions['min_purchase'] ?? '0'))],
+            ]);
         }
         $after = $this->engine->price($variant, null, self::CHANNEL, '1', $ht, $rate, $resolved, $now, $withCandidate);
 
