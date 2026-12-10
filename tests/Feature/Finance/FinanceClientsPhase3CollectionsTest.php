@@ -76,10 +76,16 @@ class FinanceClientsPhase3CollectionsTest extends PaymentTestCase
         $this->assertSame('2026-11-24', $props['reminders']['businessDate']);
         $this->assertSame([], $props['reminders']['overdueCustomers'], 'eligibility uses the business date, not the month-end filter');
 
-        // The historical aging date remains the reporting month end and still shows the debt as overdue there.
+        // UX-19: the aging defaults to the business today (never the reporting month end), so the debt is not overdue yet.
         $aging = $this->get(route('finance.clients.receivables', ['section' => 'aging', 'month' => '2026-11']))->assertOk()->viewData('page')['props'];
-        $this->assertSame('2026-11-30', $aging['asOf']);
-        $this->assertSame('249.0000', collect($aging['aging']['rows'])->firstWhere('customer_id', $this->customer->id)['overdue']);
+        $this->assertSame('2026-11-24', $aging['asOf']);
+        $this->assertSame('0.0000', collect($aging['aging']['rows'])->firstWhere('customer_id', $this->customer->id)['overdue']);
+
+        // An EXPLICIT month-end cutoff is still available and labelled as a projection: the same debt is overdue there.
+        $projection = $this->get(route('finance.clients.receivables', ['section' => 'aging', 'month' => '2026-11', 'as_of' => '2026-11-30']))->assertOk()->viewData('page')['props'];
+        $this->assertSame('2026-11-30', $projection['asOf']);
+        $this->assertSame('projection', $projection['position']['kind']);
+        $this->assertSame('249.0000', collect($projection['aging']['rows'])->firstWhere('customer_id', $this->customer->id)['overdue']);
 
         $this->preview()->assertStatus(422)->assertJsonPath('business_date', '2026-11-24');
         $this->post(route('finance.clients.reminders.follow_up'), ['customer_id' => $this->customer->id, 'template' => 'overdue', 'language' => 'fr'])->assertSessionHasErrors('customer_id');

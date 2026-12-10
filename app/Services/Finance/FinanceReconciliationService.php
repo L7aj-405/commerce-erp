@@ -63,7 +63,8 @@ class FinanceReconciliationService
     public function r1ReceivablesEqualExposure(Organization $organization): array
     {
         $asOf = Carbon::parse(self::OPEN_ENDED_AS_OF);
-        $receivable = $this->receivables->totalAsOf($organization, $asOf, null);
+        // R04: a received return awaiting its credit note has already reduced what the customer owes.
+        $receivable = $this->receivables->totalAsOf($organization, $asOf, null, includePendingCredits: true);
         $exposure = $this->receivables->orderExposureSummaryAsOf($organization, $asOf, null)['total'];
 
         $unbilledQuery = $this->receivables->orderExposureQuery($organization, $asOf, null)
@@ -74,6 +75,9 @@ class FinanceReconciliationService
                 ->whereIn('invoices.status', [InvoiceStatus::Issued->value, InvoiceStatus::Superseded->value]));
         $unbilled = Decimal::normalize((string) DB::query()->fromSub($unbilledQuery->toBase(), 'u')
             ->selectRaw('COALESCE(SUM(outstanding_raw), 0) as total')->value('total'));
+
+        // FC033-D02: what an issued invoice does not cover (POS complement, revision not yet re-invoiced) is unbilled too.
+        $unbilled = Decimal::add($unbilled, $this->receivables->uncoveredUnbilledAsOf($organization, $asOf, null));
 
         $actual = Decimal::add($receivable, $unbilled);
 

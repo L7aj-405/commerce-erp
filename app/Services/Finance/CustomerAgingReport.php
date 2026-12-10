@@ -60,32 +60,35 @@ final class CustomerAgingReport
         $positions = $this->receivables->customerPositionsAsOf($organization, $customers->pluck('id')->all(), $storeIds, $asOf, $asOf);
         foreach ($customers as $customer) {
             $p = $positions[$customer->id] ?? null;
-            if ($p === null || $p['mixed_currency']) {
-                if ($p !== null) {
-                    $rows[] = ['customer_id' => $customer->id, 'customer' => $customer->display_name, 'currency_code' => null, 'mixed_currency' => true, 'receivable' => null, 'unbilled' => null, 'total' => null, 'overdue' => null, 'bands' => null];
+            if ($p === null) {
+                continue;
+            }
+            // One line per (customer, currency). A customer holding several currencies is NOT dropped: the engine's per-currency figures are
+            // reliable, each currency is its own line and total, and nothing is ever added across currencies or replaced by zero.
+            $multi = count($p['by_currency']) > 1;
+            $byCurrency = $p['by_currency'];
+            ksort($byCurrency);
+            foreach ($byCurrency as $currency => $c) {
+                $bands = [
+                    'not_due' => Decimal::add($c['not_due'], $c['unbilled_not_due']),
+                    '1_30' => Decimal::add($c['band_1_30'], $c['unbilled_band_1_30']),
+                    '31_60' => Decimal::add($c['band_31_60'], $c['unbilled_band_31_60']),
+                    '61_90' => Decimal::add($c['band_61_90'], $c['unbilled_band_61_90']),
+                    '90_plus' => Decimal::add($c['band_90_plus'], $c['unbilled_band_90_plus']),
+                    'undated' => Decimal::add($c['undated'], $c['unbilled_undated']),
+                ];
+                $total = Decimal::add($c['receivable'], $c['unbilled']);
+                if (Decimal::compare($total, '0') <= 0) {
+                    continue;
                 }
-
-                continue;
-            }
-            $bands = [
-                'not_due' => Decimal::add($p['not_due'], $p['unbilled_not_due']),
-                '1_30' => Decimal::add($p['band_1_30'], $p['unbilled_band_1_30']),
-                '31_60' => Decimal::add($p['band_31_60'], $p['unbilled_band_31_60']),
-                '61_90' => Decimal::add($p['band_61_90'], $p['unbilled_band_61_90']),
-                '90_plus' => Decimal::add($p['band_90_plus'], $p['unbilled_band_90_plus']),
-                'undated' => Decimal::add($p['undated'], $p['unbilled_undated']),
-            ];
-            $total = Decimal::add($p['receivable'], $p['unbilled']);
-            if (Decimal::compare($total, '0') <= 0) {
-                continue;
-            }
-            $currency = (string) $p['currency_code'];
-            $overdue = Decimal::add(Decimal::add(Decimal::add($bands['1_30'], $bands['31_60']), $bands['61_90']), $bands['90_plus']);
-            $rows[] = ['customer_id' => $customer->id, 'customer' => $customer->display_name, 'currency_code' => $currency, 'mixed_currency' => false,
-                'receivable' => $p['receivable'], 'unbilled' => $p['unbilled'], 'total' => $total, 'overdue' => $overdue, 'bands' => $bands];
-            $totals[$currency] ??= array_fill_keys(array_merge(['receivable', 'unbilled', 'total', 'overdue'], self::BANDS), '0.0000');
-            foreach (['receivable' => $p['receivable'], 'unbilled' => $p['unbilled'], 'total' => $total, 'overdue' => $overdue] + $bands as $key => $value) {
-                $totals[$currency][$key] = Decimal::add($totals[$currency][$key], $value);
+                $currency = (string) $currency;
+                $overdue = Decimal::add(Decimal::add(Decimal::add($bands['1_30'], $bands['31_60']), $bands['61_90']), $bands['90_plus']);
+                $rows[] = ['customer_id' => $customer->id, 'customer' => $customer->display_name, 'currency_code' => $currency, 'mixed_currency' => false, 'multi_currency' => $multi,
+                    'receivable' => $c['receivable'], 'unbilled' => $c['unbilled'], 'total' => $total, 'overdue' => $overdue, 'bands' => $bands];
+                $totals[$currency] ??= array_fill_keys(array_merge(['receivable', 'unbilled', 'total', 'overdue'], self::BANDS), '0.0000');
+                foreach (['receivable' => $c['receivable'], 'unbilled' => $c['unbilled'], 'total' => $total, 'overdue' => $overdue] + $bands as $key => $value) {
+                    $totals[$currency][$key] = Decimal::add($totals[$currency][$key], $value);
+                }
             }
         }
     }

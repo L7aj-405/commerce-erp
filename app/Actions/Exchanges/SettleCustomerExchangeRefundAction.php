@@ -5,8 +5,10 @@ namespace App\Actions\Exchanges;
 use App\Actions\Returns\RefundCustomerReturnAction;
 use App\Models\CustomerExchange;
 use App\Models\Payment;
+use App\Models\SalesOrder;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\Returns\ExchangeSettlement;
 use App\Services\Sandbox\SandboxContext;
 use App\Support\Decimal;
 use Illuminate\Support\Facades\DB;
@@ -14,9 +16,9 @@ use Illuminate\Validation\ValidationException;
 
 class SettleCustomerExchangeRefundAction
 {
-    public function __construct(private readonly RefundCustomerReturnAction $refunds, private readonly AuditLogger $audit) {}
+    public function __construct(private readonly RefundCustomerReturnAction $refunds, private readonly AuditLogger $audit, private readonly ExchangeSettlement $settlement) {}
 
-    public function execute(User $actor, CustomerExchange $exchange, Payment $payment, string $amount, string $reason, string $operationId): CustomerExchange
+    public function execute(User $actor, CustomerExchange $exchange, Payment $payment, string $amount, string $reason, string $operationId, ?int $financialAccountId = null, ?string $method = null): CustomerExchange
     {
         app(SandboxContext::class)->assertSameEnvironment($exchange->sandbox_id);
         abort_unless($actor->active_organization_id === $exchange->organization_id && $actor->active_store_id === $exchange->store_id, 404);
@@ -27,21 +29,23 @@ class SettleCustomerExchangeRefundAction
         // Step 5: ONE transaction. Lock order: exchange -> customer return -> payment -> allocation. The exchange
         // refund target (returned - new) is enforced under the exchange lock: RefundCustomerReturnAction only
         // caps at the whole return total, so two concurrent partial refunds could otherwise exceed the target.
-        return DB::transaction(function () use ($actor, $exchange, $payment, $amount, $reason, $operationId) {
+        return DB::transaction(function () use ($actor, $exchange, $payment, $amount, $reason, $operationId, $financialAccountId, $method) {
             $exchange = CustomerExchange::query()->where('organization_id', $exchange->organization_id)->where('store_id', $exchange->store_id)
                 ->whereKey($exchange->id)->lockForUpdate()->firstOrFail();
+            // Lock order: exchange -> sales order -> return -> payment. Taken before any plain read.
+            SalesOrder::query()->where('organization_id', $exchange->organization_id)->whereKey($exchange->sales_order_id)->lockForUpdate()->firstOrFail();
             $replay = $exchange->customerReturn->refunds()->where('client_operation_id', $operationId)->exists();
-            $target = Decimal::subtract('0.0000', $exchange->difference_amount);
             if (! $replay) {
-                if ($exchange->status !== 'awaiting_settlement' || Decimal::compare($exchange->difference_amount, '0') >= 0) {
+                $requirement = $this->settlement->requirement($exchange);
+                if ($exchange->status !== 'awaiting_settlement' || $requirement['direction'] !== ExchangeSettlement::REFUND) {
                     throw ValidationException::withMessages(['exchange' => 'Cet échange n’attend pas de remboursement.']);
                 }
-                if (Decimal::compare($amount, Decimal::subtract($target, $this->postedRefunds($exchange))) > 0) {
-                    throw ValidationException::withMessages(['amount' => 'Le remboursement dépasse la différence restante de l’échange.']);
+                if (Decimal::compare($amount, $requirement['amount']) > 0) {
+                    throw ValidationException::withMessages(['amount' => 'Le remboursement dépasse le montant restant dû au client pour cet échange.']);
                 }
             }
 
-            $refund = $this->refunds->execute($actor, $exchange->customerReturn, $payment, $amount, $reason, $operationId);
+            $refund = $this->refunds->execute($actor, $exchange->customerReturn, $payment, $amount, $reason, $operationId, $financialAccountId, $method);
             if ($replay) {
                 return $exchange->fresh(['payments', 'customerReturn.refunds']);
             }
@@ -50,7 +54,7 @@ class SettleCustomerExchangeRefundAction
             $this->audit->record('sales_exchange.settlement_recorded', $actor, $exchange->organization, $exchange->store, $exchange, newValues: [
                 'direction' => 'customer_refund', 'payment_refund_id' => $refund->id, 'refunded' => $refunded,
             ]);
-            if (Decimal::compare($refunded, $target) >= 0) {
+            if ($this->settlement->requirement($exchange)['direction'] === ExchangeSettlement::NONE) {
                 $exchange->settlement_status = 'settled';
                 $exchange->status = 'completed';
                 $exchange->completed_at = now();

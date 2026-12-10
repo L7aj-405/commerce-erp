@@ -16,6 +16,10 @@ use App\Services\Finance\CustomerProfitabilityReport;
 use App\Services\Finance\Export\TabularExport;
 use App\Services\Finance\FinanceAccessGuard;
 use App\Services\Finance\FinancePeriod;
+use App\Services\Finance\FinancePositionDate;
+use App\Services\Finance\FinanceReportTrends;
+use App\Services\Finance\FinanceUnbilledOrderRegister;
+use App\Services\SupplierInvoices\SupplierInvoiceSettings;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
@@ -44,13 +48,15 @@ class FinanceClientsController extends Controller
     private const PLANNED = ['personnel'];
 
     /** FC-01 — customer-finance dashboard: authoritative metrics already produced by the monthly situation. */
-    public function overview(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard, CustomerFinanceDashboard $dashboard): Response
+    public function overview(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard, CustomerFinanceDashboard $dashboard, FinanceUnbilledOrderRegister $unbilledRegister): Response
     {
         [$organization, $period, $store] = $this->scope($request, $context, $guard);
-        $data = $dashboard->build($organization, $period, $store);
+        $position = FinancePositionDate::fromRequest($request, $organization);
+        $data = $dashboard->build($organization, $period, $store, $position);
         $situation = $data['situation'];
 
         return Inertia::render('Finance/Clients/Overview', $this->base($organization, $period, $store) + [
+            'position' => $position->toArray(),
             'metrics' => [
                 'sales' => $situation['ventes_nettes'],
                 'billing' => $situation['facturation'],
@@ -63,7 +69,17 @@ class FinanceClientsController extends Controller
                 'unbilled_orders' => null,
             ],
             'dashboard' => array_diff_key($data, ['situation' => 1]),
-            'can' => ['accounts' => $request->user()->hasPermission($organization, 'customers.view'), 'credit' => true],
+            // UX-R05: orders still to invoice — the UX-21 register's own counts and per-currency totals (invoiceable value `net`, unbilled debt
+            // `outstanding`; they are different figures and never merged). Streams the register in batches, so it is deferred: the page
+            // paints first and shows a loading state for this block.
+            'invoicing' => Inertia::defer(fn () => $unbilledRegister->register($organization, $store)),
+            'can' => [
+                'accounts' => $request->user()->hasPermission($organization, 'customers.view'),
+                'credit' => true,
+                // The advances register also needs payments.view (see the page tabs); the receivables page: finance.view or receivables.view.
+                'advances' => $request->user()->hasPermission($organization, 'payments.view'),
+                'receivables' => $request->user()->hasPermission($organization, 'finance.view') || $request->user()->hasPermission($organization, 'finance.receivables.view'),
+            ],
         ]);
     }
 
@@ -78,7 +94,7 @@ class FinanceClientsController extends Controller
     }
 
     /** FC-09 — reports hub: links to the existing reports and exports (their own routes keep their own permissions). */
-    public function reports(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard, CustomerProfitabilityReport $profit): Response
+    public function reports(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard, CustomerProfitabilityReport $profit, FinanceReportTrends $trends): Response
     {
         [$organization, $period, $store] = $this->scope($request, $context, $guard);
         $profitability = $request->query('section') === 'profitability'
@@ -86,10 +102,20 @@ class FinanceClientsController extends Controller
 
         return Inertia::render('Finance/Clients/Reports', $this->base($organization, $period, $store) + [
             'profitability' => $profitability,
+            // Six months of flows: deferred so the report list paints first.
+            'trends' => Inertia::defer(fn () => $trends->build($organization, $period, $store)),
             // Statement access needs the same customer permission as the account page; the picker only lists customers the user may open.
             'statementCustomers' => $request->user()->hasPermission($organization, 'customers.view')
                 ? Customer::query()->where('organization_id', $organization->getKey())->orderBy('display_name')->limit(300)->get(['id', 'display_name']) : [],
-            'can' => ['export' => $request->user()->hasPermission($organization, 'finance.export'), 'accounts' => $request->user()->hasPermission($organization, 'customers.view')],
+            'can' => [
+                'export' => $request->user()->hasPermission($organization, 'finance.export'),
+                'accounts' => $request->user()->hasPermission($organization, 'customers.view'),
+                // GF-07: the other business areas of the central reports center, each behind its own existing permission.
+                'monthEnd' => $request->user()->hasPermission($organization, 'finance.monthly_situation.view'),
+                'monthEndExport' => $request->user()->hasPermission($organization, 'finance.monthly_situation.export'),
+                'treasury' => $request->user()->hasPermission($organization, 'financial_accounts.view') || $request->user()->hasPermission($organization, 'finance.monthly_situation.view'),
+                'supplierInvoices' => $request->user()->hasPermission($organization, 'supplier_invoices.view') && app(SupplierInvoiceSettings::class)->enabled(),
+            ],
         ]);
     }
 
@@ -101,10 +127,10 @@ class FinanceClientsController extends Controller
         abort_unless(in_array($format, ['csv', 'xlsx'], true), 404);
         $report = $profit->build($organization, $period->start->toDateString(), $period->end->toDateString(), $store);
         $audit->record('finance_clients.profitability_exported', $request->user(), $organization, $store, null, newValues: ['format' => $format, 'month' => $period->month, 'rows' => count($report['rows'])]);
-        $headers = ['Client', 'CA HT net de retours', 'CA HT couvert par un coût', 'Couverture des coûts', 'Coût', 'Marge', 'Taux de marge', 'Lignes sans coût', 'Données incomplètes', 'Statut des coûts'];
+        $headers = ['Client', 'CA HT net de retours', 'CA HT couvert par un coût', 'Couverture des coûts', 'Coût', 'Marge', 'Taux de marge', 'Lignes sans coût', 'Données incomplètes', 'Statut des coûts', 'Devise'];
         $lines = (function () use ($report) {
             foreach ($report['rows'] as $r) {
-                yield [$r['customer'], $r['revenue'], $r['covered_revenue'], $r['coverage_rate'], $r['cost'], $r['margin'], $r['margin_rate'], $r['missing_cost_lines'], $r['incomplete'] ? 'oui' : 'non', ['complete' => 'complet', 'partial' => 'partiel', 'unavailable' => 'non calculable'][$r['status']]];
+                yield [$r['customer'], $r['revenue'], $r['covered_revenue'], $r['coverage_rate'], $r['cost'], $r['margin'], $r['margin_rate'], $r['missing_cost_lines'], $r['incomplete'] ? 'oui' : 'non', ['complete' => 'complet', 'partial' => 'partiel', 'unavailable' => 'non calculable'][$r['status']], $r['currency_code']];
             }
         })();
         $name = 'rentabilite-clients-'.$period->month;
@@ -118,7 +144,8 @@ class FinanceClientsController extends Controller
         [$organization, $period, $store] = $this->scope($request, $context, $guard);
         $guard->authorizeExport($request->user(), $organization);
         abort_unless(in_array($format, ['csv', 'xlsx'], true), 404);
-        $report = $aging->build($organization, $store, $period->end);
+        // Same effective date as the aging page: explicit `as_of`, otherwise the business today (never the month end).
+        $report = $aging->build($organization, $store, FinancePositionDate::fromRequest($request, $organization)->date);
         $audit->record('finance_clients.aging_exported', $request->user(), $organization, $store, null, newValues: ['format' => $format, 'as_of' => $report['as_of'], 'rows' => count($report['rows'])]);
         $headers = ['Client', 'Devise', 'Créance sur factures', 'Exposition non facturée', 'Total', 'Dont en retard', 'Non échu', '1-30 j', '31-60 j', '61-90 j', '> 90 j', 'Sans échéance'];
         $lines = (function () use ($report) {

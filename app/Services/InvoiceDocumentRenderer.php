@@ -45,6 +45,9 @@ class InvoiceDocumentRenderer
                 'representative' => $invoice->representative_name,
                 'payment_method' => $invoice->payment_method_summary,
                 'notes' => $invoice->notes,
+                // Immutable references to the received returns this invoice already nets (snapshotted at drafting).
+                'netted_returns' => collect($invoice->netted_returns ?? [])->map(fn (array $row) => $row['return_number'] ?? null)
+                    ->filter()->unique()->values()->all(),
             ],
             'seller' => $invoice->seller_snapshot,
             'buyer' => [

@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maquette — Niveau de fonctionnalités Finance</title>
+<style>
+  :root { --bg:#f5f5f4; --card:#fff; --ink:#18181b; --muted:#60606a; --line:#e4e4e7; --soft:#f0f0ef; color-scheme: light; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#101012; --card:#1a1a1d; --ink:#f4f4f5; --muted:#a8a8b2; --line:#2e2e33; --soft:#242428; color-scheme: dark; } }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:32px 16px; background:var(--bg); color:var(--ink); font:15px/1.55 system-ui, "Segoe UI", sans-serif; }
+  main { max-width:760px; margin:0 auto; }
+  h1 { font-size:22px; margin:0 0 4px; } h2 { font-size:15px; margin:0 0 12px; }
+  p { margin:0; } .muted { color:var(--muted); font-size:13px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:20px; margin-top:16px; }
+  .profiles { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+  .profile { display:flex; gap:10px; border:1px solid var(--line); border-radius:12px; padding:14px; cursor:pointer; }
+  .profile:has(input:checked) { border-color:var(--ink); background:var(--soft); }
+  .profile strong { display:block; }
+  dl { display:grid; grid-template-columns:130px 1fr; gap:8px 12px; margin:0; } dt { color:var(--muted); } dd { margin:0; }
+  .group { border-top:1px solid var(--line); padding:12px 0; } .group:first-of-type { border-top:0; padding-top:0; }
+  .row { display:flex; justify-content:space-between; gap:16px; padding:6px 0; }
+  .note { background:var(--soft); border-radius:10px; padding:10px 12px; margin-top:12px; font-size:13px; }
+  .actions { display:flex; justify-content:flex-end; gap:8px; margin-top:16px; }
+  button { font:inherit; padding:9px 18px; border-radius:10px; border:1px solid var(--line); background:var(--card); color:var(--ink); }
+  button.primary { background:var(--ink); color:var(--card); border-color:var(--ink); }
+  input { accent-color: var(--ink); }
+  :focus-visible { outline:2px solid var(--ink); outline-offset:2px; }
+  @media (max-width:560px) { .profiles { grid-template-columns:1fr; } dl { grid-template-columns:1fr; gap:2px; } dd { margin-bottom:8px; } }
+</style>
+</head>
+<body>
+<main>
+  <p class="muted">Maquette statique · organisation fictive</p>
+  <h1>Niveau de fonctionnalités Finance</h1>
+  <p class="muted">Choisit ce qui est affiché. Les calculs, les règles et vos données ne changent pas.</p>
+
+  <fieldset class="card">
+    <legend class="muted">Niveau de l’entreprise</legend>
+    <div class="profiles">
+      <label class="profile"><input type="radio" name="p" value="e"><span><strong>Essentiel</strong><span class="muted">Soldes, factures, paiements, trésorerie, dossier comptable</span></span></label>
+      <label class="profile"><input type="radio" name="p" value="s"><span><strong>Standard</strong><span class="muted">Ajoute relances, échéances, balance âgée, chèques</span></span></label>
+      <label class="profile"><input type="radio" name="p" value="a"><span><strong>Avancé</strong><span class="muted">Toutes les fonctions disponibles</span></span></label>
+      <label class="profile"><input type="radio" name="p" value="c" checked><span><strong>Personnalisé</strong><span class="muted">Choisir fonction par fonction</span></span></label>
+    </div>
+  </fieldset>
+
+  <section class="card">
+    <h2>Fonctions affichées</h2>
+    <div class="group">
+      <strong>Clients</strong>
+      <div class="row"><span>Comptes clients et créances<br><span class="muted">Toujours disponible</span></span><input type="checkbox" checked disabled aria-label="Comptes clients et créances"></div>
+      <label class="row"><span>Échéanciers</span><input type="checkbox" checked></label>
+      <label class="row"><span>Promesses de paiement</span><input type="checkbox" checked></label>
+      <label class="row"><span>Prévisions d’encaissement<br><span class="muted">Nécessite les échéanciers et les promesses</span></span><input type="checkbox"></label>
+      <label class="row"><span>Risque client et dérogations</span><input type="checkbox"></label>
+    </div>
+    <div class="group">
+      <strong>Paiements</strong>
+      <div class="row"><span>Règlements, avances, remboursements<br><span class="muted">Toujours disponible</span></span><input type="checkbox" checked disabled aria-label="Règlements, avances, remboursements"></div>
+      <label class="row"><span>Chèques et effets</span><input type="checkbox"></label>
+    </div>
+    <div class="note">Chèques et effets : masqué, mais <strong>reste visible tant que 3 instruments sont en attente</strong>.</div>
+  </section>
+
+  <section class="card">
+    <h2>Avant d’enregistrer</h2>
+    <dl>
+      <dt>Apparaît</dt><dd>Rien</dd>
+      <dt>Disparaît</dt><dd>Prévisions, Risque client, Rentabilité</dd>
+      <dt>Reste utilisé</dt><dd>Chèques et effets (3 en attente)</dd>
+    </dl>
+    <p class="muted" style="margin-top:12px">Les adresses enregistrées continuent de fonctionner selon les droits de chacun.</p>
+  </section>
+
+  <div class="actions"><button type="button">Annuler</button><button type="button" class="primary">Enregistrer</button></div>
+</main>
+</body>
+</html>

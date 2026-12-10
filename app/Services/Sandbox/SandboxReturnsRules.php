@@ -24,7 +24,7 @@ final class SandboxReturnsRules
         'sales.returns.cancel', 'sales.returns.refunds.store',
         'sales.orders.returns.create', 'sales.orders.returns.store',
         // Exchanges.
-        'sales.orders.exchanges.create', 'sales.orders.exchanges.search', 'sales.orders.exchanges.store',
+        'sales.exchanges.index', 'sales.orders.exchanges.create', 'sales.orders.exchanges.search', 'sales.orders.exchanges.simulate', 'sales.orders.exchanges.store',
         'sales.exchanges.show', 'sales.exchanges.receive', 'sales.exchanges.fulfill',
         'sales.exchanges.payments.store', 'sales.exchanges.refunds.store', 'sales.exchanges.cancel',
     ];

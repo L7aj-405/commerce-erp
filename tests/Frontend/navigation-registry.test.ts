@@ -83,6 +83,7 @@ const ARCHITECTURE: [string, string, [string, string[]][]][] = [
         ['Commandes', ['/sales/orders']],
         ['Documents', ['/invoices', '/delivery-notes']],
         ['Retours', ['/sales/returns']],
+        ['Échanges', ['/sales/exchanges']],
     ]],
     ['contacts', 'Contacts', [
         ['Répertoire', ['/contacts', '/contacts?role=internal', '/contacts?scope=external']],
@@ -109,25 +110,18 @@ const ARCHITECTURE: [string, string, [string, string[]][]][] = [
         ['Prix d’achat', ['/catalog/purchase-prices']],
         ['Référentiels', ['/catalog/categories', '/catalog/brands', '/catalog/units', '/catalog/tax-rates']],
     ]],
-    ['finance-clients', 'Finance clients', [
-        ['Synthèse', ['/finance/clients']],
-        ['Comptes', ['/finance/clients/comptes']],
-        ['Facturation', ['/finance/clients/facturation']],
-        ['Encaissements', ['/finance/clients/encaissements']],
-        ['Recouvrement', ['/finance/clients/creances']],
-        ['Rapports', ['/finance/clients/rapports']],
-    ]],
-    ['finance', 'Finance & Trésorerie', [
-        ['Synthèse', ['/finance']],
-        ['Trésorerie', ['/financial-accounts']],
-        ['Fournisseurs', ['/finance/factures-fournisseurs', '/finance/situation-fin-de-mois/echeanciers-fournisseurs']],
-        ['Clôture', ['/finance/situation-fin-de-mois', '/finance/situation-fin-de-mois/charges-recurrentes']],
-        ['Commissions', ['/finance/commissions', '/finance/commissions/ledger', '/finance/commissions/rules']],
+    // GF-01: ONE Finance module, five destinations (sections). Customer money and supplier money keep separate destinations.
+    ['finance', 'Finance', [
+        ["Vue d'ensemble", ['/finance']],
+        ['Revenus & Clients', ['/finance/clients/comptes', '/finance/clients/encaissements', '/finance/clients/facturation', '/finance/clients/creances', '/finance/clients']],
+        ['Dépenses & Fournisseurs', ['/finance/depenses', '/finance/factures-fournisseurs', '/finance/situation-fin-de-mois/echeanciers-fournisseurs', '/finance/situation-fin-de-mois/charges-recurrentes', '/finance/commissions', '/finance/commissions/ledger', '/finance/commissions/rules']],
+        ['Trésorerie', ['/finance/espaces/tresorerie', '/financial-accounts']],
+        ['Rapports & Documents', ['/finance/clients/rapports', '/finance/situation-fin-de-mois', '/finance/dossier-comptable']],
     ]],
     ['settings', 'Paramètres', [
         ['Organisation', ['/document-profile', '/settings/stores', '/contacts/settings']],
         ['Documents', ['/document-profile/studio', '/document-stamp']],
-        ['Règles commerciales', ['/quotation-settings', '/return-policy', '/customer-credit-settings']],
+        ['Règles commerciales', ['/quotation-settings', '/return-policy', '/customer-credit-settings', '/settings/finance-experience']],
         ['Intégrations', ['/email-settings', '/integrations/woocommerce', '/integrations/woocommerce/stock-tasks', '/settings/ai-mcp']],
     ]],
     ['administration', 'Administration', [
@@ -163,6 +157,16 @@ const SURFACED: Record<string, string[]> = {
     '/work/attention': ['quotations.view', 'invoices.view', 'sales_orders.view'],
     '/work/recurring': ['follow_ups.view'],
     '/work/templates': ['follow_ups.manage_all'],
+    // FC-03.3: the exchange register is a new, separately authorized destination (not an old Work tab).
+    '/sales/exchanges': ['sales_exchanges.view'],
+    // FC-03.3-F: the accounting package page is a new destination, authorized by finance.export only.
+    '/finance/dossier-comptable': ['finance.export'],
+    // UX-R12: the Finance feature-level screen, readable with the settings permissions (saving needs settings.update).
+    '/settings/finance-experience': ['settings.view', 'settings.update'],
+    // GF-04/05: the expenses & disbursements register (same permission as the month-end situation).
+    '/finance/depenses': ['finance.monthly_situation.view'],
+    // GF-06: the treasury workspace is offered to every level (any of the two permissions, as the controller allows).
+    '/finance/espaces/tresorerie': ['financial_accounts.view', 'finance.monthly_situation.view'],
 };
 
 /** Approved alignments with the server: the page now follows exactly these permissions (all of one inner list). */
@@ -170,8 +174,14 @@ const REALIGNED: Record<string, string[][]> = {
     '/procurement/supplier-requests': [['procurement.view', 'suppliers.view', 'quotations.view']],
     '/catalog/categories': [['categories.view']],
     '/catalog/brands': [['brands.view']],
+    // (UX-R04) approved alignment: finance.view OR finance.receivables.view. GF-01: its own « Suivi des créances » entry for everyone.
     '/finance/clients/creances': [['finance.view'], ['finance.receivables.view']],
 };
+/**
+ * UX-R04: the receivables page is the collection half of the merged « Clients » entry. Members who hold the accounts
+ * entry (finance.view + customers.view) reach it through that entry (alias → highlighted); everyone else keeps the
+ * standalone entry. Its permission set is unchanged: [finance.view | finance.receivables.view].
+ */
 /** Organization-wide AI/MCP moved behind the administrator rule; every member keeps the account-menu entry. */
 const AI_MCP = '/settings/ai-mcp';
 
@@ -231,14 +241,25 @@ test('no authorized destination disappears and nothing new opens up, for isolate
     }
 });
 
+const MOVED_ALIASES: Record<string, string> = { '/finance/ca-encaisse': '/finance/clients/encaissements' };
+
 test('every retained destination keeps its permission, AND / hide / store conditions and legacy aliases', () => {
     const current = new Map(flat(registry([])).map((i) => [i.href, i]));
     for (const old of baseline.items.filter((i) => !RELOCATED.includes(i.href) && i.href !== AI_MCP)) {
         const item = current.get(old.href);
         assert.ok(item, `${old.href} is gone`);
-        const fields = old.href in REALIGNED ? (['hideWith', 'needsStore'] as const) : (['permission', 'alsoRequires', 'hideWith', 'needsStore'] as const);
+        const fields =
+            old.href in REALIGNED
+                  ? (['hideWith', 'needsStore'] as const)
+                  : (['permission', 'alsoRequires', 'hideWith', 'needsStore'] as const);
         for (const field of fields) assert.deepEqual(item![field], old[field], `${old.href} ${field}`);
-        for (const alias of old.aliases ?? []) assert.ok(item!.aliases?.includes(alias), `${old.href} lost alias ${alias}`);
+        for (const alias of old.aliases ?? []) {
+            // UX-20: CA encaissé became « Analyse mensuelle », a tab of Encaissements: its URL now highlights that destination instead.
+            const home = MOVED_ALIASES[alias] ?? old.href;
+            // GF-01: receivables became their own entry, so its former aliases of « Clients » now live on that entry (or are its URL).
+            const holder = current.get(home)?.aliases?.includes(alias) || [...current.values()].some((i) => i.href === alias || i.aliases?.includes(alias));
+            assert.ok(holder, `${old.href} lost alias ${alias}`);
+        }
     }
 });
 
@@ -258,7 +279,8 @@ test('a single child permission reaches that page and shows nothing else that is
     const open = hrefs(visible([]));
     assert.deepEqual(open, ['/platform'], 'member-level pages only: no Paramètres for an ordinary member');
     for (const item of flat(registry([]))) {
-        if (!item.permission) continue;
+        // The workspace entries belong to the three-workspace layout, covered by the UX-R13 tests below.
+        if (!item.permission || (item as { workspace?: string }).workspace === 'only') continue;
         const permissions = [[item.permission].flat()[0]!, ...[item.alsoRequires ?? []].flat()];
         const groups = visible(permissions);
         const list = hrefs(groups);
@@ -275,7 +297,7 @@ test('the default destination of a group is the first page the user may open', (
     assert.equal(first(['products.import'], 'catalog'), '/catalog/products/import');
     assert.equal(first(['tax_rates.view'], 'catalog'), '/catalog/tax-rates');
     assert.equal(first(['commissions.own.view'], 'dashboard'), '/platform');
-    assert.equal(first(['payments.view'], 'finance-clients'), '/payments');
+    assert.equal(first(['payments.view'], 'finance'), '/payments');
     assert.equal(first(['commissions.rules.view'], 'finance'), '/finance/commissions/rules');
     assert.equal(first(['inventory.integrity.view'], 'administration'), '/settings/maintenance/inventory-integrity');
     assert.equal(first(['contacts.view'], 'settings'), '/contacts/settings');
@@ -290,14 +312,17 @@ test('isolated profiles: import, own commissions, payments, finance, inventory a
     assert.ok(!keys(['commissions.own.view']).includes('sales'));
 
     const cashier = visible(['payments.view']);
-    assert.deepEqual(shape(cashier, 'finance-clients'), [['Paiements clients', ['/payments']]]);
-    assert.ok(!cashier.some((g) => g.key === 'finance'), 'no organization-wide reporting for a cashier');
+    assert.deepEqual(shape(cashier, 'finance'), [['Revenus & Clients', ['/payments']]]);
+    assert.ok(!hrefs(cashier).includes('/finance'), 'no organization-wide reporting for a cashier');
     assert.ok(!hrefs(visible(['payments.view'], { store: false })).includes('/payments'), 'needs an active store');
     assert.ok(!hrefs(visible(['payments.view', 'finance.view'])).includes('/payments'));
 
     const finance = visible(['finance.view']);
-    assert.deepEqual(group(finance, 'finance-clients').items.map((e) => e.label), ['Synthèse', 'Facturation', 'Encaissements', 'Recouvrement', 'Rapports']);
-    assert.deepEqual(shape(finance, 'finance'), [['Synthèse', ['/finance']]]);
+    // finance.view alone (no customers.view): no « Situation des clients », but collections, invoicing and receivables stay.
+    assert.deepEqual(group(finance, 'finance').items.map((e) => e.label), ["Vue d'ensemble", 'Revenus & Clients', 'Rapports & Documents']);
+    assert.deepEqual(hrefs(visible(['finance.view', 'customers.view'])).filter((h) => h.startsWith('/finance/clients')), ['/finance/clients/comptes', '/finance/clients/encaissements', '/finance/clients/facturation', '/finance/clients/creances', '/finance/clients', '/finance/clients/rapports']);
+    assert.deepEqual(hrefs(visible(['finance.receivables.view', 'customers.view'])).filter((h) => h.startsWith('/finance/clients')), ['/finance/clients/creances'], 'receivables-only member keeps access');
+    assert.deepEqual(shape(finance, 'finance')[0], ["Vue d'ensemble", ['/finance']]);
 
     assert.deepEqual(keys(['inventory.view']), ['dashboard', 'inventory']);
     assert.deepEqual(keys(['system.health.view', 'inventory.integrity.view']), ['dashboard', 'administration']);
@@ -306,7 +331,7 @@ test('isolated profiles: import, own commissions, payments, finance, inventory a
 
 test('store-bound pages disappear without an active store; consolidated finance reporting stays', () => {
     const list = hrefs(full({ store: false }));
-    for (const href of ['/pos', '/sales/orders', '/quotations', '/invoices', '/delivery-notes', '/sales/returns', '/procurement/supplier-requests', '/payments']) {
+    for (const href of ['/pos', '/sales/orders', '/quotations', '/invoices', '/delivery-notes', '/sales/returns', '/sales/exchanges', '/procurement/supplier-requests', '/payments']) {
         assert.ok(!list.includes(href), `${href} must need an active store`);
     }
     assert.ok(list.includes('/finance/clients/encaissements'));
@@ -341,7 +366,7 @@ const shortcuts = (permissions: string[], url: string) => {
 
 test('a tab with several permitted pages opens a submenu of exactly those pages; one page is a direct link', () => {
     const all = everyPermission();
-    assert.deepEqual(menus(all, 'sales'), { POS: [], Devis: [], Commandes: [], Documents: ['/invoices', '/delivery-notes'], Retours: [] });
+    assert.deepEqual(menus(all, 'sales'), { POS: [], Devis: [], Commandes: [], Documents: ['/invoices', '/delivery-notes'], Retours: [], Échanges: [] });
     assert.deepEqual(menus(all, 'dashboard')['Mon travail'], ['/work', '/work/recurring', '/work/templates', '/my-commissions']);
     assert.deepEqual(menus(['delivery_notes.view'], 'sales'), { Documents: [] });
     assert.equal(nav.entryItem(group(visible(['delivery_notes.view']), 'sales').items[0]).href, '/delivery-notes');
@@ -390,7 +415,8 @@ test('record, form, filtered and legacy URLs highlight the right page', () => {
         '/sales/orders/42/edit': 'sales /sales/orders',
         '/sales/orders/42/returns/create': 'sales /sales/orders',
         '/sales/returns/3': 'sales /sales/returns',
-        '/sales/exchanges/8': 'sales /sales/returns',
+        '/sales/exchanges': 'sales /sales/exchanges',
+        '/sales/exchanges/8': 'sales /sales/exchanges',
         '/credit-notes/2': 'sales /invoices',
         '/delivery-notes/5': 'sales /delivery-notes',
         '/quotations/create': 'sales /quotations',
@@ -410,18 +436,18 @@ test('record, form, filtered and legacy URLs highlight the right page', () => {
         '/sales/customers/7/edit': 'contacts /contacts?role=client',
         '/procurement/suppliers/3': 'contacts /contacts?role=supplier',
         '/procurement/purchase-orders/5': 'purchasing /procurement/purchase-orders',
-        '/payments/12': 'finance-clients /finance/clients/encaissements',
-        '/finance/clients/avances': 'finance-clients /finance/clients/encaissements',
-        '/finance/clients/instruments': 'finance-clients /finance/clients/encaissements',
-        '/finance/clients/credit': 'finance-clients /finance/clients/creances',
-        '/finance/clients/journal': 'finance-clients /finance/clients/rapports',
-        '/finance/clients/comptes/42': 'finance-clients /finance/clients/comptes',
-        '/finance/facturation': 'finance-clients /finance/clients/facturation',
-        '/finance/encaissements': 'finance-clients /finance/clients/encaissements',
-        '/finance/creances': 'finance-clients /finance/clients/creances',
-        '/finance/ventes': 'finance-clients /finance/clients/rapports',
-        '/finance/ca-encaisse': 'finance-clients /finance/clients/rapports',
-        '/finance/journal': 'finance-clients /finance/clients/rapports',
+        '/payments/12': 'finance /finance/clients/encaissements',
+        '/finance/clients/avances': 'finance /finance/clients/encaissements',
+        '/finance/clients/instruments': 'finance /finance/clients/encaissements',
+        '/finance/clients/credit': 'finance /finance/clients/creances',
+        '/finance/clients/journal': 'finance /finance/clients/rapports',
+        '/finance/clients/comptes/42': 'finance /finance/clients/comptes',
+        '/finance/facturation': 'finance /finance/clients/facturation',
+        '/finance/encaissements': 'finance /finance/clients/encaissements',
+        '/finance/creances': 'finance /finance/clients/creances',
+        '/finance/ventes': 'finance /finance/clients/rapports',
+        '/finance/ca-encaisse': 'finance /finance/clients/encaissements',
+        '/finance/journal': 'finance /finance/clients/rapports',
         '/finance/personnel': 'finance /finance',
         '/finance/factures-fournisseurs/3/modifier': 'finance /finance/factures-fournisseurs',
         '/finance/situation-fin-de-mois/echeanciers-fournisseurs/3': 'finance /finance/situation-fin-de-mois/echeanciers-fournisseurs',
@@ -452,9 +478,9 @@ test('breadcrumbs name group, section and page without repeating a label', () =>
     assert.deepEqual(labels('/contacts/parties/5'), ['Contacts', 'Répertoire', 'Tous les contacts', 'Détail']);
     assert.deepEqual(labels('/sales/customers/7/edit'), ['Contacts', 'Clients', 'Modification']);
     assert.deepEqual(labels('/catalog/products/create'), ['Catalogue', 'Produits', 'Création']);
-    assert.deepEqual(labels('/payments/7'), ['Finance clients', 'Encaissements', 'Détail']);
-    assert.deepEqual(labels('/finance/factures-fournisseurs/nouvelle'), ['Finance & Trésorerie', 'Fournisseurs', 'Factures fournisseurs', 'Création']);
-    assert.deepEqual(labels('/finance/encaissements'), ['Finance clients', 'Encaissements']);
+    assert.deepEqual(labels('/payments/7'), ['Finance', 'Revenus & Clients', 'Encaissements', 'Détail']);
+    assert.deepEqual(labels('/finance/factures-fournisseurs/nouvelle'), ['Finance', 'Dépenses & Fournisseurs', 'Factures fournisseurs', 'Création']);
+    assert.deepEqual(labels('/finance/encaissements'), ['Finance', 'Revenus & Clients', 'Encaissements']);
     assert.deepEqual(labels('/return-policy'), ['Paramètres', 'Règles commerciales', 'Politique de retour']);
     const detail = nav.buildBreadcrumbs(groups, '/procurement/purchase-orders/5', tFor('fr')) as { href?: string }[];
     assert.equal(detail[1]!.href, '/procurement/purchase-orders');
@@ -549,6 +575,14 @@ test('a Test Mode session lists only what Test Mode serves, in menus, shortcuts,
     for (const action of actions) assert.ok(action.testMode, action.href);
 });
 
+test('the Échanges destination needs sales_exchanges.view, and returns permissions do not grant it', () => {
+    assert.ok(hrefs(visible(['sales_exchanges.view'])).includes('/sales/exchanges'));
+    assert.ok(!hrefs(visible(['sales_returns.view'])).includes('/sales/exchanges'), 'return access must not open the exchange register');
+    assert.ok(!hrefs(visible(['sales_orders.view', 'payments.view'])).includes('/sales/exchanges'));
+    assert.ok(!hrefs(visible(['sales_exchanges.view'])).includes('/sales/returns'), 'exchange access must not open returns');
+    assert.ok(!hrefs(full({ store: false })).includes('/sales/exchanges'), 'the exchange register is store-bound');
+});
+
 // The manifest is what tests/Feature/Platform/NavigationDestinationAuthorizationTest.php checks against the server.
 // Regenerate after a registry change: UPDATE_NAV_MANIFEST=1 npm run test:frontend
 test('the server contract manifest matches the registry', () => {
@@ -579,8 +613,8 @@ test('the server contract manifest matches the registry', () => {
 test('finance page tabs never offer a page the member may not open', () => {
     const keys = (group: string, permissions: string[]) => (kit.parentTabsFor(group, permissions) as { key: string }[]).map((tab) => tab.key);
     assert.deepEqual(keys('receivables', ['finance.receivables.view']), ['receivables', 'dues', 'aging', 'reminders', 'forecasts']);
-    assert.deepEqual(keys('collections', ['finance.view']), ['settlements', 'refunds', 'instruments']);
-    assert.deepEqual(keys('collections', ['finance.view', 'payments.view']), ['settlements', 'advances', 'refunds', 'instruments']);
+    assert.deepEqual(keys('collections', ['finance.view']), ['settlements', 'refunds', 'instruments', 'analysis']);
+    assert.deepEqual(keys('collections', ['finance.view', 'payments.view']), ['settlements', 'advances', 'refunds', 'instruments', 'analysis']);
     assert.deepEqual(keys('reports', ['finance.receivables.view']), []);
 });
 
@@ -631,7 +665,7 @@ test('the bar never exceeds five destinations, and offers exactly the permitted 
 
 test('restricted roles get their own destinations and a direct link when there is only one page', () => {
     const cashier = mobile(['payments.view'], '/payments');
-    assert.deepEqual(slotLabels(cashier), ['Accueil', 'Clients']);
+    assert.deepEqual(slotLabels(cashier), ['Accueil', 'Finance']);
     assert.equal(cashier.slots[1]!.href, '/payments');
     assert.ok(cashier.slots[1]!.active);
     const invoicesOnly = mobile(['invoices.view'], '/invoices');
@@ -679,4 +713,53 @@ test('overlays stay below dialogs and sheets', () => {
     assert.match(read('components/shell/MobileNav.tsx'), /fixed inset-x-0 bottom-0 z-30/);
     assert.match(read('components/ui/Sheet.tsx'), /z-\[60\]/);
     assert.match(read('layouts/ApplicationShell.tsx'), /phone && !flush && <MobileNav/, 'POS keeps its full height');
+});
+
+// ---------------------------------------------------------------- UX-R13: the organization's Finance feature level
+
+const level = (hidden: string[], extra: { live?: string[]; simplified?: boolean } = {}) => ({
+    profile: 'custom',
+    // Everything the registry names, minus what the level hides.
+    enabled: [...flat(registry([])), ...Object.values(kit.PARENT_TABS as Record<string, { feature?: string }[]>).flat()]
+        .map((entry) => (entry as { feature?: string }).feature)
+        .filter((id): id is string => Boolean(id) && !hidden.includes(id!)),
+    live: extra.live ?? [],
+    simplified: extra.simplified ?? false,
+});
+const shownAt = (permissions: string[], experience: unknown, path = '') =>
+    nav.visibleNavGroups(registry(permissions), tenant(permissions), false, experience, path) as Group[];
+
+test('without a configured level the menu is unchanged', () => {
+    const all = everyPermission();
+    assert.deepEqual(hrefs(shownAt(all, null)), hrefs(visible(all)));
+});
+
+test('a hidden feature leaves the menu, a live one stays, and the page being read stays listed', () => {
+    const all = everyPermission();
+    const installments = '/finance/situation-fin-de-mois/echeanciers-fournisseurs';
+    const hidden = level(['fin.suppliers.installments', 'fin.commissions']);
+    assert.ok(!hrefs(shownAt(all, hidden)).includes(installments));
+    assert.ok(!hrefs(shownAt(all, hidden)).includes('/finance/commissions'));
+    assert.ok(hrefs(shownAt(all, level(['fin.suppliers.installments'], { live: ['fin.suppliers.installments'] }))).includes(installments));
+    assert.ok(hrefs(shownAt(all, hidden, installments)).includes(installments));
+});
+
+test('the three-workspace layout leads with the workspaces and grants nothing', () => {
+    const all = everyPermission();
+    const groups = shownAt(all, level([], { simplified: true }));
+    const finance = hrefs([group(groups, 'finance')]);
+    assert.deepEqual(finance.filter((h) => h.startsWith('/finance/espaces')), ['/finance/espaces/activite', '/finance/espaces/tresorerie']);
+    assert.ok(finance.includes('/finance/clients/comptes'));
+    assert.ok(!finance.includes('/finance'), 'the workspace replaces the overview');
+    assert.ok(group(groups, 'finance').items.length <= nav.MAX_PRIMARY_ENTRIES);
+    assert.deepEqual(hrefs(shownAt([], level([], { simplified: true }))), ['/platform']);
+    assert.ok(!hrefs(shownAt(all, level([]))).includes('/finance/espaces/activite'));
+});
+
+test('page tabs follow the level and keep the tab being read', () => {
+    const keys = (experience: unknown, active = '') => (kit.parentTabsFor('receivables', ['finance.view'], experience, active) as { key: string }[]).map((tab) => tab.key);
+    const hidden = level(['fin.collection.schedules', 'fin.collection.aging', 'fin.collection.reminders', 'fin.collection.forecast', 'fin.risk.credit']);
+    assert.deepEqual(keys(hidden), ['receivables']);
+    assert.deepEqual(keys(hidden, 'aging'), ['receivables', 'aging']);
+    assert.deepEqual(keys({ ...hidden, live: ['fin.risk.credit'] }), ['receivables', 'credit']);
 });

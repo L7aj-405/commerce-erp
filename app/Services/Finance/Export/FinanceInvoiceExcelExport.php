@@ -72,7 +72,7 @@ class FinanceInvoiceExcelExport
             $writer->addRow(Row::fromValues(['Logo', 'Configuré dans le snapshot officiel']));
         }
         $writer->addRow(Row::fromValues([]));
-        $writer->addRow(Row::fromValues(['N° facture', $invoice->invoice_number, 'Version', $invoice->version, 'Date', $invoice->invoice_date->toDateString()]));
+        $writer->addRow(Row::fromValues(['N° facture', $invoice->invoice_number, 'Version', $invoice->version, 'Date', $invoice->invoice_date->toDateString(), 'Devise', $invoice->currency_code]));
         $writer->addRow(Row::fromValues(['Commande', $invoice->salesOrder?->order_number ?? '—', 'Client', trim(($invoice->customer_company ?: $invoice->customer_name) ?: '') ?: '—']));
         $writer->addRow(Row::fromValues(['Adresse client', $invoice->billing_address ?? '', 'ICE client', $invoice->customer_tax_identifier ?? '']));
         $writer->addRow(Row::fromValues([]));

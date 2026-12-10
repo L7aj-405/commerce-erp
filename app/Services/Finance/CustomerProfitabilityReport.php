@@ -20,13 +20,49 @@ use Illuminate\Support\Facades\DB;
  */
 final class CustomerProfitabilityReport
 {
-    /** @return array{from:string,to:string,rows:list<array<string,mixed>>,totals:array<string,string|int|null>,truncated:bool} */
+    /**
+     * UX-R11: one calculation per sale currency. `totals` is set only when a single currency is involved; otherwise it is null and
+     * `totals_by_currency` carries the separate totals. Cost snapshots are catalogue costs in the platform currency, so cost and
+     * margin are UNAVAILABLE for sales made in another currency (never "EUR revenue − MAD cost").
+     *
+     * @return array{from:string,to:string,rows:list<array<string,mixed>>,totals:?array<string,string|int|null>,totals_by_currency:array<string,array<string,mixed>>,truncated:bool}
+     */
     public function build(Organization $organization, string $from, string $to, ?Store $store, int $limit = 2000): array
+    {
+        $rows = [];
+        $totals = [];
+        $truncated = false;
+        foreach (CurrencyTotals::of($organization, ['sales_orders']) as $currency) {
+            $report = $this->buildCurrency($organization, $from, $to, $store, $limit, $currency);
+            if ($report['rows'] === []) {
+                continue;
+            }
+            $comparable = $currency === CurrencyTotals::platformCurrency();
+            foreach ($report['rows'] as $row) {
+                $rows[] = ($comparable ? $row : $this->withoutCost($row)) + ['currency_code' => $currency];
+            }
+            $totals[$currency] = ($comparable ? $report['totals'] : $this->withoutCost($report['totals'])) + ['currency_code' => $currency];
+            $truncated = $truncated || $report['truncated'];
+        }
+        if ($totals === []) {
+            $currency = CurrencyTotals::platformCurrency();
+            $totals[$currency] = $this->buildCurrency($organization, $from, $to, $store, $limit, $currency)['totals'] + ['currency_code' => $currency];
+        }
+
+        return ['from' => $from, 'to' => $to, 'rows' => $rows, 'totals' => count($totals) === 1 ? reset($totals) : null, 'totals_by_currency' => $totals, 'truncated' => $truncated];
+    }
+
+    private function withoutCost(array $row): array
+    {
+        return ['cost' => null, 'margin' => null, 'margin_rate' => null, 'status' => 'unavailable', 'cost_currency_mismatch' => true] + $row;
+    }
+
+    private function buildCurrency(Organization $organization, string $from, string $to, ?Store $store, int $limit, string $currency): array
     {
         $orgId = $organization->getKey();
         $sales = DB::table('sales_order_lines as lines')->join('sales_orders as orders', fn ($j) => $j->on('orders.id', '=', 'lines.sales_order_id')->on('orders.organization_id', '=', 'lines.organization_id'))
             ->whereNull('orders.sandbox_id')->where('orders.organization_id', $orgId)->where('orders.status', SalesOrderStatus::Confirmed->value)->whereNotNull('orders.customer_id')
-            ->whereBetween('orders.sale_date', [$from, $to])->when($store, fn ($q) => $q->where('orders.store_id', $store->getKey()))
+            ->where('orders.currency_code', $currency)->whereBetween('orders.sale_date', [$from, $to])->when($store, fn ($q) => $q->where('orders.store_id', $store->getKey()))
             ->groupBy('orders.customer_id')->select('orders.customer_id')
             ->selectRaw('COALESCE(SUM(lines.taxable_amount), 0) as revenue')
             ->selectRaw("COALESCE(SUM(CASE WHEN lines.cost_status = 'available' THEN lines.taxable_amount ELSE 0 END), 0) as covered")
@@ -38,7 +74,7 @@ final class CustomerProfitabilityReport
             ->join('sales_order_lines as sl', fn ($j) => $j->on('sl.id', '=', 'rl.sales_order_line_id')->on('sl.organization_id', '=', 'rl.organization_id'))
             ->join('sales_orders as so', fn ($j) => $j->on('so.id', '=', 'sl.sales_order_id')->on('so.organization_id', '=', 'sl.organization_id'))
             ->whereNull('so.sandbox_id')->where('r.organization_id', $orgId)->where('r.status', 'received')->whereNotNull('so.customer_id')
-            ->whereBetween(DB::raw('DATE(r.received_at)'), [$from, $to])->when($store, fn ($q) => $q->where('r.store_id', $store->getKey()))
+            ->where('so.currency_code', $currency)->whereBetween(DB::raw('DATE(r.received_at)'), [$from, $to])->when($store, fn ($q) => $q->where('r.store_id', $store->getKey()))
             ->groupBy('so.customer_id')->select('so.customer_id')
             ->selectRaw('COALESCE(SUM(rl.taxable_amount), 0) as revenue')
             ->selectRaw("COALESCE(SUM(CASE WHEN sl.cost_status = 'available' THEN rl.taxable_amount ELSE 0 END), 0) as covered")
@@ -81,7 +117,7 @@ final class CustomerProfitabilityReport
             $total['margin_rate'] = null;
         }
 
-        return ['from' => $from, 'to' => $to, 'rows' => $rows, 'totals' => $total, 'truncated' => $truncated];
+        return ['rows' => $rows, 'totals' => $total, 'truncated' => $truncated];
     }
 
     private function n(mixed $value): string

@@ -4,7 +4,8 @@ import type { PaymentCorrectionData } from "@/components/payments/correction";
 import SandboxPaymentBadge from '@/components/SandboxPaymentBadge';
 import { useI18n } from "@/i18n";
 import { formatDate, formatDateTime, formatMoney } from "@/utils/format";
-import { Head, Link, useForm } from "@inertiajs/react";
+import { Head, Link, useForm, usePage } from "@inertiajs/react";
+import { carryFinanceReturn, safeFinanceReturn } from "@/utils/financeReturn";
 import type { FormEvent } from "react";
 
 type Payment = {
@@ -51,6 +52,10 @@ type Props = { payment: Payment; can: { reverse: boolean }; correction: PaymentC
 export default function PaymentShow({ payment, can, correction }: Props) {
     const { t } = useI18n();
     const reversal = useForm({ reason: "" });
+    const url = usePage().url;
+    // Origin-aware return: the Finance page that sent the user here (its filters travel in the link) is offered by the shell's return bar;
+    // the standalone register link is only the fallback when the user did not come from Finance.
+    const cameFromFinance = safeFinanceReturn(new URLSearchParams(url.includes('?') ? url.slice(url.indexOf('?') + 1) : '').get('fc_return')) !== null;
     const reverse = (event: FormEvent) => {
         event.preventDefault();
         reversal.post(`/payments/${payment.id}/reverse`, {
@@ -61,9 +66,11 @@ export default function PaymentShow({ payment, can, correction }: Props) {
         <PaymentsLayout>
             <Head title={payment.payment_number} />
             <div className="mb-6">
-                <Link href="/payments" className="text-sm text-ink-muted">
-                    ← {t("payments.register")}
-                </Link>
+                {!cameFromFinance && (
+                    <Link href="/payments" className="text-sm text-ink-muted">
+                        ← {t("payments.register")}
+                    </Link>
+                )}
                 <h2 className="mt-2 text-xl font-semibold">
                     <bdi>{payment.payment_number}</bdi>
                     <SandboxPaymentBadge inline />
@@ -141,7 +148,7 @@ export default function PaymentShow({ payment, can, correction }: Props) {
                     >
                         <div>
                             <Link
-                                href={`/sales/orders/${allocation.sales_order.id}`}
+                                href={carryFinanceReturn(`/sales/orders/${allocation.sales_order.id}`, url)}
                                 className="font-medium underline"
                             >
                                 <bdi>{allocation.sales_order.order_number}</bdi>
@@ -162,7 +169,51 @@ export default function PaymentShow({ payment, can, correction }: Props) {
                     </div>
                 ))}
             </section>
-            <PaymentCorrectionPanel payment={payment} data={correction} />
+            {payment.status === "posted" && (
+                <details className="mb-6 rounded-lg border border-line">
+                    <summary className="flex min-h-11 cursor-pointer items-center gap-2 px-4 py-2 text-sm font-medium text-ink-muted">
+                        {t("ux20.pay.moreActions")}
+                        <span className="text-[13px] font-normal text-ink-faint">· {t("ux20.pay.moreActionsHelp")}</span>
+                    </summary>
+                    <div className="p-4">
+                        <PaymentCorrectionPanel payment={payment} data={correction} />
+                        {can.reverse && (
+                            <form
+                                onSubmit={reverse}
+                                className="max-w-xl space-y-3 rounded-lg border border-danger/30 p-5"
+                            >
+                                <h3 className="font-semibold text-danger">
+                                    {t("payments.reverse")}
+                                </h3>
+                                <p className="text-sm text-ink-muted">
+                                    {t("payments.reverseHelp")}
+                                </p>
+                                <textarea
+                                    required
+                                    maxLength={2000}
+                                    value={reversal.data.reason}
+                                    onChange={(event) =>
+                                        reversal.setData("reason", event.target.value)
+                                    }
+                                    placeholder={t("payments.reverseReason")}
+                                    className="w-full rounded border px-3 py-2"
+                                />
+                                {reversal.errors.reason && (
+                                    <p className="text-sm text-danger">
+                                        {reversal.errors.reason}
+                                    </p>
+                                )}
+                                <button
+                                    disabled={reversal.processing}
+                                    className="rounded border border-danger/30 px-4 py-2 text-danger disabled:opacity-50"
+                                >
+                                    {t("payments.reverse")}
+                                </button>
+                            </form>
+                        )}
+                    </div>
+                </details>
+            )}
             {payment.refunds.length > 0 && (
                 <section className="mb-6 rounded-lg border border-danger/30 bg-danger-soft p-5">
                     <h3 className="mb-3 font-semibold text-danger">
@@ -229,40 +280,6 @@ export default function PaymentShow({ payment, can, correction }: Props) {
                             : ""}
                     </p>
                 </section>
-            )}
-            {payment.status === "posted" && can.reverse && (
-                <form
-                    onSubmit={reverse}
-                    className="max-w-xl space-y-3 rounded-lg border border-danger/30 p-5"
-                >
-                    <h3 className="font-semibold text-danger">
-                        {t("payments.reverse")}
-                    </h3>
-                    <p className="text-sm text-ink-muted">
-                        {t("payments.reverseHelp")}
-                    </p>
-                    <textarea
-                        required
-                        maxLength={2000}
-                        value={reversal.data.reason}
-                        onChange={(event) =>
-                            reversal.setData("reason", event.target.value)
-                        }
-                        placeholder={t("payments.reverseReason")}
-                        className="w-full rounded border px-3 py-2"
-                    />
-                    {reversal.errors.reason && (
-                        <p className="text-sm text-danger">
-                            {reversal.errors.reason}
-                        </p>
-                    )}
-                    <button
-                        disabled={reversal.processing}
-                        className="rounded border border-danger/30 px-4 py-2 text-danger disabled:opacity-50"
-                    >
-                        {t("payments.reverse")}
-                    </button>
-                </form>
             )}
         </PaymentsLayout>
     );

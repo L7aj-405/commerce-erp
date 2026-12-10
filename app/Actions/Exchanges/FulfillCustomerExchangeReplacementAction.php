@@ -4,8 +4,10 @@ namespace App\Actions\Exchanges;
 
 use App\Actions\Pos\AddItemsToCompletedPosOrderAction;
 use App\Models\CustomerExchange;
+use App\Models\SalesOrder;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\Returns\ExchangeSettlement;
 use App\Services\Sandbox\SandboxContext;
 use App\Support\Decimal;
 use Illuminate\Support\Facades\DB;
@@ -13,7 +15,7 @@ use Illuminate\Validation\ValidationException;
 
 class FulfillCustomerExchangeReplacementAction
 {
-    public function __construct(private readonly AddItemsToCompletedPosOrderAction $addItems, private readonly AuditLogger $audit) {}
+    public function __construct(private readonly AddItemsToCompletedPosOrderAction $addItems, private readonly AuditLogger $audit, private readonly ExchangeSettlement $settlement) {}
 
     public function execute(User $actor, CustomerExchange $exchange): CustomerExchange
     {
@@ -26,6 +28,8 @@ class FulfillCustomerExchangeReplacementAction
         return DB::transaction(function () use ($actor, $exchange) {
             $exchange = CustomerExchange::query()->where('organization_id', $exchange->organization_id)->where('store_id', $exchange->store_id)
                 ->whereKey($exchange->id)->lockForUpdate()->firstOrFail();
+            // Lock order: exchange -> sales order, before any plain read: the settlement requirement must be current.
+            SalesOrder::query()->where('organization_id', $exchange->organization_id)->whereKey($exchange->sales_order_id)->lockForUpdate()->firstOrFail();
             if ($exchange->status !== 'awaiting_replacement' || $exchange->customerReturn->status !== 'received') {
                 throw ValidationException::withMessages(['exchange' => 'Le retour physique doit être reçu avant la remise des nouveaux articles.']);
             }
@@ -35,7 +39,8 @@ class FulfillCustomerExchangeReplacementAction
             $exchange->new_items_total = $addendum->added_total;
             $exchange->difference_amount = Decimal::subtract($addendum->added_total, $exchange->returned_total);
             $exchange->replacement_fulfilled_at = now();
-            $zero = Decimal::compare($exchange->difference_amount, '0.0000') === 0;
+            // R03: what the whole exchanged order still requires, not the bare price difference.
+            $zero = $this->settlement->requirement($exchange)['direction'] === ExchangeSettlement::NONE;
             $exchange->status = $zero ? 'completed' : 'awaiting_settlement';
             $exchange->settlement_status = $zero ? 'settled' : 'pending';
             if ($zero) {

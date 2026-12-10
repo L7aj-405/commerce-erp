@@ -4,12 +4,7 @@ namespace App\Actions\Exchanges;
 
 use App\Actions\Returns\CreateCustomerReturnAction;
 use App\Enums\CatalogStatus;
-use App\Enums\InvoiceStatus;
 use App\Enums\SalesOrderDiscountType;
-use App\Enums\SalesOrderFulfillmentStatus;
-use App\Enums\SalesOrderSource;
-use App\Enums\SalesOrderStatus;
-use App\Enums\WarehouseStatus;
 use App\Models\CustomerExchange;
 use App\Models\InventoryBalance;
 use App\Models\ProductVariant;
@@ -19,6 +14,7 @@ use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\CustomerExchangeNumberGenerator;
 use App\Services\ProductPriceResolver;
+use App\Services\Returns\ExchangeEligibility;
 use App\Services\SalesLineCalculator;
 use App\Services\Sandbox\SandboxContext;
 use App\Support\BusinessTime;
@@ -69,22 +65,16 @@ class CreateCustomerExchangeAction
                     return $existing;
                 }
 
-                if (($order->pos_global_discount_type ?? 'none') !== 'none' && Decimal::compare($order->pos_global_discount_value ?? '0', '0') > 0) {
-                    throw ValidationException::withMessages(['order' => 'Une remise globale historique empêche l’échange automatique.']);
+                // Structural eligibility is shared with the order screen. An issued invoice is NOT required: an exchange
+                // works before invoicing, with a draft (cancelled by the return, as for any return) and after issuance.
+                if (($refusal = app(ExchangeEligibility::class)->refusalReason($order)) !== null) {
+                    throw ValidationException::withMessages(['order' => $refusal]);
                 }
-                if ($order->source !== SalesOrderSource::Pos || $order->status !== SalesOrderStatus::Confirmed
-                    || $order->fulfillment_status !== SalesOrderFulfillmentStatus::Fulfilled || $order->pos_fulfillment_mode !== 'pickup'
-                    || ! $order->posWarehouse || $order->posWarehouse->status !== WarehouseStatus::Active) {
-                    throw ValidationException::withMessages(['order' => 'Seule une vente POS déjà remise depuis un entrepôt local actif peut être échangée.']);
-                }
-                if ($order->hasActiveCorrection() || $order->invoices()->where('status', InvoiceStatus::Draft->value)->exists()
-                    || $order->deliveryNotes()->whereIn('status', ['draft', 'issued'])->exists()) {
-                    throw ValidationException::withMessages(['order' => 'Terminez les documents ou corrections en cours avant de créer l’échange.']);
-                }
-                if (! $order->invoices()->where('status', InvoiceStatus::Issued->value)->exists()) {
-                    throw ValidationException::withMessages([
-                        'order' => 'Émettez d’abord la facture de la vente d’origine afin que le retour puisse produire un Avoir traçable.',
-                    ]);
+
+                // Exchanges keep their existing scope: returned items must be stocked articles.
+                if (SalesOrderLine::query()->where('organization_id', $order->organization_id)->where('sales_order_id', $order->id)
+                    ->whereIn('id', collect($returnedItems)->pluck('sales_order_line_id'))->whereNull('product_variant_id')->exists()) {
+                    throw ValidationException::withMessages(['lines' => 'Un article non stocké ne peut pas être échangé : utilisez un retour.']);
                 }
 
                 $plannedRestock = collect();

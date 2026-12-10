@@ -1,9 +1,14 @@
+import { useFinanceFeature } from '@/hooks/useFinanceFeature';
 import { AdvanceAllocator, OpeningBalanceForm, SettlementForm, TermsForm } from '@/components/finance/CustomerAccountForms';
 import type { FinAccount, OpenOrder } from '@/components/finance/CustomerAccountForms';
 import { InstallmentsTable, PromisesPanel, ScheduleEditor } from '@/components/finance/CustomerCollectionPlan';
 import type { PlanInstallment, Promise_ } from '@/components/finance/CustomerCollectionPlan';
 import { SectionTabs, UNAVAILABLE, useQueryParams, useSection } from '@/components/finance/FinanceClientsKit';
+import { SegmentedBar, SubTabs } from '@/components/finance/FinanceUi';
 import { Alert } from '@/components/ui/Alert';
+import { BreakdownRow, Disclosure, partsEqualWhole, ProgressBar, SectionHeading, StackedBar, StatusPill, validShare } from '@/components/ui/FinanceVisuals';
+import InfoTip from '@/components/ui/InfoTip';
+import { BanknoteIcon, FileTextIcon, ShieldCheckIcon, TriangleAlertIcon, WalletIcon } from '@/components/ui/icons';
 import { Button, ButtonLink, DownloadLink } from '@/components/ui/Button';
 import { Sheet } from '@/components/ui/Sheet';
 import DocBadge from '@/components/ui/DocBadge';
@@ -17,6 +22,7 @@ import ApplicationShell from '@/layouts/ApplicationShell';
 import { formatBusinessDate, formatMoney } from '@/utils/format';
 import { invoiceStatusLabel, label, paymentEntryStatusLabel, paymentMethodLabel } from '@/utils/labels';
 import { Head, Link, router, usePage } from '@inertiajs/react';
+import type { ReactNode } from 'react';
 import { useState } from 'react';
 
 type Position = {
@@ -27,6 +33,7 @@ type Position = {
     credit_enabled: boolean; credit_limit: string | null; credit_exposure: string | null; available_credit: string | null; payment_term_days: number | null;
     financial_status: string;
     bands: Record<string, string | null> | null; unbilled_bands: Record<string, string | null> | null;
+    by_currency: Record<string, { receivable: string; unbilled: string; overdue: string; opening_balance: string; total_to_collect: string; refund_obligation: string; advances_available: string; pending_instruments: string }> | null;
 };
 type InvoiceRow = { id: number; invoice_number: string; version: number; invoice_date: string; due_date: string | null; status: string; subtotal_excl_tax: string; tax_total: string; total_incl_tax: string };
 type PaymentRow = { id: number; payment_number: string; payment_date: string; method: string; status: string; amount: string; customer_id: number | null; allocated: string; advance_left: string };
@@ -59,6 +66,10 @@ const SECTION_LABEL: Record<Section, TranslationKey> = {
     summary: 'fc.acct.tab.summary', invoices: 'fc.acct.tab.invoices', payments: 'fc.acct.tab.payments',
     schedule: 'fc.acct.tab.schedule', statement: 'fc.acct.tab.statement', terms: 'fc.acct.tab.terms',
 };
+/** UX-R06: three tabs over the same six sections (so every legacy `?section=` link and its data loading keep working). */
+const TAB_OF: Record<Section, 'situation' | 'movements' | 'followup'> = { summary: 'situation', statement: 'movements', invoices: 'movements', payments: 'movements', schedule: 'followup', terms: 'followup' };
+const TAB_ENTRY: Record<'situation' | 'movements' | 'followup', Section> = { situation: 'summary', movements: 'statement', followup: 'schedule' };
+const SUBSECTIONS: Record<'movements' | 'followup', Section[]> = { movements: ['statement', 'invoices', 'payments'], followup: ['schedule', 'terms'] };
 const STATUS_TONE: Record<string, 'positive' | 'neutral' | 'warning' | 'danger'> = { normal: 'positive', watch: 'warning', overdue: 'warning', over_limit: 'danger', blocked: 'danger' };
 
 /** FC-02 — customer account: six tabs, all figures from the shared viewer-scoped position service. */
@@ -66,9 +77,30 @@ export default function FinanceClientsAccountShow(props: Props) {
     const { t } = useI18n();
     const { customer, position, can } = props;
     const section = useSection(SECTIONS, 'summary');
+    const shows = useFinanceFeature();
+    // A direct link to the schedule of a level that hides both tools still shows the page it asked for.
+    const anyPlan = shows('fin.collection.schedules') || shows('fin.collection.promises');
     const cur = position.currency_code ?? 'MAD';
     const money = (value: string | null | undefined) => (value === null || value === undefined ? UNAVAILABLE : formatMoney(value, cur));
     const flash = usePage<{ errors?: Record<string, string> }>().props.errors ?? {};
+    const query = useQueryParams();
+    const tabPath = `/finance/clients/comptes/${customer.id}`;
+    // Tab links keep the return context and dates the member arrived with; only the section changes and the page resets.
+    const withSection = (key: Section) => {
+        const next = new URLSearchParams(query);
+        next.set('section', key);
+        next.delete('page');
+        return next.toString();
+    };
+
+    // Contextual links carry the customer's id; on a phone they fold into one disclosure instead of taking three rows of the screen.
+    const links = (
+        <>
+            {can.commercialProfile && <ButtonLink href={`/sales/customers/${customer.id}`} variant="outline" size="sm">{t('fc.acct.commercialProfile')}</ButtonLink>}
+            <ButtonLink href={`/finance/clients/avances?customer_id=${customer.id}`} variant="outline" size="sm">{t('p3.acct.advances')}</ButtonLink>
+            <ButtonLink href="/finance/clients/credit" variant="outline" size="sm">{t('p3.acct.risk')}</ButtonLink>
+        </>
+    );
 
     return (
         <ApplicationShell wide>
@@ -79,25 +111,31 @@ export default function FinanceClientsAccountShow(props: Props) {
                 actions={
                     <div className="flex flex-wrap items-center gap-2">
                         <DocBadge tone={STATUS_TONE[position.financial_status] ?? 'neutral'}>{t(`fc2.status.${position.financial_status}` as TranslationKey)}</DocBadge>
-                        <ButtonLink href="/finance/clients/comptes" variant="secondary" size="sm">{t('fc.accounts.title')}</ButtonLink>
-                        {can.commercialProfile && <ButtonLink href={`/sales/customers/${customer.id}`} variant="outline" size="sm">{t('fc.acct.commercialProfile')}</ButtonLink>}
-                        <ButtonLink href={`/finance/clients/avances?customer_id=${customer.id}`} variant="outline" size="sm">{t('p3.acct.advances')}</ButtonLink>
-                        <ButtonLink href="/finance/clients/credit" variant="outline" size="sm">{t('p3.acct.risk')}</ButtonLink>
+                        <div className="hidden items-center gap-2 sm:flex">{links}</div>
                     </div>
                 }
             />
             {position.mixed_currency && <div className="mb-4"><Alert tone="warning">{t('fc2.mixedCurrency')}</Alert></div>}
             {flash.reason && <div className="mb-4"><Alert tone="danger">{flash.reason}</Alert></div>}
-            <SectionTabs sections={SECTIONS.map((key) => ({ key, label: t(SECTION_LABEL[key]) }))} active={section} label={t('fc.accounts.title')} />
+            <div className="mb-3 sm:hidden"><Disclosure summary={t('fin.acct.links')}><div className="mt-2 flex flex-wrap gap-2">{links}</div></Disclosure></div>
+            <SectionTabs
+                fit
+                sections={(['situation', 'movements', 'followup'] as const).map((key) => ({ key, label: t(`fin.acct.tab.${key}` as TranslationKey), href: `${tabPath}?${withSection(TAB_ENTRY[key])}` }))}
+                active={TAB_OF[section]}
+                label={t('fin.acct.tabs')}
+            />
+            {TAB_OF[section] !== 'situation' && (
+                <SubTabs label={t('fin.acct.tabs')} active={section} items={SUBSECTIONS[TAB_OF[section] as 'movements' | 'followup'].filter((key) => key !== 'schedule' || section === 'schedule' || shows('fin.collection.schedules') || shows('fin.collection.promises')).map((key) => ({ key, label: t(SECTION_LABEL[key]), href: `${tabPath}?${withSection(key)}` }))} />
+            )}
 
-            {section === 'summary' && <Summary position={position} money={money} />}
+            {section === 'summary' && (position.mixed_currency && position.by_currency ? <MixedSummary byCurrency={position.by_currency} /> : <Summary position={position} money={money} />)}
             {section === 'invoices' && <Invoices rows={props.invoices ?? []} count={props.invoicesCount ?? 0} currency={cur} />}
             {section === 'payments' && <Payments {...props} currency={cur} />}
-            {section === 'schedule' && <Schedule customerId={customer.id} orders={props.openOrders ?? []} position={position} currency={cur} installments={props.forecast?.installments ?? []} promises={props.promises ?? []} canManage={Boolean(can.schedules)} />}
+            {section === 'schedule' && <Schedule customerId={customer.id} orders={props.openOrders ?? []} position={position} currency={cur} installments={props.forecast?.installments ?? []} promises={props.promises ?? []} canManage={Boolean(can.schedules)} showSchedules={!anyPlan || shows('fin.collection.schedules')} showPromises={!anyPlan || shows('fin.collection.promises')} />}
             {section === 'statement' && <StatementTab customerId={customer.id} statement={props.statement ?? null} period={props.period} canExport={can.export} />}
             {section === 'terms' && (
                 <div className="space-y-4">
-                    {can.terms ? <TermsForm customerId={customer.id} terms={props.terms ?? null} invoicingPolicy={props.invoicingPolicy} /> : <Alert tone="info">{t('fc2.readOnly')}</Alert>}
+                    {shows('fin.customers.terms') && (can.terms ? <TermsForm customerId={customer.id} terms={props.terms ?? null} invoicingPolicy={props.invoicingPolicy} /> : <Alert tone="info">{t('fc2.readOnly')}</Alert>)}
                     <p className="text-[13px] text-ink-muted">{t('fc2.terms.enforcement')} : <strong>{props.enforcement ?? 'off'}</strong></p>
                     {can.openingBalance && <OpeningBalanceForm customerId={customer.id} currency={cur} />}
                     <Openings customerId={customer.id} rows={props.openings ?? []} canManage={can.openingBalance} />
@@ -107,31 +145,197 @@ export default function FinanceClientsAccountShow(props: Props) {
     );
 }
 
-function Summary({ position, money }: { position: Position; money: (v: string | null | undefined) => string }) {
+function Group({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
+    return (
+        <section aria-label={title} className="surface-card p-4">
+            <SectionHeading icon={icon} title={title} />
+            <dl className="divide-y divide-line">{children}</dl>
+        </section>
+    );
+}
+
+/** Several currencies: one independent block per currency (its own total, composition and outside-debt amounts); nothing is added across blocks. */
+function MixedSummary({ byCurrency }: { byCurrency: NonNullable<Position['by_currency']> }) {
     const { t } = useI18n();
     return (
-        <>
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                <MetricCard label={t('fc2.summary.netSales')} value={money(position.net_sales)} helper={t('fc2.help.netSales')} unconfigured={position.net_sales == null} />
-                <MetricCard label={t('fc2.summary.netCollected')} value={money(position.net_collected)} helper={t('fc2.help.netCollected')} tone="positive" unconfigured={position.net_collected == null} />
-                <MetricCard label={t('fc2.col.netInvoiced')} value={money(position.net_invoiced)} helper={t('fc2.help.netInvoiced')} unconfigured={position.net_invoiced === null} />
-                <MetricCard label={t('fc2.col.totalToCollect')} value={money(position.total_to_collect)} helper={t('fc2.help.totalToCollect')} tone="warning" unconfigured={position.total_to_collect == null} />
-            </div>
-            <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                <MetricCard level="secondary" label={t('fc.acct.m.paid')} value={money(position.paid)} helper={t('fc2.help.paid')} unconfigured={position.paid === null} />
-                <MetricCard level="secondary" label={t('fc2.col.receivable')} value={money(position.receivable)} helper={t('fc.acct.m.outstanding.help')} unconfigured={position.receivable === null} />
-                <MetricCard level="secondary" label={t('fc2.col.unbilled')} value={money(position.unbilled)} helper={t('fc2.help.unbilled')} unconfigured={position.unbilled === null} />
-                <MetricCard level="secondary" label={t('fc2.col.overdue')} value={money(position.overdue)} tone="negative" unconfigured={position.overdue === null} />
-                <MetricCard level="secondary" label={t('fc2.col.advances')} value={money(position.advances_available)} helper={t('fc2.help.advances')} unconfigured={position.advances_available === null} />
-                <MetricCard level="secondary" label={t('fc2.col.refundObligation')} value={money(position.refund_obligation)} unconfigured={position.refund_obligation === null} />
-                <MetricCard level="secondary" label={t('fc2.col.instruments')} value={money(position.pending_instruments)} helper={t('fc2.help.instruments')} unconfigured={position.pending_instruments === null} />
-                <MetricCard level="secondary" label={t('fc2.summary.opening')} value={money(position.opening_balance)} unconfigured={position.opening_balance === null} />
-                <MetricCard level="secondary" label={t('fc2.summary.exposure')} value={money(position.credit_exposure)} helper={t('fc2.help.exposure')} unconfigured={position.credit_exposure === null} />
-                <MetricCard level="secondary" label={t('fc2.summary.limit')} value={position.credit_enabled ? money(position.credit_limit) : UNAVAILABLE} unconfigured={!position.credit_enabled} />
-                <MetricCard level="secondary" label={t('fc2.col.available')} value={money(position.available_credit)} unconfigured={position.available_credit === null} />
-            </div>
-            <p className="mt-3 text-[13px] text-ink-muted">{t('fc.acct.scopeNote')}</p>
-        </>
+        <div className="space-y-5">
+            {Object.entries(byCurrency).map(([currency, c]) => {
+                const m = (v: string) => formatMoney(v, currency);
+                return (
+                    <section key={currency} aria-label={`${t('fin.acct.perCurrency')} ${currency}`} className="surface-card p-5">
+                        <p className="text-[13px] text-ink-muted">{t('fin.acct.owed')} · {currency}</p>
+                        <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-1">
+                            <p className="text-3xl font-semibold tracking-tight text-ink tabular-nums" dir="ltr">{m(c.total_to_collect)}</p>
+                            <p className="text-[13px] text-ink-muted">{t('fc2.col.overdue')} : <strong className={Number(c.overdue) > 0 ? 'text-danger' : 'text-ink'} dir="ltr">{m(c.overdue)}</strong></p>
+                        </div>
+                        <div className="mt-4">
+                            <StackedBar
+                                label={`${t('fc.vis.composition')} ${currency}`}
+                                total={c.total_to_collect}
+                                segments={([
+                                    { key: 'receivable', label: t('fc2.col.receivable'), value: c.receivable, tone: 'warning', display: m(c.receivable) },
+                                    { key: 'unbilled', label: t('fc2.col.unbilled'), value: c.unbilled, tone: 'info', display: m(c.unbilled) },
+                                    { key: 'opening', label: t('fc2.summary.opening'), value: Number(c.opening_balance) > 0 ? c.opening_balance : '0.0000', tone: 'neutral', display: m(c.opening_balance) },
+                                ] as const).filter((segment) => Number(segment.value) !== 0)}
+                            />
+                        </div>
+                        {/* Only what exists in this currency: columns of zero rows bury the real figures. */}
+                        {[c.advances_available, c.refund_obligation, c.pending_instruments].some((v) => Number(v) !== 0) && (
+                            <dl className="mt-4 divide-y divide-line border-t border-line">
+                                {Number(c.advances_available) !== 0 && <BreakdownRow label={t('fc2.col.advances')} value={m(c.advances_available)} />}
+                                {Number(c.refund_obligation) !== 0 && <BreakdownRow label={t('fc2.col.refundObligation')} value={m(c.refund_obligation)} tone={Number(c.refund_obligation) > 0 ? 'warning' : undefined} />}
+                                {Number(c.pending_instruments) !== 0 && <BreakdownRow label={t('fc2.col.instruments')} value={m(c.pending_instruments)} />}
+                            </dl>
+                        )}
+                    </section>
+                );
+            })}
+            {Object.values(byCurrency).some((c) => [c.advances_available, c.refund_obligation, c.pending_instruments].some((v) => Number(v) !== 0)) && (
+                <p className="text-[13px] text-ink-muted">{t('fin.acct.outside.help')}</p>
+            )}
+        </div>
+    );
+}
+
+function Summary({ position, money }: { position: Position; money: (v: string | null | undefined) => string }) {
+    const shows = useFinanceFeature();
+    const { t } = useI18n();
+    const positive = (v: string | null | undefined) => v != null && Number(v) > 0;
+    const credit = position.credit_enabled && position.credit_limit != null && Number(position.credit_limit) > 0 && position.credit_exposure != null;
+    const creditExceeded = credit && Number(position.credit_exposure) > Number(position.credit_limit);
+    const tip = (key: TranslationKey) => <InfoTip label={t(key)}>{t(key)}</InfoTip>;
+    const collectionShare = validShare(position.net_collected, position.net_sales);
+    const coverageShare = validShare(position.net_invoiced, position.net_sales);
+    const collectionNote =
+        position.net_sales == null || position.net_collected == null ? t('fc.vis.notComputable')
+        : Number(position.net_sales) <= 0 ? t('fc.vis.noSales')
+        : collectionShare === null ? t('fc.vis.overCollected') : null;
+
+    const warnings = [
+        positive(position.overdue) && { key: 'overdue', tone: 'danger' as const, label: t('fc.vis.alertOverdue'), amount: money(position.overdue) },
+        creditExceeded && { key: 'credit', tone: 'danger' as const, label: t('fc.vis.alertCredit') },
+        positive(position.refund_obligation) && { key: 'refund', tone: 'warning' as const, label: t('fc.vis.alertRefund'), amount: money(position.refund_obligation) },
+        positive(position.pending_instruments) && { key: 'instruments', tone: 'info' as const, label: t('fc.vis.alertInstruments'), amount: money(position.pending_instruments) },
+    ].filter(Boolean) as { key: string; tone: 'danger' | 'warning' | 'info'; label: string; amount?: string }[];
+
+    return (
+        <div className="space-y-5">
+            {/* 1. One answer first: what is still to collect, how it breaks down, and the warnings that matter. */}
+            <section aria-label={t('fc.vis.overview')} className="surface-card p-5">
+                <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+                    <div>
+                        <p className="text-[13px] text-ink-muted">{t('fin.acct.owed')}</p>
+                        <p className="text-3xl font-semibold tracking-tight text-ink tabular-nums" dir="ltr">{money(position.total_to_collect)}</p>
+                    </div>
+                    <p className="text-[13px] text-ink-muted">{t('fc2.col.overdue')} : <strong className={positive(position.overdue) ? 'text-danger' : 'text-ink'} dir="ltr">{money(position.overdue)}</strong></p>
+                </div>
+                <div className="mt-4">
+                    <StackedBar
+                        label={t('fc.vis.composition')}
+                        total={position.total_to_collect}
+                        segments={[
+                            { key: 'receivable', label: t('fc2.col.receivable'), value: position.receivable, tone: 'warning' as const, display: money(position.receivable) },
+                            { key: 'unbilled', label: t('fc2.col.unbilled'), value: position.unbilled, tone: 'info' as const, display: money(position.unbilled) },
+                            { key: 'opening', label: t('fc2.summary.opening'), value: position.opening_balance, tone: 'neutral' as const, display: money(position.opening_balance) },
+                        ].filter((part) => part.value === null || Number(part.value) !== 0)}
+                    />
+                    {!partsEqualWhole([position.receivable, position.unbilled, position.opening_balance], position.total_to_collect) && position.total_to_collect != null && (
+                        <p className="mt-2 text-[12px] text-ink-muted">{t('fc.vis.compositionPartial')}</p>
+                    )}
+                </div>
+                {warnings.length > 0 && (
+                    <ul className="mt-4 flex flex-wrap gap-2" aria-label={t('fc.vis.alertOverdue')} data-testid="finance-warnings">
+                        {warnings.map((w) => (
+                            <li key={w.key}><StatusPill tone={w.tone} icon={<TriangleAlertIcon size={13} />}>{w.label}{w.amount && <> · <bdi dir="ltr">{w.amount}</bdi></>}</StatusPill></li>
+                        ))}
+                    </ul>
+                )}
+            </section>
+
+            {/* 2. Collection and invoicing progress, separately; each drawn only when its relationship is valid. */}
+            <section className="grid gap-4 md:grid-cols-2" data-testid="finance-visuals">
+                <div className="surface-card p-4">
+                    <SectionHeading icon={<WalletIcon size={15} />} title={t('fc.vis.collection')} />
+                    {collectionShare !== null ? (
+                        <ProgressBar value={position.net_collected} max={position.net_sales} label={t('fc.vis.collectionOf')} caption={`${money(position.net_collected)} / ${money(position.net_sales)}`} tone="positive" />
+                    ) : <p className="text-[13px] text-ink-muted">{collectionNote}</p>}
+                </div>
+                <div className="surface-card p-4">
+                    <SectionHeading icon={<FileTextIcon size={15} />} title={t('fc.vis.coverage')} />
+                    {coverageShare !== null ? (
+                        <ProgressBar value={position.net_invoiced} max={position.net_sales} label={t('fc.vis.coverageOf')} caption={`${money(position.net_invoiced)} / ${money(position.net_sales)}`} tone="info" />
+                    ) : <p className="text-[13px] text-ink-muted">{position.net_sales != null && position.net_invoiced != null && Number(position.net_sales) <= 0 ? t('fc.vis.noSales') : t('fc.vis.notComputable')}</p>}
+                </div>
+            </section>
+            {shows('fin.risk.credit') && (credit ? (
+                <div className="surface-card p-4">
+                    <SectionHeading icon={<ShieldCheckIcon size={15} />} title={t('fc.vis.creditUse')} />
+                    <ProgressBar value={creditExceeded ? position.credit_limit : position.credit_exposure} max={position.credit_limit} label={t('fc.vis.creditUseOf')} tone={creditExceeded || Number(position.credit_exposure) / Number(position.credit_limit) >= 0.9 ? 'danger' : 'info'} caption={`${money(position.credit_exposure)} / ${money(position.credit_limit)}`} />
+                    {creditExceeded && <p role="alert" className="mt-1 text-[13px] font-medium text-danger">{t('fc.vis.creditExceeded')}</p>}
+                </div>
+            ) : (
+                <p className="flex items-center gap-2 px-1 text-[13px] text-ink-muted"><ShieldCheckIcon size={15} aria-hidden="true" />{position.credit_enabled ? t('fc.vis.creditNone') : t('fin.acct.creditOff')}</p>
+            ))}
+
+            {/* 3. Money that sits OUTSIDE the debt: never deducted from it. Only the amounts that exist. */}
+            {[position.advances_available, position.refund_obligation, position.pending_instruments].every((v) => v !== null && v !== undefined && Number(v) === 0) ? (
+                <p className="flex items-center gap-2 px-1 text-[13px] text-ink-muted"><BanknoteIcon size={15} aria-hidden="true" />{t('fin.acct.outside.none')}</p>
+            ) : (
+                <section className="surface-card p-4">
+                    <SectionHeading icon={<BanknoteIcon size={15} />} title={t('fin.acct.outside')} />
+                    <p className="-mt-1 mb-2 text-[13px] text-ink-muted">{t('fin.acct.outside.help')}</p>
+                    <dl className="divide-y divide-line">
+                        {(position.advances_available === null || Number(position.advances_available) !== 0) && <BreakdownRow label={t('fc2.col.advances')} value={money(position.advances_available)} hint={tip('fc2.help.advances')} />}
+                        {(position.refund_obligation === null || Number(position.refund_obligation) !== 0) && <BreakdownRow label={t('fc2.col.refundObligation')} value={money(position.refund_obligation)} tone={positive(position.refund_obligation) ? 'warning' : undefined} />}
+                        {(position.pending_instruments === null || Number(position.pending_instruments) !== 0) && <BreakdownRow label={t('fc2.col.instruments')} value={money(position.pending_instruments)} hint={tip('fc2.help.instruments')} />}
+                    </dl>
+                </section>
+            )}
+
+            {/* 4. Every other existing indicator stays reachable, one click away. */}
+            <Disclosure summary={t('fin.acct.more')}>
+                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                    <Group icon={<FileTextIcon size={15} />} title={t('fc.vis.groupInvoicing')}>
+                        <BreakdownRow label={t('fc2.summary.netSales')} value={money(position.net_sales)} hint={tip('fc2.help.netSales')} />
+                        <BreakdownRow label={t('fc2.col.netInvoiced')} value={money(position.net_invoiced)} hint={tip('fc2.help.netInvoiced')} />
+                        <BreakdownRow label={t('fc2.col.unbilled')} value={money(position.unbilled)} hint={tip('fc2.help.unbilled')} />
+                        <BreakdownRow label={t('fc.vis.grossInvoiced')} value={money(position.invoiced_gross)} />
+                        <BreakdownRow label={t('fc.vis.credited')} value={money(position.credited)} />
+                    </Group>
+                    <Group icon={<WalletIcon size={15} />} title={t('fc.vis.groupCollection')}>
+                        <BreakdownRow label={t('fc2.summary.netCollected')} value={money(position.net_collected)} hint={tip('fc2.help.netCollected')} />
+                        <BreakdownRow label={t('fc.acct.m.paid')} value={money(position.paid)} hint={tip('fc2.help.paid')} />
+                        <BreakdownRow label={t('fc2.col.receivable')} value={money(position.receivable)} hint={tip('fc.acct.m.outstanding.help')} />
+                        <BreakdownRow label={t('fc.vis.overdueInvoices')} value={money(position.overdue_invoices)} />
+                        <BreakdownRow label={t('fc.vis.overdueUnbilled')} value={money(position.overdue_unbilled)} />
+                        <BreakdownRow label={t('fc.vis.groupOpening')} value={money(position.opening_balance)} />
+                    </Group>
+                    <Group icon={<ShieldCheckIcon size={15} />} title={t('fc.vis.groupCredit')}>
+                        <BreakdownRow label={t('fc2.summary.exposure')} value={money(position.credit_exposure)} hint={tip('fc2.help.exposure')} tone={creditExceeded ? 'danger' : undefined} />
+                        <BreakdownRow label={t('fc2.summary.limit')} value={position.credit_enabled ? money(position.credit_limit) : UNAVAILABLE} />
+                        <BreakdownRow label={t('fc2.col.available')} value={money(position.available_credit)} strong />
+                    </Group>
+                </div>
+            </Disclosure>
+            <p className="text-[13px] text-ink-muted">{t('fc.acct.scopeNote')}</p>
+        </div>
+    );
+}
+
+/** Unbilled balance by age as ONE bar; only the bands that hold money are listed. */
+function UnbilledAging({ bands, currency }: { bands: Record<string, string | null>; currency: string }) {
+    const { t } = useI18n();
+    const held = Object.entries(bands).filter(([, value]) => value !== null && Number(value) > 0);
+    if (held.length === 0) return null;
+    return (
+        <section className="surface-card mt-4 p-4" aria-label={t('fin.acct.agingTitle')}>
+            <h3 className="mb-3 text-sm font-semibold text-ink">{t('fin.acct.agingTitle')}</h3>
+            <SegmentedBar
+                currency={currency}
+                label={t('fin.acct.agingTitle')}
+                segments={held.map(([band, value]) => ({ key: band, label: t(`fc2.band.${band}` as TranslationKey), value, tone: band === 'not_due' ? 'info' : band === 'undated' ? 'muted' : 'danger' }))}
+            />
+        </section>
     );
 }
 
@@ -172,7 +376,9 @@ function Payments(props: Props & { currency: string }) {
     const { customer, can, currency } = props;
     const rows = props.payments ?? [];
     const orders = props.openOrders ?? [];
-    const [drawer, setDrawer] = useState(false);
+    // UX-20: arriving from « Nouveau règlement » (?new=1) opens the settlement form straight away: no second start action.
+    const query = useQueryParams();
+    const [drawer, setDrawer] = useState(() => query.get('new') === '1' && Boolean(can.settlements));
     // A server-side validation error keeps the drawer open (it is only closed on success), so the user can correct and resubmit.
     return (
         <>
@@ -217,7 +423,7 @@ function Payments(props: Props & { currency: string }) {
     );
 }
 
-function Schedule({ customerId, orders, position, currency, installments, promises, canManage }: { customerId: number; orders: OpenOrder[]; position: Position; currency: string; installments: PlanInstallment[]; promises: Promise_[]; canManage: boolean }) {
+function Schedule({ customerId, orders, position, currency, installments, promises, canManage, showSchedules, showPromises }: { customerId: number; orders: OpenOrder[]; position: Position; currency: string; installments: PlanInstallment[]; promises: Promise_[]; canManage: boolean; showSchedules: boolean; showPromises: boolean }) {
     const returnTo = usePage().url;
     const { t } = useI18n();
     return (
@@ -232,22 +438,20 @@ function Schedule({ customerId, orders, position, currency, installments, promis
                                 <td className="px-4 py-2.5 text-ink-muted">{o.sale_date}</td>
                                 <td className={`px-4 py-2.5 ${o.is_overdue ? 'text-danger' : 'text-ink-muted'}`}>{o.due_date ? formatBusinessDate(o.due_date) : t('fc2.undated')}{o.is_overdue && ` · ${t('fc2.col.overdue')}`}</td>
                                 <td className="num px-4 py-2.5" dir="ltr">{formatMoney(o.remaining, currency)}</td>
-                                <td className="px-4 py-2.5 text-end">{canManage && <ScheduleEditor customerId={customerId} order={o} currency={currency} />}</td>
+                                <td className="px-4 py-2.5 text-end">{canManage && showSchedules && <ScheduleEditor customerId={customerId} order={o} currency={currency} />}</td>
                             </tr>
                         ))}
                     </tbody>
                 </table>
             </TableShell>
-            <p className="mt-3 text-[13px] text-ink-muted">{t('fc2.schedule.note')}</p>
-            <div className="mt-5"><InstallmentsTable rows={installments} /></div>
-            {position.bands && (
-                <div className="mt-4 grid gap-3 sm:grid-cols-3 xl:grid-cols-6">
-                    {Object.entries(position.unbilled_bands ?? position.bands).map(([band, value]) => (
-                        <MetricCard key={band} level="secondary" label={t(`fc2.band.${band}` as TranslationKey)} value={value === null ? UNAVAILABLE : formatMoney(value, currency)} unconfigured={value === null} />
-                    ))}
-                </div>
+            {showSchedules && <p className="mt-3 text-[13px] text-ink-muted">{t('fc2.schedule.note')}</p>}
+            {installments.length > 0 ? (
+                <div className="mt-5"><InstallmentsTable rows={installments} /></div>
+            ) : (
+                showSchedules && <p className="mt-3 text-[13px] text-ink-muted">{t('fin.acct.noInstallments')}</p>
             )}
-            <PromisesPanel customerId={customerId} promises={promises} orders={orders} canManage={canManage} currency={currency} />
+            {position.bands && <UnbilledAging bands={position.unbilled_bands ?? position.bands} currency={currency} />}
+            {showPromises && <PromisesPanel customerId={customerId} promises={promises} orders={orders} canManage={canManage} currency={currency} />}
         </>
     );
 }

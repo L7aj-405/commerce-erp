@@ -5,6 +5,7 @@ namespace App\Actions\Documents;
 use App\Actions\Documents\Concerns\AuthorizesDocumentAction;
 use App\Enums\InvoiceStatus;
 use App\Enums\SalesOrderStatus;
+use App\Models\CustomerReturnLine;
 use App\Models\Invoice;
 use App\Models\InvoiceFamily;
 use App\Models\Payment;
@@ -13,6 +14,8 @@ use App\Models\PaymentRefund;
 use App\Models\SalesOrder;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\Documents\InvoiceCoverage;
+use App\Services\Documents\InvoiceEligibility;
 use App\Services\DocumentSellerProfile;
 use App\Services\DocumentSnapshotVerifier;
 use App\Services\DocumentTemplateRegistry;
@@ -48,6 +51,8 @@ class IssueInvoiceAction
         private readonly FinanceClosedPeriodGuard $periods,
         private readonly PolicyResolver $policies,
         private readonly CustomerInvoicingPolicyResolver $invoicingPolicy,
+        private readonly InvoiceEligibility $eligibility,
+        private readonly InvoiceCoverage $coverage,
         private readonly AnonymousInvoiceIdentityRule $anonymousIdentity,
     ) {}
 
@@ -56,13 +61,15 @@ class IssueInvoiceAction
         $this->authorizeInvoice($actor, $invoice, 'invoices.issue');
 
         return DB::transaction(function () use ($actor, $invoice) {
+            // The Sales Order is locked FIRST (the order -> document order used by return creation and reception), so
+            // eligibility below is read after any concurrent return reception of this order has committed, or it waits.
+            $order = SalesOrder::query()->where('organization_id', $invoice->organization_id)->whereKey($invoice->sales_order_id)->lockForUpdate()->firstOrFail();
             $invoice = Invoice::query()->where('organization_id', $invoice->organization_id)->where('store_id', $invoice->store_id)
                 ->whereKey($invoice->getKey())->lockForUpdate()->with(['organization', 'store', 'salesOrder.lines', 'lines'])->firstOrFail();
             if ($invoice->status !== InvoiceStatus::Draft) {
                 throw ValidationException::withMessages(['invoice' => 'Only a draft Invoice can be issued.']);
             }
             $test = $invoice->sandbox_id !== null;
-            $order = SalesOrder::query()->where('organization_id', $invoice->organization_id)->whereKey($invoice->sales_order_id)->lockForUpdate()->firstOrFail();
             if (! in_array($order->status, $test ? [SalesOrderStatus::Draft, SalesOrderStatus::Confirmed] : [SalesOrderStatus::Confirmed], true)) {
                 throw ValidationException::withMessages(['order' => 'The source Sales Order is no longer eligible for invoicing.']);
             }
@@ -83,9 +90,18 @@ class IssueInvoiceAction
                 ->exists()) {
                 throw ValidationException::withMessages(['order' => 'This Sales Order already has an issued full Invoice.']);
             }
+            if (($refusal = $this->eligibility->refusalReason($order, lock: true)) !== null) {
+                throw ValidationException::withMessages(['invoice' => $refusal]);
+            }
+            // POS integrity: an anonymous order's invoice may not carry customer identity.
             if ($this->anonymousIdentity->applies($invoice, $order)
                 && $this->anonymousIdentity->offendingFields($invoice->getAttributes(), $order) !== []) {
                 throw ValidationException::withMessages(['invoice' => AnonymousInvoiceIdentityRule::MESSAGE]);
+            }
+            // R01: a draft must state exactly the returns that apply now (a reception after it was drafted makes it stale).
+            $netted = $this->coverage->returns($order, lock: true)['netted'];
+            if ($this->coverage->snapshot($netted) != $invoice->netted_returns) {
+                throw ValidationException::withMessages(['invoice' => __('invoices.draft_outdated_by_return')]);
             }
             // Payments are not sandboxed: a Test invoice has no settlement gate
             // and touches no payment row.
@@ -142,11 +158,16 @@ class IssueInvoiceAction
                 : null) ?? $invoice->invoice_date->copy()->addDays($this->policies->invoicePaymentTermDays($invoice->organization));
             $invoice->issued_by_user_id = $actor->getKey();
             $invoice->save();
+            if ($netted->isNotEmpty()) {
+                CustomerReturnLine::query()->where('organization_id', $invoice->organization_id)->whereIn('id', $netted->pluck('id'))
+                    ->update(['netted_invoice_id' => $invoice->getKey()]);
+            }
             $this->audit->record('invoice.issued', $actor, $invoice->organization, $invoice->store, $invoice, oldValues: ['status' => InvoiceStatus::Draft->value], newValues: [
                 'invoice_number' => $invoice->invoice_number, 'sales_order_number' => $invoice->salesOrder->order_number,
                 'invoice_version' => $invoice->version,
                 'invoice_date' => $invoice->invoice_date->toDateString(), 'due_date' => $invoice->due_date?->toDateString(), 'status' => InvoiceStatus::Issued->value,
                 'total_incl_tax' => $invoice->total_incl_tax,
+                ...($netted->isNotEmpty() ? ['netted_return_line_ids' => $netted->pluck('id')->all()] : []),
             ]);
 
             // Issuing a correction supersedes the Invoice it replaces, in the

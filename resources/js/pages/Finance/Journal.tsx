@@ -17,12 +17,12 @@ type JournalRow = {
     date: string;
     invoice_number: string;
     lines: SoldLine[];
-    total_incl_tax: string;
+    total_incl_tax: string; currency_code: string;
     customer: string;
     payment_method: string;
 };
 type LinkData = { url: string | null; label: string; active: boolean };
-type AccountingEvent = { id: number; type: string; label: string; date: string; number: string; reference: string | null; customer: string; amount: string; negative: boolean; url: string; informational?: boolean };
+type AccountingEvent = { id: number; type: string; label: string; date: string; number: string; reference: string | null; customer: string; amount: string; currency_code: string; negative: boolean; url: string; informational?: boolean };
 type Props = {
     organization: { id: number; name: string };
     period: string;
@@ -91,7 +91,7 @@ export default function FinanceJournal({ organization, period, periodLabel, stor
                                     <td className="bidi-isolate px-4 py-2.5 text-ink-muted" dir="ltr">{event.reference || '—'}</td>
                                     <td className="px-4 py-2.5">{event.customer}</td>
                                     <td className={`num px-4 py-2.5 font-medium ${event.informational ? 'text-ink-muted' : event.negative ? 'text-danger' : 'text-ink'}`} dir="ltr">
-                                        {event.informational ? <span title={t('fc5.journal.informational')}>({formatMoney(event.amount)})</span> : <>{event.negative ? '− ' : '+ '}{formatMoney(event.amount)}</>}
+                                        {event.informational ? <span title={t('fc5.journal.informational')}>({formatMoney(event.amount, event.currency_code)})</span> : <>{event.negative ? '− ' : '+ '}{formatMoney(event.amount, event.currency_code)}</>}
                                     </td>
                                 </tr>
                             ))}
@@ -136,7 +136,7 @@ export default function FinanceJournal({ organization, period, periodLabel, stor
                                             <SoldLines lines={row.lines} />
                                         </td>
                                         <td className="px-4 py-2.5">{row.customer}</td>
-                                        <td className="num px-4 py-2.5" dir="ltr">{formatMoney(row.total_incl_tax)}</td>
+                                        <td className="num px-4 py-2.5" dir="ltr">{formatMoney(row.total_incl_tax, row.currency_code)}</td>
                                         <td className="px-4 py-2.5 text-ink-muted">{row.payment_method}</td>
                                     </tr>
                                 ))}
@@ -157,7 +157,7 @@ export default function FinanceJournal({ organization, period, periodLabel, stor
                                     <Link href={`/invoices/${row.id}`} className="min-w-0 truncate text-sm font-semibold text-ink">
                                         {row.invoice_number}
                                     </Link>
-                                    <p className="metric-value shrink-0 text-sm font-semibold text-ink" dir="ltr">{formatMoney(row.total_incl_tax)}</p>
+                                    <p className="metric-value shrink-0 text-sm font-semibold text-ink" dir="ltr">{formatMoney(row.total_incl_tax, row.currency_code)}</p>
                                 </div>
                                 <div className="mt-2.5">
                                     <p className="text-[12px] font-medium text-ink-faint">{t('finance.journal.designation')}</p>

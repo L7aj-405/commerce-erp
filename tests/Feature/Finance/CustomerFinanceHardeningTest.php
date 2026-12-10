@@ -349,7 +349,7 @@ class CustomerFinanceHardeningTest extends PaymentTestCase
 
         $this->post(route('finance.clients.reminders.template'), ['template' => 'courtesy', 'fr' => 'Bonjour {customer}, solde {amount} {currency}.', 'ar' => 'مرحباً {customer}، الرصيد {amount} {currency}.'])->assertRedirect();
         $this->assertTrue($templates->forOrganization($this->org->fresh())['courtesy']['customized']);
-        $this->assertSame('Bonjour Atlas, solde 500.0000 MAD.', $templates->render($this->org->fresh(), 'courtesy', 'fr', ['customer' => 'Atlas', 'amount' => '500.0000', 'currency' => 'MAD']));
+        $this->assertSame('Bonjour Atlas, solde 500,00 DH.', $templates->render($this->org->fresh(), 'courtesy', 'fr', ['customer' => 'Atlas', 'amount' => '500.0000', 'currency' => 'MAD']));
 
         $viewer = User::factory()->create();
         $this->addOrganizationMember($this->org, $viewer, ['finance.view', 'customers.view'], 'active', 'V'.Str::random(4));

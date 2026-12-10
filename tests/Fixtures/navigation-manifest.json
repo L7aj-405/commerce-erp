@@ -144,6 +144,17 @@
   },
   {
     "kind": "page",
+    "href": "/sales/exchanges",
+    "anyOf": [
+      "sales_exchanges.view"
+    ],
+    "allOf": [],
+    "needsStore": true,
+    "testMode": true,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
     "href": "/contacts",
     "anyOf": [
       "contacts.view"
@@ -402,7 +413,18 @@
   },
   {
     "kind": "page",
-    "href": "/finance/clients",
+    "href": "/finance",
+    "anyOf": [
+      "finance.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/finance/espaces/activite",
     "anyOf": [
       "finance.view"
     ],
@@ -420,17 +442,6 @@
     "allOf": [
       "customers.view"
     ],
-    "needsStore": false,
-    "testMode": false,
-    "organizationAdmin": false
-  },
-  {
-    "kind": "page",
-    "href": "/finance/clients/facturation",
-    "anyOf": [
-      "finance.view"
-    ],
-    "allOf": [],
     "needsStore": false,
     "testMode": false,
     "organizationAdmin": false
@@ -459,6 +470,17 @@
   },
   {
     "kind": "page",
+    "href": "/finance/clients/facturation",
+    "anyOf": [
+      "finance.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
     "href": "/finance/clients/creances",
     "anyOf": [
       "finance.view",
@@ -471,7 +493,7 @@
   },
   {
     "kind": "page",
-    "href": "/finance/clients/rapports",
+    "href": "/finance/clients",
     "anyOf": [
       "finance.view"
     ],
@@ -482,20 +504,9 @@
   },
   {
     "kind": "page",
-    "href": "/finance",
+    "href": "/finance/depenses",
     "anyOf": [
-      "finance.view"
-    ],
-    "allOf": [],
-    "needsStore": false,
-    "testMode": false,
-    "organizationAdmin": false
-  },
-  {
-    "kind": "page",
-    "href": "/financial-accounts",
-    "anyOf": [
-      "financial_accounts.view"
+      "finance.monthly_situation.view"
     ],
     "allOf": [],
     "needsStore": false,
@@ -516,17 +527,6 @@
   {
     "kind": "page",
     "href": "/finance/situation-fin-de-mois/echeanciers-fournisseurs",
-    "anyOf": [
-      "finance.monthly_situation.view"
-    ],
-    "allOf": [],
-    "needsStore": false,
-    "testMode": false,
-    "organizationAdmin": false
-  },
-  {
-    "kind": "page",
-    "href": "/finance/situation-fin-de-mois",
     "anyOf": [
       "finance.monthly_situation.view"
     ],
@@ -573,6 +573,62 @@
     "href": "/finance/commissions/rules",
     "anyOf": [
       "commissions.rules.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/finance/espaces/tresorerie",
+    "anyOf": [
+      "financial_accounts.view",
+      "finance.monthly_situation.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/financial-accounts",
+    "anyOf": [
+      "financial_accounts.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/finance/clients/rapports",
+    "anyOf": [
+      "finance.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/finance/situation-fin-de-mois",
+    "anyOf": [
+      "finance.monthly_situation.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/finance/dossier-comptable",
+    "anyOf": [
+      "finance.export"
     ],
     "allOf": [],
     "needsStore": false,
@@ -666,6 +722,18 @@
     "href": "/customer-credit-settings",
     "anyOf": [
       "finance.customers.terms.manage"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/settings/finance-experience",
+    "anyOf": [
+      "settings.view",
+      "settings.update"
     ],
     "allOf": [],
     "needsStore": false,
@@ -864,6 +932,17 @@
   {
     "kind": "tab",
     "href": "/finance/clients/instruments",
+    "anyOf": [
+      "finance.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "tab",
+    "href": "/finance/ca-encaisse",
     "anyOf": [
       "finance.view"
     ],

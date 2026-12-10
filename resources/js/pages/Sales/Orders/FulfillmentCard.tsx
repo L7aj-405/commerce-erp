@@ -17,7 +17,7 @@ import { newOperationId } from '@/utils/uuid';
 type Status = 'preparing' | 'ready' | 'handed_to_carrier' | 'in_transit' | 'delivered' | 'closed' | 'cancelled';
 type Action = 'mark_ready' | 'hand_to_carrier' | 'mark_in_transit' | 'mark_delivered' | 'close' | 'cancel' | 'edit_details' | 'share_with_customer';
 type Carrier = { id: number; name: string; contact: string | null; phone: string | null };
-type Line = { line_id: number; article: string; sku: string | null; catalog: boolean; quantity: string; planned: string; shipped: string; delivered: string; remaining: string; shippable: string };
+type Line = { line_id: number; article: string; sku: string | null; catalog: boolean; quantity: string; planned: string; shipped: string; delivered: string; remaining: string; shippable: string; returned?: string; pending_return?: string; retained?: string; return_status?: 'none' | 'awaiting_reception' | 'partial' | 'full' };
 type Shipment = {
     id: string;
     sequence: number;
@@ -102,6 +102,7 @@ function useCarrierOptions(base: string, search: string): Carrier[] {
 export default function FulfillmentCard({ orderId, data }: { orderId: number; data: FulfillmentPayload }) {
     const { t } = useI18n();
     const k = (key: string) => t(`fulfillment.${key}` as TranslationKey);
+    const hasReturns = data.lines.some((line) => line.return_status && line.return_status !== 'none');
     const [dialog, setDialog] = useState<{ kind: 'dispatch' | 'prepare' | 'deliver' | 'cancel' | 'edit' | 'share'; shipment: Shipment | null } | null>(null);
     const base = `/sales/orders/${orderId}/fulfillments`;
     const post = (shipment: Shipment, path: string) => router.post(`${base}/${shipment.id}/${path}`, { expected_status: shipment.status }, { preserveScroll: true });
@@ -135,6 +136,8 @@ export default function FulfillmentCard({ orderId, data }: { orderId: number; da
                             <th className="px-3 py-2 text-end font-medium">{k('shipped')}</th>
                             <th className="px-3 py-2 text-end font-medium">{k('delivered')}</th>
                             <th className="px-3 py-2 text-end font-medium">{k('remaining')}</th>
+                            {hasReturns && <th className="px-3 py-2 text-end font-medium">{t('orders.show.lineReturned')}</th>}
+                            {hasReturns && <th className="px-3 py-2 text-end font-medium">{t('orders.show.lineRetained')}</th>}
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-line">
@@ -145,6 +148,13 @@ export default function FulfillmentCard({ orderId, data }: { orderId: number; da
                                 <td className="px-3 py-2 text-end tabular-nums">{formatQuantity(line.shipped)}</td>
                                 <td className="px-3 py-2 text-end tabular-nums">{formatQuantity(line.delivered)}</td>
                                 <td className={`px-3 py-2 text-end font-medium tabular-nums ${Number(line.remaining) > 0 ? 'text-warning' : 'text-ink-muted'}`}>{formatQuantity(line.remaining)}</td>
+                                {hasReturns && (
+                                    <td className="px-3 py-2 text-end tabular-nums">
+                                        {formatQuantity(line.returned ?? '0')}
+                                        {line.return_status && line.return_status !== 'none' && <span className="ms-1 text-xs text-ink-muted">· {t(line.return_status === 'full' ? 'orders.show.lineReturnFull' : line.return_status === 'partial' ? 'orders.show.lineReturnPartial' : 'orders.show.lineReturnAwaiting')}</span>}
+                                    </td>
+                                )}
+                                {hasReturns && <td className="px-3 py-2 text-end tabular-nums">{formatQuantity(line.retained ?? line.delivered)}</td>}
                             </tr>
                         ))}
                     </tbody>

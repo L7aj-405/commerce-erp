@@ -58,7 +58,42 @@ export function formatSignedQuantity(value: number | string | null | undefined):
     return formatQuantity(numeric);
 }
 
-export function formatMoney(value: number | string | null | undefined, currencyCode = 'MAD'): string {
+/**
+ * An amount as the server presents it (UX-R11, App\Services\Finance\CurrencyTotals): a plain value when the platform currency
+ * is the only one involved, otherwise one amount per currency. Currencies are never added or converted.
+ */
+export type MoneyValue = number | string | Record<string, string> | null | undefined;
+
+function moneyParts(value: MoneyValue): number[] {
+    if (value === null || value === undefined || value === '') return [];
+
+    return (typeof value === 'object' ? Object.values(value) : [value]).map(Number);
+}
+
+/** True when any currency of the amount is above / below / different from zero. */
+export const isMoneyPositive = (value: MoneyValue): boolean => moneyParts(value).some((n) => n > 0);
+export const isMoneyNegative = (value: MoneyValue): boolean => moneyParts(value).some((n) => n < 0);
+export const isMoneyNonZero = (value: MoneyValue): boolean => moneyParts(value).some((n) => n !== 0);
+
+/** Currencies named by the given amounts (dirhams when they are all plain values). */
+export function currenciesOf(...values: MoneyValue[]): string[] {
+    const found = new Set(values.flatMap((v) => (v !== null && typeof v === 'object' ? Object.keys(v) : [])));
+
+    return found.size > 0 ? [...found].sort() : ['MAD'];
+}
+
+/** One currency's part of an amount ("0" when it holds none). */
+export function amountIn(value: MoneyValue, currency: string): string {
+    if (value !== null && typeof value === 'object') return value[currency] ?? '0';
+
+    return currency === 'MAD' ? String(value ?? '0') : '0';
+}
+
+export function formatMoney(value: MoneyValue, currencyCode = 'MAD'): string {
+    if (value !== null && typeof value === 'object') {
+        // A map names its own currencies: the fallback code never applies to it.
+        return Object.entries(value).map(([code, amount]) => formatMoney(amount, code)).join(' · ');
+    }
     if (value === null || value === undefined || value === '') {
         return currencyCode === 'MAD' ? '0,00 DH' : `0,00 ${currencyCode}`;
     }

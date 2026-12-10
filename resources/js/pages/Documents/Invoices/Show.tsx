@@ -13,7 +13,8 @@ import SalesLayout from '@/layouts/SalesLayout';
 import { formatDate, formatDateTime, formatMoney, formatQuantity } from '@/utils/format';
 import { invoiceStatusLabel, invoiceStatusTone, label } from '@/utils/labels';
 import { whatsappLink, type WhatsAppDestination } from '@/utils/whatsapp';
-import { Head, Link, useForm } from '@inertiajs/react';
+import { carryFinanceReturn, safeFinanceReturn } from '@/utils/financeReturn';
+import { Head, Link, useForm, usePage } from '@inertiajs/react';
 import type { FormEvent, ReactNode } from 'react';
 import { useState } from 'react';
 
@@ -128,8 +129,9 @@ type Props = {
     currentVersion: HistoryEntry | null;
     orderExpandedAfterInvoice: boolean;
     relatedOrderPaymentSummary: { paid: string; collected: string; refunded: string; net: string; remaining: string; status: string };
+    issueBlockedReason: string | null;
     creditNotes: { id: number; credit_note_number: string; credit_note_date: string; total_incl_tax: string }[];
-    creditSummary: { credited: string; net: string; receivable: string; refund_obligation: string; state: 'none' | 'partial' | 'full' };
+    creditSummary: { credited: string; pending: string; net: string; receivable: string; refund_obligation: string; state: 'none' | 'partial' | 'full' };
     sharing: Sharing | null;
     mailConfigured: boolean;
     stamp: { applied: boolean; appliedAt: string | null; unavailable: boolean };
@@ -162,6 +164,7 @@ export default function InvoiceShow({
     currentVersion,
     orderExpandedAfterInvoice,
     relatedOrderPaymentSummary,
+    issueBlockedReason,
     creditNotes,
     creditSummary,
     sharing,
@@ -209,16 +212,22 @@ export default function InvoiceShow({
         cancellation.post(`/invoices/${invoice.id}/cancel`, { preserveScroll: true, onSuccess: () => setConfirmCancel(false) });
     };
     const net = (Number(invoice.subtotal_excl_tax) - Number(invoice.discount_total)).toFixed(4);
+    // UX-21: the Finance page that opened this document (and its filters) travels to every linked document; one return action (the shell's bar).
+    const pageUrl = usePage().url;
+    const keep = (href: string) => carryFinanceReturn(href, pageUrl);
+    const cameFromFinance = safeFinanceReturn(new URLSearchParams(pageUrl.includes('?') ? pageUrl.slice(pageUrl.indexOf('?') + 1) : '').get('fc_return')) !== null;
+    // A deduction never shows "-0,00".
+    const deduct = (value: string | number) => (Number(value) === 0 ? formatMoney(0, currency) : `−${formatMoney(value, currency)}`);
 
     return (
         <SalesLayout>
             <Head title={invoice.invoice_number ?? `${t('invoices.invoice')} ${t('invoices.draft')}`} />
 
             <div className="mb-6">
-                <ButtonLink href="/invoices" variant="ghost" size="sm" className="-ms-2 mb-1">
+                {!cameFromFinance && <ButtonLink href="/invoices" variant="ghost" size="sm" className="-ms-2 mb-1">
                     <svg aria-hidden="true" className="directional-icon rtl:rotate-180" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14 6 8 12l6 6" /></svg>
                     {t('invoices.title')}
-                </ButtonLink>
+                </ButtonLink>}
                 <div className="flex flex-wrap items-center gap-2">
                     <h1 className="me-1 min-w-0 text-2xl font-semibold tracking-[-0.02em] text-ink [overflow-wrap:anywhere] sm:text-page">
                         {t('invoices.invoice')} <bdi>{invoice.invoice_number ?? t('invoices.draft')}</bdi>
@@ -231,7 +240,7 @@ export default function InvoiceShow({
                 </p>
                 <p className="text-sm text-ink-muted">
                     {t('invoices.order')}{' '}
-                    <Link href={`/sales/orders/${invoice.sales_order.id}`} className="font-medium text-ink underline-offset-2 hover:text-accent hover:underline">
+                    <Link href={keep(`/sales/orders/${invoice.sales_order.id}`)} className="font-medium text-ink underline-offset-2 hover:text-accent hover:underline">
                         <bdi>{invoice.sales_order.order_number}</bdi>
                     </Link>{' '}
                     · {invoice.store.name}
@@ -241,7 +250,7 @@ export default function InvoiceShow({
             {isReplacement && previousVersion && (
                 <div className="mb-4 rounded-card border border-line bg-sage/50 px-4 py-2.5 text-sm text-ink">
                     {isDraft ? t('invoices.newVersionOf') : t('invoices.replacesVersion')}{' '}
-                    <Link href={`/invoices/${previousVersion.id}`} className="font-medium underline">
+                    <Link href={keep(`/invoices/${previousVersion.id}`)} className="font-medium underline">
                         {t('invoices.invoice')} <bdi>{previousVersion.invoice_number ?? t('invoices.draft')}</bdi> · V{previousVersion.version}
                     </Link>
                     {invoice.correction_reason && <> — {invoice.correction_reason}</>}
@@ -251,7 +260,7 @@ export default function InvoiceShow({
             {isSuperseded && currentVersion && (
                 <div className="mb-4 rounded-card border border-warning/30 bg-warning-soft/50 px-4 py-2.5 text-sm text-warning">
                     {t('invoices.supersededNotice')}{' '}
-                    <Link href={`/invoices/${currentVersion.id}`} className="font-medium underline">
+                    <Link href={keep(`/invoices/${currentVersion.id}`)} className="font-medium underline">
                         {t('invoices.viewCurrentVersion')} — V{currentVersion.version}
                     </Link>
                     .
@@ -262,7 +271,7 @@ export default function InvoiceShow({
                 <div className="mb-4 rounded-card border border-warning/30 bg-warning-soft/50 px-4 py-2.5 text-sm text-ink">
                     <p className="font-medium">{t('invoices.orderCompletedAfter')}</p>
                     <p className="mt-1 text-ink-muted">{t('invoices.historicalVersionHelp')}</p>
-                    {can.viewOrder && <Link href={`/sales/orders/${invoice.sales_order.id}`} className="mt-2 inline-block font-medium underline">{t('invoices.openOrder')}</Link>}
+                    {can.viewOrder && <Link href={keep(`/sales/orders/${invoice.sales_order.id}`)} className="mt-2 inline-block font-medium underline">{t('invoices.openOrder')}</Link>}
                 </div>
             )}
 
@@ -394,14 +403,6 @@ export default function InvoiceShow({
 
                         <div className="mt-4 flex flex-col gap-2 rounded-field border border-line bg-raised/60 p-3 text-sm sm:flex-row sm:items-center sm:justify-between">
                             <p className="text-ink-muted">{t('invoices.linesManagedFromOrder')}</p>
-                            {can.viewOrder ? (
-                                <Link
-                                    href={`/sales/orders/${invoice.sales_order.id}`}
-                                    className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-field border border-line-strong bg-surface px-4 font-medium text-ink hover:bg-raised"
-                                >
-                                    Voir la commande
-                                </Link>
-                            ) : null}
                         </div>
 
                         <div className="mt-4 ml-auto max-w-xs space-y-1 text-sm">
@@ -440,16 +441,16 @@ export default function InvoiceShow({
                     </section>
 
                     <section className="surface-card p-4 text-sm">
-                        <p className="font-medium text-ink">{t('invoices.financialPosition')}</p>
+                        <p className="font-medium text-ink">{t('invoices.financialPosition')} <span className="ms-1 rounded-full bg-raised px-2 py-0.5 text-[11px] font-normal text-ink-muted">{t('ux21.doc.operational')}</span></p>
                         <dl className="mt-2 grid gap-1 text-ink-muted sm:grid-cols-2">
-                            <SummaryRow term={t('invoices.original')} value={formatMoney(invoice.total_incl_tax, currency)} />
-                            <SummaryRow term={t('invoices.issuedCredits')} value={`-${formatMoney(creditSummary.credited, currency)}`} />
+                            <SummaryRow term={t('invoices.issuedCredits')} value={deduct(creditSummary.credited)} />
                             <SummaryRow term="Facturation nette" value={formatMoney(creditSummary.net, currency)} />
                             <SummaryRow term="Encaissements" value={formatMoney(relatedOrderPaymentSummary.collected, currency)} />
-                            <SummaryRow term="Remboursements" value={`-${formatMoney(relatedOrderPaymentSummary.refunded, currency)}`} />
+                            <SummaryRow term="Remboursements" value={deduct(relatedOrderPaymentSummary.refunded)} />
                             <SummaryRow term={t('invoices.netCollected')} value={formatMoney(relatedOrderPaymentSummary.net, currency)} />
                             <SummaryRow term={t('invoices.remainingReceivable')} value={formatMoney(creditSummary.receivable, currency)} />
                             {invoice.due_date && <SummaryRow term={t('invoices.dueDate')} value={formatDate(invoice.due_date)} />}
+                            {Number(creditSummary.pending) > 0 && <SummaryRow term={t('invoices.pendingCredit')} value={`-${formatMoney(creditSummary.pending, currency)}`} />}
                             <SummaryRow term={t('invoices.customerRefundDue')} value={formatMoney(creditSummary.refund_obligation, currency)} />
                         </dl>
                         <p className="mt-2 text-xs text-ink-faint">{t('invoices.creditRefundDistinct')}</p>
@@ -457,8 +458,7 @@ export default function InvoiceShow({
                     {creditNotes.length > 0 && (
                         <section className="surface-card p-4 text-sm">
                             <div className="flex justify-between gap-3"><h2 className="font-medium">{t('invoices.credits')}</h2><span className="rounded-full bg-raised px-2 py-1 text-xs">{creditSummary.state === 'full' ? t('invoices.fullCredit') : t('invoices.partialCredit')}</span></div>
-                            <div className="mt-2 divide-y divide-line">{creditNotes.map(note => <Link key={note.id} href={`/credit-notes/${note.id}`} className="flex justify-between py-2"><span>{note.credit_note_number} · {formatDate(note.credit_note_date)}</span><span>-{formatMoney(note.total_incl_tax, currency)}</span></Link>)}</div>
-                            <div className="mt-3 flex justify-between border-t border-line pt-3 font-semibold"><span>{t('invoices.netAfterCredits')}</span><span>{formatMoney(creditSummary.net, currency)}</span></div>
+                            <div className="mt-2 divide-y divide-line">{creditNotes.map(note => <Link key={note.id} href={keep(`/credit-notes/${note.id}`)} className="flex justify-between py-2"><span>{note.credit_note_number} · {formatDate(note.credit_note_date)}</span><span>-{formatMoney(note.total_incl_tax, currency)}</span></Link>)}</div>
                         </section>
                     )}
                 </div>
@@ -467,18 +467,7 @@ export default function InvoiceShow({
                 <aside className="space-y-4 lg:sticky lg:top-[calc(var(--shell-header-h)+0.75rem)] lg:self-start">
                     <section className="surface-card p-5">
                         <dl className="space-y-2 text-sm">
-                            <div className="flex justify-between">
-                                <dt className="text-ink-muted">{t('quotations.totalTaxIncluded')}</dt>
-                                <dd className="font-semibold text-ink">{formatMoney(invoice.total_incl_tax, currency)}</dd>
-                            </div>
-                            <div className="flex justify-between">
-                                <dt className="text-ink-muted">{t('common.status')}</dt>
-                                <dd>
-                                    <DocBadge tone={invoiceStatusTone(invoice.status)}>
-                                        {label(invoiceStatusLabel, invoice.status)}
-                                    </DocBadge>
-                                </dd>
-                            </div>
+                            {/* UX-21: the total and the status already stand in the document and the title; not repeated here. */}
                             {(isIssued || isSuperseded) && (
                                 <div className="flex justify-between">
                                     <dt className="text-ink-muted">{t('invoices.issued')}</dt>
@@ -508,7 +497,7 @@ export default function InvoiceShow({
                                                 loading={issueForm.processing}
                                                 loadingText={t('common.loading')}
                                                 onClick={() => setConfirmIssue(true)}
-                                                disabled={issueBlockedByPayment}
+                                                disabled={issueBlockedByPayment || Boolean(issueBlockedReason)}
                                             >
                                                 {isReplacement ? t('invoices.issueReplacement') : t('invoices.issue')}
                                             </Button>
@@ -542,7 +531,12 @@ export default function InvoiceShow({
                                                     </div>
                                                 </div>
                                             </Dialog>
-                                            {issueBlockedByPayment && (
+                                            {issueBlockedReason && (
+                                                <p role="alert" className="rounded-field border border-warning/30 bg-warning-soft/50 px-3 py-2 text-xs font-medium text-warning">
+                                                    {issueBlockedReason}
+                                                </p>
+                                            )}
+                                            {issueBlockedByPayment && !issueBlockedReason && (
                                                 <div className="rounded-field border border-warning/30 bg-warning-soft/50 px-3 py-2 text-xs text-warning">
                                                     <p className="font-medium">
                                                         {t('invoices.fullPaymentRequired')}
@@ -553,7 +547,7 @@ export default function InvoiceShow({
                                                         {formatMoney(relatedOrderPaymentSummary.remaining, currency)}
                                                     </p>
                                                     {can.viewOrder && can.recordPayment && (
-                                                        <Link href={`/sales/orders/${invoice.sales_order.id}`} className="mt-2 inline-block font-medium underline">
+                                                        <Link href={keep(`/sales/orders/${invoice.sales_order.id}`)} className="mt-2 inline-block font-medium underline">
                                                             {t('invoices.recordPaymentCta')}
                                                         </Link>
                                                     )}
@@ -623,7 +617,7 @@ export default function InvoiceShow({
                                                     {entry.invoice_number ?? 'Brouillon'}
                                                 </span>
                                             ) : (
-                                                <Link href={`/invoices/${entry.id}`} className="font-medium text-ink underline">
+                                                <Link href={keep(`/invoices/${entry.id}`)} className="font-medium text-ink underline">
                                                     {entry.invoice_number ?? 'Brouillon'}
                                                 </Link>
                                             )}

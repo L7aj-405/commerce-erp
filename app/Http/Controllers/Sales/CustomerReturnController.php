@@ -4,21 +4,27 @@ namespace App\Http\Controllers\Sales;
 
 use App\Actions\Returns\CancelCustomerReturnAction;
 use App\Actions\Returns\CreateCustomerReturnAction;
+use App\Actions\Returns\ProcessCustomerReturnFinancialsAction;
 use App\Actions\Returns\ReceiveCustomerReturnAction;
 use App\Actions\Returns\RefundCustomerReturnAction;
 use App\Enums\InvoiceStatus;
+use App\Enums\PaymentMethod;
 use App\Http\Controllers\Controller;
 use App\Models\CustomerReturn;
 use App\Models\Payment;
 use App\Models\PaymentAllocation;
 use App\Models\SalesOrder;
+use App\Policies\CustomerReturnPolicy;
 use App\Services\ActiveTenantContext;
 use App\Services\ReturnPolicyService;
 use App\Services\Returns\ReturnableQuantities;
+use App\Services\Returns\ReturnDestinations;
+use App\Services\SalesOrderPaymentCalculator;
 use App\Support\Decimal;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -31,10 +37,36 @@ class CustomerReturnController extends Controller
         $this->authorize('viewAny', [CustomerReturn::class, $organization, $store]);
 
         return Inertia::render('Sales/Returns/Index', [
+            // R04: finance finds the received returns that await a credit note; warehouse staff get no amounts.
             'returns' => CustomerReturn::query()->where('organization_id', $organization->id)->where('store_id', $store->id)
-                ->with('salesOrder:id,order_number,customer_name')->latest('id')->paginate(25),
+                ->with('salesOrder:id,order_number,customer_name')
+                ->when($request->query('financial') === 'pending', fn ($query) => $query->whereIn('id', $this->awaitingCreditNoteIds($organization->id, $store->id)))
+                ->latest('id')->paginate(25)->withQueryString()
+                ->through(fn (CustomerReturn $return) => CustomerReturnPolicy::seesAmounts($request->user(), $organization->id) ? $return
+                    : $return->makeHidden(['subtotal_excl_tax', 'discount_total', 'tax_total', 'total_incl_tax'])),
+            'filters' => ['financial' => $request->query('financial') === 'pending' ? 'pending' : null],
+            'pendingFinancials' => $request->user()->hasPermission($organization, 'credit_notes.issue')
+                ? count($this->awaitingCreditNoteIds($organization->id, $store->id)) : null,
             'searchUrl' => route('sales.returns.search'),
         ]);
+    }
+
+    /**
+     * Received returns whose units are billed with no issued credit note: the same rule as the detail page
+     * (`awaitsCreditNote`). Returns received before the financial status existed carry none (null); netted returns and
+     * returns that need no credit note are not pending. Stored `processed` / `not_required` are final.
+     *
+     * @return list<int>
+     */
+    private function awaitingCreditNoteIds(int $organizationId, int $storeId): array
+    {
+        $financials = app(ProcessCustomerReturnFinancialsAction::class);
+
+        return CustomerReturn::query()->where('organization_id', $organizationId)->where('store_id', $storeId)->where('status', 'received')
+            ->where(fn ($query) => $query->where('financial_status', ProcessCustomerReturnFinancialsAction::PENDING)->orWhereNull('financial_status'))
+            ->with('salesOrder')->get()
+            ->filter(fn (CustomerReturn $return) => $return->salesOrder !== null && $financials->awaitsCreditNote($return->salesOrder, $return))
+            ->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
     }
 
     public function search(Request $request, ActiveTenantContext $context, ReturnPolicyService $policies, ReturnableQuantities $returnable): JsonResponse
@@ -46,7 +78,8 @@ class CustomerReturnController extends Controller
         if ($search === '') {
             return response()->json(['data' => []]);
         }
-        $orders = SalesOrder::query()->where('organization_id', $organization->id)->where('store_id', $store->id)->where('fulfillment_status', 'fulfilled')
+        $orders = SalesOrder::query()->where('organization_id', $organization->id)->where('store_id', $store->id)
+            ->whereIn('fulfillment_status', ['fulfilled', 'partially_fulfilled'])
             ->where(fn ($query) => $query->where('order_number', 'like', "%{$search}%")->orWhere('customer_name', 'like', "%{$search}%")
                 ->orWhereHas('invoices', fn ($invoice) => $invoice->where('invoice_number', 'like', "%{$search}%")))
             ->with(['organization', 'store', 'invoices' => fn ($query) => $query->whereIn('status', [InvoiceStatus::Issued->value, InvoiceStatus::Superseded->value])->select('id', 'sales_order_id', 'invoice_number')])
@@ -55,21 +88,32 @@ class CustomerReturnController extends Controller
         return response()->json(['data' => $orders->map(function (SalesOrder $order) use ($policies, $returnable) {
             $policy = $policies->evaluate($order);
 
-            return ['id' => $order->id, 'order_number' => $order->order_number, 'customer_name' => $order->customer_name, 'fulfilled_at' => $order->fulfilled_at?->toIso8601String(), 'deadline' => $policy['deadline'], 'eligible' => $policy['within_policy'], 'returns_enabled' => $policy['enabled'], 'status' => $policy['status'], 'return_state' => $returnable->for($order)['state'], 'invoice_numbers' => $order->invoices->pluck('invoice_number')->filter()->values()];
+            return ['id' => $order->id, 'order_number' => $order->order_number, 'customer_name' => $order->customer_name, 'fulfilled_at' => $policy['fulfilled_at'], 'deadline' => $policy['deadline'], 'eligible' => $policy['within_policy'], 'returns_enabled' => $policy['enabled'], 'status' => $policy['status'], 'return_state' => $returnable->for($order)['state'], 'invoice_numbers' => $order->invoices->pluck('invoice_number')->filter()->values()];
         })->values()]);
     }
 
-    public function create(Request $request, SalesOrder $order, ReturnPolicyService $policies, ReturnableQuantities $returnable): Response
+    public function create(Request $request, SalesOrder $order, ReturnPolicyService $policies, ReturnableQuantities $returnable, ReturnDestinations $destinations, SalesOrderPaymentCalculator $calculator): Response
     {
         $this->authorize('view', $order);
         abort_unless($request->user()->hasPermission($order->organization_id, 'sales_returns.create'), 403);
         $order->load(['organization', 'store', 'lines']);
         $availability = $returnable->for($order);
+        $origins = $destinations->origins($order, $order->lines->map(fn ($line) => (int) $line->id)->all());
+        $options = $order->lines->mapWithKeys(fn ($line) => [$line->id => $line->product_variant_id
+            ? $destinations->options($order, $origins[(int) $line->id]) : ['default' => null, 'allowed' => []]]);
+        $warehouses = $destinations->authorized($order, array_values(array_unique(array_merge(...array_values($origins ?: [[]])))));
+        $retention = $calculator->retention($order);
 
         return Inertia::render('Sales/Returns/Create', [
             'order' => [...$order->only(['id', 'order_number', 'customer_name', 'fulfilled_at', 'currency_code']), 'invoices' => $order->invoices()->whereIn('status', ['issued', 'superseded'])->get(['id', 'invoice_number', 'status'])],
             'policy' => $policies->evaluate($order),
-            'lines' => $order->lines->whereNotNull('product_variant_id')->map(fn ($line) => [...$line->only(['id', 'product_name', 'variant_name', 'sku', 'reference', 'unit_label', 'quantity', 'unit_price_incl_tax', 'total_incl_tax']), 'already_returned' => $availability['lines'][$line->id]['claimed'], 'returnable' => $availability['lines'][$line->id]['returnable']])->values(),
+            'lines' => $order->lines->map(fn ($line) => [...$line->only(['id', 'product_name', 'variant_name', 'sku', 'reference', 'unit_label', 'quantity', 'unit_price_incl_tax', 'total_incl_tax']),
+                'delivered' => $availability['lines'][$line->id]['delivered'], 'already_returned' => $availability['lines'][$line->id]['claimed'], 'returnable' => $availability['lines'][$line->id]['returnable'],
+                'stock' => $line->product_variant_id !== null, 'default_warehouse_id' => $options[$line->id]['default'], 'warehouse_ids' => $options[$line->id]['allowed'],
+                'requires_destination' => $line->product_variant_id !== null && $options[$line->id]['default'] === null])->values(),
+            'warehouses' => $warehouses->map(fn ($warehouse) => $warehouse->only(['id', 'name', 'code']))->values(),
+            // Inputs of the on-screen ESTIMATE only; the server recomputes every amount.
+            'financial' => $retention,
             'returnState' => $availability['state'],
             'canOverride' => $request->user()->hasPermission($order->organization_id, 'sales_returns.override_policy'),
             'submitUrl' => route('sales.orders.returns.store', $order),
@@ -82,6 +126,7 @@ class CustomerReturnController extends Controller
             'client_operation_id' => ['required', 'uuid'], 'reason' => ['nullable', 'string', 'max:2000'], 'disposition' => ['required', 'in:restock,damaged'],
             'override_policy' => ['sometimes', 'boolean'], 'override_reason' => ['nullable', 'string', 'max:2000'], 'lines' => ['required', 'array', 'min:1'],
             'lines.*.sales_order_line_id' => ['required', 'integer'], 'lines.*.quantity' => ['required', 'numeric', 'gt:0'],
+            'lines.*.warehouse_id' => ['nullable', 'integer'],
         ], ['lines.required' => __('returns.select_lines'), 'lines.min' => __('returns.select_lines')]);
         $return = $action->execute($request->user(), $order, $data['lines'], (string) ($data['reason'] ?? ''), $data['disposition'], $data['client_operation_id'], (bool) ($data['override_policy'] ?? false), $data['override_reason'] ?? null);
 
@@ -91,7 +136,7 @@ class CustomerReturnController extends Controller
     public function show(Request $request, CustomerReturn $customerReturn): Response
     {
         $this->authorize('view', $customerReturn);
-        $customerReturn->load(['salesOrder:id,order_number,customer_name,total_incl_tax', 'warehouse:id,name,code', 'lines', 'creditNotes.invoice:id,invoice_number,version,total_incl_tax', 'refunds.payment:id,payment_number', 'createdBy:id,name', 'receivedBy:id,name']);
+        $customerReturn->load(['salesOrder:id,organization_id,store_id,order_number,customer_name,total_incl_tax,currency_code,status', 'warehouse:id,name,code', 'lines.warehouse:id,name,code', 'creditNotes.invoice:id,invoice_number,version,total_incl_tax', 'refunds.payment:id,payment_number', 'createdBy:id,name', 'receivedBy:id,name']);
         $refunded = $customerReturn->refunds->where('status', 'posted')->reduce(fn ($sum, $refund) => Decimal::add($sum, $refund->amount), '0.0000');
         $remainingRefund = Decimal::subtract($customerReturn->total_incl_tax, $refunded);
         // A cancelled return owes nothing: no credit note was issued and no refund is possible, so the historical
@@ -107,6 +152,13 @@ class CustomerReturnController extends Controller
             ->selectRaw('payment_id, SUM(amount) as refunded_amount')
             ->groupBy('payment_id')
             ->pluck('refunded_amount', 'payment_id');
+        // What can actually be paid back now (RefundCustomerReturnAction enforces the same bound under lock).
+        $owed = app(SalesOrderPaymentCalculator::class)->owedBackAmount($customerReturn->salesOrder);
+        $awaiting = $customerReturn->status === 'received'
+            && app(ProcessCustomerReturnFinancialsAction::class)->awaitsCreditNote($customerReturn->salesOrder, $customerReturn);
+        $creditIssued = $customerReturn->creditNotes->contains(fn ($note) => $note->status === 'issued');
+        $eligibleRefund = $customerReturn->status !== 'received' || $awaiting ? '0.0000'
+            : (Decimal::compare($owed, $remainingRefund) < 0 ? $owed : $remainingRefund);
         $payments = $customerReturn->salesOrder->paymentAllocations()
             ->where('organization_id', $customerReturn->organization_id)
             ->whereHas('payment', fn ($query) => $query
@@ -116,33 +168,63 @@ class CustomerReturnController extends Controller
             ->with('payment:id,organization_id,store_id,payment_number,method,amount,financial_account_id', 'payment.financialAccount:id,name,code,type')
             ->orderBy(PaymentAllocation::environmentTable().'.id')
             ->get()
-            ->map(function ($allocation) use ($refundsByPayment, $remainingRefund) {
+            ->map(function ($allocation) use ($refundsByPayment, $eligibleRefund) {
                 $payment = $allocation->payment;
                 $refundable = Decimal::subtract($allocation->amount, $refundsByPayment[$payment->id] ?? '0.0000');
 
                 return [...$payment->only(['id', 'payment_number', 'method', 'amount']),
                     'allocated_amount' => $allocation->amount,
                     'refundable_amount' => Decimal::compare($refundable, '0.0000') < 0 ? '0.0000' : $refundable,
-                    'suggested_amount' => Decimal::compare($refundable, $remainingRefund) < 0 ? $refundable : $remainingRefund,
+                    'suggested_amount' => Decimal::compare($refundable, $eligibleRefund) < 0 ? $refundable : $eligibleRefund,
                     'financial_account' => $payment->financialAccount?->only(['id', 'name', 'code', 'type']),
                 ];
             })->filter(fn (array $payment) => Decimal::compare($payment['refundable_amount'], '0.0000') > 0)->values();
 
+        // R04: one status for everyone; amounts and money documents only for users allowed to see them.
+        $stage = match (true) {
+            $customerReturn->status !== 'received' => $customerReturn->status === 'draft' ? 'requested' : 'cancelled',
+            $awaiting => 'financial_pending',
+            Decimal::compare($eligibleRefund, '0') > 0 => 'refund_pending',
+            Decimal::compare($refunded, '0') > 0 => 'refunded',
+            default => 'closed',
+        };
+        $visible = CustomerReturnPolicy::seesAmounts($request->user(), $customerReturn->organization_id);
+        if (! $visible) {
+            $customerReturn->makeHidden(['subtotal_excl_tax', 'discount_total', 'tax_total', 'total_incl_tax']);
+            $customerReturn->lines->each->makeHidden(['unit_price_excl_tax', 'unit_price_incl_tax', 'subtotal_excl_tax', 'discount_amount', 'taxable_amount', 'tax_amount', 'total_incl_tax']);
+            $customerReturn->salesOrder->makeHidden(['total_incl_tax']);
+            $customerReturn->setRelation('creditNotes', collect())->setRelation('refunds', collect());
+        }
+
         return Inertia::render('Sales/Returns/Show', [
             'customerReturn' => $customerReturn,
-            'creditSummary' => ['issued' => $credited],
-            'refundSummary' => ['refunded' => $refunded, 'remaining' => $remainingRefund],
-            'payments' => $payments,
-            'can' => ['receive' => $request->user()->can('receive', $customerReturn), 'cancel' => $request->user()->can('cancel', $customerReturn), 'refund' => $request->user()->can('refund', $customerReturn)],
+            'stage' => $stage,
+            'creditIssued' => $creditIssued,
+            'creditSummary' => $visible ? ['issued' => $credited] : null,
+            'refundSummary' => $visible ? ['refunded' => $refunded, 'remaining' => $remainingRefund, 'eligible' => $eligibleRefund] : null,
+            'payments' => $visible ? $payments : [],
+            'can' => ['receive' => $request->user()->can('receive', $customerReturn), 'cancel' => $request->user()->can('cancel', $customerReturn),
+                'refund' => $visible && ! $awaiting && $request->user()->can('refund', $customerReturn),
+                'processFinancials' => $awaiting && $request->user()->can('processFinancials', $customerReturn),
+                'viewOrder' => $request->user()->can('view', $customerReturn->salesOrder)],
         ]);
     }
 
     public function receive(Request $request, CustomerReturn $customerReturn, ReceiveCustomerReturnAction $action): RedirectResponse
     {
         $this->authorize('receive', $customerReturn);
+        $received = $action->execute($request->user(), $customerReturn);
+
+        return back()->with('success', $received->financial_status === ProcessCustomerReturnFinancialsAction::PENDING
+            ? 'Retour réceptionné. Le traitement financier est en attente.' : 'Retour réceptionné.');
+    }
+
+    public function processFinancials(Request $request, CustomerReturn $customerReturn, ProcessCustomerReturnFinancialsAction $action): RedirectResponse
+    {
+        $this->authorize('processFinancials', $customerReturn);
         $action->execute($request->user(), $customerReturn);
 
-        return back()->with('success', 'Retour réceptionné. Les mouvements de stock et avoirs ont été comptabilisés.');
+        return back()->with('success', 'Traitement financier du retour enregistré.');
     }
 
     public function cancel(Request $request, CustomerReturn $customerReturn, CancelCustomerReturnAction $action): RedirectResponse
@@ -156,10 +238,10 @@ class CustomerReturnController extends Controller
 
     public function refund(Request $request, CustomerReturn $customerReturn, RefundCustomerReturnAction $action): RedirectResponse
     {
-        $data = $request->validate(['payment_id' => ['required', 'integer'], 'amount' => ['required', 'numeric', 'gt:0'], 'reason' => ['required', 'string', 'max:2000'], 'client_operation_id' => ['required', 'uuid']]);
+        $data = $request->validate(['payment_id' => ['required', 'integer'], 'amount' => ['required', 'numeric', 'gt:0'], 'reason' => ['required', 'string', 'max:2000'], 'client_operation_id' => ['required', 'uuid'], 'financial_account_id' => ['nullable', 'integer'], 'method' => ['nullable', Rule::enum(PaymentMethod::class)]]);
         $this->authorize('refund', $customerReturn);
         $payment = Payment::query()->findOrFail($data['payment_id']);
-        $action->execute($request->user(), $customerReturn, $payment, (string) $data['amount'], $data['reason'], $data['client_operation_id']);
+        $action->execute($request->user(), $customerReturn, $payment, (string) $data['amount'], $data['reason'], $data['client_operation_id'], isset($data['financial_account_id']) ? (int) $data['financial_account_id'] : null, $data['method'] ?? null);
 
         return back()->with('success', 'Remboursement enregistré.');
     }

@@ -1,4 +1,4 @@
-import { OrderStatesChart, RankedMoneyChart, SalesCollectionsChart } from '@/components/dashboard/DashboardCharts';
+import { busySeries, OrderStatesChart, RankedMoneyChart, SalesCollectionsChart, seriesTitle } from '@/components/dashboard/DashboardCharts';
 import { ButtonLink } from '@/components/ui/Button';
 import { PanelTitle } from '@/components/ui/Panel';
 import MonthPicker, { currentMonthValue } from '@/components/ui/MonthPicker';
@@ -23,7 +23,7 @@ import {
 } from '@/layouts/navigation';
 import type { DashboardProps } from '@/pages/Platform/Index';
 import type { SharedPageProps } from '@/types/app';
-import { formatInteger, formatMoney } from '@/utils/format';
+import { formatInteger, formatMoney, isMoneyPositive } from '@/utils/format';
 import { Link, router, usePage } from '@inertiajs/react';
 import { useId } from 'react';
 import type { ReactNode } from 'react';
@@ -111,12 +111,14 @@ export default function RoleDashboard({ firstName, dashboard, onboarding, execut
     executiveDashboard?.attention.forEach((item) => {
         const path = item.href.split('?')[0];
         if (kpiPaths.has(path) || attention.some((existing) => existing.href === item.href)) return;
-        const numeric = Number(item.value);
+        const money = item.kind === 'money';
+        // A money figure may hold several currencies: only "is there something" matters for the ranking.
+        const numeric = money ? Number(isMoneyPositive(item.value)) : Number(item.value);
         attention.push({
             key: `exec-${item.label}`,
             label: execLabels[item.href] ?? item.label,
             value: Number.isFinite(numeric) ? numeric : 0,
-            display: item.kind === 'money' ? formatMoney(item.value) : formatInteger(numeric),
+            display: money ? formatMoney(item.value) : formatInteger(numeric),
             href: item.href,
             icon: item.kind === 'money' ? <IconBanknote /> : <IconClipboard />,
             tint: 'amber',
@@ -128,7 +130,10 @@ export default function RoleDashboard({ firstName, dashboard, onboarding, execut
 
     /* KPIs ------------------------------------------------------------------- */
     type Kpi = { key: string; label: string; value: string; href: string; icon: ReactNode; tint: Tint; variation?: string | null; series?: number[] };
-    const series = executiveDashboard?.charts.sales_vs_collections ?? [];
+    // A sparkline only when the period involves a single currency.
+    const trends = busySeries(executiveDashboard?.charts.sales_vs_collections ?? [], (point) => Number(point.sales) !== 0 || Number(point.collections) !== 0);
+    const series = trends.length === 1 ? trends[0]!.points : [];
+    const topProducts = busySeries(executiveDashboard?.charts.top_products ?? [], (point) => Number(point.value) !== 0);
     const kpis: Kpi[] = executiveDashboard
         ? [
               {
@@ -349,20 +354,24 @@ export default function RoleDashboard({ firstName, dashboard, onboarding, execut
                 then actions | top products | indicators); two tracks from lg; one below. */}
             {executiveDashboard ? (
                 <div className="grid gap-3 lg:grid-cols-[minmax(0,1.5fr)_minmax(260px,1fr)] dash:grid-cols-[minmax(0,1.7fr)_minmax(280px,1fr)_minmax(275px,1fr)]">
-                    <SalesCollectionsChart compact points={executiveDashboard.charts.sales_vs_collections} />
+                    <SalesCollectionsChart compact series={executiveDashboard.charts.sales_vs_collections} />
                     {tasksCard}
                     {/* 2 tracks: actions | order states. 3 tracks: order states joins row 1. */}
                     {quickActionsCard && <div className="grid min-w-0 dash:order-1">{quickActionsCard}</div>}
                     <OrderStatesChart compact states={executiveDashboard.charts.order_states} />
-                    <div className="grid min-w-0 dash:order-1">
-                        <RankedMoneyChart
-                            compact
-                            title={t('platform.topProducts')}
-                            description={t('platform.topProductsHelp')}
-                            points={executiveDashboard.charts.top_products}
-                            emptyLabel={t('platform.noProductSales')}
-                            emptyHelp={t('dashboardCharts.productsEmptyHelp')}
-                        />
+                    <div className="grid min-w-0 gap-3 dash:order-1">
+                        {topProducts.map((s) => (
+                            <RankedMoneyChart
+                                key={s.currency}
+                                compact
+                                currency={s.currency}
+                                title={seriesTitle(t('platform.topProducts'), s.currency, topProducts.length > 1)}
+                                description={t('platform.topProductsHelp')}
+                                points={s.points}
+                                emptyLabel={t('platform.noProductSales')}
+                                emptyHelp={t('dashboardCharts.productsEmptyHelp')}
+                            />
+                        ))}
                     </div>
                     <section aria-labelledby="dash-secondary" className="surface-glass glass-soft p-4 sm:p-5 dash:order-1">
                         <PanelTitle id="dash-secondary" icon={<IconBarChart />} title={t('dash.moreIndicators')} />
@@ -454,6 +463,8 @@ function KpiCard({ label, value, href, icon, tint, variation, series }: { label:
     // A change chip only when the backend provides a real comparison; a trend only with a real, non-empty series.
     const hasDelta = numeric !== null && !Number.isNaN(numeric);
     const hasSeries = !!series && series.some((point) => point > 0);
+    // Several currencies: one smaller line each, so neither is cut off.
+    const parts = value.split(' · ');
     const { figure, unit } = splitUnit(value);
     return (
         <Link
@@ -474,10 +485,16 @@ function KpiCard({ label, value, href, icon, tint, variation, series }: { label:
             </div>
             {/* Indent follows the page direction; the figure itself stays LTR ("21 096,00 DH"). */}
             <div className="-mt-3 ps-[62px]">
-                <p className="metric-value flex min-w-0 items-baseline gap-1.5 text-ink rtl:justify-end" dir="ltr">
-                    <span className="truncate text-[1.75rem] leading-tight font-bold tracking-[-0.04em] sm:text-[1.875rem]">{figure}</span>
-                    {unit && <span className="shrink-0 text-[15px] font-medium text-ink-muted">{unit}</span>}
-                </p>
+                {parts.length > 1 ? (
+                    <p className="metric-value flex flex-col pt-3 text-xl leading-7 font-bold text-ink rtl:items-end" dir="ltr">
+                        {parts.map((part) => <span key={part}>{part}</span>)}
+                    </p>
+                ) : (
+                    <p className="metric-value flex min-w-0 items-baseline gap-1.5 text-ink rtl:justify-end" dir="ltr">
+                        <span className="truncate text-[1.75rem] leading-tight font-bold tracking-[-0.04em] sm:text-[1.875rem]">{figure}</span>
+                        {unit && <span className="shrink-0 text-[15px] font-medium text-ink-muted">{unit}</span>}
+                    </p>
+                )}
             </div>
             {hasDelta && numeric !== null && (
                 <p className="mt-auto flex flex-wrap items-center gap-x-1.5 gap-y-1 ps-[62px] pt-2 text-xs">

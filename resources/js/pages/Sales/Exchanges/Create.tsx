@@ -7,6 +7,7 @@ import { formatMoney, formatQuantity } from "@/utils/format";
 import { Head, Link, useForm } from "@inertiajs/react";
 import { useEffect, useState } from "react";
 import { newOperationId } from '@/utils/uuid';
+import axios from 'axios';
 
 type ReturnLine = {
     id: number;
@@ -30,6 +31,18 @@ type Variant = {
     local_stock_available: string;
     config_missing: boolean;
 };
+type Position = { net_commercial: string; collected: string; refunded: string; net_collected: string; outstanding: string; refund_obligation: string };
+type Simulation = {
+    position: Position;
+    returned: { sales_order_line_id: number; article: string; quantity: string; value: string }[];
+    replacement: { product_variant_id: number; article: string; quantity: string; value: string }[];
+    returned_total: string;
+    replacement_total: string;
+    difference: string;
+    projected_net_commercial: string;
+    projected_outstanding: string;
+    projected_refund_obligation: string;
+};
 type Props = {
     order: {
         id: number;
@@ -45,15 +58,81 @@ type Props = {
     };
     lines: ReturnLine[];
     canOverride: boolean;
+    position: Position | null;
+    simulateUrl: string | null;
     searchUrl: string;
     submitUrl: string;
 };
+
+const D = (value: string) => Number(value);
+
+/** Projected (not yet recorded) financial consequences of the selected exchange, built by the server. */
+function SimulationPanel({ position, sim, state, error, currency }: { position: Position; sim: Simulation | null; state: 'idle' | 'loading' | 'error'; error: string | null; currency: string }) {
+    const { t } = useI18n();
+    const money = (value: string) => <span dir="ltr">{formatMoney(value, currency)}</span>;
+    const row = (label: string, value: string, strong = false) => (
+        <div className="flex items-baseline justify-between gap-3 py-1">
+            <dt className="text-sm text-ink-muted">{label}</dt>
+            <dd className={strong ? 'text-base font-bold text-ink' : 'text-sm font-semibold text-ink'}>{money(value)}</dd>
+        </div>
+    );
+    return (
+        <div className="mt-3 grid gap-4 lg:grid-cols-2" data-testid="exchange-simulation">
+            <section aria-labelledby="sim-current" className="rounded-card border border-line p-4">
+                <h3 id="sim-current" className="text-sm font-semibold text-ink">{t('exchanges.sim.current')}</h3>
+                <p className="text-xs text-ink-muted">{t('exchanges.sim.currentHelp')}</p>
+                <dl className="mt-2 divide-y divide-line">
+                    {row(t('orders.show.recapNetCommercial'), position.net_commercial)}
+                    {row(t('orders.show.recapCollected'), position.collected)}
+                    {row(t('orders.show.recapRefunded'), position.refunded)}
+                    {row(t('orders.show.recapNetCollected'), position.net_collected)}
+                    {row(t('exchanges.sim.outstanding'), position.outstanding)}
+                    {row(t('orders.show.recapRefundObligation'), position.refund_obligation)}
+                </dl>
+            </section>
+            <section aria-labelledby="sim-projected" aria-live="polite" className="rounded-card border border-dashed border-primary/50 bg-raised/40 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 id="sim-projected" className="text-sm font-semibold text-ink">{t('exchanges.sim.projected')}</h3>
+                    <span className="rounded-full bg-warning-soft px-2.5 py-0.5 text-xs font-medium text-warning">{t('exchanges.sim.notRecorded')}</span>
+                </div>
+                {state === 'loading' && <p className="mt-2 text-sm text-ink-muted">{t('exchanges.sim.loading')}</p>}
+                {state === 'error' && error && <p role="alert" className="mt-2 rounded-field bg-danger-soft px-3 py-2 text-sm text-danger">{error}</p>}
+                {!sim && state === 'idle' && <p className="mt-2 text-sm text-ink-muted">{t('exchanges.sim.empty')}</p>}
+                {sim && (
+                    <>
+                        <div className="mt-2 grid gap-3 sm:grid-cols-2">
+                            <div>
+                                <p className="text-xs font-medium text-ink-muted">{t('exchanges.returnedProducts')}</p>
+                                <ul className="text-sm">{sim.returned.map((item) => <li key={item.sales_order_line_id} className="flex justify-between gap-2"><span dir="auto">{item.article} <span dir="ltr">× {formatQuantity(item.quantity)}</span></span>{money(item.value)}</li>)}</ul>
+                            </div>
+                            <div>
+                                <p className="text-xs font-medium text-ink-muted">{t('exchanges.replacementProducts')}</p>
+                                <ul className="text-sm">{sim.replacement.map((item) => <li key={item.product_variant_id} className="flex justify-between gap-2"><span dir="auto">{item.article} <span dir="ltr">× {formatQuantity(item.quantity)}</span></span>{money(item.value)}</li>)}</ul>
+                            </div>
+                        </div>
+                        <dl className="mt-2 divide-y divide-line">
+                            {row(t('exchanges.returnedValue'), sim.returned_total)}
+                            {row(t('exchanges.sim.replacementValue'), sim.replacement_total)}
+                            {row(D(sim.difference) < 0 ? t('exchanges.sim.differenceNegative') : t('exchanges.priceDifference'), sim.difference, true)}
+                            {row(t('exchanges.sim.projectedNet'), sim.projected_net_commercial)}
+                            {row(t('exchanges.sim.projectedOutstanding'), sim.projected_outstanding, true)}
+                            {row(t('exchanges.sim.projectedRefund'), sim.projected_refund_obligation)}
+                        </dl>
+                        <p className="mt-2 text-xs text-ink-muted">{t('exchanges.sim.disclaimer')}</p>
+                    </>
+                )}
+            </section>
+        </div>
+    );
+}
 
 export default function CreateExchange({
     order,
     policy,
     lines,
     canOverride,
+    position,
+    simulateUrl,
     searchUrl,
     submitUrl,
 }: Props) {
@@ -64,6 +143,9 @@ export default function CreateExchange({
     const [results, setResults] = useState<Variant[]>([]);
     const [cart, setCart] = useState<(Variant & { quantity: string })[]>([]);
     const [searching, setSearching] = useState(false);
+    const [sim, setSim] = useState<Simulation | null>(null);
+    const [simState, setSimState] = useState<'idle' | 'loading' | 'error'>('idle');
+    const [simError, setSimError] = useState<string | null>(null);
     const form = useForm({
         client_operation_id: newOperationId(),
         reason: "",
@@ -110,6 +192,43 @@ export default function CreateExchange({
         return () => controller.abort();
     }, [debounced, searchUrl]);
 
+    // Server-side simulation (authoritative amounts, nothing is written). Debounced on every change.
+    const returnedPayload = lines.filter((line) => Number(returnQty[line.id] || 0) > 0).map((line) => ({ sales_order_line_id: line.id, quantity: returnQty[line.id] }));
+    const replacementPayload = cart.filter((line) => Number(line.quantity || 0) > 0).map((line) => ({ product_variant_id: line.id, quantity: line.quantity }));
+    const simKey = JSON.stringify([returnedPayload, replacementPayload]);
+    useEffect(() => {
+        if (!simulateUrl) return;
+        if (returnedPayload.length === 0 && replacementPayload.length === 0) {
+            setSim(null);
+            setSimState('idle');
+            setSimError(null);
+            return;
+        }
+        const controller = new AbortController();
+        setSimState('loading');
+        const timer = window.setTimeout(() => {
+            axios
+                .post(simulateUrl, { returned_items: returnedPayload, replacement_items: replacementPayload }, { signal: controller.signal })
+                .then(({ data }) => {
+                    setSim(data.data);
+                    setSimError(null);
+                    setSimState('idle');
+                })
+                .catch((error) => {
+                    if (controller.signal.aborted) return;
+                    const errors = error?.response?.data?.errors;
+                    setSim(null);
+                    setSimError((errors ? (Object.values(errors).flat()[0] as string) : null) ?? error?.response?.data?.message ?? t('exchanges.sim.error'));
+                    setSimState('error');
+                });
+        }, 250);
+        return () => {
+            window.clearTimeout(timer);
+            controller.abort();
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [simKey, simulateUrl]);
+
     const returnedTotal = lines.reduce(
         (sum, line) =>
             sum +
@@ -146,6 +265,8 @@ export default function CreateExchange({
                 product_variant_id: line.id,
                 quantity: line.quantity,
             })),
+            // The server recomputes the figures and refuses the exchange if they differ from what was simulated.
+            ...(sim ? { expected_difference: sim.difference } : {}),
         }));
         form.post(submitUrl);
     };
@@ -363,42 +484,46 @@ export default function CreateExchange({
                     <h2 className="font-semibold text-ink">
                         3 — {t("exchanges.summary")}
                     </h2>
+                    {simulateUrl && position ? (
+                        <SimulationPanel position={position} sim={sim} state={simState} error={simError} currency={order.currency_code} />
+                    ) : (
                     <dl className="mt-3 grid gap-3 sm:grid-cols-3">
-                        <div>
-                            <dt className="text-sm text-ink-muted">
-                                {t("exchanges.returnedValue")}
-                            </dt>
-                            <dd className="font-semibold">
-                                {formatMoney(
-                                    returnedTotal,
-                                    order.currency_code,
-                                )}
-                            </dd>
-                        </div>
-                        <div>
-                            <dt className="text-sm text-ink-muted">
-                                {t("exchanges.newItems")}
-                            </dt>
-                            <dd className="font-semibold">
-                                {formatMoney(newTotal, order.currency_code)}
-                            </dd>
-                        </div>
-                        <div>
-                            <dt className="text-sm text-ink-muted">
-                                {difference > 0
-                                    ? t("exchanges.differenceDue")
-                                    : difference < 0
-                                      ? t("exchanges.toRefund")
-                                      : t("exchanges.balance")}
-                            </dt>
-                            <dd className="text-lg font-bold text-primary">
-                                {formatMoney(
-                                    Math.abs(difference),
-                                    order.currency_code,
-                                )}
-                            </dd>
-                        </div>
-                    </dl>
+                            <div>
+                                <dt className="text-sm text-ink-muted">
+                                    {t("exchanges.returnedValue")}
+                                </dt>
+                                <dd className="font-semibold">
+                                    {formatMoney(
+                                        returnedTotal,
+                                        order.currency_code,
+                                    )}
+                                </dd>
+                            </div>
+                            <div>
+                                <dt className="text-sm text-ink-muted">
+                                    {t("exchanges.newItems")}
+                                </dt>
+                                <dd className="font-semibold">
+                                    {formatMoney(newTotal, order.currency_code)}
+                                </dd>
+                            </div>
+                            <div>
+                                <dt className="text-sm text-ink-muted">
+                                    {difference > 0
+                                        ? t("exchanges.differenceDue")
+                                        : difference < 0
+                                          ? t("exchanges.toRefund")
+                                          : t("exchanges.balance")}
+                                </dt>
+                                <dd className="text-lg font-bold text-primary">
+                                    {formatMoney(
+                                        Math.abs(difference),
+                                        order.currency_code,
+                                    )}
+                                </dd>
+                            </div>
+                        </dl>
+                        )}
                     <div className="mt-4 grid gap-3 sm:grid-cols-2">
                         <label className="text-sm text-ink-muted">
                             {t("returns.reason")}
@@ -480,7 +605,8 @@ export default function CreateExchange({
                             disabled={
                                 returnedTotal <= 0 ||
                                 newTotal <= 0 ||
-                                !policy.enabled
+                                !policy.enabled ||
+                                (!!simulateUrl && (simState !== 'idle' || sim === null))
                             }
                             loading={form.processing}
                             onClick={submit}

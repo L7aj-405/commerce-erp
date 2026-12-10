@@ -132,11 +132,22 @@ class FinanceMonthlySituationService
      */
     public function breakdown(Organization $organization, FinancePeriod $period, ?Store $store): array
     {
+        $records = [];
+        foreach (CurrencyTotals::of($organization, CurrencyTotals::SUPPLIER) as $currency) {
+            $records[$currency] = $this->breakdownOf($organization, $period, $store, $currency);
+        }
+
+        return CurrencyTotals::collapse($records);
+    }
+
+    private function breakdownOf(Organization $organization, FinancePeriod $period, ?Store $store, string $currency): array
+    {
         $start = $period->start->toDateString();
         $end = $period->end->toDateString();
         $bucket = fn (string $condition, array $bindings): object => FinanceObligation::query()->withoutGlobalScopes()
             ->where('organization_id', $organization->getKey())
             ->whereNull('cancelled_at')
+            ->where('currency_code', $currency)
             ->when($store, fn (Builder $query) => $query->where('store_id', $store->getKey()))
             ->whereRaw($condition, $bindings)
             ->selectRaw('COALESCE(SUM(planned_amount), 0) as planned')
@@ -165,11 +176,22 @@ class FinanceMonthlySituationService
         return ['planned' => $planned, 'paid' => $paid, 'remaining' => Decimal::subtract($planned, $paid), 'count' => (int) $row->aggregate_count];
     }
 
-    /** @return array<string, string|int> */
+    /** @return array<string, mixed> amounts presented per currency (CurrencyTotals), counts added */
     public function kpis(Organization $organization, FinancePeriod $period, ?Store $store): array
+    {
+        $records = [];
+        foreach (CurrencyTotals::of($organization, CurrencyTotals::SUPPLIER) as $currency) {
+            $records[$currency] = $this->kpisOf($organization, $period, $store, $currency);
+        }
+
+        return CurrencyTotals::collapse($records);
+    }
+
+    private function kpisOf(Organization $organization, FinancePeriod $period, ?Store $store, string $currency): array
     {
         $scope = fn () => FinanceObligation::query()
             ->where('organization_id', $organization->getKey())
+            ->where('currency_code', $currency)
             ->when($store, fn (Builder $query) => $query->where('store_id', $store->getKey()));
         $selected = $scope()->whereBetween('due_date', [$period->start->toDateString(), $period->end->toDateString()]);
         $totals = (clone $selected)->whereNull('cancelled_at')->selectRaw('COALESCE(SUM(planned_amount), 0) as planned')->selectRaw('COALESCE(SUM('.self::PAID_SQL.'), 0) as paid')->first();
@@ -204,15 +226,61 @@ class FinanceMonthlySituationService
             ->whereDate('due_date', '<=', $period->end->toDateString())
             ->when($store, fn (Builder $query) => $query->where('store_id', $store->getKey()))
             ->whereRaw(self::PAID_SQL.' < planned_amount')
-            ->groupBy('category')
-            ->select('category')
+            ->groupBy('category', 'currency_code')
+            ->select('category', 'currency_code')
             ->selectRaw('SUM(planned_amount - '.self::PAID_SQL.') as amount')
             ->orderByDesc('amount')->get()
             ->map(fn ($row) => [
                 'category' => (string) $row->getRawOriginal('category'),
                 'label' => FinanceObligationCategory::from((string) $row->getRawOriginal('category'))->label(),
+                'currency_code' => (string) $row->currency_code,
                 'amount' => Decimal::normalize((string) $row->amount),
             ])->all();
+    }
+
+    /**
+     * GF correction: what is still unpaid on NON-cancelled obligations, whatever their due date, split by WHO it is owed to
+     * (`suppliers` = category « supplier », which includes every supplier-invoice installment; `charges` = every other category) and
+     * by WHEN it falls due, relative to the selected month M:
+     *   overdue      due before the cut-off (today, or the end of a past month) — contractual, never moved by a promise;
+     *   this_month   due from the cut-off to the end of M;
+     *   next_month   due inside M+1;
+     *   later        due after M+1.
+     * total = overdue + this_month + next_month + later, so the four buckets always reconcile to the headline. One obligation sits in
+     * exactly one bucket (installments ARE obligations: nothing is counted twice). Per currency, never converted.
+     *
+     * @return array{suppliers: array<string,array<string,string>>, charges: array<string,array<string,string>>}
+     */
+    public function debtByDueDate(Organization $organization, FinancePeriod $period, ?Store $store): array
+    {
+        $cutoff = $this->cutoff($organization, $period)->toDateString();
+        $end = $period->end->toDateString();
+        $nextEnd = $period->end->copy()->addMonthNoOverflow()->endOfMonth()->toDateString();
+        $left = 'finance_obligations.planned_amount - '.self::PAID_SQL;
+        $rows = FinanceObligation::query()->withoutGlobalScopes()
+            ->where('finance_obligations.organization_id', $organization->getKey())->whereNull('finance_obligations.cancelled_at')
+            ->when($store, fn (Builder $query) => $query->where('finance_obligations.store_id', $store->getKey()))
+            ->whereRaw(self::PAID_SQL.' < finance_obligations.planned_amount')
+            ->groupBy('finance_obligations.currency_code')->groupByRaw("CASE WHEN finance_obligations.category = 'supplier' THEN 1 ELSE 0 END")
+            ->selectRaw('finance_obligations.currency_code as currency_code')
+            ->selectRaw("CASE WHEN finance_obligations.category = 'supplier' THEN 1 ELSE 0 END as is_supplier")
+            ->selectRaw("COALESCE(SUM({$left}),0) as total")
+            ->selectRaw("COALESCE(SUM(CASE WHEN DATE(finance_obligations.due_date) < ? THEN {$left} ELSE 0 END),0) as overdue", [$cutoff])
+            ->selectRaw("COALESCE(SUM(CASE WHEN DATE(finance_obligations.due_date) >= ? AND DATE(finance_obligations.due_date) <= ? THEN {$left} ELSE 0 END),0) as this_month", [$cutoff, $end])
+            ->selectRaw("COALESCE(SUM(CASE WHEN DATE(finance_obligations.due_date) > ? AND DATE(finance_obligations.due_date) <= ? THEN {$left} ELSE 0 END),0) as next_month", [$end, $nextEnd])
+            ->selectRaw("COALESCE(SUM(CASE WHEN DATE(finance_obligations.due_date) > ? THEN {$left} ELSE 0 END),0) as later", [$nextEnd])
+            ->get();
+
+        $out = ['suppliers' => [], 'charges' => []];
+        foreach ($rows as $row) {
+            $out[(int) $row->is_supplier === 1 ? 'suppliers' : 'charges'][(string) $row->currency_code] = [
+                'total' => Decimal::normalize((string) $row->total), 'overdue' => Decimal::normalize((string) $row->overdue),
+                'this_month' => Decimal::normalize((string) $row->this_month), 'next_month' => Decimal::normalize((string) $row->next_month),
+                'later' => Decimal::normalize((string) $row->later),
+            ];
+        }
+
+        return $out;
     }
 
     /** @return array<int,array<string,mixed>> */
@@ -233,7 +301,8 @@ class FinanceMonthlySituationService
                         ->whereNull('finance_obligations.cancelled_at')
                         ->whereRaw(self::PAID_SQL.' < finance_obligations.planned_amount'));
             })
-            ->groupBy(['finance_obligations.supplier_id', 'finance_obligations.beneficiary_name', 'suppliers.name'])
+            ->groupBy(['finance_obligations.supplier_id', 'finance_obligations.beneficiary_name', 'suppliers.name', 'finance_obligations.currency_code'])
+            ->selectRaw('finance_obligations.currency_code as currency_code')
             ->selectRaw("COALESCE(suppliers.name, finance_obligations.beneficiary_name, '—') as beneficiary")
             ->selectRaw('COALESCE(SUM(CASE WHEN finance_obligations.cancelled_at IS NULL THEN finance_obligations.planned_amount ELSE 0 END),0) as planned')
             ->selectRaw('COALESCE(SUM(CASE WHEN finance_obligations.cancelled_at IS NULL THEN '.self::PAID_SQL.' ELSE 0 END),0) as paid')
@@ -247,6 +316,7 @@ class FinanceMonthlySituationService
 
         return $query->map(fn ($row) => [
             'beneficiary' => $row->beneficiary,
+            'currency_code' => (string) $row->currency_code,
             'planned' => Decimal::normalize((string) $row->planned), 'paid' => Decimal::normalize((string) $row->paid),
             'remaining' => Decimal::normalize((string) $row->remaining), 'overdue' => Decimal::normalize((string) $row->overdue),
             'committed' => Decimal::normalize((string) $row->committed), 'next_due_date' => $row->next_due_date ? substr((string) $row->next_due_date, 0, 10) : null,
@@ -377,6 +447,6 @@ class FinanceMonthlySituationService
         return ['id' => $row->id, 'due_date' => $row->due_date->toDateString(), 'number' => $row->obligation_number, 'label' => $row->label,
             'category' => $row->category->label(), 'beneficiary' => $row->supplier?->name ?: $row->beneficiary_name ?: '—',
             'supplier_id' => $row->supplier_id, 'reference' => $row->reference, 'planned' => $planned, 'paid' => $paid,
-            'remaining' => $remaining, 'status' => $status, 'store' => $row->store?->name ?? 'Organisation entière'];
+            'remaining' => $remaining, 'status' => $status, 'store' => $row->store?->name ?? 'Organisation entière', 'currency_code' => $row->currency_code];
     }
 }

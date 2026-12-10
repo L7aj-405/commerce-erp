@@ -64,10 +64,49 @@ final class CustomerReminderTemplates
         abort_if($template === null, 404);
         $replace = [];
         foreach (self::PLACEHOLDERS as $name) {
-            $replace['{'.$name.'}'] = (string) ($vars[$name] ?? '—');
+            $replace['{'.$name.'}'] = $this->display($name, $vars[$name] ?? null);
         }
 
         return strtr($template[$language], $replace);
+    }
+
+    /**
+     * UX-22 (UX-43): what a customer reads. Amounts are never printed raw (4299.0000): thousands separated by a no-break space, two
+     * decimals, decimal comma; MAD reads « DH » like everywhere in the app; dates are dd/mm/yyyy. Digits stay Latin in both languages so
+     * a copied message looks the same in French and Arabic. Rendering only: the stored values are untouched.
+     */
+    public static function formatAmount(string $value): string
+    {
+        if (! preg_match('/^-?\d+(\.\d+)?$/', $value)) {
+            return $value;
+        }
+
+        // Half-up to two decimals on the decimal string itself: no float ever touches the amount.
+        [$whole, $cents] = explode('.', bcadd(ltrim($value, '-'), '0.005', 2));
+        $grouped = implode("\u{00A0}", array_reverse(array_map('strrev', str_split(strrev($whole), 3))));
+        $sign = str_starts_with($value, '-') && ($whole !== '0' || $cents !== '00') ? '-' : '';
+
+        return $sign.$grouped.','.$cents;
+    }
+
+    public static function formatDate(string $value): string
+    {
+        return preg_match('/^(\d{4})-(\d{2})-(\d{2})/', $value, $m) ? "{$m[3]}/{$m[2]}/{$m[1]}" : $value;
+    }
+
+    private function display(string $name, mixed $value): string
+    {
+        if ($value === null || $value === '') {
+            return '—';
+        }
+        $text = (string) $value;
+
+        return match ($name) {
+            'amount' => self::formatAmount($text),
+            'due_date' => self::formatDate($text),
+            'currency' => $text === 'MAD' ? 'DH' : $text,
+            default => $text,
+        };
     }
 
     /** Persist the wording of one template (both languages); the caller authorizes and audits. @return array<string,mixed> the stored overrides */

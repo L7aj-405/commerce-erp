@@ -393,6 +393,12 @@ jobs:
       - name: Race - reserved-balance reconciliation against reserve, release and consume
         run: php tests/Concurrency/reserved_balance_reconciliation_race.php --rounds=3 --database=commerce_erp_race_test
 
+      - name: Race - concurrent drafting and issuance of one order's invoice (FC-03.3)
+        run: php tests/Concurrency/invoice_issuance_race.php --sessions=6 --rounds=3 --database=commerce_erp_race_test
+
+      - name: Race - return reception vs invoicing, fulfilment, return refunds, POS complements vs payments and credit limit (FC-03.3-R)
+        run: php tests/Concurrency/financial_integrity_race.php --sessions=6 --rounds=3 --database=commerce_erp_race_test
+
   frontend:
     name: Frontend (typecheck and production build)
     runs-on: ubuntu-24.04

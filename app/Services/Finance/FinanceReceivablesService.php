@@ -14,6 +14,7 @@ use App\Support\Money;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\LazyCollection;
 
@@ -34,7 +35,7 @@ class FinanceReceivablesService
     /** "No date bound" for customerPositionAsOf(): far enough to include any dated document, safe for +1 day maths. */
     private const OPEN_ENDED_AS_OF = '2999-12-31';
 
-    public function __construct(private readonly SalesOrderPaymentCalculator $payments) {}
+    public function __construct(private readonly SalesOrderPaymentCalculator $payments, private readonly ObligationDueDates $dueDates) {}
 
     /*
     |--------------------------------------------------------------------------
@@ -67,6 +68,12 @@ class FinanceReceivablesService
     | They legitimately differ: an unpaid confirmed order without an invoice
     | is exposure but not invoice debt; payments recorded before the invoice
     | is issued are "unapplied" (unappliedPaymentsTotal()).
+    |
+    | 3. COVERAGE of an INVOICED order (FC033-D02): the part of the order its
+    |    effective issued invoice does not cover (a POS complement added after
+    |    it, or an upward commercial revision not yet re-invoiced) is still
+    |    owed. uncoveredInvoicedQuery() is the ONE rule for it; customer
+    |    positions state it as "unbilled", next to the invoice receivable.
     */
 
     /**
@@ -76,7 +83,7 @@ class FinanceReceivablesService
      *
      * @return array{total: string, orders: LengthAwarePaginator, status_counts: array{unpaid:int,partially_paid:int}, status_amounts: array{unpaid:string,partially_paid:string}}
      */
-    public function salesOrderReceivablesAsOf(Organization $organization, Carbon $asOf, ?Store $store, int $perPage = 30): array
+    public function salesOrderReceivablesAsOf(Organization $organization, Carbon $asOf, ?Store $store, int $perPage = 30, ?Carbon $overdueBasis = null): array
     {
         $summary = $this->orderExposureSummaryAsOf($organization, $asOf, $store);
 
@@ -85,7 +92,8 @@ class FinanceReceivablesService
             ->orderBy('sales_orders.id')
             ->paginate($perPage)
             ->withQueryString();
-        $page->setCollection($page->getCollection()->map(fn (SalesOrder $order) => $this->exposureRow($order)));
+        $parts = $this->dueDates->parts((int) $organization->getKey(), $page->getCollection()->modelKeys());
+        $page->setCollection($page->getCollection()->map(fn (SalesOrder $order) => $this->exposureRow($order, $parts[(int) $order->getKey()] ?? [], $overdueBasis)));
 
         return [
             'total' => $summary['total'],
@@ -96,33 +104,14 @@ class FinanceReceivablesService
     }
 
     /**
-     * Confirmed orders with a payable balance and NO issued/superseded invoice (the commercial exposure, disjoint from the
-     * invoice receivable), paginated, oldest due date first (undated last).
-     *
-     * @return LengthAwarePaginator<int, array<string,mixed>>
-     */
-    public function unbilledOrdersAsOf(Organization $organization, Carbon $asOf, ?Store $store, int $perPage = 30): LengthAwarePaginator
-    {
-        $organizationId = (int) $organization->getKey();
-        $page = $this->orderExposureQuery($organization, $asOf, $store)
-            ->whereNotExists(fn ($bill) => $bill->selectRaw('1')->from('invoices as bill')
-                ->whereColumn('bill.sales_order_id', 'sales_orders.id')->where('bill.organization_id', $organizationId)
-                ->whereIn('bill.status', [InvoiceStatus::Issued->value, InvoiceStatus::Superseded->value]))
-            ->orderByRaw('CASE WHEN sales_orders.due_date IS NULL THEN 1 ELSE 0 END')->orderBy('sales_orders.due_date')->orderBy('sales_orders.id')
-            ->paginate($perPage)->withQueryString();
-        $page->setCollection($page->getCollection()->map(fn (SalesOrder $order) => $this->exposureRow($order)));
-
-        return $page;
-    }
-
-    /**
      * Order exposure totals only (dashboards): one aggregate query.
      *
      * @return array{total: string, status_counts: array{unpaid:int,partially_paid:int}, status_amounts: array{unpaid:string,partially_paid:string}}
      */
-    public function orderExposureSummaryAsOf(Organization $organization, Carbon $asOf, ?Store $store): array
+    public function orderExposureSummaryAsOf(Organization $organization, Carbon $asOf, ?Store $store, ?string $currency = null): array
     {
-        $row = DB::query()->fromSub($this->orderExposureQuery($organization, $asOf, $store)->toBase(), 'exposure')
+        $orders = $this->orderExposureQuery($organization, $asOf, $store)->when($currency, fn ($query) => $query->where('sales_orders.currency_code', $currency));
+        $row = DB::query()->fromSub($orders->toBase(), 'exposure')
             ->selectRaw('COALESCE(SUM(outstanding_raw), 0) as total')
             ->selectRaw('SUM(CASE WHEN net_paid_raw = 0 THEN 1 ELSE 0 END) as unpaid_count')
             ->selectRaw('SUM(CASE WHEN net_paid_raw <> 0 THEN 1 ELSE 0 END) as partial_count')
@@ -140,6 +129,17 @@ class FinanceReceivablesService
         ];
     }
 
+    /** UX-R11: orderExposureSummaryAsOf() per currency (amounts presented by CurrencyTotals, counts added). */
+    public function orderExposureByCurrencyAsOf(Organization $organization, Carbon $asOf, ?Store $store): array
+    {
+        $records = [];
+        foreach (CurrencyTotals::of($organization) as $currency) {
+            $records[$currency] = $this->orderExposureSummaryAsOf($organization, $asOf, $store, $currency);
+        }
+
+        return CurrencyTotals::collapse($records);
+    }
+
     /**
      * Confirmed orders with a payable order exposure as of a date, with their
      * aggregated components (collected_amount, refunded_amount,
@@ -149,6 +149,20 @@ class FinanceReceivablesService
      * @return Builder<SalesOrder>
      */
     public function orderExposureQuery(Organization $organization, Carbon $asOf, ?Store $store)
+    {
+        return $this->orderLedgerQuery($organization, $asOf, $store)
+            ->whereDate('sales_orders.sale_date', '<=', $asOf->toDateString())
+            ->whereRaw("({$this->outstandingSql()}) >= (".Money::payableThresholdSql('sales_orders.currency_code').')');
+    }
+
+    /**
+     * Every confirmed Production order with the same aggregated components and derived columns as orderExposureQuery(),
+     * WITHOUT its payable-balance condition (settled orders included) and without a sale-date bound. This is an
+     * operational selection, never a receivable: a debt figure must come from orderExposureQuery().
+     *
+     * @return Builder<SalesOrder>
+     */
+    public function orderLedgerQuery(Organization $organization, Carbon $asOf, ?Store $store)
     {
         $organizationId = (int) $organization->getKey();
         $date = $asOf->toDateString();
@@ -190,13 +204,12 @@ class FinanceReceivablesService
             ->leftJoinSub($returns, 'exp_returns', 'exp_returns.sales_order_id', '=', 'sales_orders.id')
             ->where('sales_orders.organization_id', $organizationId)
             ->where('sales_orders.status', SalesOrderStatus::Confirmed->value)
-            ->whereDate('sales_orders.sale_date', '<=', $date)
             ->when($store, fn ($query) => $query->where('sales_orders.store_id', $store->getKey()))
-            ->whereRaw("({$outstanding}) >= (".Money::payableThresholdSql('sales_orders.currency_code').')')
             ->select([
                 'sales_orders.id', 'sales_orders.organization_id', 'sales_orders.store_id', 'sales_orders.order_number',
                 'sales_orders.sale_date', 'sales_orders.customer_name', 'sales_orders.customer_company',
                 'sales_orders.customer_id', 'sales_orders.total_incl_tax', 'sales_orders.currency_code', 'sales_orders.status', 'sales_orders.due_date',
+                'sales_orders.current_revision_id',
             ])
             ->selectRaw('COALESCE(exp_collections.collected_amount, 0) as collected_amount')
             ->selectRaw('COALESCE(exp_refunds.refunded_amount, 0) as refunded_amount')
@@ -204,6 +217,186 @@ class FinanceReceivablesService
             ->selectRaw('exp_collections.last_payment_date as last_payment_date')
             ->selectRaw("({$outstanding}) as outstanding_raw")
             ->selectRaw("({$netPaid}) as net_paid_raw");
+    }
+
+    /**
+     * FC033-D02 — confirmed orders whose effective ISSUED invoice does not cover everything they owe, one row per order.
+     *
+     *   billed     = issued invoice TTC − issued credit notes of the order
+     *   commercial = max(order TTC − received returns, 0)
+     *   gap        = max(commercial − billed, 0)
+     *   uncovered  = the POS complement lines (net of their received returns) that no line of the effective invoice
+     *                references, never more than `gap`; the whole `gap` when a commercial revision completed after
+     *                that invoice replaced its lines.
+     *
+     * Coverage is read from persisted relations (invoice line -> order line, order line -> addendum, invoice ->
+     * revision). An invoice whose total differs from the order for any other reason stays authoritative: no amount is
+     * inferred from a bare "order total − invoice total". Money kept on the order pays the invoice first, then the
+     * uncovered part:
+     *
+     *   unbilled_raw = max(billed + uncovered − paid, 0) − max(billed − paid, 0)   still to collect, not invoiced
+     *   absorbed_raw = min(max(paid − billed, 0), uncovered)                        paid for the uncovered part, so NOT
+     *                                                                               money owed back to the customer
+     */
+    public function uncoveredInvoicedQuery(Organization $organization, Carbon $asOf, ?Store $store): \Illuminate\Database\Query\Builder
+    {
+        $organizationId = (int) $organization->getKey();
+        $date = $asOf->toDateString();
+
+        $returnedLines = DB::table('customer_return_lines as rl')
+            ->join('customer_returns as r', fn ($join) => $join->on('r.id', '=', 'rl.customer_return_id')->on('r.organization_id', '=', 'rl.organization_id'))
+            ->where('rl.organization_id', $organizationId)->whereNull('r.sandbox_id')->where('r.status', 'received')
+            ->where('r.received_at', '<', SalesOrderPaymentCalculator::endOfLocalDayUtc($organizationId, $asOf))
+            ->groupBy('rl.sales_order_line_id')
+            ->select('rl.sales_order_line_id')->selectRaw('SUM(rl.total_incl_tax) as returned_amount');
+        $complements = DB::table('sales_order_lines as l')
+            ->leftJoinSub($returnedLines, 'lr', 'lr.sales_order_line_id', '=', 'l.id')
+            ->where('l.organization_id', $organizationId)->whereNotNull('l.sales_order_addendum_id')
+            ->whereNotExists(fn ($covered) => $covered->selectRaw('1')->from('invoice_lines as il')
+                ->join('invoices as ci', fn ($join) => $join->on('ci.id', '=', 'il.invoice_id')->on('ci.organization_id', '=', 'il.organization_id'))
+                ->whereColumn('il.sales_order_line_id', 'l.id')->whereColumn('il.organization_id', 'l.organization_id')
+                ->whereNull('ci.sandbox_id')->where('ci.status', InvoiceStatus::Issued->value)->whereDate('ci.invoice_date', '<=', $date))
+            ->groupBy('l.sales_order_id')
+            ->select('l.sales_order_id')->selectRaw('SUM(l.total_incl_tax - COALESCE(lr.returned_amount, 0)) as complement_amount');
+
+        $commercial = 'CASE WHEN led.total_incl_tax - led.returned_amount > 0 THEN led.total_incl_tax - led.returned_amount ELSE 0 END';
+        $orders = DB::query()->fromSub($this->orderLedgerQuery($organization, $asOf, null)->toBase(), 'led')
+            ->join('invoices as eff', fn ($join) => $join->on('eff.sales_order_id', '=', 'led.id')->on('eff.organization_id', '=', 'led.organization_id'))
+            ->leftJoinSub($this->creditedQuery($organization, $asOf), 'credits', 'credits.sales_order_id', '=', 'led.id')
+            ->leftJoinSub($complements, 'complements', 'complements.sales_order_id', '=', 'led.id')
+            ->leftJoinSub($this->pendingCreditQuery($organization, $asOf), 'pending', 'pending.sales_order_id', '=', 'led.id')
+            ->whereNull('eff.sandbox_id')->where('eff.status', InvoiceStatus::Issued->value)->whereDate('eff.invoice_date', '<=', $date)
+            // Only an order with a complement or a commercial revision can have an uncovered part.
+            ->where(fn ($candidate) => $candidate->whereNotNull('led.current_revision_id')
+                ->orWhereExists(fn ($line) => $line->selectRaw('1')->from('sales_order_lines as al')
+                    ->whereColumn('al.sales_order_id', 'led.id')->whereColumn('al.organization_id', 'led.organization_id')
+                    ->whereNotNull('al.sales_order_addendum_id')))
+            ->when($store, fn ($query) => $query->where('eff.store_id', $store->getKey()))
+            ->select(['led.id as sales_order_id', 'led.order_number', 'led.due_date', 'eff.customer_id', 'eff.store_id', 'eff.currency_code', 'eff.id as invoice_id', 'eff.invoice_number'])
+            ->selectRaw('led.net_paid_raw as paid_raw')
+            ->selectRaw('eff.total_incl_tax - COALESCE(credits.credited_amount, 0) - COALESCE(pending.pending_amount, 0) as billed_raw')
+            ->selectRaw("ROUND(({$commercial}) - (eff.total_incl_tax - COALESCE(credits.credited_amount, 0) - COALESCE(pending.pending_amount, 0)), 4) as gap_raw")
+            ->selectRaw('ROUND(COALESCE(complements.complement_amount, 0), 4) as complement_raw')
+            ->selectRaw('CASE WHEN led.current_revision_id IS NOT NULL AND (eff.sales_order_revision_id IS NULL OR eff.sales_order_revision_id <> led.current_revision_id) THEN 1 ELSE 0 END as stale_revision');
+
+        $uncovered = DB::query()->fromSub($orders, 'o')->select('o.*')
+            ->selectRaw('CASE WHEN o.gap_raw <= 0 THEN 0 WHEN o.stale_revision = 1 THEN o.gap_raw WHEN o.complement_raw < o.gap_raw THEN o.complement_raw ELSE o.gap_raw END as uncovered_raw');
+        $over = 'ROUND(c.paid_raw - c.billed_raw, 4)';
+        $due = 'ROUND(c.billed_raw + c.uncovered_raw - c.paid_raw, 4)';
+        $invoiceDue = 'ROUND(c.billed_raw - c.paid_raw, 4)';
+        $amounts = DB::query()->fromSub($uncovered, 'c')->where('c.uncovered_raw', '>', 0)
+            ->select(['c.sales_order_id', 'c.order_number', 'c.due_date', 'c.customer_id', 'c.store_id', 'c.currency_code', 'c.invoice_id', 'c.invoice_number', 'c.stale_revision'])
+            ->selectRaw('ROUND(c.uncovered_raw, 4) as uncovered_raw')
+            ->selectRaw("ROUND((CASE WHEN {$due} > 0 THEN {$due} ELSE 0 END) - (CASE WHEN {$invoiceDue} > 0 THEN {$invoiceDue} ELSE 0 END), 4) as unbilled_raw")
+            ->selectRaw("ROUND(CASE WHEN {$over} <= 0 THEN 0 WHEN {$over} < c.uncovered_raw THEN {$over} ELSE c.uncovered_raw END, 4) as absorbed_raw");
+
+        return DB::query()->fromSub($amounts, 'coverage');
+    }
+
+    /**
+     * O3 — confirmed orders WITHOUT any issued/superseded invoice on which more money is retained than the order is
+     * worth after received returns (or a downward revision): owed back to the customer before any invoice exists.
+     * `excess_raw` = (collections − refunds) − max(order TTC − received returns, 0). Only money allocated to the order
+     * counts: an unallocated advance is not a refund obligation. Invoiced orders are covered by their documents
+     * (over-collection above the invoice), so an order is never in both sources.
+     */
+    public function uninvoicedExcessQuery(Organization $organization, Carbon $asOf, ?Store $store): \Illuminate\Database\Query\Builder
+    {
+        $organizationId = (int) $organization->getKey();
+        $orders = $this->orderLedgerQuery($organization, $asOf, $store)
+            ->whereDate('sales_orders.sale_date', '<=', $asOf->toDateString())
+            ->whereNotExists(fn ($bill) => $bill->selectRaw('1')->from('invoices as bill')
+                ->whereColumn('bill.sales_order_id', 'sales_orders.id')->where('bill.organization_id', $organizationId)
+                ->whereIn('bill.status', [InvoiceStatus::Issued->value, InvoiceStatus::Superseded->value]));
+        $rows = DB::query()->fromSub($orders->toBase(), 'u')
+            ->select(['u.id as sales_order_id', 'u.order_number', 'u.customer_id', 'u.customer_name', 'u.customer_company', 'u.store_id', 'u.currency_code'])
+            ->selectRaw('ROUND(0 - u.outstanding_raw, 4) as excess_raw');
+
+        return DB::query()->fromSub($rows, 'excess')->where('excess.excess_raw', '>', 0);
+    }
+
+    /**
+     * @param  list<int>  $customerIds
+     * @param  list<int>  $storeIds
+     */
+    private function uninvoicedExcessRows(Organization $organization, Carbon $asOf, array $customerIds, array $storeIds): Collection
+    {
+        return $this->uninvoicedExcessQuery($organization, $asOf, null)
+            ->whereIn('excess.customer_id', $customerIds)->whereIn('excess.store_id', $storeIds)
+            ->whereRaw('excess.excess_raw >= ('.Money::payableThresholdSql('excess.currency_code').')')
+            ->groupBy('excess.customer_id', 'excess.currency_code')->select('excess.customer_id', 'excess.currency_code')
+            ->selectRaw('ROUND(COALESCE(SUM(excess.excess_raw), 0), 4) as owed')->get();
+    }
+
+    /** Remaining amount of the uncovered part of invoiced orders as of a date (payable at the currency precision). */
+    public function uncoveredUnbilledAsOf(Organization $organization, Carbon $asOf, ?Store $store): string
+    {
+        $total = $this->uncoveredInvoicedQuery($organization, $asOf, $store)
+            ->whereRaw('coverage.unbilled_raw >= ('.Money::payableThresholdSql('coverage.currency_code').')')
+            ->selectRaw('ROUND(COALESCE(SUM(coverage.unbilled_raw), 0), 4) as total')->value('total');
+
+        return Decimal::normalize((string) ($total ?? '0'));
+    }
+
+    /** What one order's payments cover beyond its issued invoice (FC033-D02), for the invoice page. */
+    public function absorbedByUncoveredPart(SalesOrder $order): string
+    {
+        $amount = $this->uncoveredInvoicedQuery($order->organization, Carbon::parse(self::OPEN_ENDED_AS_OF), null)
+            ->where('coverage.sales_order_id', $order->getKey())->value('absorbed_raw');
+
+        return Decimal::normalize((string) ($amount ?? '0'));
+    }
+
+    /**
+     * Confirmed orders that are not invoiced, as rows (customer, currency, due date, outstanding), plus the uncovered part
+     * of invoiced orders: the two disjoint sources of the "unbilled" figure.
+     *
+     * @param  list<int>  $customerIds
+     * @param  list<int>  $storeIds
+     */
+    private function unbilledRows(Organization $organization, Carbon $asOf, array $customerIds, array $storeIds): \Illuminate\Database\Query\Builder
+    {
+        $organizationId = (int) $organization->getKey();
+        $exposure = $this->orderExposureQuery($organization, $asOf, null)
+            ->whereIn('sales_orders.customer_id', $customerIds)->whereIn('sales_orders.store_id', $storeIds)
+            ->whereNotExists(fn ($bill) => $bill->selectRaw('1')->from('invoices as bill')
+                ->whereColumn('bill.sales_order_id', 'sales_orders.id')->where('bill.organization_id', $organizationId)
+                ->whereIn('bill.status', [InvoiceStatus::Issued->value, InvoiceStatus::Superseded->value]));
+        $uninvoiced = DB::query()->fromSub($exposure->toBase(), 'e')->select(['e.customer_id', 'e.currency_code', 'e.due_date', 'e.outstanding_raw', 'e.id as sales_order_id'])
+            ->selectRaw('0 as billed_part');
+        $complements = $this->uncoveredInvoicedQuery($organization, $asOf, null)
+            ->whereIn('coverage.customer_id', $customerIds)->whereIn('coverage.store_id', $storeIds)
+            ->whereRaw('coverage.unbilled_raw >= ('.Money::payableThresholdSql('coverage.currency_code').')')
+            ->select(['coverage.customer_id', 'coverage.currency_code', 'coverage.due_date'])->selectRaw('coverage.unbilled_raw as outstanding_raw')
+            ->addSelect('coverage.sales_order_id')->selectRaw('1 as billed_part');
+
+        return DB::query()->fromSub($uninvoiced->unionAll($complements), 'exposure');
+    }
+
+    /**
+     * Money received above an invoice that actually pays the uncovered part of the same order, per customer and currency.
+     * It is deducted from the invoice-level over-collection so it is never reported as owed back.
+     *
+     * @param  list<int>  $customerIds
+     * @param  list<int>  $storeIds
+     */
+    private function absorbedRows(Organization $organization, Carbon $asOf, array $customerIds, array $storeIds): Collection
+    {
+        return $this->uncoveredInvoicedQuery($organization, $asOf, null)
+            ->whereIn('coverage.customer_id', $customerIds)->whereIn('coverage.store_id', $storeIds)
+            ->whereRaw('coverage.absorbed_raw >= ('.Money::payableThresholdSql('coverage.currency_code').')')
+            ->groupBy('coverage.customer_id', 'coverage.currency_code')->select('coverage.customer_id', 'coverage.currency_code')
+            ->selectRaw('ROUND(COALESCE(SUM(coverage.absorbed_raw), 0), 4) as absorbed')->get();
+    }
+
+    private function creditedQuery(Organization $organization, Carbon $asOf): \Illuminate\Database\Query\Builder
+    {
+        return DB::table('credit_notes')->whereNull('credit_notes.sandbox_id')
+            ->where('credit_notes.organization_id', $organization->getKey())
+            ->where('credit_notes.status', 'issued')
+            ->whereDate('credit_notes.credit_note_date', '<=', $asOf->toDateString())
+            ->groupBy('credit_notes.sales_order_id')
+            ->select('credit_notes.sales_order_id', DB::raw('SUM(credit_notes.total_incl_tax) as credited_amount'));
     }
 
     /** max(order TTC − returned, 0) − (collected − refunded), on the joined aggregates. */
@@ -226,7 +419,7 @@ class FinanceReceivablesService
      *
      * @return array<string,mixed>
      */
-    private function exposureRow(SalesOrder $order): array
+    private function exposureRow(SalesOrder $order, array $parts, ?Carbon $overdueBasis = null): array
     {
         $summary = $this->payments->summaryFromAmounts(
             $order,
@@ -237,6 +430,11 @@ class FinanceReceivablesService
                 ? Carbon::parse((string) $order->getAttribute('last_payment_date'))->toDateString()
                 : null,
         );
+
+        // R06: overdue when any open portion is past ITS due date (a recent complement is not overdue with the order).
+        $today = ($overdueBasis ?? Carbon::now())->toDateString();
+        $overdue = collect($this->dueDates->split($summary['remaining'], $order->due_date?->toDateString(), $parts))
+            ->contains(fn (array $portion) => $portion['due'] !== null && $portion['due'] < $today);
 
         return [
             'id' => $order->getKey(),
@@ -251,13 +449,33 @@ class FinanceReceivablesService
             'last_payment_date' => $summary['last_payment_date'],
             // Additive (Finance clients): the order due date stamped at confirmation (null when none) and overdue flag.
             'due_date' => $order->due_date?->toDateString(),
-            'is_overdue' => $order->due_date !== null && Decimal::compare($summary['remaining'], '0') > 0 && $order->due_date->toDateString() < Carbon::now()->toDateString(),
+            'is_overdue' => $overdue,
             'customer_id' => $order->customer_id,
         ];
     }
 
+    /**
+     * UX-22 — exposure rows (exactly the rows of the receivables register) enriched with the dated portions of each open balance
+     * (R06 split of the order due date and its complements' own dates), so a work queue can age, bucket and sort them without any
+     * second calculation. Batched: one parts query per 500 orders. `$orders` come from orderExposureQuery().
+     *
+     * @param  Collection<int, SalesOrder>  $orders
+     * @return Collection<int, array<string, mixed>>
+     */
+    public function exposureRowsWithPortions(Organization $organization, Collection $orders, ?Carbon $overdueBasis = null): Collection
+    {
+        $parts = $this->dueDates->parts((int) $organization->getKey(), $orders->modelKeys());
+
+        return $orders->map(function (SalesOrder $order) use ($parts, $overdueBasis) {
+            $orderParts = $parts[(int) $order->getKey()] ?? [];
+            $row = $this->exposureRow($order, $orderParts, $overdueBasis);
+
+            return $row + ['currency_code' => (string) $order->currency_code, 'portions' => $this->dueDates->split($row['outstanding'], $row['due_date'], $orderParts)];
+        })->values();
+    }
+
     /** The organization-wide (or one-store) outstanding total as of a date — a single aggregate query. */
-    public function totalAsOf(Organization $organization, Carbon $asOf, ?Store $store): string
+    public function totalAsOf(Organization $organization, Carbon $asOf, ?Store $store, bool $includePendingCredits = false, ?string $currency = null): string
     {
         // The CASE expression floors EACH invoice's own outstanding at zero
         // before it is summed — never after. An overpaid invoice (e.g. its
@@ -266,8 +484,9 @@ class FinanceReceivablesService
         // offsets other, unrelated invoices' positive balances in the total.
         // CASE is deliberately used instead of MySQL's GREATEST() so the
         // authoritative query behaves identically on MySQL and SQLite.
-        $netOutstanding = 'invoices.total_incl_tax - COALESCE(credits.credited_amount, 0) - COALESCE(paid.paid_amount, 0)';
+        $netOutstanding = $this->netBilledSql($includePendingCredits).' - COALESCE(paid.paid_amount, 0)';
         $result = $this->obligationsQuery($organization, $asOf, $store)
+            ->when($currency, fn ($query) => $query->where('invoices.currency_code', $currency))
             ->selectRaw("COALESCE(SUM(CASE WHEN {$netOutstanding} > 0 THEN {$netOutstanding} ELSE 0 END), 0) as outstanding")
             ->value('outstanding');
 
@@ -311,14 +530,13 @@ class FinanceReceivablesService
         if ($storeIds === []) {
             return $zero;
         }
-        $organizationId = (int) $organization->getKey();
 
         // Same operands as totalAsOf() / refundObligationAsOf(); parenthesized so SQL evaluates a − (b − c).
         // A difference that rounds to zero at the currency precision (0.0001 MAD) is not a payable amount: it is
         // neither a receivable nor a refund obligation (the same rule as Money::outstanding(), via its SQL twin).
         // ROUND(…, 4) keeps the internal 4-decimal scale exact — SQLite subtracts DECIMALs as binary floats
         // (13306.0001 − 13306.0000 = 9.99999999e-05), MySQL is exact.
-        $netBilled = '(invoices.total_incl_tax - COALESCE(credits.credited_amount, 0))';
+        $netBilled = $this->netBilledSql(true);
         $netCollected = '(COALESCE(paid.paid_amount, 0))';
         $threshold = Money::payableThresholdSql('invoices.currency_code');
         $due = "ROUND({$netBilled} - {$netCollected}, 4)";
@@ -330,20 +548,18 @@ class FinanceReceivablesService
             ->selectRaw("ROUND(COALESCE(SUM(CASE WHEN {$over} >= ({$threshold}) THEN {$over} ELSE 0 END), 0), 4) as overcollected")
             ->first();
 
-        $exposure = $this->orderExposureQuery($organization, $asOf, null)
-            ->where('sales_orders.customer_id', $customerId)
-            ->whereIn('sales_orders.store_id', $storeIds)
-            ->whereNotExists(fn ($bill) => $bill->selectRaw('1')->from('invoices as bill')
-                ->whereColumn('bill.sales_order_id', 'sales_orders.id')
-                ->where('bill.organization_id', $organizationId)
-                ->whereIn('bill.status', [InvoiceStatus::Issued->value, InvoiceStatus::Superseded->value]));
-        $unbilled = DB::query()->fromSub($exposure->toBase(), 'exposure')
+        $unbilled = $this->unbilledRows($organization, $asOf, [$customerId], $storeIds)
             ->selectRaw('ROUND(COALESCE(SUM(ROUND(outstanding_raw, 4)), 0), 4) as total')
             ->value('total');
+        $absorbed = $this->absorbedRows($organization, $asOf, [$customerId], $storeIds)
+            ->reduce(fn (string $sum, object $row) => Decimal::add($sum, (string) $row->absorbed), '0.0000');
+
+        $beforeInvoice = $this->uninvoicedExcessRows($organization, $asOf, [$customerId], $storeIds)
+            ->reduce(fn (string $sum, object $row) => Decimal::add($sum, (string) $row->owed), '0.0000');
 
         return [
             'receivable' => Decimal::normalize((string) ($invoices->receivable ?? '0')),
-            'overcollected' => $this->nonNegative(Decimal::normalize((string) ($invoices->overcollected ?? '0'))),
+            'overcollected' => Decimal::add($this->nonNegative(Decimal::subtract((string) ($invoices->overcollected ?? '0'), $absorbed)), $beforeInvoice),
             'unbilled' => Decimal::normalize((string) ($unbilled ?? '0')),
         ];
     }
@@ -378,15 +594,15 @@ class FinanceReceivablesService
         }
         $day = $today->toDateString();
         $b1a = $today->copy()->subDays(30)->toDateString();
-        $b1b = $today->copy()->subDays(1)->toDateString();
+        $b1b = $today->toDateString(); // exclusive upper bounds: exact on MySQL DATE and on SQLite datetime text
         $b2a = $today->copy()->subDays(60)->toDateString();
-        $b2b = $today->copy()->subDays(31)->toDateString();
+        $b2b = $today->copy()->subDays(30)->toDateString();
         $b3a = $today->copy()->subDays(90)->toDateString();
-        $b3b = $today->copy()->subDays(61)->toDateString();
-        $b4 = $today->copy()->subDays(91)->toDateString();
-        $organizationId = (int) $organization->getKey();
+        $b3b = $today->copy()->subDays(60)->toDateString();
+        // 90+ = more than 90 days past due (day 91 onward): due strictly before today - 90, so no day falls between bands.
+        $b4 = $today->copy()->subDays(90)->toDateString();
 
-        $netBilled = '(invoices.total_incl_tax - COALESCE(credits.credited_amount, 0))';
+        $netBilled = $this->netBilledSql(true);
         $netCollected = '(COALESCE(paid.paid_amount, 0))';
         $threshold = Money::payableThresholdSql('invoices.currency_code');
         $due = "ROUND({$netBilled} - {$netCollected}, 4)";
@@ -400,36 +616,32 @@ class FinanceReceivablesService
             ->select('invoices.customer_id', 'invoices.currency_code')
             ->selectRaw('ROUND(COALESCE(SUM(invoices.total_incl_tax), 0), 4) as invoiced_gross')
             ->selectRaw('ROUND(COALESCE(SUM(COALESCE(credits.credited_amount, 0)), 0), 4) as credited')
+            ->selectRaw('ROUND(COALESCE(SUM(COALESCE(pending.pending_amount, 0)), 0), 4) as pending_credit')
             ->selectRaw('ROUND(COALESCE(SUM(COALESCE(paid.paid_amount, 0)), 0), 4) as paid')
             ->selectRaw($sum($open).' as receivable')
             ->selectRaw($sum("{$open} AND invoices.due_date IS NOT NULL AND invoices.due_date < ?").' as overdue', [$day])
             ->selectRaw($sum("{$open} AND invoices.due_date IS NULL").' as undated')
             ->selectRaw($sum("{$open} AND invoices.due_date >= ?").' as not_due', [$day])
-            ->selectRaw($sum("{$open} AND invoices.due_date >= ? AND invoices.due_date <= ?").' as band_1_30', [$b1a, $b1b])
-            ->selectRaw($sum("{$open} AND invoices.due_date >= ? AND invoices.due_date <= ?").' as band_31_60', [$b2a, $b2b])
-            ->selectRaw($sum("{$open} AND invoices.due_date >= ? AND invoices.due_date <= ?").' as band_61_90', [$b3a, $b3b])
+            ->selectRaw($sum("{$open} AND invoices.due_date >= ? AND invoices.due_date < ?").' as band_1_30', [$b1a, $b1b])
+            ->selectRaw($sum("{$open} AND invoices.due_date >= ? AND invoices.due_date < ?").' as band_31_60', [$b2a, $b2b])
+            ->selectRaw($sum("{$open} AND invoices.due_date >= ? AND invoices.due_date < ?").' as band_61_90', [$b3a, $b3b])
             ->selectRaw($sum("{$open} AND invoices.due_date < ?").' as band_90_plus', [$b4])
             ->selectRaw("ROUND(COALESCE(SUM(CASE WHEN {$over} >= ({$threshold}) THEN {$over} ELSE 0 END), 0), 4) as overcollected")
             ->get();
 
-        $exposure = $this->orderExposureQuery($organization, $asOf, null)
-            ->whereIn('sales_orders.customer_id', $customerIds)->whereIn('sales_orders.store_id', $storeIds)
-            ->whereNotExists(fn ($bill) => $bill->selectRaw('1')->from('invoices as bill')
-                ->whereColumn('bill.sales_order_id', 'sales_orders.id')->where('bill.organization_id', $organizationId)
-                ->whereIn('bill.status', [InvoiceStatus::Issued->value, InvoiceStatus::Superseded->value]));
-        $unbilledRows = DB::query()->fromSub($exposure->toBase(), 'exposure')
+        $unbilledRows = $this->unbilledRows($organization, $asOf, $customerIds, $storeIds)
             ->groupBy('customer_id', 'currency_code')->select('customer_id', 'currency_code')
             ->selectRaw('ROUND(COALESCE(SUM(ROUND(outstanding_raw, 4)), 0), 4) as unbilled')
             ->selectRaw('ROUND(COALESCE(SUM(CASE WHEN due_date IS NOT NULL AND due_date < ? THEN ROUND(outstanding_raw, 4) ELSE 0 END), 0), 4) as unbilled_overdue', [$day])
             ->selectRaw('ROUND(COALESCE(SUM(CASE WHEN due_date IS NULL THEN ROUND(outstanding_raw, 4) ELSE 0 END), 0), 4) as unbilled_undated')
             ->selectRaw('ROUND(COALESCE(SUM(CASE WHEN due_date >= ? THEN ROUND(outstanding_raw, 4) ELSE 0 END), 0), 4) as unbilled_not_due', [$day])
-            ->selectRaw('ROUND(COALESCE(SUM(CASE WHEN due_date >= ? AND due_date <= ? THEN ROUND(outstanding_raw, 4) ELSE 0 END), 0), 4) as unbilled_band_1_30', [$b1a, $b1b])
-            ->selectRaw('ROUND(COALESCE(SUM(CASE WHEN due_date >= ? AND due_date <= ? THEN ROUND(outstanding_raw, 4) ELSE 0 END), 0), 4) as unbilled_band_31_60', [$b2a, $b2b])
-            ->selectRaw('ROUND(COALESCE(SUM(CASE WHEN due_date >= ? AND due_date <= ? THEN ROUND(outstanding_raw, 4) ELSE 0 END), 0), 4) as unbilled_band_61_90', [$b3a, $b3b])
+            ->selectRaw('ROUND(COALESCE(SUM(CASE WHEN due_date >= ? AND due_date < ? THEN ROUND(outstanding_raw, 4) ELSE 0 END), 0), 4) as unbilled_band_1_30', [$b1a, $b1b])
+            ->selectRaw('ROUND(COALESCE(SUM(CASE WHEN due_date >= ? AND due_date < ? THEN ROUND(outstanding_raw, 4) ELSE 0 END), 0), 4) as unbilled_band_31_60', [$b2a, $b2b])
+            ->selectRaw('ROUND(COALESCE(SUM(CASE WHEN due_date >= ? AND due_date < ? THEN ROUND(outstanding_raw, 4) ELSE 0 END), 0), 4) as unbilled_band_61_90', [$b3a, $b3b])
             ->selectRaw('ROUND(COALESCE(SUM(CASE WHEN due_date < ? THEN ROUND(outstanding_raw, 4) ELSE 0 END), 0), 4) as unbilled_band_90_plus', [$b4])
             ->get();
 
-        $zero = ['invoiced_gross', 'credited', 'paid', 'receivable', 'overdue', 'undated', 'not_due', 'band_1_30', 'band_31_60', 'band_61_90', 'band_90_plus', 'overcollected', 'unbilled',
+        $zero = ['invoiced_gross', 'credited', 'pending_credit', 'paid', 'receivable', 'overdue', 'undated', 'not_due', 'band_1_30', 'band_31_60', 'band_61_90', 'band_90_plus', 'overcollected', 'unbilled',
             'unbilled_overdue', 'unbilled_undated', 'unbilled_not_due', 'unbilled_band_1_30', 'unbilled_band_31_60', 'unbilled_band_61_90', 'unbilled_band_90_plus'];
         $out = [];
         $merge = function (object $row) use (&$out, $zero) {
@@ -447,30 +659,183 @@ class FinanceReceivablesService
         foreach ($unbilledRows as $row) {
             $merge($row);
         }
+        foreach ($this->absorbedRows($organization, $asOf, $customerIds, $storeIds) as $row) {
+            $id = (int) $row->customer_id;
+            $currency = (string) $row->currency_code;
+            if (isset($out[$id]['by_currency'][$currency])) {
+                $out[$id]['by_currency'][$currency]['overcollected'] = $this->nonNegative(
+                    Decimal::subtract($out[$id]['by_currency'][$currency]['overcollected'], (string) $row->absorbed));
+            }
+        }
+        $this->applyComplementDueDates($out, $organization, $asOf, $today, $customerIds, $storeIds);
+        // O3: money owed back on orders that are not invoiced, added to the invoice-level over-collection.
+        foreach ($this->uninvoicedExcessRows($organization, $asOf, $customerIds, $storeIds) as $row) {
+            $id = (int) $row->customer_id;
+            $currency = (string) $row->currency_code;
+            $out[$id]['by_currency'][$currency] ??= array_fill_keys($zero, '0.0000');
+            $out[$id]['by_currency'][$currency]['overcollected'] = Decimal::add($out[$id]['by_currency'][$currency]['overcollected'], (string) $row->owed);
+        }
         $result = [];
         foreach ($out as $id => $data) {
             $currencies = array_keys($data['by_currency']);
             $mixed = count($currencies) > 1;
             $figures = $mixed ? array_fill_keys($zero, null) : $data['by_currency'][$currencies[0]];
             $figures['net_invoiced'] = $mixed ? null : Decimal::subtract($figures['invoiced_gross'], $figures['credited']);
-            $result[$id] = $figures + ['currency_code' => $mixed ? null : $currencies[0], 'mixed_currency' => $mixed];
+            // `by_currency` is additive: the scalar figures stay null for a multi-currency customer (never summed), the per-currency ones are reliable.
+            $result[$id] = $figures + ['currency_code' => $mixed ? null : $currencies[0], 'mixed_currency' => $mixed, 'by_currency' => $data['by_currency']];
         }
 
         return $result;
     }
 
     /**
+     * R06: moves the open amounts that belong to a later-dated complement from the order / invoice due-date bucket to
+     * the bucket of the complement's own due date. Totals are unchanged.
+     *
+     * @param  array<int, array<string, mixed>>  $out  positions by customer and currency, adjusted in place
+     * @param  list<int>  $customerIds
+     * @param  list<int>  $storeIds
+     */
+    private function applyComplementDueDates(array &$out, Organization $organization, Carbon $asOf, Carbon $today, array $customerIds, array $storeIds): void
+    {
+        $organizationId = (int) $organization->getKey();
+        $orderIds = DB::table('sales_order_addenda as a')
+            ->join('sales_orders as s', fn ($join) => $join->on('s.id', '=', 'a.sales_order_id')->on('s.organization_id', '=', 'a.organization_id'))
+            ->where('a.organization_id', $organizationId)->whereNotNull('a.due_date')->whereNull('s.sandbox_id')
+            ->whereIn('s.customer_id', $customerIds)->whereIn('s.store_id', $storeIds)->distinct()->pluck('s.id')->map(fn ($id) => (int) $id)->all();
+        if ($orderIds === []) {
+            return;
+        }
+        $parts = $this->dueDates->parts($organizationId, $orderIds);
+        $netBilled = $this->netBilledSql(true);
+        $invoiced = $this->obligationsQuery($organization, $asOf, null)
+            ->whereIn('invoices.sales_order_id', $orderIds)->whereIn('invoices.customer_id', $customerIds)->whereIn('invoices.store_id', $storeIds)
+            ->whereRaw("ROUND({$netBilled} - COALESCE(paid.paid_amount, 0), 4) >= (".Money::payableThresholdSql('invoices.currency_code').')')
+            ->select(['invoices.customer_id', 'invoices.currency_code', 'invoices.sales_order_id', 'invoices.due_date'])
+            ->selectRaw("ROUND({$netBilled} - COALESCE(paid.paid_amount, 0), 4) as open_amount")->get();
+        $unbilled = $this->unbilledRows($organization, $asOf, $customerIds, $storeIds)->whereIn('exposure.sales_order_id', $orderIds)
+            ->select(['exposure.customer_id', 'exposure.currency_code', 'exposure.sales_order_id', 'exposure.due_date', 'exposure.billed_part'])
+            ->selectRaw('ROUND(exposure.outstanding_raw, 4) as open_amount')->get();
+
+        $fields = function (?string $due) use ($today): array {
+            if ($due === null) {
+                return ['undated'];
+            }
+            if ($due >= $today->toDateString()) {
+                return ['not_due'];
+            }
+            $days = (int) Carbon::parse($due)->diffInDays($today->copy()->startOfDay());
+            // Mirrors the bucket conditions of the position query exactly: every overdue day is in exactly one band.
+            $band = match (true) {
+                $days <= 30 => 'band_1_30',
+                $days <= 60 => 'band_31_60',
+                $days <= 90 => 'band_61_90',
+                default => 'band_90_plus',
+            };
+
+            return ['overdue', $band];
+        };
+        $move = function (object $row, string $prefix, array $orderParts) use (&$out, $fields): void {
+            $base = $row->due_date === null ? null : substr((string) $row->due_date, 0, 10);
+            $id = (int) $row->customer_id;
+            $currency = (string) $row->currency_code;
+            foreach ($this->dueDates->split(Decimal::normalize((string) $row->open_amount), $base, $orderParts) as $portion) {
+                if ($portion['due'] === $base || ! isset($out[$id]['by_currency'][$currency])) {
+                    continue;
+                }
+                foreach ([[$base, false], [$portion['due'], true]] as [$due, $add]) {
+                    foreach ($fields($due) as $field) {
+                        // The invoice side has no "unbilled_" prefix; its overdue bands share the same names.
+                        $key = $prefix.$field;
+                        $current = $out[$id]['by_currency'][$currency][$key];
+                        $out[$id]['by_currency'][$currency][$key] = $add ? Decimal::add($current, $portion['amount']) : Decimal::subtract($current, $portion['amount']);
+                    }
+                }
+            }
+        };
+        foreach ($invoiced as $row) {
+            $move($row, '', array_values(array_filter($parts[(int) $row->sales_order_id] ?? [], fn (array $part) => $part['billed'])));
+        }
+        foreach ($unbilled as $row) {
+            // The uncovered part of an invoiced order holds only the complements that are not on its invoice.
+            $move($row, 'unbilled_', array_values(array_filter($parts[(int) $row->sales_order_id] ?? [],
+                fn (array $part) => (int) $row->billed_part === 0 || ! $part['billed'])));
+        }
+    }
+
+    /** Issued invoice total minus issued credit notes, and (when asked) minus the returns still awaiting theirs. */
+    private function netBilledSql(bool $includePendingCredits): string
+    {
+        return '(invoices.total_incl_tax - COALESCE(credits.credited_amount, 0)'.($includePendingCredits ? ' - COALESCE(pending.pending_amount, 0)' : '').')';
+    }
+
+    /**
+     * R04 - received returns billed on the effective invoice with no issued credit note yet, per order. Customer
+     * positions deduct them at once (the obligation exists from the physical reception); ledger figures made of issued
+     * documents do not. A return leaves this set the moment its credit note is issued, so it is never counted twice.
+     */
+    public function pendingCreditQuery(Organization $organization, Carbon $asOf): \Illuminate\Database\Query\Builder
+    {
+        $organizationId = (int) $organization->getKey();
+        $date = $asOf->toDateString();
+
+        return DB::table('customer_return_lines as rl')
+            ->join('customer_returns as r', fn ($join) => $join->on('r.id', '=', 'rl.customer_return_id')->on('r.organization_id', '=', 'rl.organization_id'))
+            ->where('rl.organization_id', $organizationId)->whereNull('r.sandbox_id')->where('r.status', 'received')
+            ->where('r.received_at', '<', SalesOrderPaymentCalculator::endOfLocalDayUtc($organizationId, $asOf))
+            ->whereExists(fn ($billed) => $billed->selectRaw('1')->from('invoice_lines as il')
+                ->join('invoices as bi', fn ($join) => $join->on('bi.id', '=', 'il.invoice_id')->on('bi.organization_id', '=', 'il.organization_id'))
+                ->whereColumn('il.sales_order_line_id', 'rl.sales_order_line_id')->whereColumn('il.organization_id', 'rl.organization_id')
+                ->whereNull('bi.sandbox_id')->where('bi.status', InvoiceStatus::Issued->value)->whereDate('bi.invoice_date', '<=', $date)
+                ->where(fn ($netted) => $netted->whereNull('rl.netted_invoice_id')->orWhereColumn('rl.netted_invoice_id', '!=', 'bi.id')))
+            ->whereNotExists(fn ($credit) => $credit->selectRaw('1')->from('credit_note_lines as cl')
+                ->join('credit_notes as c', 'c.id', '=', 'cl.credit_note_id')
+                ->whereColumn('cl.customer_return_line_id', 'rl.id')->where('c.status', 'issued')->whereDate('c.credit_note_date', '<=', $date))
+            ->groupBy('r.sales_order_id')
+            ->select('r.sales_order_id')->selectRaw('SUM(rl.total_incl_tax) as pending_amount');
+    }
+
+    /** Amount of one order's received returns still awaiting a credit note. */
+    public function pendingCreditFor(SalesOrder $order): string
+    {
+        $amount = DB::query()->fromSub($this->pendingCreditQuery($order->organization, Carbon::parse(self::OPEN_ENDED_AS_OF)), 'p')
+            ->where('p.sales_order_id', $order->getKey())->value('pending_amount');
+
+        return Decimal::normalize((string) ($amount ?? '0'));
+    }
+
+    /**
      * Customer money retained above the net issued-document obligation.
      * This is not a negative receivable: it is a distinct refund obligation.
      */
-    public function refundObligationAsOf(Organization $organization, Carbon $asOf, ?Store $store): string
+    public function refundObligationAsOf(Organization $organization, Carbon $asOf, ?Store $store, ?string $currency = null): string
+    {
+        $absorbed = $this->uncoveredInvoicedQuery($organization, $asOf, $store)
+            ->when($currency, fn ($query) => $query->where('currency_code', $currency))
+            ->selectRaw('ROUND(COALESCE(SUM(coverage.absorbed_raw), 0), 4) as total')->value('total');
+        $beforeInvoice = $this->uninvoicedExcessQuery($organization, $asOf, $store)
+            ->when($currency, fn ($query) => $query->where('currency_code', $currency))
+            ->selectRaw('ROUND(COALESCE(SUM(excess.excess_raw), 0), 4) as total')->value('total');
+
+        return Decimal::add(
+            $this->nonNegative(Decimal::subtract($this->invoiceOverpaymentAsOf($organization, $asOf, $store, true, $currency), (string) ($absorbed ?? '0'))),
+            (string) ($beforeInvoice ?? '0'),
+        );
+    }
+
+    /**
+     * Ledger figure only: net collections above the net ISSUED documents. The monthly situation's customer-position
+     * identity (début + facturation − encaissements = fin) uses it; what is actually owed back is refundObligationAsOf().
+     */
+    public function invoiceOverpaymentAsOf(Organization $organization, Carbon $asOf, ?Store $store, bool $includePendingCredits = false, ?string $currency = null): string
     {
         // Keep each economic operand parenthesized. Without the parentheses,
         // SQL evaluates `net collected - invoice total - credits` from left
         // to right instead of `net collected - (invoice total - credits)`.
-        $netBilled = '(invoices.total_incl_tax - COALESCE(credits.credited_amount, 0))';
+        $netBilled = $this->netBilledSql($includePendingCredits);
         $netCollected = '(COALESCE(paid.paid_amount, 0))';
         $result = $this->obligationsQuery($organization, $asOf, $store)
+            ->when($currency, fn ($query) => $query->where('invoices.currency_code', $currency))
             ->selectRaw("COALESCE(SUM(CASE WHEN {$netCollected} > {$netBilled} THEN {$netCollected} - {$netBilled} ELSE 0 END), 0) as obligation")
             ->value('obligation');
 
@@ -486,24 +851,72 @@ class FinanceReceivablesService
      */
     public function refundObligationsBreakdownAsOf(Organization $organization, Carbon $asOf, ?Store $store, int $perPage = 30): LengthAwarePaginator
     {
-        $netBilled = '(invoices.total_incl_tax - COALESCE(credits.credited_amount, 0))';
-        $netCollected = '(COALESCE(paid.paid_amount, 0))';
-
-        return $this->obligationsQuery($organization, $asOf, $store)
-            ->join('sales_orders', fn ($j) => $j->on('sales_orders.id', '=', 'invoices.sales_order_id')->on('sales_orders.organization_id', '=', 'invoices.organization_id'))
-            ->whereRaw("{$netCollected} > {$netBilled}")
-            ->select([
-                'invoices.id', 'invoices.invoice_number', 'invoices.customer_name', 'invoices.customer_company', 'invoices.sales_order_id', 'invoices.store_id',
-                'sales_orders.order_number', 'sales_orders.customer_id', 'sales_orders.currency_code',
-                DB::raw("{$netCollected} - {$netBilled} as obligation"),
-            ])
-            ->orderByDesc('obligation')->orderBy('invoices.id')
+        return $this->refundObligationRows($organization, $asOf, $store)
+            ->orderByDesc('obligation')->orderBy('sales_order_id')
             ->paginate($perPage)->withQueryString()
             ->through(fn ($row) => [
-                'invoice_id' => (int) $row->id, 'invoice_number' => $row->invoice_number, 'sales_order_id' => (int) $row->sales_order_id, 'order_number' => $row->order_number,
+                'invoice_id' => $row->id !== null ? (int) $row->id : null, 'invoice_number' => $row->invoice_number, 'sales_order_id' => (int) $row->sales_order_id, 'order_number' => $row->order_number,
                 'customer_id' => $row->customer_id !== null ? (int) $row->customer_id : null, 'customer' => trim((string) ($row->customer_company ?: $row->customer_name)) ?: '—',
                 'currency_code' => $row->currency_code, 'amount' => Decimal::normalize((string) $row->obligation), 'store_id' => (int) $row->store_id,
             ]);
+    }
+
+    /**
+     * UX-R05 — refundObligationAsOf() split BY CURRENCY, from the very rows of the per-document breakdown (same query, same operands):
+     * the scalar adds every currency together, which is only a meaningful figure in a single-currency organization. Per currency the
+     * amounts are never added; for one currency the figure equals refundObligationAsOf().
+     *
+     * @return array<string, string> currency code => amount owed back (only currencies with an obligation)
+     */
+    public function refundObligationByCurrencyAsOf(Organization $organization, Carbon $asOf, ?Store $store): array
+    {
+        $out = [];
+        $rows = DB::query()->fromSub($this->refundObligationRows($organization, $asOf, $store), 'by_currency')
+            ->groupBy('currency_code')->select('currency_code')->selectRaw('ROUND(COALESCE(SUM(obligation), 0), 4) as total')->orderBy('currency_code')->get();
+        foreach ($rows as $row) {
+            $out[(string) $row->currency_code] = Decimal::normalize((string) $row->total);
+        }
+
+        return $out;
+    }
+
+    /**
+     * The same rows grouped by order, for a bounded set of orders (document context only).
+     *
+     * @param  list<int>  $orderIds
+     * @return array<int, string> sales order id => amount owed back
+     */
+    public function refundObligationByOrderAsOf(Organization $organization, array $orderIds, Carbon $asOf): array
+    {
+        return DB::query()->fromSub($this->refundObligationRows($organization, $asOf, null), 'by_order')->whereIn('sales_order_id', $orderIds)
+            ->groupBy('sales_order_id')->select('sales_order_id')->selectRaw('ROUND(COALESCE(SUM(obligation), 0), 4) as total')->get()
+            ->mapWithKeys(fn ($row) => [(int) $row->sales_order_id => Decimal::normalize((string) $row->total)])->all();
+    }
+
+    /** One row per source document owing money back (invoiced, or paid before any invoice). Shared by the breakdown and the per-currency total. */
+    private function refundObligationRows(Organization $organization, Carbon $asOf, ?Store $store): \Illuminate\Database\Query\Builder
+    {
+        $netBilled = $this->netBilledSql(true);
+        $netCollected = '(COALESCE(paid.paid_amount, 0))';
+
+        $absorbed = $this->uncoveredInvoicedQuery($organization, $asOf, $store)->select(['coverage.sales_order_id', 'coverage.absorbed_raw']);
+        $owed = "ROUND({$netCollected} - {$netBilled} - COALESCE(absorbed.absorbed_raw, 0), 4)";
+        $invoiced = $this->obligationsQuery($organization, $asOf, $store)
+            ->join('sales_orders', fn ($j) => $j->on('sales_orders.id', '=', 'invoices.sales_order_id')->on('sales_orders.organization_id', '=', 'invoices.organization_id'))
+            ->leftJoinSub($absorbed, 'absorbed', 'absorbed.sales_order_id', '=', 'invoices.sales_order_id')
+            ->whereRaw("{$owed} > 0")
+            ->select([
+                'invoices.id', 'invoices.invoice_number', 'invoices.customer_name', 'invoices.customer_company', 'invoices.sales_order_id', 'invoices.store_id',
+                'sales_orders.order_number', 'sales_orders.customer_id', 'sales_orders.currency_code',
+                DB::raw("{$owed} as obligation"),
+            ]);
+
+        $beforeInvoice = $this->uninvoicedExcessQuery($organization, $asOf, $store)
+            ->selectRaw('NULL as id, NULL as invoice_number')
+            ->addSelect(['excess.customer_name', 'excess.customer_company', 'excess.sales_order_id', 'excess.store_id', 'excess.order_number', 'excess.customer_id', 'excess.currency_code'])
+            ->selectRaw('excess.excess_raw as obligation');
+
+        return DB::query()->fromSub($invoiced->unionAll($beforeInvoice), 'owed');
     }
 
     /**
@@ -540,7 +953,7 @@ class FinanceReceivablesService
      * legitimately not balance in a given month. Exposed for traceability,
      * never hidden.
      */
-    public function unappliedPaymentsTotal(Organization $organization, FinancePeriod $period, ?Store $store): string
+    public function unappliedPaymentsTotal(Organization $organization, FinancePeriod $period, ?Store $store, ?string $currency = null): string
     {
         $collections = DB::table('payments')
             ->where('payments.organization_id', $organization->getKey())
@@ -560,6 +973,7 @@ class FinanceReceivablesService
                             ->where('invoices.status', InvoiceStatus::Issued->value);
                     });
             })
+            ->when($currency, fn ($query) => $query->where('payments.currency_code', $currency))
             ->sum('payments.amount');
 
         $refunds = DB::table('payment_refunds')
@@ -575,6 +989,7 @@ class FinanceReceivablesService
                     ->where('invoices.organization_id', $organization->getKey())
                     ->where('invoices.status', InvoiceStatus::Issued->value);
             })
+            ->when($currency, fn ($query) => $query->where('payment_refunds.currency_code', $currency))
             ->sum('payment_refunds.amount');
 
         return Decimal::subtract((string) $collections, (string) $refunds);
@@ -666,7 +1081,7 @@ class FinanceReceivablesService
         return $this->obligationsQuery($organization, $asOf, $store)
             ->select([
                 'invoices.id', 'invoices.invoice_number', 'invoices.invoice_date',
-                'invoices.customer_name', 'invoices.customer_company', 'invoices.sales_order_id', 'invoices.store_id',
+                'invoices.customer_name', 'invoices.customer_company', 'invoices.sales_order_id', 'invoices.store_id', 'invoices.currency_code',
                 'invoices.subtotal_excl_tax', 'invoices.tax_total', DB::raw('invoices.total_incl_tax - COALESCE(credits.credited_amount, 0) as total_incl_tax'),
                 DB::raw('COALESCE(paid.paid_amount, 0) as paid_amount'),
             ])
@@ -723,12 +1138,7 @@ class FinanceReceivablesService
                 DB::raw('collections.collected_amount - COALESCE(refunds.refunded_amount, 0) as paid_amount'),
             );
 
-        $creditsSubquery = DB::table('credit_notes')->whereNull('credit_notes.sandbox_id')
-            ->where('credit_notes.organization_id', $organization->getKey())
-            ->where('credit_notes.status', 'issued')
-            ->whereDate('credit_notes.credit_note_date', '<=', $asOf->toDateString())
-            ->groupBy('credit_notes.sales_order_id')
-            ->select('credit_notes.sales_order_id', DB::raw('SUM(credit_notes.total_incl_tax) as credited_amount'));
+        $creditsSubquery = $this->creditedQuery($organization, $asOf);
 
         return DB::table('invoices')->whereNull('invoices.sandbox_id')
             ->leftJoinSub($paidSubquery, 'paid', 'paid.sales_order_id', '=', 'invoices.sales_order_id')
@@ -737,6 +1147,7 @@ class FinanceReceivablesService
             // version after a POS addendum/exchange. Aggregate the economic
             // effect at the stable SalesOrder boundary.
             ->leftJoinSub($creditsSubquery, 'credits', 'credits.sales_order_id', '=', 'invoices.sales_order_id')
+            ->leftJoinSub($this->pendingCreditQuery($organization, $asOf), 'pending', 'pending.sales_order_id', '=', 'invoices.sales_order_id')
             ->where('invoices.organization_id', $organization->getKey())
             ->where('invoices.status', InvoiceStatus::Issued->value)
             ->whereDate('invoices.invoice_date', '<=', $asOf->toDateString())
@@ -756,6 +1167,7 @@ class FinanceReceivablesService
             'invoice_date' => $row->invoice_date,
             'customer_name' => $row->customer_name,
             'customer_company' => $row->customer_company,
+            'currency_code' => $row->currency_code ?? null,
             'sales_order_id' => $row->sales_order_id,
             'store_id' => $row->store_id,
             'subtotal_excl_tax' => isset($row->subtotal_excl_tax) ? Decimal::normalize((string) $row->subtotal_excl_tax) : null,

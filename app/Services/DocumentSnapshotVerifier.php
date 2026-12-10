@@ -3,8 +3,11 @@
 namespace App\Services;
 
 use App\Enums\InvoiceStatus;
+use App\Enums\SalesOrderDiscountType;
+use App\Models\CustomerReturnLine;
 use App\Models\DeliveryNote;
 use App\Models\Invoice;
+use App\Services\Documents\InvoiceCoverage;
 use App\Support\Decimal;
 use Illuminate\Validation\ValidationException;
 
@@ -51,7 +54,15 @@ class DocumentSnapshotVerifier
             ->filter(fn ($line) => $line->sales_order_addendum_id === null
                 || ($boundary && $line->addendum && $line->addendum->sequence <= $boundary->sequence))
             ->keyBy('id');
-        if ($invoice->lines->count() !== $sourceLines->count()) {
+        // R01: the invoice states each order line minus the received returns snapshotted on it as netted.
+        $netted = collect($invoice->netted_returns ?? [])->isEmpty() ? collect()
+            : CustomerReturnLine::query()->where('organization_id', $invoice->organization_id)
+                ->whereIn('id', collect($invoice->netted_returns)->pluck('customer_return_line_id'))->get();
+        if ($netted->count() !== count($invoice->netted_returns ?? [])) {
+            $this->invalid('A netted return of this Invoice no longer exists.');
+        }
+        $retained = app(InvoiceCoverage::class)->retainedLines($sourceLines->values(), $netted);
+        if ($invoice->lines->count() !== count($retained)) {
             $this->invalid('Invoice lines no longer represent the complete Sales Order snapshot.');
         }
 
@@ -67,8 +78,13 @@ class DocumentSnapshotVerifier
                     $this->invalid("Invoice line {$field} differs from the Sales Order snapshot.");
                 }
             }
+            $expected = $retained[(int) $source->id] ?? null;
+            if ($expected === null) {
+                $this->invalid('An Invoice line bills a fully returned Sales Order line.');
+            }
             foreach (['quantity', 'unit_price_excl_tax', 'unit_price_incl_tax', 'discount_value', 'subtotal_excl_tax', 'discount_amount', 'taxable_amount', 'tax_rate', 'tax_amount', 'total_incl_tax'] as $field) {
-                if (Decimal::compare($line->{$field}, $source->{$field}) !== 0) {
+                $value = $expected[$field] ?? ($field === 'discount_value' && $source->discount_type === SalesOrderDiscountType::Fixed ? $expected['discount_amount'] : $source->{$field});
+                if (Decimal::compare($line->{$field}, $value) !== 0) {
                     $this->invalid("Invoice line {$field} differs from the Sales Order snapshot.");
                 }
             }

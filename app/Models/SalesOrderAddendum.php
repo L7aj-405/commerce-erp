@@ -23,14 +23,42 @@ class SalesOrderAddendum extends Model
             'added_total' => 'decimal:4',
             'after_total' => 'decimal:4',
             'fulfilled_at' => 'datetime',
+            'due_date' => 'date',
         ];
     }
 
-    public function organization(): BelongsTo { return $this->belongsTo(Organization::class); }
-    public function store(): BelongsTo { return $this->belongsTo(Store::class); }
-    public function salesOrder(): BelongsTo { return $this->belongsTo(SalesOrder::class); }
-    public function createdBy(): BelongsTo { return $this->belongsTo(User::class, 'created_by_user_id'); }
-    public function lines(): HasMany { return $this->hasMany(SalesOrderLine::class); }
-    public function invoices(): HasMany { return $this->hasMany(Invoice::class); }
-    public function exchange(): HasOne { return $this->hasOne(CustomerExchange::class); }
+    public function organization(): BelongsTo
+    {
+        return $this->belongsTo(Organization::class);
+    }
+
+    public function store(): BelongsTo
+    {
+        return $this->belongsTo(Store::class);
+    }
+
+    public function salesOrder(): BelongsTo
+    {
+        return $this->belongsTo(SalesOrder::class);
+    }
+
+    public function createdBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'created_by_user_id');
+    }
+
+    public function lines(): HasMany
+    {
+        return $this->hasMany(SalesOrderLine::class);
+    }
+
+    public function invoices(): HasMany
+    {
+        return $this->hasMany(Invoice::class);
+    }
+
+    public function exchange(): HasOne
+    {
+        return $this->hasOne(CustomerExchange::class);
+    }
 }

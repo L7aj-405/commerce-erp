@@ -14,6 +14,8 @@ import SandboxPaymentBadge from '@/components/SandboxPaymentBadge';
 import { Button, ButtonLink } from '@/components/ui/Button';
 import { Popover } from '@/components/pos/primitives';
 import ActivityTimeline from '@/components/timeline/ActivityTimeline';
+import { BreakdownRow, Disclosure, ProgressBar, SectionHeading, StatusPill } from '@/components/ui/FinanceVisuals';
+import { ClockAlertIcon, FileTextIcon, HistoryIcon, ListIcon, PackageIcon, ReceiptIcon, TriangleAlertIcon, TruckIcon, UndoIcon, UserIcon, WalletIcon } from '@/components/ui/icons';
 import SalesLayout from '@/layouts/SalesLayout';
 import { useI18n } from '@/i18n';
 import type { TranslationKey } from '@/i18n/translations';
@@ -35,7 +37,8 @@ import {
     paymentStatusLabel,
     paymentStatusTone,
 } from '@/utils/labels';
-import { Head, Link, router, useForm } from '@inertiajs/react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
+import type { SharedPageProps } from '@/types/app';
 import type { FormEvent, ReactNode } from 'react';
 import { useState } from 'react';
 import { newOperationId } from '@/utils/uuid';
@@ -263,12 +266,17 @@ type Props = {
     revisions: Revision[];
     activeCorrection: ActiveCorrection | null;
     pendingReplacementInvoice: boolean;
+    invoiceBlockedReason: string | null;
     invoiceStaleAfterCompletion: boolean;
     addenda: Addendum[];
     customerReturns: any[];
     customerExchanges: CustomerExchange[];
     returnPolicy: any | null;
     returnState: ReturnState | null;
+    lineReturns: Record<number, LineReturn>;
+    exchangeBlockedReason: string | null;
+    exchangeDetails: Record<number, ExchangeDetail>;
+    financialRecap: FinancialRecap | null;
     commercialSummary: { gross: string; returns: string; net: string; state: 'none' | 'partial' | 'full'; fully_returned: boolean };
     marginSummary: { net_revenue_excl_tax: string; covered_revenue_excl_tax: string; cost_total: string; gross_margin_amount: string; gross_margin_rate: string | null; missing_cost_line_count: number } | null;
     salespersons: { id: number; name: string }[];
@@ -305,6 +313,39 @@ const blankPayment = (today: string, remaining = ''): PaymentEntry => ({
     notes: '',
 });
 
+const RETURN_TONE: Record<string, 'danger' | 'warning' | 'info'> = { full: 'danger', partial: 'warning', awaiting_reception: 'info' };
+
+/** Compact, non-colour-only return state of one original line: explicit label + delivered / returned / retained counts. */
+function LineReturnInfo({ info, currency }: { info?: LineReturn; currency: string }) {
+    const { t } = useI18n();
+    if (!info) return null;
+    const originBadge = info.origin === 'original' ? null : (
+        <DocBadge tone="info">{info.origin === 'exchange_replacement' ? `${t('orders.show.originExchange')}${info.origin_exchange ? ` · ${info.origin_exchange}` : ''}` : t('orders.show.originComplement')}</DocBadge>
+    );
+    if (info.status === 'none' && Number(info.pending_return) <= 0) return originBadge ? <div className="mt-1.5">{originBadge}</div> : null;
+    const labelKey = info.status === 'full' ? 'orders.show.lineReturnFull' : info.status === 'partial' ? 'orders.show.lineReturnPartial' : 'orders.show.lineReturnAwaiting';
+    return (
+        <div className="mt-1.5 rounded-field border border-line bg-raised/50 px-2.5 py-1.5 text-xs" data-testid="line-return-info">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <DocBadge tone={RETURN_TONE[info.status] ?? 'info'}>{t(labelKey)}</DocBadge>
+                {originBadge}
+                <span>{t('orders.show.lineDelivered')} : <strong dir="ltr">{formatQuantity(info.delivered)}</strong></span>
+                <span>{t('orders.show.lineReturned')} : <strong dir="ltr">{formatQuantity(info.returned)}</strong></span>
+                <span>{t('orders.show.lineRetained')} : <strong dir="ltr">{formatQuantity(info.retained)}</strong></span>
+                {Number(info.pending_return) > 0 && <span>{t('orders.show.linePendingReturn')} : <strong dir="ltr">{formatQuantity(info.pending_return)}</strong></span>}
+                {info.returned_value !== undefined && Number(info.returned_value) > 0 && <span>{t('orders.show.lineReturnedValue')} : <strong dir="ltr">{formatMoney(info.returned_value, currency)}</strong></span>}
+            </div>
+            <div className="mt-1 flex flex-wrap gap-x-3 text-ink-muted">
+                {info.returns.map((ref) => (
+                    <Link key={`${ref.id}`} href={`/sales/returns/${ref.id}`} className="underline-offset-2 hover:underline">
+                        {ref.number}{ref.exchange_number ? ` · ${ref.exchange_number}` : ''} ({formatQuantity(ref.quantity)})
+                    </Link>
+                ))}
+            </div>
+        </div>
+    );
+}
+
 function Card({ label: l, children }: { label: string; children: ReactNode }) {
     return (
         <div className="surface-card px-4 py-3">
@@ -314,8 +355,174 @@ function Card({ label: l, children }: { label: string; children: ReactNode }) {
     );
 }
 
-export default function ShowOrder({ order, customerAssignment, paymentSummary, payments, refunds, financialAccounts, documents, awaitingReplenishment, fulfillmentRouting, procurement, procurementPlan, fulfillment, transferRequests, revisions, activeCorrection, pendingReplacementInvoice, invoiceStaleAfterCompletion, addenda, customerReturns, customerExchanges, returnPolicy, returnState, commercialSummary, marginSummary, salespersons, completionEligibility, posDraft, can }: Props) {
+type LineReturn = {
+    ordered: string; delivered: string; returned: string; pending_return: string; retained: string;
+    status: 'none' | 'awaiting_reception' | 'partial' | 'full';
+    returns: { id: number; number: string; status: string; quantity: string; exchange_number: string | null; value?: string }[];
+    returned_value?: string;
+    origin: 'original' | 'complement' | 'exchange_replacement';
+    origin_exchange: string | null;
+};
+type FinancialRecap = Record<'initial' | 'additions' | 'gross' | 'returns' | 'net_commercial' | 'collected' | 'refunded' | 'net_collected' | 'outstanding_receivable' | 'refund_obligation' | 'pending_treatment' | 'credit_notes_issued', string>;
+
+type ExchangeDetail = {
+    returned_items: { article: string; quantity: string }[];
+    replacement_items: { article: string; quantity: string }[];
+    return_received: boolean;
+    replacement_delivered: boolean;
+    return_id: number | null;
+    return_number: string | null;
+    settlement?: { direction: 'none' | 'payment' | 'refund'; amount: string; balance_due: string; owed_back: string } | null;
+    credit_notes?: { id: number | null; number: string; total: string }[];
+    payments?: { number: string; amount: string }[];
+    refunds?: { number: string; amount: string }[];
+};
+
+type OrderTab = 'articles' | 'finance' | 'logistics' | 'documents' | 'history';
+const ORDER_TABS: OrderTab[] = ['articles', 'finance', 'logistics', 'documents', 'history'];
+const TAB_ICONS: Record<OrderTab, ReactNode> = {
+    articles: <PackageIcon size={15} />,
+    finance: <WalletIcon size={15} />,
+    logistics: <TruckIcon size={15} />,
+    documents: <FileTextIcon size={15} />,
+    history: <HistoryIcon size={15} />,
+};
+type PendingAction = { key: string; tab: OrderTab; label: string };
+
+/** Pending actions (always visible) + the tab list. Arrow keys move between tabs. */
+function OrderTabs({ tab, onChange, tabs, pending }: { tab: OrderTab; onChange: (tab: OrderTab) => void; tabs: { id: OrderTab; label: string; count?: number }[]; pending: PendingAction[] }) {
     const { t } = useI18n();
+    const move = (event: React.KeyboardEvent, index: number) => {
+        if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+        const rtl = document.documentElement.dir === 'rtl';
+        const step = (event.key === 'ArrowRight') !== rtl ? 1 : -1;
+        const next = tabs[(index + step + tabs.length) % tabs.length];
+        onChange(next.id);
+        document.getElementById(`order-tab-${next.id}`)?.focus();
+    };
+    return (
+        <div className="mb-4 min-w-0">
+            {pending.length > 0 && (
+                <section aria-label={t('orders.show.pending.title')} className="mb-3 flex flex-wrap items-center gap-2 rounded-card border border-warning/30 bg-warning-soft/40 p-3" data-testid="pending-actions">
+                    <span className="flex items-center gap-1.5 text-sm font-semibold text-ink"><TriangleAlertIcon size={15} className="text-warning" />{t('orders.show.pending.title')}</span>
+                    {pending.map((item) => (
+                        <button key={item.key} type="button" onClick={() => onChange(item.tab)} className="rounded-full border border-warning/40 bg-surface px-3 py-1 text-xs font-medium text-warning hover:bg-warning-soft focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+                            {item.label}
+                        </button>
+                    ))}
+                </section>
+            )}
+            <div role="tablist" aria-label={t('orders.show.tabs.label')} className="flex gap-1 overflow-x-auto overflow-y-hidden rounded-card border border-line bg-raised p-1 shadow-card">
+                {tabs.map((item, index) => (
+                    <button
+                        key={item.id}
+                        id={`order-tab-${item.id}`}
+                        role="tab"
+                        type="button"
+                        aria-selected={tab === item.id}
+                        tabIndex={tab === item.id ? 0 : -1}
+                        onClick={() => onChange(item.id)}
+                        onKeyDown={(event) => move(event, index)}
+                        className={`flex shrink-0 items-center gap-2 whitespace-nowrap rounded-field px-4 py-2 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent ${tab === item.id ? 'bg-surface text-ink shadow-card ring-1 ring-line-strong' : 'text-ink-muted hover:bg-surface/60 hover:text-ink'}`}
+                    >
+                        <span aria-hidden="true" className={tab === item.id ? 'text-accent' : 'text-ink-faint'}>{TAB_ICONS[item.id]}</span>
+                        {item.label}
+                        {item.count !== undefined && item.count > 0 && <span className="ms-1.5 rounded-full bg-raised px-1.5 text-xs text-ink-muted">{item.count}</span>}
+                    </button>
+                ))}
+            </div>
+        </div>
+    );
+}
+
+type RecapOrder = { currency_code: string; subtotal_excl_tax: string; discount_total: string; tax_total: string; total_incl_tax: string; pos_shipping_fee: string };
+
+/**
+ * Récapitulatif: the NET commercial total is the headline once returns/additions exist (never the gross).
+ * All amounts come from the backend (financialRecap / paymentSummary); the only client-side value is the progress ratio,
+ * drawn only when 0 ≤ collected ≤ net. Net tax is never derived: gross HT/TVA stay in a collapsed detail, labelled gross.
+ */
+function RecapPanel({ order, recap, payment, hasDiscount, hasShipping, net }: { order: RecapOrder; recap: FinancialRecap | null; payment: { paid: string; remaining: string; collected: string; refunded: string; net: string }; hasDiscount: boolean; hasShipping: boolean; net: string }) {
+    const { t } = useI18n();
+    const cur = order.currency_code;
+    const money = (value: string) => formatMoney(value, cur);
+    const positive = (value: string) => Number(value) > 0;
+    const headline = recap ? recap.net_commercial : order.total_incl_tax;
+    const collected = recap ? recap.net_collected : payment.paid;
+    const outstanding = recap ? recap.outstanding_receivable : payment.remaining;
+    const settled = !positive(outstanding);
+    const hasChanges = recap !== null && (positive(recap.additions) || positive(recap.returns));
+    return (
+        <section aria-label={t('orders.show.summary')} className="surface-card overflow-hidden sm:col-span-2 xl:col-span-1" data-testid="financial-recap">
+            <div className="p-5">
+                <SectionHeading icon={<ReceiptIcon size={15} />} title={t('orders.show.summary')} />
+                <p className="text-[13px] font-medium text-ink-muted">{recap ? t('orders.show.recapNetHero') : t('orders.show.totalInclTax')}</p>
+                <p className="metric-value mt-0.5 text-3xl font-semibold tracking-tight text-ink" dir="ltr">{money(headline)}</p>
+                {recap && <p className="text-[12px] text-ink-muted">{t('orders.show.recapAfterReturns')}</p>}
+
+                <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
+                    <div className="rounded-field bg-raised p-3">
+                        <dt className="flex items-center gap-1.5 text-[13px] text-ink-muted"><WalletIcon size={14} />{recap ? t('orders.show.recapNetCollected') : t('orders.show.paid')}</dt>
+                        <dd className="metric-value mt-1 text-base font-semibold text-ink" dir="ltr">{money(collected)}</dd>
+                    </div>
+                    <div className={`rounded-field p-3 ${settled ? 'bg-success-soft' : 'bg-warning-soft'}`}>
+                        <dt className={`flex items-center gap-1.5 text-[13px] ${settled ? 'text-success' : 'text-warning'}`}><ClockAlertIcon size={14} />{recap ? t('orders.show.recapReceivable') : t('orders.show.remaining')}</dt>
+                        <dd className={`metric-value mt-1 text-base font-semibold ${settled ? 'text-success' : 'text-warning'}`} dir="ltr">{settled ? t('orders.show.settled') : money(outstanding)}</dd>
+                    </div>
+                </dl>
+                <div className="mt-3">
+                    <ProgressBar value={collected} max={headline} label={t('orders.show.collectionProgress')} tone={settled ? 'positive' : 'info'} />
+                </div>
+                {recap && positive(recap.refund_obligation) && (
+                    <p className="mt-3 flex items-center justify-between gap-2 rounded-field bg-danger-soft px-3 py-2 text-sm font-medium text-danger" role="status">
+                        <span className="flex items-center gap-1.5"><UndoIcon size={14} />{t('orders.show.recapRefundObligation')}</span>
+                        <span className="metric-value" dir="ltr">{money(recap.refund_obligation)}</span>
+                    </p>
+                )}
+            </div>
+
+            {recap && (
+                <div className="border-t border-line bg-raised/40 px-5 py-3">
+                    <p className="text-[12px] font-semibold uppercase tracking-wide text-ink-muted">{t('orders.show.commercialBreakdown')}</p>
+                    <dl className="mt-1">
+                        <BreakdownRow label={t('orders.show.recapInitial')} value={money(recap.initial)} />
+                        {positive(recap.additions) && <BreakdownRow label={`+ ${t('orders.show.recapAdditions')}`} value={money(recap.additions)} />}
+                        {positive(recap.returns) && <BreakdownRow label={`− ${t('orders.show.recapReturns')}`} value={money(recap.returns)} />}
+                        <BreakdownRow label={t('orders.show.recapNetCommercial')} value={money(recap.net_commercial)} strong />
+                    </dl>
+                    {(positive(recap.refunded) || positive(recap.pending_treatment) || positive(recap.credit_notes_issued)) && (
+                        <dl className="mt-2 border-t border-line pt-2">
+                            <BreakdownRow label={t('orders.show.recapCollected')} value={money(recap.collected)} />
+                            {positive(recap.refunded) && <BreakdownRow label={`− ${t('orders.show.recapRefunded')}`} value={money(recap.refunded)} />}
+                            {positive(recap.refunded) && <BreakdownRow label={t('orders.show.recapNetCollected')} value={money(recap.net_collected)} strong />}
+                            {positive(recap.pending_treatment) && <BreakdownRow label={t('orders.show.recapPendingTreatment')} value={money(recap.pending_treatment)} tone="warning" />}
+                            {positive(recap.credit_notes_issued) && <BreakdownRow label={t('orders.show.recapCreditNotes')} value={money(recap.credit_notes_issued)} />}
+                        </dl>
+                    )}
+                </div>
+            )}
+
+            <div className="border-t border-line px-5 pb-4 pt-1">
+                <Disclosure summary={hasChanges ? t('orders.show.grossDetail') : t('orders.show.taxDetail')}>
+                    <dl>
+                        <BreakdownRow label={t('orders.show.grossExclTax')} value={money(order.subtotal_excl_tax)} />
+                        {hasDiscount && <BreakdownRow label={t('orders.show.discountExclTax')} value={`- ${money(order.discount_total)}`} />}
+                        {hasDiscount && <BreakdownRow label={t('orders.show.totalExclTax')} value={money(net)} />}
+                        <BreakdownRow label={t('orders.show.tax')} value={money(order.tax_total)} />
+                        {hasShipping && <BreakdownRow label={t('orders.show.delivery')} value={money(order.pos_shipping_fee)} />}
+                        <BreakdownRow label={hasChanges ? t('orders.show.recapGrossTtc') : t('orders.show.totalInclTax')} value={money(order.total_incl_tax)} strong />
+                    </dl>
+                    {hasChanges && <p className="pb-1 text-[12px] text-ink-muted">{t('orders.show.recapGrossNote')}</p>}
+                </Disclosure>
+            </div>
+        </section>
+    );
+}
+
+export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, lineReturns, financialRecap, order, customerAssignment, paymentSummary, payments, refunds, financialAccounts, documents, awaitingReplenishment, fulfillmentRouting, procurement, procurementPlan, fulfillment, transferRequests, revisions, activeCorrection, pendingReplacementInvoice, invoiceBlockedReason, invoiceStaleAfterCompletion, addenda, customerReturns, customerExchanges, returnPolicy, returnState, commercialSummary, marginSummary, salespersons, completionEligibility, posDraft, can }: Props) {
+    const { t } = useI18n();
+    const { tenant } = usePage<SharedPageProps>().props;
+    const canOpenReturns = tenant.permissions.includes('sales_returns.view');
     const businessToday = useBusinessToday();
     const [confirmCancel, setConfirmCancel] = useState(false);
     const [resuming, setResuming] = useState(false);
@@ -352,7 +559,8 @@ export default function ShowOrder({ order, customerAssignment, paymentSummary, p
     const showConfirm = order.status === 'draft' && !activeCorrection && Boolean(can.confirm);
     const showComplete = Boolean(can.completePos);
     const showContinueInvoice = Boolean(activeInvoice && activeInvoice.status === 'draft');
-    const showCreateInvoice = documentableStatus && (!activeInvoice || Boolean(pendingReplacementInvoice)) && Boolean(can.createInvoice);
+    const wantsInvoice = documentableStatus && (!activeInvoice || Boolean(pendingReplacementInvoice)) && Boolean(can.createInvoice);
+    const showCreateInvoice = wantsInvoice && !invoiceBlockedReason;
     const primaryAction = showContinueCorrection
         ? 'correction'
         : showConfirm
@@ -414,6 +622,32 @@ export default function ShowOrder({ order, customerAssignment, paymentSummary, p
             setResuming(false);
         }
     };
+
+    // Tabbed working area. The commercial summary and the pending actions stay visible above/beside every tab.
+    const initialTab = (typeof window !== 'undefined' ? window.location.hash.replace('#', '') : '') as OrderTab;
+    const [tab, setTab] = useState<OrderTab>(ORDER_TABS.includes(initialTab) ? initialTab : 'articles');
+    const changeTab = (next: OrderTab) => {
+        setTab(next);
+        window.history.replaceState(null, '', `#${next}`);
+    };
+    const pendingReturns = customerReturns.filter((item) => item.status === 'draft').length;
+    const openExchanges = customerExchanges.filter((item) => ['awaiting_return_receipt', 'awaiting_replacement', 'awaiting_settlement'].includes(item.status));
+    const pending: PendingAction[] = [
+        ...(pendingReturns > 0 ? [{ key: 'returns', tab: 'documents' as OrderTab, label: t('orders.show.pending.returns').replace('{count}', String(pendingReturns)) }] : []),
+        ...(openExchanges.length > 0 ? [{ key: 'exchanges', tab: 'documents' as OrderTab, label: t('orders.show.pending.exchanges').replace('{count}', String(openExchanges.length)) }] : []),
+        ...(financialRecap && Number(financialRecap.outstanding_receivable) > 0 && order.status !== 'cancelled' ? [{ key: 'receivable', tab: 'finance' as OrderTab, label: t('orders.show.pending.receivable') }] : []),
+        ...(financialRecap && Number(financialRecap.refund_obligation) > 0 ? [{ key: 'refund', tab: 'finance' as OrderTab, label: t('orders.show.pending.refund') }] : []),
+        ...(financialRecap && Number(financialRecap.pending_treatment) > 0 ? [{ key: 'treatment', tab: 'finance' as OrderTab, label: t('orders.show.pending.treatment') }] : []),
+        ...(order.status === 'confirmed' && order.fulfillment_status !== 'fulfilled' ? [{ key: 'delivery', tab: 'logistics' as OrderTab, label: t('orders.show.pending.delivery') }] : []),
+    ];
+    const tabItems: { id: OrderTab; label: string; count?: number }[] = [
+        { id: 'articles', label: t('orders.show.tabs.articles'), count: order.lines.length },
+        { id: 'finance', label: t('orders.show.tabs.finance') },
+        { id: 'logistics', label: t('orders.show.tabs.logistics') },
+        { id: 'documents', label: t('orders.show.tabs.documents'), count: documents.invoices.length + customerReturns.length + customerExchanges.length + documents.deliveryNotes.length },
+        { id: 'history', label: t('orders.show.tabs.history') },
+    ];
+
 
     return (
         <SalesLayout>
@@ -521,6 +755,11 @@ export default function ShowOrder({ order, customerAssignment, paymentSummary, p
                         <ButtonLink href={`/sales/orders/${order.id}/exchanges/create`} variant="secondary">
                             {t('orders.show.exchangeItems')}
                         </ButtonLink>
+                    )}
+                    {!can.createExchange && exchangeBlockedReason && (
+                        <p className="basis-full text-xs text-ink-muted" role="note" data-testid="exchange-blocked-reason">
+                            <strong>{t('orders.show.exchangeItems')} :</strong> {exchangeBlockedReason}
+                        </p>
                     )}
 
                     {showCreateInvoice && (
@@ -645,54 +884,62 @@ export default function ShowOrder({ order, customerAssignment, paymentSummary, p
             )}
 
             {customerReturns.length > 0 && (
-                <section className="mb-6 surface-card p-5">
-                    <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="font-semibold">{t('orders.show.returns')}</h2>{commercialSummary.state !== 'none' && <span className={`rounded-full px-3 py-1 text-xs font-semibold ${commercialSummary.fully_returned ? 'bg-danger-soft text-danger' : 'bg-warning-soft text-warning'}`}>{commercialSummary.fully_returned ? t('orders.show.fullyReturned') : t('orders.show.partialReturn')}</span>}</div>
-                    {returnState && <div className="mt-3"><ReturnAvailabilityNotice state={returnState} /></div>}
-                    <div className="mt-3 grid gap-3 sm:grid-cols-3"><Card label={t('orders.show.initialSale')}>{formatMoney(commercialSummary.gross, order.currency_code)}</Card><Card label={t('orders.show.returns')}>-{formatMoney(commercialSummary.returns, order.currency_code)}</Card><Card label={t('orders.show.commercialNet')}>{formatMoney(commercialSummary.net, order.currency_code)}</Card></div>
-                    <div className="mt-3 divide-y divide-line">{customerReturns.map((item) => <Link key={item.id} href={`/sales/returns/${item.id}`} className="flex justify-between py-2 text-sm"><span>{item.return_number} · {item.status}</span><span>-{formatMoney(item.total_incl_tax, order.currency_code)}</span></Link>)}</div>
-                    {returnPolicy && returnState === 'available' && <p className="mt-3 text-xs text-ink-muted">{t(returnPolicyKey(returnPolicy.status))} · {t('orders.show.deadline')} {returnPolicy.deadline ? formatDateTime(returnPolicy.deadline) : '—'}</p>}
+                <section aria-label={t('orders.show.returns')} className="mb-4 surface-card p-4" data-testid="returns-section">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <SectionHeading icon={<UndoIcon size={15} />} title={t('orders.show.returns')} />
+                        {commercialSummary.state !== 'none' && (
+                            <StatusPill tone={commercialSummary.fully_returned ? 'danger' : 'warning'}>{commercialSummary.fully_returned ? t('orders.show.fullyReturned') : t('orders.show.partialReturn')}</StatusPill>
+                        )}
+                    </div>
+                    {returnState && <div className="mb-3"><ReturnAvailabilityNotice state={returnState} /></div>}
+                    <ul className="divide-y divide-line rounded-field border border-line">
+                        {customerReturns.map((item) => {
+                            const label = ({ draft: t('returns.draft'), received: t('returns.received'), cancelled: t('returns.cancelled') } as Record<string, string>)[item.status] ?? item.status;
+                            const body = (
+                                <>
+                                    <span className="flex min-w-0 flex-wrap items-center gap-2">
+                                        <bdi className="font-semibold text-ink">{item.return_number}</bdi>
+                                        <StatusPill tone={item.status === 'received' ? 'positive' : item.status === 'cancelled' ? 'neutral' : 'warning'}>{label}</StatusPill>
+                                    </span>
+                                    <span className="metric-value text-sm font-semibold text-ink" dir="ltr" title={t('orders.show.returnImpact')}>-{formatMoney(item.total_incl_tax, order.currency_code)}</span>
+                                </>
+                            );
+                            return (
+                                <li key={item.id}>
+                                    {canOpenReturns ? (
+                                        <Link href={`/sales/returns/${item.id}`} className="flex items-center justify-between gap-3 px-3 py-2 hover:bg-raised focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent">{body}</Link>
+                                    ) : (
+                                        <div className="flex items-center justify-between gap-3 px-3 py-2">{body}</div>
+                                    )}
+                                </li>
+                            );
+                        })}
+                    </ul>
+                    {!financialRecap && (
+                        <p className="mt-2 text-[13px] text-ink-muted">
+                            {t('orders.show.initialSale')} <strong dir="ltr">{formatMoney(commercialSummary.gross, order.currency_code)}</strong> · {t('orders.show.returns')} <strong dir="ltr">-{formatMoney(commercialSummary.returns, order.currency_code)}</strong> · {t('orders.show.commercialNet')} <strong dir="ltr">{formatMoney(commercialSummary.net, order.currency_code)}</strong>
+                        </p>
+                    )}
+                    {returnPolicy && returnState === 'available' && <p className="mt-2 text-xs text-ink-muted">{t(returnPolicyKey(returnPolicy.status))} · {t('orders.show.deadline')} {returnPolicy.deadline ? formatDateTime(returnPolicy.deadline) : '—'}</p>}
                 </section>
             )}
 
             {/* Two columns from xl: working content on the main track, the commercial
                 summary (totals, balance, customer, salesperson, margin) beside it. */}
-            <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_22rem] 2xl:grid-cols-[minmax(0,1fr)_26rem]">
+            <div className="order-detail grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_22rem] 2xl:grid-cols-[minmax(0,1fr)_26rem]">
             <aside aria-label={t('orders.show.summary')} className="grid gap-4 sm:grid-cols-2 xl:col-start-2 xl:row-start-1 xl:grid-cols-1">
-                {/* Financial summary */}
-                <section className="surface-card p-5 sm:col-span-2 xl:col-span-1">
-                    <h2 className="text-base font-semibold text-ink">{t('orders.show.summary')}</h2>
-                    <dl className="mt-3 space-y-1.5 text-sm">
-                        <Row term={t('orders.show.grossExclTax')} value={formatMoney(order.subtotal_excl_tax, order.currency_code)} />
-                        {hasDiscount && (
-                            <Row term={t('orders.show.discountExclTax')} value={`- ${formatMoney(order.discount_total, order.currency_code)}`} />
-                        )}
-                        {hasDiscount && <Row term={t('orders.show.totalExclTax')} value={formatMoney(net, order.currency_code)} />}
-                        <Row term={t('orders.show.tax')} value={formatMoney(order.tax_total, order.currency_code)} />
-                        {hasShipping && (
-                            <Row term={t('orders.show.delivery')} value={formatMoney(order.pos_shipping_fee, order.currency_code)} />
-                        )}
-                        <div className="mt-2 flex items-baseline justify-between gap-3 border-t border-line pt-3 text-ink">
-                            <dt className="font-semibold">{t('orders.show.totalInclTax')}</dt>
-                            <dd className="metric-value text-2xl font-semibold" dir="ltr">{formatMoney(order.total_incl_tax, order.currency_code)}</dd>
-                        </div>
-                    </dl>
-                    <div className="mt-4 grid grid-cols-2 gap-3 rounded-field bg-raised p-3 text-sm">
-                        <div>
-                            <p className="text-ink-muted">{t('orders.show.paid')}</p>
-                            <p className="metric-value text-base font-semibold text-ink" dir="ltr">{formatMoney(paymentSummary.paid, order.currency_code)}</p>
-                        </div>
-                        <div>
-                            <p className="text-ink-muted">{t('orders.show.remaining')}</p>
-                            <p className={`metric-value text-base font-semibold ${Number(paymentSummary.remaining) > 0 ? 'text-warning' : 'text-success'}`} dir="ltr">
-                                {formatMoney(paymentSummary.remaining, order.currency_code)}
-                            </p>
-                        </div>
-                    </div>
-                </section>
+                <RecapPanel
+                    order={order}
+                    recap={financialRecap}
+                    payment={paymentSummary}
+                    hasDiscount={hasDiscount}
+                    hasShipping={hasShipping}
+                    net={net}
+                />
 
                 {/* Customer + salesperson */}
                 <section className="surface-card p-5">
-                    <h2 className="text-base font-semibold text-ink">{t('common.customer')}</h2>
+                    <SectionHeading icon={<UserIcon size={15} />} title={t('common.customer')} />
                     <div className="mt-2 space-y-0.5 text-sm text-ink-muted">
                         <p className="font-medium text-ink">
                             {isCompany
@@ -725,25 +972,36 @@ export default function ShowOrder({ order, customerAssignment, paymentSummary, p
                     </div>
                 </section>
 
-                {can.viewMargin && marginSummary && (
-                    <section className="surface-card p-5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                            <h2 className="text-base font-semibold text-ink">{t('orders.show.grossMargin')}</h2>
-                            {marginSummary.missing_cost_line_count > 0 && (
-                                <DocBadge tone="warning">{t('orders.show.missingCosts').replace('{count}', String(marginSummary.missing_cost_line_count))}</DocBadge>
-                            )}
-                        </div>
-                        <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
-                            <Stat term={t('orders.show.coveredRevenue')} value={formatMoney(marginSummary.covered_revenue_excl_tax, order.currency_code)} />
-                            <Stat term={t('orders.show.purchaseCost')} value={formatMoney(marginSummary.cost_total, order.currency_code)} />
-                            <Stat term={t('orders.show.grossMarginShort')} value={formatMoney(marginSummary.gross_margin_amount, order.currency_code)} />
-                            <Stat term={t('orders.show.marginRate')} value={marginSummary.gross_margin_rate === null ? '—' : `${formatQuantity(marginSummary.gross_margin_rate)}%`} />
-                        </dl>
-                    </section>
-                )}
+                {can.viewMargin && marginSummary && (() => {
+                    // A missing cost is NOT a zero cost: with no costed revenue, cost and margin are unavailable, never "0".
+                    const costKnown = Number(marginSummary.covered_revenue_excl_tax) > 0;
+                    const partial = costKnown && marginSummary.missing_cost_line_count > 0;
+                    const na = t('orders.show.marginUnavailable');
+                    const rate = marginSummary.gross_margin_rate === null || !costKnown ? null : Number(marginSummary.gross_margin_rate);
+                    return (
+                        <section aria-label={t('orders.show.grossMargin')} className="surface-card p-5">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <SectionHeading icon={<ReceiptIcon size={15} />} title={t('orders.show.grossMargin')} />
+                                {marginSummary.missing_cost_line_count > 0 && (
+                                    <StatusPill tone="warning" icon={<TriangleAlertIcon size={12} />}>{t('orders.show.missingCosts').replace('{count}', String(marginSummary.missing_cost_line_count))}</StatusPill>
+                                )}
+                            </div>
+                            <p className="metric-value text-2xl font-semibold text-ink" dir="ltr">{costKnown ? formatMoney(marginSummary.gross_margin_amount, order.currency_code) : na}</p>
+                            <p className="text-[12px] text-ink-muted">{t('orders.show.grossMarginShort')}{partial ? ` · ${t('orders.show.marginPartial')}` : ''}</p>
+                            {rate !== null && rate >= 0 && rate <= 100 && <div className="mt-3"><ProgressBar value={String(rate)} max="100" label={t('orders.show.marginRate')} tone={rate < 10 ? 'warning' : 'positive'} /></div>}
+                            {rate !== null && (rate < 0 || rate > 100) && <p className="mt-2 text-sm font-medium text-ink" dir="ltr">{t('orders.show.marginRate')} : {formatQuantity(marginSummary.gross_margin_rate as string)}%</p>}
+                            <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+                                <Stat term={t('orders.show.coveredRevenue')} value={formatMoney(marginSummary.covered_revenue_excl_tax, order.currency_code)} />
+                                <Stat term={t('orders.show.purchaseCost')} value={costKnown ? formatMoney(marginSummary.cost_total, order.currency_code) : na} />
+                            </dl>
+                        </section>
+                    );
+                })()}
             </aside>
 
             <div className="min-w-0 xl:col-start-1 xl:row-start-1">
+            <OrderTabs tab={tab} onChange={changeTab} tabs={tabItems} pending={pending} />
+            <div hidden={tab !== 'articles'}>
             {/* Product lines */}
             <section aria-label={t('orders.show.lines')} className="surface-card mb-6 min-w-0 overflow-hidden">
                 <div className="overflow-x-auto" tabIndex={0} role="region" aria-label={t('orders.show.lines')}>
@@ -780,6 +1038,7 @@ export default function ShowOrder({ order, customerAssignment, paymentSummary, p
                                                     ? t('orders.show.addendumDelivered').replace('{sequence}', String(line.addendum.sequence))
                                                     : t('orders.show.initialDelivered'))}
                                     </div>
+                                    <LineReturnInfo info={lineReturns?.[line.id]} currency={order.currency_code} />
                                     {line.allocations.length > 0 && (
                                         <div className="mt-0.5 text-xs text-ink-faint">
                                             {line.allocations
@@ -817,6 +1076,8 @@ export default function ShowOrder({ order, customerAssignment, paymentSummary, p
                 </div>
             </section>
 
+            </div>
+            <div hidden={tab !== 'logistics'}>
             {fulfillmentRouting && <FulfillmentRoutingCard routing={fulfillmentRouting} />}
 
             {/* Internal replenishment / transfer requests */}
@@ -861,6 +1122,8 @@ export default function ShowOrder({ order, customerAssignment, paymentSummary, p
                 procurement panel above (distinct business problems). */}
             <OutOfStockArticlePanel order={order} canReport={can.reportOutOfStockArticle} />
 
+            </div>
+            <div hidden={tab !== 'articles'}>
             {revisions.length > 0 && (
                 <section className="mb-6 surface-card p-5">
                     <h2 className="text-base font-semibold text-ink">{t('orders.show.correctionHistory')}</h2>
@@ -882,47 +1145,96 @@ export default function ShowOrder({ order, customerAssignment, paymentSummary, p
             )}
 
             {addenda.length > 0 && (
-                <section className="mb-6 surface-card p-5">
-                    <h2 className="text-base font-semibold text-ink">{t('orders.show.addendumHistory')}</h2>
-                    <div className="mt-3 space-y-3">
-                        <div className="rounded-field border border-line bg-raised/50 p-3 text-sm">
+                <section aria-label={t('orders.show.addendumHistory')} className="mb-6 surface-card p-5">
+                    <SectionHeading icon={<ListIcon size={15} />} title={t('orders.show.addendumHistory')} />
+                    <ol className="space-y-2">
+                        <li className="flex items-center justify-between gap-3 rounded-field border border-line bg-raised/50 px-3 py-2 text-sm">
                             <span className="font-medium text-ink">{t('orders.show.initialOrder')}</span>
-                        </div>
-                        {addenda.map((addendum) => (
-                            <div key={addendum.id} className="rounded-field border border-line bg-raised/50 p-3 text-sm">
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <span className="font-medium text-ink">{t('orders.show.addendum')} #{addendum.sequence}</span>
-                                    <span className="text-ink-muted">{addendum.created_by ?? t('common.user')} · {addendum.fulfilled_at ? formatDate(addendum.fulfilled_at) : '—'}</span>
-                                </div>
-                                <p className="mt-1 text-ink-muted">
-                                    {addendum.lines.map((line) => `${line.product_name} × ${formatQuantity(line.quantity)}`).join(' · ')}
-                                </p>
-                                <p className="mt-1 text-xs text-ink-faint">
-                                    + {formatMoney(addendum.added_total, order.currency_code)} · {formatMoney(addendum.before_total, order.currency_code)} → {formatMoney(addendum.after_total, order.currency_code)}
-                                </p>
-                            </div>
-                        ))}
-                    </div>
+                            <span className="metric-value text-ink-muted" dir="ltr">{formatMoney(addenda[0].before_total, order.currency_code)}</span>
+                        </li>
+                        {addenda.map((addendum) => {
+                            const exchange = customerExchanges.find((item) => item.addendum_sequence === addendum.sequence);
+                            return (
+                                <li key={addendum.id} className="rounded-field border border-line bg-raised/50 p-3 text-sm">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <span className="flex flex-wrap items-center gap-2 font-medium text-ink">
+                                            {t('orders.show.addendum')} #{addendum.sequence}
+                                            <StatusPill tone={exchange ? 'info' : 'neutral'}>{exchange ? <>{t('orders.show.exchangeReplacementTag')} · <bdi>{exchange.exchange_number}</bdi></> : t('orders.show.posComplement')}</StatusPill>
+                                        </span>
+                                        <span className="text-ink-muted">{addendum.created_by ?? t('common.user')} · {addendum.fulfilled_at ? formatDate(addendum.fulfilled_at) : '—'}</span>
+                                    </div>
+                                    <p className="mt-1 text-ink-muted" dir="auto">{addendum.lines.map((line) => `${line.product_name} × ${formatQuantity(line.quantity)}`).join(' · ')}</p>
+                                    <p className="metric-value mt-1.5 flex flex-wrap items-center gap-x-2 text-xs text-ink-muted" dir="ltr">
+                                        <span>{formatMoney(addendum.before_total, order.currency_code)}</span>
+                                        <span aria-hidden="true">→</span>
+                                        <strong className="text-ink">{formatMoney(addendum.after_total, order.currency_code)}</strong>
+                                        <span>(+ {formatMoney(addendum.added_total, order.currency_code)})</span>
+                                    </p>
+                                </li>
+                            );
+                        })}
+                    </ol>
                 </section>
             )}
 
+            </div>
+            <div hidden={tab !== 'documents'}>
             {customerExchanges.length > 0 && (
                 <section className="mb-6 surface-card p-5">
                     <h2 className="text-base font-semibold text-ink">{t('orders.show.exchangeHistory')}</h2>
                     <div className="mt-3 divide-y divide-line">
-                        {customerExchanges.map((exchange) => (
-                            <Link key={exchange.id} href={`/sales/exchanges/${exchange.id}`} className="grid gap-2 py-3 text-sm sm:grid-cols-[1fr_auto]">
-                                <div>
-                                    <p className="font-medium text-ink">{exchange.exchange_number} · {exchange.status}</p>
-                                    <p className="text-xs text-ink-muted">{t('orders.show.return')} <bdi>{exchange.return_number ?? '—'}</bdi>{exchange.addendum_sequence ? ` · ${t('orders.show.addendum')} #${exchange.addendum_sequence}` : ''}</p>
+                        {customerExchanges.map((exchange) => {
+                            const detail = exchangeDetails?.[exchange.id];
+                            const settlement = detail?.settlement;
+                            return (
+                                <div key={exchange.id} className="grid gap-3 py-3 text-sm" data-testid="exchange-card">
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <p className="font-medium text-ink">
+                                            <Link href={`/sales/exchanges/${exchange.id}`} className="underline-offset-2 hover:underline"><bdi>{exchange.exchange_number}</bdi></Link>
+                                            {' · '}<DocBadge tone={exchange.status === 'completed' ? 'positive' : exchange.status === 'cancelled' ? 'danger' : 'warning'}>{t(`orders.show.exchangeStatus.${exchange.status}` as TranslationKey)}</DocBadge>
+                                        </p>
+                                        <p className="text-xs text-ink-muted">
+                                            {t('orders.show.return')} {detail?.return_id ? <Link href={`/sales/returns/${detail.return_id}`} className="underline-offset-2 hover:underline"><bdi>{exchange.return_number ?? '—'}</bdi></Link> : <bdi>{exchange.return_number ?? '—'}</bdi>}
+                                            {exchange.addendum_sequence ? ` · ${t('orders.show.addendum')} #${exchange.addendum_sequence}` : ''}
+                                        </p>
+                                    </div>
+                                    <div className="flex flex-wrap gap-2 text-xs" data-testid="exchange-links">
+                                        <ButtonLink href={`/sales/exchanges/${exchange.id}`} size="sm" variant="outline">{t('orders.show.viewExchange')}</ButtonLink>
+                                        {detail?.return_id && <ButtonLink href={`/sales/returns/${detail.return_id}`} size="sm" variant="outline">{t('orders.show.viewReturn')}</ButtonLink>}
+                                        {(detail?.credit_notes ?? []).filter((c) => c.id).map((c) => <ButtonLink key={c.number} href={`/credit-notes/${c.id}`} size="sm" variant="outline">{t('orders.show.viewCreditNote')} <bdi>{c.number}</bdi></ButtonLink>)}
+                                        {documents.invoices.filter((invoice) => invoice.id).slice(0, 1).map((invoice) => <ButtonLink key={invoice.id} href={`/invoices/${invoice.id}`} size="sm" variant="outline">{t('orders.show.viewInvoice')}</ButtonLink>)}
+                                    </div>
+                                    {detail && (
+                                        <div className="grid gap-3 sm:grid-cols-2">
+                                            <div className="rounded-field border border-line bg-raised/50 px-3 py-2">
+                                                <p className="text-xs font-medium text-ink-muted">{t('orders.show.exchangeReturned')} · {detail.return_received ? t('orders.show.exchangeReceived') : t('orders.show.linePendingReturn')}</p>
+                                                <ul className="mt-1 space-y-0.5">{detail.returned_items.map((item, index) => <li key={index} dir="auto">{item.article} <span dir="ltr">× {formatQuantity(item.quantity)}</span></li>)}</ul>
+                                            </div>
+                                            <div className="rounded-field border border-line bg-raised/50 px-3 py-2">
+                                                <p className="text-xs font-medium text-ink-muted">{t('orders.show.exchangeReplacement')} · {detail.replacement_delivered ? t('orders.show.exchangeDelivered') : t('orders.show.exchangeNotDelivered')}</p>
+                                                <ul className="mt-1 space-y-0.5">{detail.replacement_items.map((item, index) => <li key={index} dir="auto">{item.article} <span dir="ltr">× {formatQuantity(item.quantity)}</span></li>)}</ul>
+                                            </div>
+                                        </div>
+                                    )}
+                                    <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-ink-muted">
+                                        <span>{t('orders.show.return')} : <strong dir="ltr">{formatMoney(exchange.returned_total, order.currency_code)}</strong></span>
+                                        <span>{t('orders.show.newItems')} : <strong dir="ltr">{formatMoney(exchange.new_items_total, order.currency_code)}</strong></span>
+                                        <span>{t('orders.show.exchangePriceDifference')} : <strong className="text-ink" dir="ltr">{Number(exchange.difference_amount) < 0 ? '−' : ''}{formatMoney(Math.abs(Number(exchange.difference_amount)), order.currency_code)}</strong></span>
+                                    </div>
+                                    {detail?.settlement !== undefined && (
+                                        <div className="space-y-1 text-xs text-ink-muted" data-testid="exchange-settlement">
+                                            {settlement && settlement.direction === 'payment' && <p>{t('orders.show.exchangeToCollect')} : <strong dir="ltr">{formatMoney(settlement.amount, order.currency_code)}</strong></p>}
+                                            {settlement && settlement.direction === 'refund' && <p>{t('orders.show.exchangeToRefund')} : <strong dir="ltr">{formatMoney(settlement.amount, order.currency_code)}</strong></p>}
+                                            {settlement && <p>{t('orders.show.exchangeCustomerBalance')} : <strong dir="ltr">{formatMoney(settlement.balance_due, order.currency_code)}</strong></p>}
+                                            {settlement && <p>{t('orders.show.exchangeOwedBack')} : <strong dir="ltr">{formatMoney(settlement.owed_back, order.currency_code)}</strong></p>}
+                                            {(detail.payments ?? []).map((p) => <p key={p.number}>{t('orders.show.exchangePayment')} <bdi>{p.number}</bdi> : <strong dir="ltr">{formatMoney(p.amount, order.currency_code)}</strong></p>)}
+                                            {(detail.refunds ?? []).map((r) => <p key={r.number}>{t('orders.show.exchangeRefund')} <bdi>{r.number}</bdi> : <strong dir="ltr">{formatMoney(r.amount, order.currency_code)}</strong></p>)}
+                                            {(detail.credit_notes ?? []).map((c) => <p key={c.number}>{t('orders.show.exchangeCreditNote')} {c.id ? <Link href={`/credit-notes/${c.id}`} className="underline-offset-2 hover:underline"><bdi>{c.number}</bdi></Link> : <bdi>{c.number}</bdi>} : <strong dir="ltr">{formatMoney(c.total, order.currency_code)}</strong></p>)}
+                                        </div>
+                                    )}
                                 </div>
-                                <div className="text-end text-xs text-ink-muted">
-                                    <p>{t('orders.show.return')} : {formatMoney(exchange.returned_total, order.currency_code)}</p>
-                                    <p>{t('orders.show.newItems')} : {formatMoney(exchange.new_items_total, order.currency_code)}</p>
-                                    <p className="font-semibold text-ink">{t('orders.show.difference')} : {formatMoney(Math.abs(Number(exchange.difference_amount)), order.currency_code)}</p>
-                                </div>
-                            </Link>
-                        ))}
+                            );
+                        })}
                     </div>
                 </section>
             )}
@@ -936,7 +1248,7 @@ export default function ShowOrder({ order, customerAssignment, paymentSummary, p
                             <p className="font-semibold text-ink">{invoiceStaleAfterCompletion ? t('orders.show.completedAfterInvoice') : t('orders.show.correctedNeedsInvoice')}</p>
                             <p className="mt-1 text-sm text-ink-muted">{t('orders.show.historicalInvoiceHelp')}</p>
                         </div>
-                        {documentableStatus && can.createInvoice && (
+                        {documentableStatus && can.createInvoice && !invoiceBlockedReason && (
                             <Button
                                 loading={createInvoice.processing}
                                 loadingText={t('common.creating')}
@@ -947,10 +1259,15 @@ export default function ShowOrder({ order, customerAssignment, paymentSummary, p
                         )}
                     </div>
                 )}
+                {wantsInvoice && invoiceBlockedReason && (
+                    <div className="mt-3">
+                        <Alert tone="warning">{invoiceBlockedReason}</Alert>
+                    </div>
+                )}
                 {documents.invoices.length === 0 && !pendingReplacementInvoice && (
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                         <p className="text-sm text-ink-muted">{t('orders.show.noInvoice')}</p>
-                        {documentableStatus && can.createInvoice && (
+                        {documentableStatus && can.createInvoice && !invoiceBlockedReason && (
                             <Button loading={createInvoice.processing} loadingText={t('common.creating')} onClick={() => createInvoice.post(`/sales/orders/${order.id}/invoices`)}>
                                 {t('orders.show.createAnInvoice')}
                             </Button>
@@ -997,6 +1314,8 @@ export default function ShowOrder({ order, customerAssignment, paymentSummary, p
                 )}
             </section>
 
+            </div>
+            <div hidden={tab !== 'finance'}>
             {/* Payment history */}
             <section className="mb-6">
                 <h2 className="mb-2 text-base font-semibold text-ink">{t('orders.show.paymentHistory')}<SandboxPaymentBadge inline /></h2>
@@ -1208,6 +1527,8 @@ export default function ShowOrder({ order, customerAssignment, paymentSummary, p
                 </details>
             )}
 
+            </div>
+            <div hidden={tab !== 'documents'}>
             {/* Delivery notes */}
             {(documents.deliveryNotes.length > 0 || canCreateDeliveryNoteForOrder) && (
                 <section className="mb-6 surface-card p-5">
@@ -1226,12 +1547,18 @@ export default function ShowOrder({ order, customerAssignment, paymentSummary, p
                 </section>
             )}
 
+            </div>
+            <div hidden={tab !== 'articles'}>
             {order.notes && (
                 <section className="mb-6 surface-card p-5">
                     <h2 className="text-base font-semibold text-ink">{t('common.notes')}</h2>
                     <p className="mt-2 whitespace-pre-line text-sm text-ink-muted">{order.notes}</p>
                 </section>
             )}
+            </div>
+            <div hidden={tab !== 'history'}>
+                {tab === 'history' && <ActivityTimeline subject="sales_order" id={order.id} />}
+            </div>
 
             </div>
             </div>
@@ -1284,9 +1611,6 @@ export default function ShowOrder({ order, customerAssignment, paymentSummary, p
                     </Dialog>
                 </div>
             )}
-            <div className="mt-6">
-                <ActivityTimeline subject="sales_order" id={order.id} />
-            </div>
         </SalesLayout>
     );
 }

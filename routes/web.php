@@ -43,6 +43,7 @@ use App\Http\Controllers\Finance\CustomerAdvancesController;
 use App\Http\Controllers\Finance\CustomerCreditController;
 use App\Http\Controllers\Finance\CustomerInstrumentsController;
 use App\Http\Controllers\Finance\CustomerRemindersController;
+use App\Http\Controllers\Finance\FinanceAccountingPackageController;
 use App\Http\Controllers\Finance\FinanceClientsController;
 use App\Http\Controllers\Finance\FinanceDashboardController;
 use App\Http\Controllers\Finance\FinanceExpectedCollectionController;
@@ -53,6 +54,7 @@ use App\Http\Controllers\Finance\FinanceMonthReviewController;
 use App\Http\Controllers\Finance\FinancePaymentInstrumentController;
 use App\Http\Controllers\Finance\FinanceRecurringObligationController;
 use App\Http\Controllers\Finance\FinanceSupplierInstallmentController;
+use App\Http\Controllers\Finance\FinanceWorkspaceController;
 use App\Http\Controllers\Finance\FinancialAccountMovementController;
 use App\Http\Controllers\Finance\SupplierInvoiceAttachmentController;
 use App\Http\Controllers\Finance\SupplierInvoiceController;
@@ -108,6 +110,7 @@ use App\Http\Controllers\Sales\SalesOrderLifecycleController;
 use App\Http\Controllers\Sales\SalesOrderLineController;
 use App\Http\Controllers\Settings\ActiveSessionController;
 use App\Http\Controllers\Settings\ActivityAuditController;
+use App\Http\Controllers\Settings\FinanceExperienceController;
 use App\Http\Controllers\Settings\InventoryIntegrityController;
 use App\Http\Controllers\Settings\McpConnectionController;
 use App\Http\Controllers\Settings\NotificationPreferenceController;
@@ -129,6 +132,7 @@ use App\Http\Controllers\StoreMembershipController;
 use App\Http\Controllers\TenantContextController;
 use App\Http\Controllers\Timeline\ActivityTimelineController;
 use App\Http\Controllers\UsersAccessController;
+use App\Http\Middleware\PersistFinanceContext;
 use App\Http\Middleware\ValidateMcpDocumentSignature;
 use App\Support\LegalMetadata;
 use Illuminate\Support\Facades\Route;
@@ -314,6 +318,8 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
     Route::put('/document-profile/studio', [DocumentTemplateStudioController::class, 'update'])->name('document-profile.studio.update');
     Route::delete('/document-profile/studio', [DocumentTemplateStudioController::class, 'reset'])->name('document-profile.studio.reset');
     Route::get('/customer-credit-settings', [CustomerCreditController::class, 'policy'])->name('customer-credit-settings.edit');
+    Route::get('/settings/finance-experience', [FinanceExperienceController::class, 'show'])->name('settings.finance-experience.show');
+    Route::put('/settings/finance-experience', [FinanceExperienceController::class, 'update'])->name('settings.finance-experience.update');
     Route::get('/quotation-settings', [QuotationSettingsController::class, 'edit'])->name('quotation-settings.edit');
     Route::put('/quotation-settings', [QuotationSettingsController::class, 'update'])->name('quotation-settings.update');
     Route::get('/email-settings', [OrganizationMailSettingController::class, 'edit'])->name('email-settings.edit');
@@ -702,6 +708,7 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::post('/returns/{customerReturn}/receive', [CustomerReturnController::class, 'receive'])->name('returns.receive');
         Route::post('/returns/{customerReturn}/cancel', [CustomerReturnController::class, 'cancel'])->name('returns.cancel');
         Route::post('/returns/{customerReturn}/refunds', [CustomerReturnController::class, 'refund'])->name('returns.refunds.store');
+        Route::post('/returns/{customerReturn}/financials', [CustomerReturnController::class, 'processFinancials'])->name('returns.financials.store');
         Route::get('/customers', [CustomerController::class, 'index'])->name('customers.index');
         Route::get('/customers/create', [CustomerController::class, 'create'])->name('customers.create');
         Route::post('/customers', [CustomerController::class, 'store'])->name('customers.store');
@@ -731,13 +738,16 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::post('/orders/{order}/completion', [PosOrderCompletionController::class, 'store'])->name('orders.completion.store');
         Route::get('/orders/{order}/exchanges/create', [CustomerExchangeController::class, 'create'])->name('orders.exchanges.create');
         Route::get('/orders/{order}/exchanges/search', [CustomerExchangeController::class, 'search'])->name('orders.exchanges.search');
+        Route::post('/orders/{order}/exchanges/simulate', [CustomerExchangeController::class, 'simulate'])->name('orders.exchanges.simulate');
         Route::post('/orders/{order}/exchanges', [CustomerExchangeController::class, 'store'])->name('orders.exchanges.store');
+        Route::get('/exchanges', [CustomerExchangeController::class, 'index'])->name('exchanges.index');
         Route::get('/exchanges/{exchange}', [CustomerExchangeController::class, 'show'])->name('exchanges.show');
         Route::post('/exchanges/{exchange}/receive', [CustomerExchangeController::class, 'receive'])->name('exchanges.receive');
         Route::post('/exchanges/{exchange}/fulfill', [CustomerExchangeController::class, 'fulfill'])->name('exchanges.fulfill');
         Route::post('/exchanges/{exchange}/payments', [CustomerExchangeController::class, 'pay'])->name('exchanges.payments.store');
         Route::post('/exchanges/{exchange}/refunds', [CustomerExchangeController::class, 'refund'])->name('exchanges.refunds.store');
         Route::post('/exchanges/{exchange}/cancel', [CustomerExchangeController::class, 'cancel'])->name('exchanges.cancel');
+        Route::post('/exchanges/{exchange}/close', [CustomerExchangeController::class, 'close'])->name('exchanges.close');
         Route::post('/orders/{order}/cancel', [SalesOrderLifecycleController::class, 'cancel'])->name('orders.cancel');
         // Hard delete of a CANCELLED, never-confirmed POS draft with no commercial history (else 422).
         Route::delete('/orders/{order}', [SalesOrderLifecycleController::class, 'destroyCancelledPosDraft'])->name('orders.destroy');
@@ -822,7 +832,7 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
     // finance.receivables.view via FinanceAccessGuard), never
     // InvoicePolicy/PaymentPolicy — see FinanceAccessGuard for why. The store
     // filter here is independent of the user's active-store switcher.
-    Route::prefix('finance')->name('finance.')->group(function () {
+    Route::prefix('finance')->name('finance.')->middleware(PersistFinanceContext::class)->group(function () {
         Route::get('/', [FinanceDashboardController::class, 'index'])->name('index');
         Route::get('/ventes', [FinanceDashboardController::class, 'ventes'])->name('ventes');
         Route::get('/facturation', [FinanceDashboardController::class, 'facturation'])->name('facturation');
@@ -874,7 +884,14 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         });
         Route::get('/personnel', [FinanceClientsController::class, 'planned'])->defaults('page', 'personnel')->name('personnel');
         Route::get('/ca-encaisse', [FinanceDashboardController::class, 'caEncaisse'])->name('ca-encaisse');
+        Route::get('/dossier-comptable', [FinanceAccountingPackageController::class, 'index'])->name('accounting-package');
+        // UX-R13: simplified entry points over the existing finance services.
+        Route::get('/espaces/activite', [FinanceWorkspaceController::class, 'activity'])->name('workspaces.activity');
+        Route::get('/espaces/tresorerie', [FinanceWorkspaceController::class, 'treasury'])->name('workspaces.treasury');
+        Route::get('/dossier-comptable/export', [FinanceAccountingPackageController::class, 'export'])->middleware('throttle:10,1')->name('accounting-package.export');
         Route::get('/situation-fin-de-mois', [FinanceMonthlySituationController::class, 'index'])->name('monthly-situation.index');
+        // GF-04/05: the same obligation register and actions without the month-end closing panels.
+        Route::get('/depenses', [FinanceMonthlySituationController::class, 'index'])->name('expenses');
         Route::get('/situation-fin-de-mois/export/xlsx', [FinanceMonthReviewController::class, 'export'])
             ->middleware('throttle:10,1')->name('monthly-situation.export.xlsx');
         Route::post('/situation-fin-de-mois/review', [FinanceMonthReviewController::class, 'review'])->name('monthly-situation.review');
@@ -943,7 +960,10 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
             Route::get('/facturation/export/xlsx', [FinanceExportController::class, 'invoiceRegisterXlsx'])->name('invoices.export.xlsx');
             Route::get('/facturation/export/pdf', [FinanceExportController::class, 'invoiceRegisterPdf'])->name('invoices.export.pdf');
             Route::get('/facturation/export/invoices-zip', [FinanceExportController::class, 'invoiceRegisterZip'])->name('invoices.export.zip');
+            Route::get('/facturation/export/unbilled-xlsx', [FinanceExportController::class, 'unbilledOrdersXlsx'])->name('invoices.unbilled.export.xlsx');
+            Route::get('/facturation/export/unbilled-pdf', [FinanceExportController::class, 'unbilledOrdersPdf'])->name('invoices.unbilled.export.pdf');
             Route::get('/ca-encaisse/export/xlsx', [FinanceExportController::class, 'caEncaisseXlsx'])->name('ca-encaisse.export.xlsx');
+            Route::get('/ca-encaisse/export/dossier', [FinanceExportController::class, 'caEncaisseDossier'])->name('ca-encaisse.export.dossier');
             Route::get('/ca-encaisse/export/pdf', [FinanceExportController::class, 'caEncaissePdf'])->name('ca-encaisse.export.pdf');
             Route::get('/ca-encaisse/export/invoices-zip', [FinanceExportController::class, 'caEncaisseInvoicesZip'])->name('ca-encaisse.export.invoices-zip');
             Route::get('/ca-encaisse/export/full-package', [FinanceExportController::class, 'caEncaisseFullPackage'])->name('ca-encaisse.export.full-package');

@@ -90,7 +90,6 @@ return [
     'app/Services/DocumentStampApposer.php::App\\Services\\DocumentStampApposer::apply::DocumentStampApposition' => $r16,
     'app/Services/Finance/Export/FinanceInvoiceExcelExport.php::App\\Services\\Finance\\Export\\FinanceInvoiceExcelExport::writePaymentsSheet::PaymentAllocation' => $r17,
     'app/Services/Finance/FinanceCaEncaisseService.php::App\\Services\\Finance\\FinanceCaEncaisseService::linesBySalesOrder::SalesOrderLine' => $r5,
-    'app/Services/Finance/FinanceInvoiceReadModel.php::App\\Services\\Finance\\FinanceInvoiceReadModel::withPaymentSummaries::CreditNote' => $r5,
     'app/Services/Finance/FinanceJournalService.php::App\\Services\\Finance\\FinanceJournalService::events::CreditNote' => $r5,
     'app/Services/Finance/FinanceJournalService.php::App\\Services\\Finance\\FinanceJournalService::events::Invoice' => $r5,
     'app/Services/Finance/FinanceJournalService.php::App\\Services\\Finance\\FinanceJournalService::events::PaymentRefund' => $r5,

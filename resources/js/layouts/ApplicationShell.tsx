@@ -1,3 +1,4 @@
+import { HiddenViewNotice } from '@/components/finance/HiddenViewNotice';
 import { BrandLockup, PRODUCT_NAME } from '@/components/ui/brand';
 import NotificationBell from '@/components/notifications/NotificationBell';
 import SandboxBanner from '@/components/SandboxBanner';
@@ -6,6 +7,7 @@ import FinanceReturnLink from '@/components/shell/FinanceReturnLink';
 import HeaderTabs from '@/components/shell/HeaderTabs';
 import MobileNav from '@/components/shell/MobileNav';
 import PageShortcuts from '@/components/shell/PageShortcuts';
+import PhoneGroupTabs from '@/components/shell/PhoneGroupTabs';
 import { headerMode, SINGLE_ROW_MIN } from '@/components/shell/shellLogic';
 import type { HeaderMode } from '@/components/shell/shellLogic';
 import CommandPalette from '@/components/shell/CommandPalette';
@@ -157,8 +159,8 @@ export default function ApplicationShell({
     const restricted = Boolean(page.props.sandbox?.restricted);
     const homeHref = restricted ? '/test-mode' : '/platform';
     const groups = useMemo(
-        () => visibleNavGroups(buildNavGroups(t, tenant, sandboxActive, supplierInvoicesEnabled), tenant, restricted),
-        [t, tenant, sandboxActive, supplierInvoicesEnabled, restricted],
+        () => visibleNavGroups(buildNavGroups(t, tenant, sandboxActive, supplierInvoicesEnabled), tenant, restricted, page.props.financeExperience, currentPath),
+        [t, tenant, sandboxActive, supplierInvoicesEnabled, restricted, page.props.financeExperience, currentPath],
     );
     const activeMatch = matchActiveNav(groups, currentPath, currentSearch);
     const activeGroup = groups.find((group) => group.key === activeMatch?.groupKey);
@@ -437,7 +439,9 @@ export default function ApplicationShell({
                             <div className="max-md:hidden">
                                 <Breadcrumbs crumbs={breadcrumbs} />
                             </div>
+                            {phone && activeGroup?.key === 'finance' && <PhoneGroupTabs group={activeGroup} activeSectionKey={activeMatch?.sectionKey} activeHref={activeMatch?.item.href} />}
                             <PageShortcuts items={shortcuts} />
+                            <HiddenViewNotice />
                             {children}
                         </main>
                     )}

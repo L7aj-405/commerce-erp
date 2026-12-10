@@ -10,6 +10,7 @@ use App\Models\FollowUp;
 use App\Models\Invoice;
 use App\Models\Organization;
 use App\Services\Finance\FinanceInvoiceReadModel;
+use App\Services\Finance\ObligationDueDates;
 use App\Services\FollowUps\FollowUpQuery;
 use App\Support\BusinessTime;
 use App\Support\Decimal;
@@ -52,6 +53,7 @@ final class InvoiceAttentionDetector
         private readonly FollowUpQuery $followUps,
         private readonly AttentionEpisodes $episodes,
         private readonly FinanceInvoiceReadModel $invoices,
+        private readonly ObligationDueDates $dueDates,
     ) {}
 
     /** @return array{detected: int, resolved: int, failed: int} */
@@ -125,7 +127,7 @@ final class InvoiceAttentionDetector
      * the window (due soon: sooner = higher), days overdue (unpaid / partial),
      * oldest overdue follow-up days × 100 + count (backlog).
      *
-     * @param array<string, mixed> $facts
+     * @param  array<string, mixed>  $facts
      */
     public static function urgency(AttentionType $type, array $facts): int
     {
@@ -144,7 +146,8 @@ final class InvoiceAttentionDetector
         if ($invoice->due_date === null || ! $this->isOutstanding($summary)) {
             return [];
         }
-        $due = $invoice->due_date->format('Y-m-d');
+        // R06: the open amount of a complement is due on the complement's own date; the invoice date is kept as is.
+        $due = $this->dueDates->alertDueDate((int) $invoice->organization_id, (int) $invoice->sales_order_id, $invoice->due_date->format('Y-m-d'), (string) $summary['outstanding'], true);
         $days = fn (string $from, string $to) => (int) CarbonImmutable::parse($from, 'UTC')->diffInDays(CarbonImmutable::parse($to, 'UTC'), false);
 
         if ($due < $today) {
@@ -189,7 +192,7 @@ final class InvoiceAttentionDetector
     /**
      * Invoice-linked overdue follow-up groups meeting the backlog threshold.
      *
-     * @param list<int>|null $invoiceIds
+     * @param  list<int>|null  $invoiceIds
      * @return Collection<int, array{invoice_id: int, count: int, date: string, days: int}>
      */
     private function backlogGroups(Organization $organization, string $today, ?array $invoiceIds = null): Collection

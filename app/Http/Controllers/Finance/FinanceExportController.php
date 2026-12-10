@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Organization;
 use App\Services\ActiveTenantContext;
 use App\Services\AuditLogger;
+use App\Services\Finance\Export\FinanceAccountantWorkbookExport;
 use App\Services\Finance\Export\FinanceCaEncaisseExcelExport;
 use App\Services\Finance\Export\FinanceCaEncaisseFullPackageExport;
 use App\Services\Finance\Export\FinanceCaEncaisseInvoiceZipExport;
@@ -15,11 +16,15 @@ use App\Services\Finance\Export\FinanceInvoiceRegisterPdfExport;
 use App\Services\Finance\Export\FinanceInvoiceRegisterZipExport;
 use App\Services\Finance\Export\FinanceSituationExcelExport;
 use App\Services\Finance\Export\FinanceSituationPdfExport;
+use App\Services\Finance\Export\FinanceUnbilledOrderExcelExport;
+use App\Services\Finance\Export\FinanceUnbilledOrderPdfExport;
 use App\Services\Finance\Export\InvoiceRegisterColumns;
 use App\Services\Finance\Export\MergedInvoicePdfExport;
+use App\Services\Finance\Export\UnbilledOrderColumns;
 use App\Services\Finance\FinanceAccessGuard;
 use App\Services\Finance\FinancePeriod;
 use App\Services\Finance\InvoiceRegisterFilters;
+use App\Services\Finance\UnbilledOrderFilters;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Validation\Rule;
@@ -110,6 +115,22 @@ class FinanceExportController extends Controller
         );
     }
 
+    /** Accountant workbook alone (5 sheets: résumé, mouvements, factures/avoirs, avances/instruments, comptes/modes). */
+    public function caEncaisseDossier(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard, FinanceAccountantWorkbookExport $export): Response
+    {
+        $organization = $context->organizationOrFail();
+        $guard->authorizeExport($request->user(), $organization);
+
+        $period = $this->period($request);
+        $store = $guard->resolveStore($organization, $request->query('store_id'));
+
+        return $this->download(
+            $export->build($organization, $period, $store, $guard->mayExportDisbursements($request->user(), $organization)),
+            "Dossier-comptable-{$period->month}.xlsx",
+            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        );
+    }
+
     public function caEncaissePdf(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard, FinanceCaEncaissePdfExport $export): Response
     {
         $organization = $context->organizationOrFail();
@@ -169,7 +190,7 @@ class FinanceExportController extends Controller
         $period = $this->period($request);
         $store = $guard->resolveStore($organization, $request->query('store_id'));
 
-        $result = $export->build($organization, $period, $store);
+        $result = $export->build($organization, $period, $store, null, null, $guard->mayExportDisbursements($request->user(), $organization));
 
         return response()->download($result['path'], $result['filename'], [
             'Content-Type' => 'application/zip',
@@ -192,19 +213,9 @@ class FinanceExportController extends Controller
     public function invoiceRegisterPdf(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard, FinanceInvoiceRegisterPdfExport $export, AuditLogger $audit): Response
     {
         [$organization, $filters] = $this->registerScope($request, $context, $guard);
-        // "columns=" (nothing selected) is a refusal, never a request for the defaults.
-        if (array_key_exists('columns', $request->query()) && ! is_array($request->query('columns'))) {
-            throw ValidationException::withMessages(['columns' => 'Sélectionnez au moins une colonne.']);
-        }
-        $options = $request->validate([
-            'columns' => ['sometimes', 'required', 'array', 'min:1'],
-            'columns.*' => ['required', 'string', 'distinct', Rule::in(InvoiceRegisterColumns::keys())],
-            'orientation' => ['nullable', Rule::in(['portrait', 'landscape'])],
-            'totals' => ['nullable', 'boolean'],
-        ], ['columns.required' => 'Sélectionnez au moins une colonne.', 'columns.*.in' => 'Colonne inconnue.']);
+        $options = $this->pdfOptions($request, InvoiceRegisterColumns::keys(), InvoiceRegisterColumns::defaults());
 
-        $result = $export->build($organization, $filters, $options['columns'] ?? InvoiceRegisterColumns::defaults(),
-            $options['orientation'] ?? 'landscape', filter_var($options['totals'] ?? true, FILTER_VALIDATE_BOOLEAN));
+        $result = $export->build($organization, $filters, $options['columns'], $options['orientation'], $options['totals']);
         $this->auditRegisterExport($audit, $request, $organization, $filters, 'pdf', $result['rows']);
 
         return $this->download($result['bytes'], $result['filename'], 'application/pdf')
@@ -219,6 +230,84 @@ class FinanceExportController extends Controller
         $this->auditRegisterExport($audit, $request, $organization, $filters, 'zip', $result['rows']);
 
         return $this->privateFile($result, 'application/zip');
+    }
+
+    /** Commandes non facturées, XLSX: every order of the filtered register, across all pages. */
+    public function unbilledOrdersXlsx(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard, FinanceUnbilledOrderExcelExport $export, AuditLogger $audit): BinaryFileResponse
+    {
+        [$organization, $filters] = $this->unbilledScope($request, $context, $guard);
+        $result = $export->build($organization, $filters);
+        $this->auditUnbilledExport($audit, $request, $organization, $filters, 'xlsx', $result['rows']);
+
+        return $this->privateFile($result, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    }
+
+    /** Commandes non facturées, PDF report: chosen columns (allow-listed, register order), orientation and totals row. */
+    public function unbilledOrdersPdf(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard, FinanceUnbilledOrderPdfExport $export, AuditLogger $audit): Response
+    {
+        [$organization, $filters] = $this->unbilledScope($request, $context, $guard);
+        $options = $this->pdfOptions($request, array_keys(UnbilledOrderColumns::pdf()), UnbilledOrderColumns::defaults());
+        $result = $export->build($organization, $filters, $options['columns'], $options['orientation'], $options['totals']);
+        $this->auditUnbilledExport($audit, $request, $organization, $filters, 'pdf', $result['rows']);
+
+        return $this->download($result['bytes'], $result['filename'], 'application/pdf')
+            ->header('Cache-Control', 'private, no-store, max-age=0')->header('X-Content-Type-Options', 'nosniff');
+    }
+
+    /**
+     * @param  list<string>  $allowed
+     * @param  list<string>  $defaults
+     * @return array{columns: list<string>, orientation: string, totals: bool}
+     */
+    private function pdfOptions(Request $request, array $allowed, array $defaults): array
+    {
+        // "columns=" (nothing selected) is a refusal, never a request for the defaults.
+        if (array_key_exists('columns', $request->query()) && ! is_array($request->query('columns'))) {
+            throw ValidationException::withMessages(['columns' => 'Sélectionnez au moins une colonne.']);
+        }
+        $options = $request->validate([
+            'columns' => ['sometimes', 'required', 'array', 'min:1'],
+            'columns.*' => ['required', 'string', 'distinct', Rule::in($allowed)],
+            'orientation' => ['nullable', Rule::in(['portrait', 'landscape'])],
+            'totals' => ['nullable', 'boolean'],
+        ], ['columns.required' => 'Sélectionnez au moins une colonne.', 'columns.*.in' => 'Colonne inconnue.']);
+
+        return [
+            'columns' => $options['columns'] ?? $defaults,
+            'orientation' => $options['orientation'] ?? 'landscape',
+            'totals' => filter_var($options['totals'] ?? true, FILTER_VALIDATE_BOOLEAN),
+        ];
+    }
+
+    /**
+     * Same rules as registerScope(), for the unbilled sales register.
+     *
+     * @return array{Organization, UnbilledOrderFilters}
+     */
+    private function unbilledScope(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard): array
+    {
+        $organization = $context->organizationOrFail();
+        $guard->authorizeView($request->user(), $organization);
+        $guard->authorizeExport($request->user(), $organization);
+        $request->validate(['month' => ['nullable', 'string', 'date_format:Y-m'], 'store_id' => ['nullable', 'integer']]);
+
+        [$filters, $errors] = UnbilledOrderFilters::fromInput(
+            $this->period($request),
+            $guard->resolveStore($organization, $request->query('store_id')),
+            $request->query(),
+        );
+        if ($errors !== []) {
+            throw ValidationException::withMessages($errors);
+        }
+
+        return [$organization, $filters];
+    }
+
+    private function auditUnbilledExport(AuditLogger $audit, Request $request, Organization $organization, UnbilledOrderFilters $filters, string $format, int $rows): void
+    {
+        $audit->record('finance_clients.unbilled_register_exported', $request->user(), $organization, $filters->store, null, newValues: [
+            'format' => $format, 'filters' => ['month' => $filters->period?->month] + $filters->toQuery(), 'row_count' => $rows,
+        ]);
     }
 
     /**

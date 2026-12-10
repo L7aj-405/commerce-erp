@@ -1,5 +1,6 @@
 import type { TranslationKey } from '@/i18n/translations';
 import type { SharedPageProps } from '@/types/app';
+import { isShown, type FinanceExperience } from '@/utils/financeExperience';
 import type { ReactNode } from 'react';
 
 /**
@@ -21,11 +22,17 @@ export type NavItem = {
     permission?: string | string[];
     /** Extra permissions that must ALL be held too (the server enforces the same AND). */
     alsoRequires?: string | string[];
-    /** Hidden when the user holds this permission (a narrower entry superseded by a richer one). */
-    hideWith?: string;
+    /** Hidden when the user holds this permission (a narrower entry superseded by a richer one); a list means "holds ALL of them". */
+    hideWith?: string | string[];
     /** Legacy / sibling URLs that belong to this entry: active-state, breadcrumbs and deep links only (never listed twice). */
     aliases?: string[];
     needsStore?: boolean;
+    /** UX-R13: Finance feature that decides whether this entry is displayed (never whether it is authorized). */
+    feature?: string;
+    /** UX-R13: `only` = offered by the three-workspace layout alone; `replaced` = that layout offers a workspace instead. */
+    workspace?: 'only' | 'replaced';
+    /** Name used by the three-workspace layout. */
+    simplifiedLabel?: string;
     /** Served while the session is restricted to Test Mode; every other page redirects away there. */
     testMode?: boolean;
     /** Only for the organization's AI/MCP administrators (`tenant.administers_mcp`, computed by the server). */
@@ -101,7 +108,8 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
                         { href: '/delivery-notes', testMode: true, label: t('nav.deliveryNotes'), permission: 'delivery_notes.view', needsStore: true, icon: <IconTruck /> },
                     ],
                 },
-                { href: '/sales/returns', testMode: true, label: t('nav.ia.returns'), permission: 'sales_returns.view', needsStore: true, aliases: ['/sales/exchanges'], icon: <IconRotateBack /> },
+                { href: '/sales/returns', testMode: true, label: t('nav.ia.returns'), permission: 'sales_returns.view', needsStore: true, icon: <IconRotateBack /> },
+                { href: '/sales/exchanges', testMode: true, label: t('nav.ia.exchanges'), permission: 'sales_exchanges.view', needsStore: true, icon: <IconArrows /> },
             ],
         },
         {
@@ -181,63 +189,79 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
             ],
         },
         {
-            // Incoming customer money, kept apart from supplier money: customer payments never appear under supplier
-            // payments and vice versa. No `needsStore` on the reporting pages: they consolidate the whole organization.
-            key: 'finance-clients',
-            label: t('nav.section.financeClients'),
-            shortLabel: t('nav.ia.financeClientsShort'),
-            icon: <IconWallet />,
-            items: [
-                // Relocated pages (advances, instruments, credit, journal) stay reachable under their own URLs through the
-                // page tabs of their parent; they are aliases so the active state and breadcrumbs follow.
-                { href: '/finance/clients', label: t('nav.ia.summary'), permission: 'finance.view', icon: <IconChart /> },
-                { href: '/finance/clients/comptes', label: t('nav.ia.accounts'), permission: 'finance.view', alsoRequires: 'customers.view', icon: <IconUsers /> },
-                { href: '/finance/clients/facturation', aliases: ['/finance/facturation'], label: t('nav.ia.invoicing'), permission: 'finance.view', icon: <IconInvoice /> },
-                { href: '/finance/clients/encaissements', aliases: ['/finance/encaissements', '/payments', '/finance/clients/avances', '/finance/clients/instruments'], label: t('nav.collections'), permission: 'finance.view', icon: <IconCoinsIn /> },
-                // A cashier-level user (payments.view, no finance.view) keeps their direct entry to the
-                // store-scoped payments list; Finance users reach it from "Encaissements".
-                { href: '/payments', testMode: true, label: t('nav.customerPayments'), permission: 'payments.view', hideWith: 'finance.view', needsStore: true, icon: <IconWallet /> },
-                { href: '/finance/clients/creances', aliases: ['/finance/creances', '/finance/clients/credit'], label: t('nav.ia.receivables'), permission: ['finance.view', 'finance.receivables.view'], icon: <IconClockCoins /> },
-                { href: '/finance/clients/rapports', aliases: ['/finance/ventes', '/finance/ca-encaisse', '/finance/clients/journal', '/finance/journal'], label: t('nav.ia.reports'), permission: 'finance.view', icon: <IconTrending /> },
-            ],
-        },
-        {
+            // GF-01: ONE Finance module, five destinations. Every financial operation has one canonical entry; the legacy
+            // URLs of the former « Finance clients » and « Trésorerie » groups stay valid as aliases (highlight, breadcrumbs,
+            // bookmarks). Customer money and supplier money stay in separate destinations. No `needsStore` on the reporting
+            // pages: they consolidate the whole organization.
             key: 'finance',
-            label: t('nav.group.finance'),
+            label: t('nav.finance'),
             shortLabel: t('nav.finance'),
             icon: <IconBank />,
             items: [
-                // /finance/personnel is a not-yet-built page: the route stays, it is no longer a menu destination.
-                { href: '/finance', label: t('nav.ia.summary'), permission: 'finance.view', aliases: ['/finance/personnel'], icon: <IconChart /> },
-                { href: '/financial-accounts', label: t('nav.treasury'), permission: 'financial_accounts.view', icon: <IconBank /> },
                 {
-                    key: 'finance-suppliers',
-                    label: t('nav.contacts.suppliers'),
+                    key: 'finance-overview',
+                    label: t('gf.nav.overview'),
+                    icon: <IconChart />,
+                    items: [
+                        // /finance/personnel is a not-yet-built page: the route stays, it is no longer a menu destination.
+                        { href: '/finance', label: t('gf.nav.overview'), permission: 'finance.view', workspace: 'replaced', aliases: ['/finance/personnel'], icon: <IconChart /> },
+                        // UX-R13: « Activité mensuelle & Comptabilité », first of the three workspaces (replaces the overview there).
+                        { href: '/finance/espaces/activite', label: t('fx.ws.activity'), permission: 'finance.view', workspace: 'only', icon: <IconChart /> },
+                    ],
+                },
+                {
+                    key: 'finance-revenue',
+                    label: t('gf.nav.revenue'),
+                    icon: <IconWallet />,
+                    items: [
+                        { href: '/finance/clients/comptes', label: t('gf.nav.customerSituation'), simplifiedLabel: t('fx.ws.customers'), permission: 'finance.view', alsoRequires: 'customers.view', icon: <IconUsers /> },
+                        { href: '/finance/clients/encaissements', aliases: ['/finance/encaissements', '/payments', '/finance/clients/avances', '/finance/clients/instruments', '/finance/ca-encaisse'], label: t('gf.nav.collections'), permission: 'finance.view', icon: <IconCoinsIn /> },
+                        // A cashier-level user (payments.view, no finance.view) keeps their direct entry to the
+                        // store-scoped payments list; Finance users reach it from « Encaissements ».
+                        { href: '/payments', testMode: true, label: t('nav.customerPayments'), permission: 'payments.view', hideWith: 'finance.view', needsStore: true, icon: <IconWallet /> },
+                        { href: '/finance/clients/facturation', aliases: ['/finance/facturation'], label: t('nav.ia.invoicing'), permission: 'finance.view', icon: <IconInvoice /> },
+                        // Receivables keep their own entry: a member holding only finance.receivables.view still reaches them.
+                        { href: '/finance/clients/creances', aliases: ['/finance/creances', '/finance/clients/credit'], label: t('gf.nav.receivables'), permission: ['finance.view', 'finance.receivables.view'], icon: <IconClockCoins /> },
+                        // The customer-finance summary (position date, refund obligations, orders to invoice) is no longer a menu
+                        // destination: it is opened from the overview's customer card, and keeps its URL, highlight and breadcrumbs.
+                        { href: '/finance/clients', contextual: true, workspace: 'replaced', label: t('gf.nav.customerSummary'), permission: 'finance.view', icon: <IconChart /> },
+                    ],
+                },
+                {
+                    key: 'finance-expenses',
+                    label: t('gf.nav.expenses'),
                     icon: <IconBuilding />,
                     items: [
-                        { href: SUPPLIER_INVOICES, label: t('nav.supplierInvoices'), permission: 'supplier_invoices.view', icon: <IconInvoice /> },
-                        { href: '/finance/situation-fin-de-mois/echeanciers-fournisseurs', label: t('nav.supplierInstallments'), permission: 'finance.monthly_situation.view', icon: <IconList /> },
+                        // GF-04/05: the obligation register (expenses, supplier obligations, payments) without the month-end closing panels.
+                        { href: '/finance/depenses', feature: 'fin.expenses.register', label: t('gf.nav.expensesRegister'), permission: 'finance.monthly_situation.view', icon: <IconList /> },
+                        { href: SUPPLIER_INVOICES, feature: 'fin.suppliers.invoices', label: t('nav.supplierInvoices'), permission: 'supplier_invoices.view', icon: <IconInvoice /> },
+                        { href: '/finance/situation-fin-de-mois/echeanciers-fournisseurs', feature: 'fin.suppliers.installments', label: t('nav.supplierInstallments'), permission: 'finance.monthly_situation.view', icon: <IconList /> },
+                        { href: '/finance/situation-fin-de-mois/charges-recurrentes', feature: 'fin.charges.recurring', label: t('nav.recurringCharges'), permission: 'finance.monthly_situation.view', icon: <IconSync /> },
+                        { href: '/finance/commissions', feature: 'fin.commissions', label: t('nav.commissionDashboard'), permission: 'commissions.ledger.view', icon: <IconPercent /> },
+                        { href: '/finance/commissions/ledger', feature: 'fin.commissions', label: t('nav.ledger'), permission: 'commissions.ledger.view', icon: <IconList /> },
+                        { href: '/finance/commissions/rules', feature: 'fin.commissions', label: t('nav.rules'), permission: 'commissions.rules.view', icon: <IconSettings /> },
                     ],
                 },
                 {
-                    key: 'finance-closing',
-                    label: t('nav.ia.closing'),
-                    icon: <IconCalendarChart />,
+                    key: 'finance-treasury',
+                    label: t('gf.nav.treasury'),
+                    icon: <IconBank />,
                     items: [
-                        // The only existing entry point for outgoing supplier payments (and month closing): there is
-                        // no dedicated list of supplier payments, so the label names the page honestly.
-                        { href: '/finance/situation-fin-de-mois', label: t('nav.supplierPaymentsMonthEnd'), permission: 'finance.monthly_situation.view', icon: <IconCalendarChart /> },
-                        { href: '/finance/situation-fin-de-mois/charges-recurrentes', label: t('nav.recurringCharges'), permission: 'finance.monthly_situation.view', icon: <IconSync /> },
+                        // GF-06: the single treasury workspace (balances, movements, pending instruments, projection) for every level; the accounts register stays one click away.
+                        { href: '/finance/espaces/tresorerie', label: t('gf.nav.treasury'), permission: ['financial_accounts.view', 'finance.monthly_situation.view'], icon: <IconBank /> },
+                        { href: '/financial-accounts', label: t('nav.banksCash'), permission: 'financial_accounts.view', icon: <IconBank /> },
                     ],
                 },
                 {
-                    key: 'finance-commissions',
-                    label: t('nav.commissions'),
-                    icon: <IconPercent />,
+                    key: 'finance-reports',
+                    label: t('gf.nav.reports'),
+                    icon: <IconTrending />,
                     items: [
-                        { href: '/finance/commissions', label: t('nav.commissionDashboard'), permission: 'commissions.ledger.view', icon: <IconChart /> },
-                        { href: '/finance/commissions/ledger', label: t('nav.ledger'), permission: 'commissions.ledger.view', icon: <IconList /> },
-                        { href: '/finance/commissions/rules', label: t('nav.rules'), permission: 'commissions.rules.view', icon: <IconSettings /> },
+                        { href: '/finance/clients/rapports', aliases: ['/finance/ventes', '/finance/clients/journal', '/finance/journal'], label: t('nav.fin.reports'), permission: 'finance.view', icon: <IconTrending /> },
+                        // The month-end situation (supplier payments, month review and closing) keeps its own page and exports.
+                        { href: '/finance/situation-fin-de-mois', feature: 'fin.closing.month_situation', label: t('nav.monthEndSituation'), permission: 'finance.monthly_situation.view', icon: <IconCalendarChart /> },
+                        // Central entry point of the accountant package (movement register, workbook, documents, ZIP).
+                        { href: '/finance/dossier-comptable', label: t('nav.accountingPackage'), permission: 'finance.export', icon: <IconInvoice /> },
                     ],
                 },
             ],
@@ -278,6 +302,7 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
                         { href: '/quotation-settings', label: t('nav.ia.quotationSettings'), permission: SETTINGS_PERMISSIONS, icon: <IconFileText /> },
                         { href: '/return-policy', label: t('nav.returnPolicy'), permission: SETTINGS_PERMISSIONS, icon: <IconRotateBack /> },
                         { href: '/customer-credit-settings', label: t('nav.customerCreditPolicy'), permission: 'finance.customers.terms.manage', icon: <IconShield /> },
+                        { href: '/settings/finance-experience', label: t('nav.financeExperience'), permission: SETTINGS_PERMISSIONS, icon: <IconSliders /> },
                     ],
                 },
                 {
@@ -337,13 +362,18 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
  * Filters by permission, store context and (while the session is restricted to Test Mode) what Test Mode serves,
  * then drops empty sections and groups.
  */
-export function visibleNavGroups(groups: NavGroup[], tenant: Tenant, restricted = false): NavGroup[] {
+export function visibleNavGroups(groups: NavGroup[], tenant: Tenant, restricted = false, experience: FinanceExperience = null, currentPath = ''): NavGroup[] {
+    const simplified = Boolean(experience?.simplified) && !restricted;
+    // The page being read stays listed (highlight, breadcrumbs) even when the level hides it.
+    const displayed = (item: NavItem) =>
+        hrefPath(item.href) === currentPath || (isShown(experience, item.feature) && (item.workspace === undefined || (item.workspace === 'only') === simplified));
+    const named = (item: NavItem): NavItem => (simplified && item.simplifiedLabel ? { ...item, label: item.simplifiedLabel } : item);
     const holds = (permission: string) => tenant.permissions.includes(permission);
     const allowed = (item: NavItem) =>
         hasPermission(tenant, item.permission) &&
         [item.alsoRequires ?? []].flat().every(holds) &&
         // The richer entry supersedes it only where that entry is served: Test Mode closes Finance reporting.
-        (!item.hideWith || restricted || !holds(item.hideWith)) &&
+        (!item.hideWith || restricted || ![item.hideWith].flat().every(holds)) &&
         (!item.needsStore || tenant.store !== null) &&
         (!item.organizationAdmin || Boolean(tenant.administers_mcp)) &&
         (!restricted || Boolean(item.testMode));
@@ -352,10 +382,10 @@ export function visibleNavGroups(groups: NavGroup[], tenant: Tenant, restricted 
             const items: NavEntry[] = [];
             group.items.forEach((entry) => {
                 if (!isNavSection(entry)) {
-                    if (allowed(entry)) items.push(entry);
+                    if (allowed(entry) && displayed(entry)) items.push(named(entry));
                     return;
                 }
-                const visibleItems = entry.items.filter(allowed);
+                const visibleItems = entry.items.filter((item) => allowed(item) && displayed(item)).map(named);
                 if (visibleItems.length > 0) items.push({ ...entry, items: visibleItems });
             });
             return { ...group, items };
@@ -406,7 +436,7 @@ export type MobileNav = { slots: MobileSlot[]; more: NavGroup[]; moreActive: boo
 export const MOBILE_SLOTS = 5;
 const DOCUMENTS = 'sales-documents';
 // The rest of the dashboard group (Mon travail, Alertes…) is never a slot of its own: it sits behind "Plus".
-const MOBILE_PRIORITY = ['sales', 'inventory', 'purchasing', 'contacts', 'catalog', 'finance-clients', 'finance', 'settings', 'administration'];
+const MOBILE_PRIORITY = ['sales', 'inventory', 'purchasing', 'contacts', 'catalog', 'finance', 'settings', 'administration'];
 
 /**
  * Derived only from the permission-filtered groups: Accueil, then Documents, Ventes and Stock when the member has them,

@@ -174,7 +174,7 @@ class CustomerAccountsPhase2Test extends PaymentTestCase
         $order = $this->order($this->a, '640.0000');
         DB::table('sales_orders')->where('id', $order->id)->update(['due_date' => now()->subDays(3)->toDateString()]);
 
-        $unbilled = $this->get(route('finance.clients.invoicing', ['section' => 'unbilled']))->assertOk()->viewData('page')['props']['unbilledOrders'];
+        $unbilled = $this->get(route('finance.clients.invoicing', ['section' => 'unbilled', 'u_category' => 'to_collect', 'u_period' => 'all']))->assertOk()->viewData('page')['props']['unbilled']['orders'];
         $this->assertSame($order->order_number, $unbilled['data'][0]['order_number']);
         $this->assertTrue($unbilled['data'][0]['is_overdue']);
         $this->assertSame('640.0000', $unbilled['data'][0]['outstanding']);
@@ -182,7 +182,7 @@ class CustomerAccountsPhase2Test extends PaymentTestCase
         $credit = $this->get(route('finance.clients.invoicing', ['section' => 'credit_notes']))->assertOk()->viewData('page')['props'];
         $this->assertSame(0, $credit['creditNotes']['total']);
         $this->assertSame(['gross', 'credit_notes', 'net'], array_keys($credit['summary']));
-        $this->get(route('finance.clients.invoicing'))->assertOk()->assertInertia(fn ($page) => $page->where('creditNotes', null)->where('unbilledOrders', null));
+        $this->get(route('finance.clients.invoicing'))->assertOk()->assertInertia(fn ($page) => $page->where('creditNotes', null)->where('unbilled', null));
         $this->get(route('finance.clients.receivables'))->assertOk()->assertInertia(fn ($page) => $page->has('orders.data.0.due_date')->where('orders.data.0.is_overdue', true));
     }
 

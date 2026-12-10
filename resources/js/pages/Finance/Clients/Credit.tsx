@@ -22,6 +22,7 @@ type Exception = { id: number; customer_id: number; display_name: string; author
 type Props = {
     organization: { id: number; name: string }; enforcement: 'off' | 'warn' | 'block'; deductAdvances: boolean; rows: Row[]; filter: Filter; counts: Record<Filter, number>; meta: { total: number; page: number; pages: number }; exceptions: Exception[]; customers: { id: number; display_name: string }[];
     businessDate: string; can: { policy: boolean; override: boolean }; truncated: boolean;
+    monitoring: { state: 'disabled' | 'incomplete' | 'enabled'; mode: 'off' | 'warn' | 'block'; monitored: number; enabled_without_limit: number };
 };
 
 /** One register + filters (the former population tabs are filters now); the exceptions workflow keeps its own tab. */
@@ -35,7 +36,7 @@ const SECTIONS = ['register', 'authorizations', 'limits', 'exposure', 'overruns'
 
 type AlertDef = { key: TranslationKey; tone: 'danger' | 'warning' | 'neutral' };
 
-export default function FinanceClientsCredit({ organization, enforcement, rows, filter, counts, meta, exceptions, customers, businessDate, can }: Props) {
+export default function FinanceClientsCredit({ organization, enforcement, rows, filter, counts, meta, exceptions, customers, businessDate, can, monitoring }: Props) {
     const { t } = useI18n();
     const requested = useSection(SECTIONS, 'register');
     const section = requested === 'authorizations' ? 'authorizations' : 'register';
@@ -66,7 +67,13 @@ export default function FinanceClientsCredit({ organization, enforcement, rows, 
                 actions={can.policy ? <ButtonLink href="/customer-credit-settings" variant="outline" size="sm">{t('p3.credit.policyLink')}</ButtonLink> : undefined}
             />
             <ParentTabs group="receivables" active="credit" />
-            <p className="mb-3 text-[13px] text-ink-muted">{t('p3.credit.policyNow')} <strong className="text-ink">{modeLabel}</strong> · {t('p3.credit.policyHelp')}</p>
+            <div className="mb-3" data-testid="credit-monitoring" data-state={monitoring.state}>
+                <Alert tone={monitoring.state === 'enabled' ? 'info' : monitoring.state === 'incomplete' ? 'warning' : 'info'}>
+                    <strong>{t(`ux22.credit.state.${monitoring.state}` as TranslationKey)}</strong>{' '}
+                    {t(`ux22.credit.state.${monitoring.state}.help` as TranslationKey).replace('{mode}', modeLabel).replace('{n}', String(monitoring.monitored)).replace('{m}', String(monitoring.enabled_without_limit))}
+                    {' '}<span className="text-ink-muted">{t('p3.credit.policyNow')} {modeLabel}</span>
+                </Alert>
+            </div>
             <SectionTabs sections={[{ key: 'register', label: t('p3.credit.register') }, { key: 'authorizations', label: t('p3.credit.exceptions') }]} active={section} label={t('fc.credit.title')} />
 
             {section === 'register' && (
@@ -89,7 +96,7 @@ export default function FinanceClientsCredit({ organization, enforcement, rows, 
                                 {list.map((r) => (
                                     <tr key={r.customer_id}>
                                         <td className="px-4 py-2.5 font-medium">{r.customer}</td>
-                                        <td className="px-4 py-2.5"><DocBadge tone={r.financial_status === 'blocked' ? 'danger' : r.financial_status === 'watch' ? 'warning' : 'positive'}>{t(`fc2.status.${r.financial_status}` as TranslationKey)}</DocBadge></td>
+                                        <td className="px-4 py-2.5">{!r.credit_enabled && r.financial_status === 'normal' ? <DocBadge tone="neutral">{t('ux22.credit.untracked')}</DocBadge> : <DocBadge tone={r.financial_status === 'blocked' ? 'danger' : r.financial_status === 'watch' ? 'warning' : 'positive'}>{t(`fc2.status.${r.financial_status}` as TranslationKey)}</DocBadge>}</td>
                                         <td className="num px-4 py-2.5" dir="ltr">{r.credit_enabled ? money(r.credit_limit, r.currency_code) : UNAVAILABLE}</td>
                                         <td className="num px-4 py-2.5" dir="ltr">{r.mixed_currency ? UNAVAILABLE : money(r.exposure, r.currency_code)}</td>
                                         <td className={`num px-4 py-2.5 ${r.available !== null && Number(r.available) < 0 ? 'text-danger' : ''}`} dir="ltr">{money(r.available, r.currency_code)}</td>
@@ -108,7 +115,9 @@ export default function FinanceClientsCredit({ organization, enforcement, rows, 
 
             {section === 'authorizations' && (
                 <>
-                    {can.override ? (
+                    {monitoring.state === 'disabled' ? (
+                        <div className="mb-4" data-testid="credit-exceptions-disabled"><Alert tone="info">{t('ux22.credit.exceptionsOff')}{can.policy && <> <Link className="underline" href="/customer-credit-settings">{t('p3.credit.policyLink')}</Link></>}</Alert></div>
+                    ) : can.override ? (
                         <form onSubmit={grant} className="surface-card mb-4 p-4" aria-label={t('fc4.exception.title')}>
                             <h3 className="mb-3 text-base font-semibold text-ink">{t('fc4.exception.title')}</h3>
                             <div className="grid gap-3 md:grid-cols-4">
