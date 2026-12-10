@@ -19,6 +19,7 @@ use App\Services\Finance\FinancePeriod;
 use App\Services\Finance\FinancePositionDate;
 use App\Services\Finance\FinanceReportTrends;
 use App\Services\Finance\FinanceUnbilledOrderRegister;
+use App\Services\SupplierInvoices\SupplierInvoiceSettings;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
@@ -106,7 +107,15 @@ class FinanceClientsController extends Controller
             // Statement access needs the same customer permission as the account page; the picker only lists customers the user may open.
             'statementCustomers' => $request->user()->hasPermission($organization, 'customers.view')
                 ? Customer::query()->where('organization_id', $organization->getKey())->orderBy('display_name')->limit(300)->get(['id', 'display_name']) : [],
-            'can' => ['export' => $request->user()->hasPermission($organization, 'finance.export'), 'accounts' => $request->user()->hasPermission($organization, 'customers.view')],
+            'can' => [
+                'export' => $request->user()->hasPermission($organization, 'finance.export'),
+                'accounts' => $request->user()->hasPermission($organization, 'customers.view'),
+                // GF-07: the other business areas of the central reports center, each behind its own existing permission.
+                'monthEnd' => $request->user()->hasPermission($organization, 'finance.monthly_situation.view'),
+                'monthEndExport' => $request->user()->hasPermission($organization, 'finance.monthly_situation.export'),
+                'treasury' => $request->user()->hasPermission($organization, 'financial_accounts.view') || $request->user()->hasPermission($organization, 'finance.monthly_situation.view'),
+                'supplierInvoices' => $request->user()->hasPermission($organization, 'supplier_invoices.view') && app(SupplierInvoiceSettings::class)->enabled(),
+            ],
         ]);
     }
 

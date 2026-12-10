@@ -439,7 +439,7 @@ export default function ApplicationShell({
                             <div className="max-md:hidden">
                                 <Breadcrumbs crumbs={breadcrumbs} />
                             </div>
-                            {phone && activeGroup?.key === 'finance-clients' && <PhoneGroupTabs group={activeGroup} activeHref={activeMatch?.item.href} />}
+                            {phone && activeGroup?.key === 'finance' && <PhoneGroupTabs group={activeGroup} activeSectionKey={activeMatch?.sectionKey} activeHref={activeMatch?.item.href} />}
                             <PageShortcuts items={shortcuts} />
                             <HiddenViewNotice />
                             {children}

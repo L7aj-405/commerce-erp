@@ -54,6 +54,8 @@ final class FinanceFeatureRegistry
         'fin.home.month_activity' => ['home', 'ESA', self::FINANCE],
         'fin.home.trend' => ['home', 'SA', self::FINANCE],
         'fin.overview.summary' => ['home', 'ESA', self::FINANCE],
+        // GF-08: presentation of the unified overview, expenses register, treasury workspace and reports center.
+        'fin.overview.forecast' => ['home', 'SA', self::MONTH],
 
         'fin.customers.terms' => ['customers', 'SA', ['finance.customers.terms.manage'], [], false, true],
         'fin.collection.schedules' => ['customers', 'SA', self::RECEIVABLES, [], false, true],
@@ -76,6 +78,9 @@ final class FinanceFeatureRegistry
         'fin.suppliers.invoices' => ['suppliers', 'ESA', ['supplier_invoices.view']],
         'fin.suppliers.installments' => ['suppliers', 'SA', self::MONTH, ['fin.closing.month_situation'], false, true],
         'fin.charges.recurring' => ['suppliers', 'ESA', self::MONTH],
+        'fin.expenses.register' => ['suppliers', 'ESA', self::MONTH],
+        'fin.treasury.pending' => ['closing', 'SA', ['financial_accounts.view', 'finance.monthly_situation.view']],
+        'fin.reports.payables' => ['reports', 'SA', self::MONTH],
 
         'fin.closing.month_situation' => ['closing', 'ESA', self::MONTH],
         'fin.closing.treasury_projection' => ['closing', 'ESA', self::MONTH, ['fin.closing.month_situation']],

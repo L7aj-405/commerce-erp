@@ -42,7 +42,7 @@ class FinanceAuthorizationTest extends DocumentTestCase
 
         $this->actingAs($ownerA)->get(route('finance.index'))
             ->assertOk()
-            ->assertInertia(fn (Assert $page) => $page->where('situation.ventes', '111.0000'));
+            ->assertInertia(fn (Assert $page) => $page->where('overview.activity.current.ventes_nettes', '111.0000'));
     }
 
     public function test_finance_user_reports_across_stores_without_switching_active_store(): void
@@ -65,7 +65,7 @@ class FinanceAuthorizationTest extends DocumentTestCase
 
         $this->actingAs($owner)->get(route('finance.index'))
             ->assertOk()
-            ->assertInertia(fn (Assert $page) => $page->where('situation.ventes', '1000.0000'));
+            ->assertInertia(fn (Assert $page) => $page->where('overview.activity.current.ventes_nettes', '1000.0000'));
     }
 
     public function test_store_specific_finance_reporting_filters_to_one_store(): void
@@ -87,7 +87,7 @@ class FinanceAuthorizationTest extends DocumentTestCase
 
         $this->actingAs($owner)->get(route('finance.index', ['store_id' => $storeTwo->id]))
             ->assertOk()
-            ->assertInertia(fn (Assert $page) => $page->where('situation.ventes', '700.0000'));
+            ->assertInertia(fn (Assert $page) => $page->where('overview.activity.current.ventes_nettes', '700.0000'));
     }
 
     public function test_a_store_id_from_another_organization_404s_instead_of_leaking_existence(): void

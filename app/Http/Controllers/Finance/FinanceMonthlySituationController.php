@@ -20,6 +20,7 @@ use App\Services\ActiveTenantContext;
 use App\Services\Finance\FinanceAccessGuard;
 use App\Services\Finance\FinanceMonthlySituationService;
 use App\Services\Finance\FinanceMonthReviewService;
+use App\Services\Finance\FinanceOverviewService;
 use App\Services\Finance\FinancePeriod;
 use App\Services\Finance\FinanceReceivablesService;
 use App\Services\Finance\FinanceTreasuryForecastService;
@@ -69,7 +70,13 @@ class FinanceMonthlySituationController extends Controller
             ->map(fn ($order) => ['id' => $order->id, 'number' => $order->order_number, 'customer' => $order->customer?->company_name ?: $order->customer?->display_name ?: '—',
                 'outstanding' => Decimal::normalize((string) $order->outstanding_raw), 'currency_code' => $order->currency_code]);
 
+        $expenses = $request->routeIs('finance.expenses');
+
         return Inertia::render('Finance/MonthlySituation', [
+            'view' => $expenses ? 'expenses' : 'closing',
+            'supplierSummary' => $expenses ? $situation->supplierSummary($organization, $period, $store) : [],
+            'supplierDebt' => $expenses ? app(FinanceOverviewService::class)->supplierPosition($organization, $period, $store) : null,
+            'overdueNow' => $expenses ? app(FinanceOverviewService::class)->overdueNow($organization, $period, $store) : null,
             'organization' => $organization->only(['id', 'name']),
             'period' => $period->month,
             'periodLabel' => $period->label(),

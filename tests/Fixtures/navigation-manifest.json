@@ -413,7 +413,7 @@
   },
   {
     "kind": "page",
-    "href": "/finance/clients",
+    "href": "/finance",
     "anyOf": [
       "finance.view"
     ],
@@ -442,30 +442,6 @@
     "allOf": [
       "customers.view"
     ],
-    "needsStore": false,
-    "testMode": false,
-    "organizationAdmin": false
-  },
-  {
-    "kind": "page",
-    "href": "/finance/clients/creances",
-    "anyOf": [
-      "finance.view",
-      "finance.receivables.view"
-    ],
-    "allOf": [],
-    "needsStore": false,
-    "testMode": false,
-    "organizationAdmin": false
-  },
-  {
-    "kind": "page",
-    "href": "/finance/espaces/tresorerie",
-    "anyOf": [
-      "financial_accounts.view",
-      "finance.monthly_situation.view"
-    ],
-    "allOf": [],
     "needsStore": false,
     "testMode": false,
     "organizationAdmin": false
@@ -505,7 +481,19 @@
   },
   {
     "kind": "page",
-    "href": "/finance/clients/rapports",
+    "href": "/finance/clients/creances",
+    "anyOf": [
+      "finance.view",
+      "finance.receivables.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/finance/clients",
     "anyOf": [
       "finance.view"
     ],
@@ -516,20 +504,9 @@
   },
   {
     "kind": "page",
-    "href": "/finance",
+    "href": "/finance/depenses",
     "anyOf": [
-      "finance.view"
-    ],
-    "allOf": [],
-    "needsStore": false,
-    "testMode": false,
-    "organizationAdmin": false
-  },
-  {
-    "kind": "page",
-    "href": "/financial-accounts",
-    "anyOf": [
-      "financial_accounts.view"
+      "finance.monthly_situation.view"
     ],
     "allOf": [],
     "needsStore": false,
@@ -596,6 +573,40 @@
     "href": "/finance/commissions/rules",
     "anyOf": [
       "commissions.rules.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/finance/espaces/tresorerie",
+    "anyOf": [
+      "financial_accounts.view",
+      "finance.monthly_situation.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/financial-accounts",
+    "anyOf": [
+      "financial_accounts.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/finance/clients/rapports",
+    "anyOf": [
+      "finance.view"
     ],
     "allOf": [],
     "needsStore": false,

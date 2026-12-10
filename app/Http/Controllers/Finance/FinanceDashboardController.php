@@ -8,10 +8,10 @@ use App\Models\Customer;
 use App\Models\Organization;
 use App\Models\Store;
 use App\Services\ActiveTenantContext;
-use App\Services\Dashboards\ExecutiveDashboardService;
 use App\Services\Finance\CurrencyTotals;
 use App\Services\Finance\CustomerAgingReport;
 use App\Services\Finance\CustomerCollectionForecast;
+use App\Services\Finance\CustomerFinanceDashboard;
 use App\Services\Finance\CustomerFinancialPositionService;
 use App\Services\Finance\CustomerReminderTemplates;
 use App\Services\Finance\Export\InvoiceRegisterColumns;
@@ -24,6 +24,7 @@ use App\Services\Finance\FinanceDocumentContext;
 use App\Services\Finance\FinanceInvoiceReadModel;
 use App\Services\Finance\FinanceInvoiceRegister;
 use App\Services\Finance\FinanceMonthlyReportService;
+use App\Services\Finance\FinanceOverviewService;
 use App\Services\Finance\FinancePeriod;
 use App\Services\Finance\FinancePositionDate;
 use App\Services\Finance\FinanceReceivablesService;
@@ -55,30 +56,37 @@ use Inertia\Response;
  */
 class FinanceDashboardController extends Controller
 {
+    /**
+     * GF-02: « Vue d'ensemble », the single Finance overview. Composition only (FinanceOverviewService): cash position, the
+     * month's flows, customer and supplier positions, and the commercial activity are separate blocks; a block the user may not
+     * read is not queried and not sent.
+     */
     public function index(
         Request $request,
         ActiveTenantContext $context,
         FinanceAccessGuard $guard,
-        ExecutiveDashboardService $dashboard,
+        FinanceOverviewService $overview,
+        CustomerFinanceDashboard $customers,
     ): Response {
         $organization = $context->organizationOrFail();
-        $guard->authorizeView($request->user(), $organization);
+        $user = $request->user();
+        $guard->authorizeView($user, $organization);
 
         $period = $this->period($request);
         $store = $guard->resolveStore($organization, $request->query('store_id'));
-        $analytics = $dashboard->finance($organization, $period, $store);
+        $data = $overview->build($organization, $user, $period, $store);
 
-        return Inertia::render('Finance/Situation', [
+        return Inertia::render('Finance/Overview', [
             'organization' => $organization->only(['id', 'name']),
             'period' => $period->month,
             'storeId' => $store?->id,
             'stores' => $this->stores($organization),
-            'situation' => $analytics['situation'],
-            'dashboard' => $analytics,
-            'can' => [
-                'receivables' => $request->user()->hasPermission($organization, 'finance.receivables.view')
-                    || $request->user()->hasPermission($organization, 'finance.view'),
-                'export' => $request->user()->hasPermission($organization, 'finance.export'),
+            'overview' => $data,
+            'trend' => $customers->monthlyTrend($organization, $period, $store),
+            'can' => $data['can'] + [
+                'export' => $user->hasPermission($organization, 'finance.export'),
+                'expenses' => $user->hasPermission($organization, 'finance.monthly_situation.view'),
+                'suppliers' => $user->hasPermission($organization, 'supplier_invoices.view'),
             ],
         ]);
     }
