@@ -11,7 +11,7 @@ import PromotionPreviewDialog from './PromotionPreviewDialog';
 export type PromotionSummary = {
     id: number;
     name: string;
-    type: 'percentage' | 'fixed_amount' | 'fixed_price' | 'quantity_tier';
+    type: 'percentage' | 'fixed_amount' | 'fixed_price' | 'quantity_tier' | 'buy_x_get_y';
     value: string | null;
     amount_basis: 'ttc' | 'ht';
     lifecycle: 'draft' | 'scheduled' | 'active' | 'expired' | 'paused' | 'archived';
@@ -43,7 +43,7 @@ const TONES: Record<PromotionSummary['lifecycle'], StatusVariant> = {
 };
 
 export function formatValue(p: Pick<PromotionSummary, 'type' | 'value' | 'amount_basis'>, t: (key: never) => string): string {
-    if (p.type === 'quantity_tier') return (t as (k: string) => string)('promo.type.quantity_tier');
+    if (p.type === 'quantity_tier' || p.type === 'buy_x_get_y') return (t as (k: string) => string)(`promo.type.${p.type}`);
     const n = Number(p.value ?? 0).toLocaleString('fr-FR', { maximumFractionDigits: 4 });
     return p.type === 'percentage' ? `${n} %` : `${n} ${p.amount_basis.toUpperCase()}`;
 }

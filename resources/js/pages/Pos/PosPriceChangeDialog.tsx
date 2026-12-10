@@ -53,8 +53,8 @@ export default function PosPriceChangeDialog({ change, currencyCode, onAcknowled
                         </dl>
                     </Alert>
                     <ul className="space-y-1.5">
-                        {change.changes.map((line) => (
-                            <li key={line.line_id} className="rounded-lg border border-line px-3 py-2">
+                        {change.changes.map((line, index) => (
+                            <li key={line.line_id ?? `bonus-${index}`} className="rounded-lg border border-line px-3 py-2">
                                 <p className="font-medium text-ink">{line.description}</p>
                                 <p className="text-[12px] text-ink-muted">
                                     {reason(line.reason)}

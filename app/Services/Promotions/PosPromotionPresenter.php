@@ -2,6 +2,7 @@
 
 namespace App\Services\Promotions;
 
+use App\Enums\PromotionType;
 use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Models\Promotion;
@@ -149,6 +150,36 @@ class PosPromotionPresenter
             'discount_percent' => Decimal::compare($original, '0.0000') > 0
                 ? Decimal::divide(Decimal::multiply(Decimal::subtract($original, $price), '100.0000'), $original, 2)
                 : '0.0000',
+        ];
+    }
+
+    /**
+     * The "buy X get Y" offer a catalogue card advertises (it never changes the price), or null.
+     * Same selection rule as the cart: the oldest live Buy X get Y campaign the variant is eligible for.
+     *
+     * @param  Collection<int, Promotion>  $live
+     * @return array<string, mixed>|null
+     */
+    public function productBonus(ProductVariant $variant, ?int $storeId, string $channel, Collection $live): ?array
+    {
+        $campaign = $live->filter(fn (Promotion $p) => $p->type === PromotionType::BuyXGetY)
+            ->first(fn (Promotion $p) => $this->engine->eligible($p, $variant, $storeId, $channel));
+        if (! $campaign) {
+            return null;
+        }
+        $rule = app(PromotionBonusService::class)->rule($campaign);
+        $look = $this->appearance($campaign);
+
+        return [
+            'id' => (int) $campaign->getKey(),
+            'name' => $campaign->name,
+            'buy_quantity' => $rule['buy'],
+            'get_quantity' => $rule['get'],
+            'same_article' => $rule['bonus_variant_id'] === null,
+            'badge_text' => $look['badge_text'],
+            'show_badge' => $look['show_badge'],
+            'background_color' => $look['background_color'],
+            'text_color' => $look['text_color'],
         ];
     }
 

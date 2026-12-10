@@ -29,6 +29,7 @@ use App\Models\FinancialAccount;
 use App\Models\InventoryBalance;
 use App\Models\Organization;
 use App\Models\ProductVariant;
+use App\Models\Promotion;
 use App\Models\QuotationSupplierAvailabilityRequest;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderLine;
@@ -48,6 +49,7 @@ use App\Services\Procurement\SupplierOptionsQuery;
 use App\Services\Procurement\SupplierRecommendationService;
 use App\Services\ProductPriceResolver;
 use App\Services\Promotions\PosPromotionPresenter;
+use App\Services\Promotions\PromotionBonusService;
 use App\Services\SalesOrderPaymentCalculator;
 use App\Support\BusinessTime;
 use App\Support\Decimal;
@@ -317,6 +319,8 @@ class PosController extends Controller
                 'imported_promotion' => $priceResolver->importedPromotion($variant, $price),
                 // A live ERP campaign (server-evaluated, quantity 1); null when none applies.
                 'promotion' => $promotions->productPromotion($variant, $price, $storeId, SalesOrderSource::Pos->value, $liveCampaigns),
+                // A "buy X get Y free" offer the card advertises (never a price change), or null.
+                'bonus_offer' => $promotions->productBonus($variant, $storeId, SalesOrderSource::Pos->value, $liveCampaigns),
                 'tax_rate' => $price['tax_rate_id'] ? ['id' => $price['tax_rate_id'], 'name' => $price['tax_name'], 'rate' => $price['tax_rate_value']] : null,
                 'ht_source' => $price['ht_source'],
                 'tax_config_missing' => $price['config_missing'],
@@ -626,6 +630,25 @@ class PosController extends Controller
         // The (now possibly empty) cart is KEPT and reused by the next add: no new draft
         // number is burned per add/remove cycle. Empty carts are hidden from Sales Order
         // lists and swept by pos:cleanup-drafts after the empty-cart grace period.
+        $this->lifecycle()->touch($order);
+
+        return $this->draftStateResponse($organization, $store, $order->fresh($this->draftRelations()), $posSummary);
+    }
+
+    /** The seller confirms a Buy X get Y bonus that its campaign asks to be confirmed. */
+    public function acceptBonusOffer(Request $request, ActiveTenantContext $context, SalesOrder $order, PromotionBonusService $bonus, PosDraftCheckoutCalculator $posSummary): JsonResponse
+    {
+        [$organization, $store] = $this->operationalContext($request, $context);
+        $this->authorize('update', $order);
+        $this->ensurePosDraft($order);
+        $data = $request->validate([
+            'promotion_id' => ['required', 'integer'],
+            'source_line_id' => ['required', 'integer'],
+        ]);
+        // Only a line of THIS draft can earn a bonus; the campaign must be one of this organisation's.
+        abort_unless($order->lines()->whereKey($data['source_line_id'])->where('is_bonus', false)->exists(), 404);
+        abort_unless(Promotion::query()->where('organization_id', $organization->getKey())->whereKey($data['promotion_id'])->exists(), 404);
+        $bonus->sync($request->user(), $order, [['promotion_id' => (int) $data['promotion_id'], 'source_line_id' => (int) $data['source_line_id']]]);
         $this->lifecycle()->touch($order);
 
         return $this->draftStateResponse($organization, $store, $order->fresh($this->draftRelations()), $posSummary);
@@ -1268,6 +1291,9 @@ class PosController extends Controller
                 'line_subtotal' => $line->subtotal_excl_tax,
                 'line_discount' => $line->discount_amount,
                 'promotion' => app(PosPromotionPresenter::class)->cartLinePromotion($line),
+                // "Offert" line: derived from a paid line, read-only for the seller.
+                'is_bonus' => (bool) $line->is_bonus,
+                'bonus_source_line_id' => $line->bonus_source_line_id ? (int) $line->bonus_source_line_id : null,
                 'line_taxable' => $line->taxable_amount,
                 'line_tax_amount' => $line->tax_amount,
                 'line_total' => $line->total_incl_tax,
@@ -1317,6 +1343,8 @@ class PosController extends Controller
             'requires_replenishment' => Decimal::compare($remoteRequired, '0.0000') > 0,
             'remote_required' => $remoteRequired,
             'procurement_deficit' => $warnings !== [],
+            // Buy X get Y campaigns that ask the seller to confirm the bonus before it is added.
+            'bonus_offers' => $order->status === SalesOrderStatus::Draft ? app(PromotionBonusService::class)->pendingOffers($order) : [],
             'sourcing_summary' => $sourcing['summary'],
             'awaiting_supplier_procurement' => $order->awaitingSupplierProcurement(),
             'procurements_count' => $order->lines->sum(fn (SalesOrderLine $line) => $line->procurements

@@ -49,8 +49,32 @@ export type ProductResult = {
      * `price_incl_tax` is what the customer pays per unit after the campaign.
      */
     promotion?: ProductPromotion | null;
+    /** A live "buy X get Y free" offer advertised on the card. It never changes the price. */
+    bonus_offer?: ProductBonusOffer | null;
     tax_rate: TaxRate | null;
     stock: { on_hand: string; reserved: string; available: string; total_available: string };
+};
+export type ProductBonusOffer = {
+    id: number;
+    name: string;
+    buy_quantity: number;
+    get_quantity: number;
+    /** True when the free article is the one bought; false when it is another catalogue article. */
+    same_article: boolean;
+    badge_text: string | null;
+    show_badge: boolean;
+    background_color: string | null;
+    text_color: string | null;
+};
+/** A "buy X get Y" bonus the campaign asks the seller to confirm before it is added to the cart. */
+export type BonusOffer = {
+    promotion_id: number;
+    promotion: string;
+    source_line_id: number;
+    description: string;
+    quantity: number;
+    requested: number;
+    available: boolean;
 };
 export type ProductPromotion = {
     id: number;
@@ -86,9 +110,9 @@ export type PriceChange = {
     previous_total: string;
     new_total: string;
     changes: Array<{
-        line_id: number;
+        line_id: number | null;
         description: string;
-        reason: 'expired' | 'changed' | 'started' | 'ended';
+        reason: 'expired' | 'changed' | 'started' | 'ended' | 'bonus_added' | 'bonus_changed' | 'bonus_removed';
         previous_promotion: string | null;
         new_promotion: string | null;
         previous_discount: string;
@@ -129,6 +153,9 @@ export type CartLine = {
     discount_value: string;
     /** The campaign applied to this line (server-evaluated, snapshotted). null when none. */
     promotion?: CartLinePromotion | null;
+    /** An "Offert" line granted by a Buy X get Y campaign: read-only, follows its paid line. */
+    is_bonus?: boolean;
+    bonus_source_line_id?: number | null;
     available?: string;
     local_available?: string;
     total_available?: string;
@@ -159,6 +186,7 @@ export type ActiveSale = {
     requires_replenishment: boolean;
     remote_required: string;
     procurement_deficit?: boolean;
+    bonus_offers?: BonusOffer[];
     awaiting_supplier_procurement?: boolean;
     procurements_count?: number;
     sourcing_summary?: { shortage_line_count: number; unresolved_line_count: number; requirement_line_count?: number; can_convert: boolean };

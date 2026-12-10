@@ -82,6 +82,19 @@ export default function PosProductCard({ product, onAdd, pending = false, added 
 
             {/* Promotion badge: top-start. Stock / tax badges own top-end, so they never overlap. */}
             <PromoBadge product={product} className="absolute start-2 top-2 z-10" />
+            {!hasPromotion(product) && product.bonus_offer && product.bonus_offer.show_badge && (
+                <span
+                    dir="auto"
+                    className="absolute start-2 top-2 z-10 rounded-full bg-danger px-2 py-0.5 text-[11.5px] leading-4 font-semibold text-white"
+                    style={{
+                        ...(product.bonus_offer.background_color ? { backgroundColor: product.bonus_offer.background_color } : {}),
+                        ...(product.bonus_offer.text_color ? { color: product.bonus_offer.text_color } : {}),
+                    }}
+                    title={product.bonus_offer.name}
+                >
+                    {product.bonus_offer.badge_text ?? `${product.bonus_offer.buy_quantity}+${product.bonus_offer.get_quantity}`}
+                </span>
+            )}
 
             {showImage && (
                 <div className={`${c.aspect} overflow-hidden rounded-field bg-raised`}>

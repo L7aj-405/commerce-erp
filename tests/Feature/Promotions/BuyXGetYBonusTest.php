@@ -232,7 +232,7 @@ class BuyXGetYBonusTest extends PosTestCase
 
         $this->assertCount(0, $this->bonusLines());
         $this->assertTrue($result['changed']);
-        $this->assertSame('removed', $result['changes'][0]['reason']);
+        $this->assertSame('bonus_removed', $result['changes'][0]['reason']);
     }
 
     public function test_exclude_existing_keeps_a_price_promoted_line_out_of_the_bonus(): void
@@ -334,9 +334,113 @@ class BuyXGetYBonusTest extends PosTestCase
         // 2 left on the shelf: the first draft keeps its 2 paid units, so no unit is left for the bonus.
         $response = $this->pay($this->draft, '240.0000', ['expected_total' => '240.0000'])->assertStatus(409);
         $this->assertCount(0, $this->bonusLines());
-        $this->assertSame('removed', $response->json('price_change.changes.0.reason'));
+        $this->assertSame('bonus_removed', $response->json('price_change.changes.0.reason'));
 
         $balance = InventoryBalance::query()->where('product_variant_id', $variant->getKey())->firstOrFail();
         $this->assertGreaterThanOrEqual(0.0, (float) $balance->on_hand);
+    }
+
+    public function test_the_cart_payload_flags_bonus_lines_and_lists_pending_offers(): void
+    {
+        $promotion = $this->bonusCampaign(['bonus_mode' => 'confirm']);
+        $variant = $this->variant();
+        $state = $this->actingAs($this->owner)->postJson("/pos/drafts/{$this->draft->id}/lines", $this->posCatalogLine($variant, ['warehouse_id' => $this->warehouse->getKey(), 'quantity' => '4']))->assertOk();
+
+        $offers = $state->json('active_sale.bonus_offers');
+        $this->assertCount(1, $offers);
+        $this->assertSame($promotion->getKey(), $offers[0]['promotion_id']);
+        $this->assertSame(2, $offers[0]['quantity']);
+        $source = $offers[0]['source_line_id'];
+
+        $accepted = $this->actingAs($this->owner)->postJson("/pos/drafts/{$this->draft->id}/bonus-offers", ['promotion_id' => $promotion->getKey(), 'source_line_id' => $source])->assertOk();
+        $this->assertSame([], $accepted->json('active_sale.bonus_offers'));
+        $lines = collect($accepted->json('active_sale.lines'));
+        $this->assertCount(2, $lines);
+        $bonus = $lines->firstWhere('is_bonus', true);
+        $this->assertSame($source, $bonus['bonus_source_line_id']);
+        $this->assertSame('0.0000', $bonus['line_total']);
+        $this->assertFalse((bool) $lines->firstWhere('is_bonus', false)['is_bonus']);
+    }
+
+    public function test_a_campaign_or_line_of_another_organisation_cannot_be_accepted(): void
+    {
+        $paid = $this->addLine($this->variant(), '2');
+        $otherOwner = User::factory()->create();
+        $otherOrg = $this->createOrganization($otherOwner);
+        $foreign = new Promotion;
+        $foreign->organization_id = $otherOrg->getKey();
+        $foreign->name = 'Etrangère';
+        $foreign->type = PromotionType::BuyXGetY;
+        $foreign->status = PromotionStatus::Active;
+        $foreign->amount_basis = 'ttc';
+        $foreign->conflict_mode = PromotionConflictMode::ExcludeExisting;
+        $foreign->applies_to_all = true;
+        $foreign->activated_at = CarbonImmutable::now()->subDay();
+        $foreign->conditions = ['buy_quantity' => 1, 'get_quantity' => 5, 'bonus_variant_id' => null, 'bonus_mode' => 'auto'];
+        $foreign->save();
+
+        $this->actingAs($this->owner)->postJson("/pos/drafts/{$this->draft->id}/bonus-offers", ['promotion_id' => $foreign->getKey(), 'source_line_id' => $paid->getKey()])->assertNotFound();
+        $this->actingAs($this->owner)->postJson("/pos/drafts/{$this->draft->id}/bonus-offers", ['promotion_id' => $foreign->getKey(), 'source_line_id' => 999999])->assertNotFound();
+        $this->assertCount(0, $this->bonusLines());
+    }
+
+    public function test_the_product_card_advertises_the_offer_without_a_price_change(): void
+    {
+        $this->bonusCampaign();
+        $variant = $this->variant();
+        $row = collect($this->actingAs($this->owner)->getJson('/pos/products?warehouse_id='.$this->warehouse->getKey().'&search='.urlencode($variant->product->name))->assertOk()->json('data'))
+            ->firstWhere('id', $variant->getKey());
+
+        $this->assertNotNull($row, 'the product is in the catalogue response');
+        $this->assertSame(2, $row['bonus_offer']['buy_quantity']);
+        $this->assertSame(1, $row['bonus_offer']['get_quantity']);
+        $this->assertNull($row['promotion'], 'Buy X get Y never shows a promotional price');
+    }
+
+    private function adminPayload(array $overrides = []): array
+    {
+        return array_replace_recursive([
+            'name' => '2+1', 'type' => 'buy_x_get_y', 'conflict_mode' => 'exclude_existing', 'applies_to_all' => true,
+            'buy_quantity' => 2, 'get_quantity' => 1, 'bonus_mode' => 'auto', 'tiers' => [],
+        ], $overrides);
+    }
+
+    public function test_the_administration_stores_a_buy_x_get_y_rule_and_validates_it(): void
+    {
+        $gift = $this->variant();
+        $this->actingAs($this->owner)->post('/promotions', $this->adminPayload(['bonus_variant_id' => $gift->getKey()]))->assertRedirect()->assertSessionHasNoErrors();
+
+        $saved = Promotion::query()->latest('id')->firstOrFail();
+        $this->assertSame(PromotionType::BuyXGetY, $saved->type);
+        $this->assertNull($saved->value);
+        $this->assertSame(['buy_quantity' => 2, 'get_quantity' => 1, 'bonus_variant_id' => $gift->getKey(), 'bonus_mode' => 'auto'], $saved->conditions);
+
+        $this->actingAs($this->owner)->post('/promotions', $this->adminPayload(['buy_quantity' => 0]))->assertSessionHasErrors('buy_quantity');
+        $this->actingAs($this->owner)->post('/promotions', $this->adminPayload(['get_quantity' => null]))->assertSessionHasErrors('get_quantity');
+    }
+
+    public function test_a_bonus_article_of_another_organisation_is_refused(): void
+    {
+        $otherOwner = User::factory()->create();
+        $otherOrg = $this->createOrganization($otherOwner);
+        $foreignProduct = $this->createProduct($otherOrg, 'Etranger', null, ['public_price_ttc' => '10.0000']);
+        $foreign = $foreignProduct->variants->first();
+
+        $this->actingAs($this->owner)->post('/promotions', $this->adminPayload(['bonus_variant_id' => $foreign->getKey()]))->assertSessionHasErrors('bonus_variant_id');
+        $this->assertSame(0, Promotion::query()->where('organization_id', $this->org->getKey())->where('type', PromotionType::BuyXGetY->value)->count());
+    }
+
+    public function test_the_activation_preview_reports_the_rule_without_any_price_change(): void
+    {
+        $this->actingAs($this->owner)->post('/promotions', $this->adminPayload())->assertRedirect();
+        $promotion = Promotion::query()->latest('id')->firstOrFail();
+        $variant = $this->variant();
+
+        $rows = collect($this->actingAs($this->owner)->getJson("/promotions/{$promotion->id}/preview/rows")->assertOk()->json('data'))->firstWhere('variant_id', $variant->getKey());
+
+        $this->assertSame('eligible', $rows['status']);
+        $this->assertSame(['buy' => 2, 'get' => 1], $rows['bonus']);
+        $this->assertSame($rows['current_price'], $rows['resulting_price'], 'no price change');
+        $this->assertSame('0.0000', $rows['discount_percent']);
     }
 }

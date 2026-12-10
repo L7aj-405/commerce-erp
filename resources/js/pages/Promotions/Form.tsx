@@ -28,6 +28,7 @@ type Detail = PromotionSummary & {
     status: string;
     channels: string[];
     tiers: Array<{ min_quantity: number; type: Tier['type']; value: string }>;
+    bonus: { buy_quantity: number; get_quantity: number; bonus_variant_id: number | null; bonus_mode: 'auto' | 'confirm'; bonus_label: string | null } | null;
     include: Targets;
     exclude: Targets;
     target_labels: { product: Record<string, string>; variant: Record<string, string> };
@@ -143,7 +144,12 @@ function CheckList({ options, selected, onChange, title }: { options: Option[]; 
 export default function PromotionForm({ promotion, options, can }: Props) {
     const { t } = useI18n();
     const tt = t as (key: string) => string;
-    const [labels, setLabels] = useState<{ product: Record<string, string>; variant: Record<string, string> }>(promotion?.target_labels ?? { product: {}, variant: {} });
+    const [labels, setLabels] = useState<{ product: Record<string, string>; variant: Record<string, string> }>(() => {
+        const base = promotion?.target_labels ?? { product: {}, variant: {} };
+        const bonus = promotion?.bonus;
+
+        return bonus?.bonus_variant_id && bonus.bonus_label ? { ...base, variant: { ...base.variant, [bonus.bonus_variant_id]: bonus.bonus_label } } : base;
+    });
     const [previewing, setPreviewing] = useState(false);
     const form = useForm({
         name: promotion?.name ?? '',
@@ -156,6 +162,11 @@ export default function PromotionForm({ promotion, options, can }: Props) {
         starts_at: toLocalInput(promotion?.starts_at ?? null),
         ends_at: toLocalInput(promotion?.ends_at ?? null),
         tiers: (promotion?.tiers ?? []).map((tier) => ({ ...tier, min_quantity: String(tier.min_quantity), value: String(Number(tier.value)) })) as Tier[],
+        // Buy X get Y: "buy N, get M free" — the free article is the one bought unless another is picked.
+        buy_quantity: String(promotion?.bonus?.buy_quantity ?? 2),
+        get_quantity: String(promotion?.bonus?.get_quantity ?? 1),
+        bonus_variant_id: (promotion?.bonus?.bonus_variant_id ?? null) as number | null,
+        bonus_mode: (promotion?.bonus?.bonus_mode ?? 'auto') as 'auto' | 'confirm',
         include: promotion?.include ?? emptyTargets(),
         exclude: promotion?.exclude ?? emptyTargets(),
         appearance: {
@@ -176,6 +187,7 @@ export default function PromotionForm({ promotion, options, can }: Props) {
     const setAppearance = <K extends keyof Appearance>(key: K, value: Appearance[K]) => setData('appearance', { ...data.appearance, [key]: value });
     const setTargets = (kind: 'include' | 'exclude', key: TargetKey, ids: number[]) => setData(kind, { ...data[kind], [key]: ids });
     const isTier = data.type === 'quantity_tier';
+    const isBonus = data.type === 'buy_x_get_y';
     const saved = promotion !== null && !form.isDirty;
 
     function submit(event: FormEvent) {
@@ -184,8 +196,12 @@ export default function PromotionForm({ promotion, options, can }: Props) {
             ...payload,
             starts_at: payload.starts_at || null,
             ends_at: payload.ends_at || null,
-            value: isTier ? null : payload.value,
+            value: isTier || isBonus ? null : payload.value,
             tiers: isTier ? payload.tiers : [],
+            buy_quantity: isBonus ? payload.buy_quantity : null,
+            get_quantity: isBonus ? payload.get_quantity : null,
+            bonus_variant_id: isBonus ? payload.bonus_variant_id : null,
+            bonus_mode: isBonus ? payload.bonus_mode : null,
             channels: payload.channels,
             appearance: {
                 ...payload.appearance,
@@ -201,7 +217,7 @@ export default function PromotionForm({ promotion, options, can }: Props) {
     const bg = data.appearance.background_color || '#c8343a';
     const fg = data.appearance.text_color || '#ffffff';
     const announcement = data.appearance.announcement_text || data.appearance.public_title || data.name || t('promo.form.previewName');
-    const badge = data.appearance.badge_text || (data.type === 'percentage' && data.value ? `-${Number(data.value)}%` : t('promo.form.previewBadge'));
+    const badge = data.appearance.badge_text || (isBonus ? `${Number(data.buy_quantity) || 0}+${Number(data.get_quantity) || 0}` : data.type === 'percentage' && data.value ? `-${Number(data.value)}%` : t('promo.form.previewBadge'));
     const exampleBefore = 100;
     const exampleAfter = data.type === 'percentage' ? exampleBefore * (1 - Math.min(Number(data.value) || 0, 100) / 100) : data.type === 'fixed_amount' ? Math.max(exampleBefore - (Number(data.value) || 0), 0) : data.type === 'fixed_price' ? Number(data.value) || exampleBefore : exampleBefore;
 
@@ -238,12 +254,45 @@ export default function PromotionForm({ promotion, options, can }: Props) {
                             <label className={label}>
                                 {t('promo.form.type')}
                                 <select value={data.type} onChange={(event) => setData('type', event.target.value as PromotionSummary['type'])} className={select}>
-                                    {(['percentage', 'fixed_amount', 'fixed_price', 'quantity_tier'] as const).map((type) => (
+                                    {(['percentage', 'fixed_amount', 'fixed_price', 'quantity_tier', 'buy_x_get_y'] as const).map((type) => (
                                         <option key={type} value={type}>{tt(`promo.type.${type}`)}</option>
                                     ))}
                                 </select>
                             </label>
-                            {!isTier && (
+                            {isBonus && (
+                                <div className="grid gap-3 sm:col-span-2 sm:grid-cols-2">
+                                    <label className={label}>
+                                        {t('promo.form.buyQty')}
+                                        <input value={data.buy_quantity} onChange={(event) => setData('buy_quantity', event.target.value)} inputMode="numeric" dir="ltr" className={field} required />
+                                        {err('buy_quantity') && <span className="text-[12px] text-danger">{err('buy_quantity')}</span>}
+                                    </label>
+                                    <label className={label}>
+                                        {t('promo.form.getQty')}
+                                        <input value={data.get_quantity} onChange={(event) => setData('get_quantity', event.target.value)} inputMode="numeric" dir="ltr" className={field} required />
+                                        {err('get_quantity') && <span className="text-[12px] text-danger">{err('get_quantity')}</span>}
+                                    </label>
+                                    <div className={`${label} sm:col-span-2`}>
+                                        {t('promo.form.bonusArticle')}
+                                        <SearchPicker
+                                            type="variant"
+                                            selected={data.bonus_variant_id ? [data.bonus_variant_id] : []}
+                                            labels={labels.variant}
+                                            placeholder={t('promo.form.bonusArticleHelp')}
+                                            onChange={(ids) => setData('bonus_variant_id', ids.length ? ids[ids.length - 1] : null)}
+                                            onLabel={(id, text) => setLabels((l) => ({ ...l, variant: { ...l.variant, [id]: text } }))}
+                                        />
+                                        {err('bonus_variant_id') && <span className="text-[12px] text-danger">{err('bonus_variant_id')}</span>}
+                                    </div>
+                                    <label className={`${label} sm:col-span-2`}>
+                                        {t('promo.form.bonusMode')}
+                                        <select value={data.bonus_mode} onChange={(event) => setData('bonus_mode', event.target.value as 'auto' | 'confirm')} className={select}>
+                                            <option value="auto">{t('promo.form.bonusAuto')}</option>
+                                            <option value="confirm">{t('promo.form.bonusConfirm')}</option>
+                                        </select>
+                                    </label>
+                                </div>
+                            )}
+                            {!isTier && !isBonus && (
                                 <>
                                     <label className={label}>
                                         {data.type === 'percentage' ? t('promo.form.percent') : data.type === 'fixed_price' ? t('promo.form.newPrice') : t('promo.form.amount')}

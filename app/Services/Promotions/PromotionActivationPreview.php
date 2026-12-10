@@ -2,8 +2,10 @@
 
 namespace App\Services\Promotions;
 
+use App\Enums\PromotionConflictMode;
 use App\Enums\PromotionStatus;
 use App\Enums\PromotionTargetType;
+use App\Enums\PromotionType;
 use App\Models\Product;
 use App\Models\ProductVariant;
 use App\Models\Promotion;
@@ -108,6 +110,28 @@ class PromotionActivationPreview
         $rate = (string) $resolved['tax_rate_value'];
         $ht = (string) $resolved['unit_price_ht'];
         $before = $this->engine->price($variant, null, self::CHANNEL, '1', $ht, $rate, $resolved, $now, $live);
+        if ($candidate->type === PromotionType::BuyXGetY) {
+            // Buy X get Y leaves every price untouched: what the preview shows is whether the product
+            // would earn a bonus and the "buy X get Y" rule.
+            $imported = $this->resolver->importedPromotion($variant, $resolved);
+            $reason = null;
+            if ($candidate->conflict_mode === PromotionConflictMode::ExcludeExisting) {
+                $reason = $imported !== null ? 'imported_promotion' : ($before->hasDiscount() ? 'existing_campaign' : null);
+            }
+            $catalogue = (string) ($resolved['unit_price_ttc'] ?? $this->prices->inclusive($ht, $rate));
+            $current = $this->prices->inclusive($before->netUnitExclTax, $rate);
+            $rule = app(PromotionBonusService::class)->rule($candidate);
+
+            return $base + [
+                'status' => $reason === null ? 'eligible' : 'excluded',
+                'reason' => $reason,
+                'original_price' => $imported['regular_price_incl_tax'] ?? $catalogue,
+                'current_price' => $current,
+                'resulting_price' => $current,
+                'discount_percent' => '0.0000',
+                'bonus' => ['buy' => $rule['buy'], 'get' => $rule['get']],
+            ];
+        }
         $after = $this->engine->price($variant, null, self::CHANNEL, '1', $ht, $rate, $resolved, $now, $withCandidate);
 
         $imported = $this->resolver->importedPromotion($variant, $resolved);

@@ -24,6 +24,8 @@ type Row = {
     current_price: string | null;
     resulting_price: string | null;
     discount_percent: string | null;
+    /** Buy X get Y: the rule instead of a price change. */
+    bonus?: { buy: number; get: number };
 };
 type Rows = { data: Row[]; total: number; page: number; per_page: number };
 type Scope = 'all' | 'eligible' | 'excluded';
@@ -213,7 +215,7 @@ export default function PromotionPreviewDialog({ promotion, canActivate, saved =
                                             {money(row.resulting_price)}
                                         </td>
                                         <td className="px-3 py-2 text-end tabular-nums" dir="ltr">
-                                            {row.discount_percent !== null ? `${Number(row.discount_percent).toLocaleString('fr-FR', { maximumFractionDigits: 2 })} %` : '—'}
+                                            {row.bonus ? `${row.bonus.buy}+${row.bonus.get}` : row.discount_percent !== null ? `${Number(row.discount_percent).toLocaleString('fr-FR', { maximumFractionDigits: 2 })} %` : '—'}
                                         </td>
                                     </tr>
                                 ))}

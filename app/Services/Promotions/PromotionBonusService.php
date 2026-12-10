@@ -87,16 +87,16 @@ class PromotionBonusService
                 $planned[$key] = true;
                 if ($current === null) {
                     $this->write($actor, $order, $grant, null);
-                    $changes[] = $this->change('added', $grant);
+                    $changes[] = $this->change('bonus_added', $grant);
                 } elseif ($this->differs($current, $grant)) {
                     $this->write($actor, $order, $grant, $current);
-                    $changes[] = $this->change('changed', $grant, $current);
+                    $changes[] = $this->change('bonus_changed', $grant, $current);
                 }
             }
             foreach ($existing as $key => $line) {
                 if (! isset($planned[$key])) {
                     $this->remove($actor, $order, $line);
-                    $changes[] = ['reason' => 'removed', 'line_id' => (int) $line->getKey(), 'description' => $line->product_name,
+                    $changes[] = ['reason' => 'bonus_removed', 'line_id' => (int) $line->getKey(), 'description' => $line->product_name,
                         'promotion' => $line->promotion_name, 'quantity' => Decimal::normalize((string) $line->quantity)];
                 }
             }
@@ -106,6 +106,26 @@ class PromotionBonusService
 
             return ['changes' => $changes, 'offers' => $offers];
         });
+    }
+
+    /**
+     * Confirm-mode bonuses the seller can still accept (read-only: nothing is written).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function pendingOffers(SalesOrder $order): array
+    {
+        $lines = $order->lines()->with('productVariant')->get();
+        $given = $lines->where('is_bonus', true)->map(fn (SalesOrderLine $l) => $l->bonus_promotion_id.':'.$l->bonus_source_line_id)->all();
+        $offers = [];
+        foreach ($this->plan($order->loadMissing('store'), $lines->where('is_bonus', false)->where('line_type', SalesOrderLineType::Catalog)->values()) as $grant) {
+            $key = $grant['promotion']->getKey().':'.$grant['source_line']->getKey();
+            if ($grant['mode'] === 'confirm' && ! in_array($key, $given, true) && $grant['granted'] > 0) {
+                $offers[] = $this->offer($grant);
+            }
+        }
+
+        return $offers;
     }
 
     /**

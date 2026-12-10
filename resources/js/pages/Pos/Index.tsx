@@ -28,7 +28,7 @@ import type { SourcingTransport } from '@/pages/Quotations/Sourcing';
 import { newOperationId } from './pos-shared';
 import { useCustomerCheckoutGuard } from './useCustomerCheckoutGuard';
 import type { Account, CheckoutState, PosPending, ReviewData } from './pos-shared';
-import type { ActiveSale, CartLine, Customer, HeldSale, Option, PriceChange, ProductResult, StockConflict, Supplier, Warehouse } from './types';
+import type { ActiveSale, BonusOffer, CartLine, Customer, HeldSale, Option, PriceChange, ProductResult, StockConflict, Supplier, Warehouse } from './types';
 
 type Store = { id: number; name: string; code: string };
 type CompletedOrder = {
@@ -361,6 +361,16 @@ export default function PosIndex({
         void perform(`line:remove:${line.id}`, async () => {
             setOptimisticQty((current) => omitKey(current, line.id));
             sync(await posJson<DraftStatePayload>(`/pos/drafts/${activeSaleRef.current?.id}/lines/${line.id}`, { method: 'DELETE' }));
+        });
+    }
+
+    /** The seller confirms a Buy X get Y bonus; the server adds the "Offert" line and returns the cart. */
+    function acceptBonus(offer: BonusOffer) {
+        if (!activeSaleRef.current) return;
+        void perform(`bonus:${offer.promotion_id}:${offer.source_line_id}`, async () => {
+            sync(await posJson<DraftStatePayload>(`/pos/drafts/${activeSaleRef.current?.id}/bonus-offers`, {
+                body: { promotion_id: offer.promotion_id, source_line_id: offer.source_line_id },
+            }));
         });
     }
 
@@ -739,6 +749,7 @@ export default function PosIndex({
                                     onQuantityChange={changeQuantity}
                                     onDiscountChange={changeLineDiscount}
                                     onRemove={removeLine}
+                                    onAcceptBonus={acceptBonus}
                                     onGlobalDiscountChange={changeGlobalDiscount}
                                     onHold={() => holdCurrent(false)}
                                     onNewSale={createNewSale}
@@ -815,6 +826,7 @@ export default function PosIndex({
                             onQuantityChange={changeQuantity}
                             onDiscountChange={changeLineDiscount}
                             onRemove={removeLine}
+                            onAcceptBonus={acceptBonus}
                             onGlobalDiscountChange={changeGlobalDiscount}
                             onHold={() => holdCurrent(false)}
                             onNewSale={createNewSale}
