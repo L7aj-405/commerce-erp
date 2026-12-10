@@ -19,6 +19,8 @@ use App\Services\AuditLogger;
 use App\Services\PosStockAllocator;
 use App\Services\PriceCalculator;
 use App\Services\ProductPriceResolver;
+use App\Services\Promotions\PromotionOutcome;
+use App\Services\Promotions\PromotionPricingEngine;
 use App\Services\SalesLineCalculator;
 use App\Services\SalesOrderTotalsCalculator;
 use App\Support\Decimal;
@@ -36,6 +38,7 @@ class SaveSalesOrderLineAction
         private readonly PosStockAllocator $posStock,
         private readonly ProductPriceResolver $priceResolver,
         private readonly PriceCalculator $prices,
+        private readonly PromotionPricingEngine $promotions,
     ) {}
 
     /** @param array<string, mixed> $data */
@@ -66,12 +69,34 @@ class SaveSalesOrderLineAction
                 ? $this->catalog($order, $data, $line)
                 : $this->custom($order, $data);
             $unitPrice = $data['unit_price_excl_tax'] ?? $defaultPrice;
+            // A line whose promotion replaced an imported one stores the REGULAR price as its unit
+            // price; an editor re-sending that stored value is not a price override.
+            if ($type === SalesOrderLineType::Catalog && $this->isStoredPromotionBase($line, $unitPrice)) {
+                $unitPrice = $defaultPrice;
+            }
             if ($type === SalesOrderLineType::Catalog && Decimal::compare($unitPrice, $defaultPrice) !== 0) {
                 abort_unless($actor->hasPermission($order->organization_id, 'sales_orders.override_price'), 403);
                 $this->audit->record('sales_order.price_overridden', $actor, $order->organization, $order->store, $order, newValues: [
                     'order_number' => $order->order_number, 'product_variant_id' => $snapshot['product_variant_id'],
                     'default_price' => $defaultPrice, 'override_price' => Decimal::normalize($unitPrice),
                 ]);
+            }
+            // Promotions: server-side, automatic, only on an un-overridden catalogue price whose tax is
+            // resolved. A manual price override (already permission-checked and audited above) opts the
+            // line out. Re-evaluated on every draft save, so an expired or newly-live campaign is honoured.
+            $promotion = null;
+            if ($type === SalesOrderLineType::Catalog && ! $taxUnresolved
+                && Decimal::compare($unitPrice, $defaultPrice) === 0) {
+                $promotion = $this->promotions->price(
+                    $variant, $order->store_id ? (int) $order->store_id : null, $order->source?->value ?? 'manual',
+                    (string) $data['quantity'], Decimal::normalize($unitPrice), $taxRate,
+                    $this->priceResolver->resolve($variant, $order->store),
+                );
+                if ($promotion->hasDiscount()) {
+                    // Equal to $unitPrice except when a "best offer" campaign replaces an imported
+                    // promotion: the line then shows the true original price.
+                    $unitPrice = $promotion->baseUnitExclTax;
+                }
             }
             $calculated = $this->calculator->calculate(
                 $data['quantity'],
@@ -80,7 +105,15 @@ class SaveSalesOrderLineAction
                 $discountType,
                 $data['discount_value'] ?? '0',
                 $type === SalesOrderLineType::Catalog,
+                $promotion?->discountAmount ?? '0',
             );
+            if ($promotion?->hasDiscount()) {
+                $this->audit->record('sales_order.promotion_applied', $actor, $order->organization, $order->store, $order, newValues: [
+                    'order_number' => $order->order_number, 'product_variant_id' => $snapshot['product_variant_id'],
+                    'promotions' => array_map(fn (array $p) => ['id' => $p['promotion_id'], 'name' => $p['name'], 'discount_amount' => $p['discount_amount']], $promotion->applied),
+                    'promotion_discount_amount' => $promotion->discountAmount,
+                ]);
+            }
             if ($discountType !== SalesOrderDiscountType::None) {
                 $this->audit->record('sales_order.discount_applied', $actor, $order->organization, $order->store, $order, newValues: [
                     'order_number' => $order->order_number, 'discount_type' => $discountType->value,
@@ -102,6 +135,7 @@ class SaveSalesOrderLineAction
             foreach ($calculated as $field => $value) {
                 $line->{$field} = $value;
             }
+            $this->writePromotionSnapshot($line, $promotion);
             if ($requiresCostSnapshot) {
                 $line->purchase_price_snapshot = null;
                 $line->cost_total_snapshot = null;
@@ -137,6 +171,36 @@ class SaveSalesOrderLineAction
 
             return $line->load('allocations.warehouse');
         });
+    }
+
+    private function isStoredPromotionBase(?SalesOrderLine $line, mixed $unitPrice): bool
+    {
+        return $line !== null
+            && ($line->promotion_snapshot['replaced_imported_promotion'] ?? false) === true
+            && $unitPrice !== null
+            && Decimal::compare((string) $unitPrice, (string) $line->unit_price_excl_tax) === 0;
+    }
+
+    /**
+     * Records (or clears, on a draft re-save) the immutable promotion snapshot. Once the order is
+     * confirmed lines are no longer editable, so the snapshot a customer was sold under is final.
+     */
+    private function writePromotionSnapshot(SalesOrderLine $line, ?PromotionOutcome $promotion): void
+    {
+        if (! $promotion?->hasDiscount()) {
+            $line->promotion_id = null;
+            $line->promotion_name = null;
+            $line->promotion_discount_amount = '0.0000';
+            $line->promotion_snapshot = null;
+
+            return;
+        }
+
+        $primary = $promotion->primary();
+        $line->promotion_id = $primary['promotion_id'];
+        $line->promotion_name = mb_substr((string) $primary['name'], 0, 160);
+        $line->promotion_discount_amount = $promotion->discountAmount;
+        $line->promotion_snapshot = $promotion->snapshot();
     }
 
     /**

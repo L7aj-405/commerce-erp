@@ -30,6 +30,9 @@ class PosDraftCheckoutCalculator
             'merchandise_total' => $order->total_incl_tax,
             'subtotal_excl_tax' => $breakdown['gross_excl_tax'],
             'line_discount_total' => $breakdown['item_discount_total'],
+            'promotion_discount_total' => $breakdown['promotion_discount_total'],
+            'manual_line_discount_total' => Decimal::subtract($breakdown['item_discount_total'], $breakdown['promotion_discount_total']),
+            'total_savings' => Decimal::add($breakdown['item_discount_total'], $breakdown['global_discount_amount']),
             'global_discount_type' => (string) ($order->pos_global_discount_type ?? 'none'),
             'global_discount_value' => Decimal::normalize((string) ($order->pos_global_discount_value ?? '0')),
             'global_discount_amount' => $breakdown['global_discount_amount'],
@@ -51,9 +54,11 @@ class PosDraftCheckoutCalculator
 
         $gross = '0.0000';
         $itemDiscount = '0.0000';
+        $promotionDiscount = '0.0000';
         foreach ($order->lines as $line) {
             $gross = Decimal::add($gross, $line->subtotal_excl_tax);
             $itemDiscount = Decimal::add($itemDiscount, $line->discount_amount);
+            $promotionDiscount = Decimal::add($promotionDiscount, $this->promotionDiscount($line));
         }
 
         $globalDiscount = $this->globalDiscountAmount($order);
@@ -69,6 +74,8 @@ class PosDraftCheckoutCalculator
                 $line->tax_rate,
                 SalesOrderDiscountType::from($item['discount_type']),
                 $item['discount_value'],
+                true,
+                $item['promotion_discount'],
             );
             $net = Decimal::add($net, $calculated['taxable_amount']);
             $tax = Decimal::add($tax, $calculated['tax_amount']);
@@ -79,6 +86,7 @@ class PosDraftCheckoutCalculator
         return [
             'gross_excl_tax' => $gross,
             'item_discount_total' => $itemDiscount,
+            'promotion_discount_total' => $promotionDiscount,
             'global_discount_amount' => $globalDiscount,
             'net_excl_tax' => $net,
             'tax_total' => $tax,
@@ -102,6 +110,7 @@ class PosDraftCheckoutCalculator
                 'line' => $line,
                 'discount_type' => $line->discount_type->value,
                 'discount_value' => $line->discount_value,
+                'promotion_discount' => $this->promotionDiscount($line),
             ])->all();
         }
 
@@ -165,7 +174,21 @@ class PosDraftCheckoutCalculator
             $remaining = Decimal::subtract($remaining, $topUp);
         }
 
+        // The allocation above works on TOTAL line discounts (promotion included). Callers hand the
+        // value to SalesLineCalculator together with the promotion part, so expose the MANUAL value
+        // (total minus promotion) and the promotion separately — the line total is unchanged.
+        foreach ($result as $i => $item) {
+            $promotion = $this->promotionDiscount($item['line']);
+            $result[$i]['promotion_discount'] = $promotion;
+            $result[$i]['discount_value'] = Decimal::subtract($item['discount_value'], $promotion);
+        }
+
         return $result;
+    }
+
+    private function promotionDiscount(SalesOrderLine $line): string
+    {
+        return Decimal::normalize((string) ($line->promotion_discount_amount ?? '0'));
     }
 
     /**

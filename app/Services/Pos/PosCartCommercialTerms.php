@@ -64,6 +64,8 @@ final class PosCartCommercialTerms
                 $line->tax_rate,
                 SalesOrderDiscountType::Fixed,
                 $item['discount_value'],
+                true,
+                $item['promotion_discount'],
             );
 
             $line->discount_type = SalesOrderDiscountType::Fixed;
