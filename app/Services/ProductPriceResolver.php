@@ -25,8 +25,12 @@ use App\Support\Decimal;
  *     `config_missing` is true (callers that need HT for a financial finalisation
  *     must fail loudly rather than record a wrong value).
  *
- * The public (TTC) price is `public_price_ttc` when set, otherwise the legacy
- * `default_sale_price` (treated as the customer-facing price).
+ * Price basis convention (single source of truth):
+ *   - `public_price_ttc`  : explicit customer-facing TTC price (wins when set);
+ *   - `unit_price_ht`     : explicit HT price (TTC is derived from it when no TTC is stored);
+ *   - `default_sale_price`: legacy customer-facing TTC — except when it merely mirrors a stored
+ *                           `unit_price_ht` (tax-exclusive WooCommerce sync), where it is ignored.
+ * Stored data is never rewritten.
  */
 class ProductPriceResolver
 {
@@ -63,7 +67,13 @@ class ProductPriceResolver
 
         $rateValue = $taxRate ? Decimal::normalize((string) $taxRate->rate) : '0.0000';
         $storedHt = $this->stored($variant->unit_price_ht);
-        $publicTtc = $this->stored($variant->public_price_ttc) ?? $this->stored($variant->default_sale_price);
+        $explicitTtc = $this->stored($variant->public_price_ttc);
+        $legacy = $this->stored($variant->default_sale_price);
+        // A tax-exclusive WooCommerce sync mirrors its HT price into default_sale_price. When no
+        // explicit TTC exists and the legacy price equals the stored HT, it is that mirror — not
+        // a customer-facing TTC — so the TTC is derived from the HT instead of echoing it.
+        $legacyIsHtMirror = $explicitTtc === null && $storedHt !== null && $legacy !== null && Decimal::compare($legacy, $storedHt) === 0;
+        $publicTtc = $explicitTtc ?? ($legacyIsHtMirror ? null : $legacy);
 
         if ($storedHt !== null) {
             $ht = $storedHt;
