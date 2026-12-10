@@ -4,7 +4,6 @@ namespace App\Actions\Exchanges;
 
 use App\Actions\Returns\CreateCustomerReturnAction;
 use App\Enums\CatalogStatus;
-use App\Enums\SalesOrderDiscountType;
 use App\Models\CustomerExchange;
 use App\Models\InventoryBalance;
 use App\Models\ProductVariant;
@@ -14,6 +13,7 @@ use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\CustomerExchangeNumberGenerator;
 use App\Services\ProductPriceResolver;
+use App\Services\Promotions\CataloguePromotionPricing;
 use App\Services\Returns\ExchangeEligibility;
 use App\Services\SalesLineCalculator;
 use App\Services\Sandbox\SandboxContext;
@@ -31,6 +31,7 @@ class CreateCustomerExchangeAction
         private readonly ProductPriceResolver $prices,
         private readonly SalesLineCalculator $lines,
         private readonly AuditLogger $audit,
+        private readonly CataloguePromotionPricing $promotions,
     ) {}
 
     /** @param list<array{sales_order_line_id:int,quantity:string}> $returnedItems
@@ -100,7 +101,8 @@ class CreateCustomerExchangeAction
                     if ($price['config_missing'] || $price['unit_price_ht'] === null) {
                         throw ValidationException::withMessages(['replacement_items' => "Le prix ou la TVA de {$variant->product->name} n’est pas configuré."]);
                     }
-                    $calculated = $this->lines->calculate($item['quantity'], $price['unit_price_ht'], $price['tax_rate_value'], SalesOrderDiscountType::None, '0');
+                    // Same pricing as the replacement lines will get (live campaigns included).
+                    $calculated = $this->promotions->line($variant, $order->store_id ? (int) $order->store_id : null, $order->source?->value ?? 'manual', (string) $item['quantity'], $price)['calculated'];
                     $newTotal = Decimal::add($newTotal, $calculated['total_incl_tax']);
 
                     $balance = InventoryBalance::query()->where('organization_id', $order->organization_id)

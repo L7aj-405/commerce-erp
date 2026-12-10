@@ -121,7 +121,7 @@ class ConvertQuotationToSalesOrderAction
                         'unit_price_excl_tax' => (string) $line->unit_price_excl_tax,
                         'discount_type' => $line->discount_type->value,
                         'discount_value' => (string) $line->discount_value,
-                    ]);
+                    ], null, $line->promotion_snapshot ?? []); // the customer keeps the terms they were quoted
 
                     $warning = $this->stockWarning($quotation, $line);
                     if ($warning !== null) {

@@ -19,6 +19,7 @@ use App\Services\DocumentSnapshotVerifier;
 use App\Services\DocumentTemplateRegistry;
 use App\Services\Payments\OrderPaymentMethodSummary;
 use App\Support\BusinessTime;
+use App\Support\Decimal;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -167,6 +168,16 @@ class CreateFullInvoiceFromSalesOrderAction
                 if ($source->discount_type === SalesOrderDiscountType::Fixed) {
                     $line->discount_value = $values['discount_amount'];
                 }
+                // The promotion trail travels with the line, verbatim and immutable. The promotional part of
+                // the discount follows the retained share (a netted return keeps its proportion).
+                $line->promotion_id = $source->promotion_id;
+                $line->promotion_name = $source->promotion_name;
+                $line->promotion_snapshot = $source->promotion_snapshot;
+                $line->is_bonus = (bool) $source->is_bonus;
+                $sourceDiscount = Decimal::normalize((string) $source->discount_amount);
+                $line->promotion_discount_amount = Decimal::compare($sourceDiscount, '0.0000') > 0
+                    ? Decimal::divide(Decimal::multiply(Decimal::normalize((string) $source->promotion_discount_amount), Decimal::normalize((string) $values['discount_amount'])), $sourceDiscount, 4)
+                    : '0.0000';
                 $line->save();
             }
 

@@ -58,6 +58,9 @@ class SaveQuotationLineAction
                 $usedNonStock = $item;
             }
 
+            // A non-stock line (or a line switched to one) never keeps a stale promotion trail.
+            $columns += ['promotion_id' => null, 'promotion_name' => null, 'promotion_discount_amount' => '0.0000', 'promotion_snapshot' => null];
+
             $line ??= new QuotationLine;
             $line->organization_id = $quotation->organization_id;
             $line->quotation_id = $quotation->getKey();

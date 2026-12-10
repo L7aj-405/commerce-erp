@@ -32,6 +32,20 @@ final class PromotionOutcome
         return new self($unitExclTax, '0.0000', $unitExclTax, [], [], false, $evaluatedAt);
     }
 
+    /** Rebuilds an outcome from a stored snapshot (a Devis line carried to its order). */
+    public static function fromSnapshot(array $snapshot): self
+    {
+        return new self(
+            (string) $snapshot['base_unit_excl_tax'],
+            (string) $snapshot['discount_amount'],
+            (string) $snapshot['net_unit_excl_tax'],
+            $snapshot['applied'] ?? [],
+            $snapshot['excluded'] ?? [],
+            (bool) ($snapshot['replaced_imported_promotion'] ?? false),
+            (string) ($snapshot['evaluated_at'] ?? ''),
+        );
+    }
+
     public function hasDiscount(): bool
     {
         return Decimal::compare($this->discountAmount, '0.0000') > 0;

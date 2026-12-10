@@ -44,11 +44,16 @@ class SaveSalesOrderLineAction
     ) {}
 
     /** @param array<string, mixed> $data */
-    public function execute(User $actor, SalesOrder $order, array $data, ?SalesOrderLine $line = null): SalesOrderLine
+    /**
+     * @param  array<string, mixed>|null  $quotedPromotion  Set only by the Devis conversion: the promotion snapshot
+     *                                                      the customer was quoted ([] = quoted without one). The line then
+     *                                                      keeps those terms instead of re-evaluating today's campaigns.
+     */
+    public function execute(User $actor, SalesOrder $order, array $data, ?SalesOrderLine $line = null, ?array $quotedPromotion = null): SalesOrderLine
     {
         $this->authorizeOrder($actor, $order, 'sales_orders.update');
 
-        return DB::transaction(function () use ($actor, $order, $data, $line) {
+        return DB::transaction(function () use ($actor, $order, $data, $line, $quotedPromotion) {
             $order = SalesOrder::query()->whereKey($order->getKey())->lockForUpdate()->firstOrFail();
             if (! $order->isCommerciallyEditable()) {
                 throw ValidationException::withMessages(['order' => 'Lines cannot be changed after confirmation.']);
@@ -93,12 +98,14 @@ class SaveSalesOrderLineAction
             $promotion = null;
             if ($type === SalesOrderLineType::Catalog && ! $taxUnresolved
                 && Decimal::compare($unitPrice, $defaultPrice) === 0) {
-                $promotion = $this->promotions->price(
-                    $variant, $order->store_id ? (int) $order->store_id : null, $order->source?->value ?? 'manual',
-                    (string) $data['quantity'], Decimal::normalize($unitPrice), $taxRate,
-                    $this->priceResolver->resolve($variant, $order->store),
-                );
-                if ($promotion->hasDiscount()) {
+                $promotion = $quotedPromotion !== null
+                    ? ($quotedPromotion === [] ? null : PromotionOutcome::fromSnapshot($quotedPromotion))
+                    : $this->promotions->price(
+                        $variant, $order->store_id ? (int) $order->store_id : null, $order->source?->value ?? 'manual',
+                        (string) $data['quantity'], Decimal::normalize($unitPrice), $taxRate,
+                        $this->priceResolver->resolve($variant, $order->store),
+                    );
+                if ($promotion?->hasDiscount()) {
                     // Equal to $unitPrice except when a "best offer" campaign replaces an imported
                     // promotion: the line then shows the true original price.
                     $unitPrice = $promotion->baseUnitExclTax;
