@@ -21,7 +21,7 @@ type Overview = {
     flows: { current: Flows; previous: Flows; disbursements_visible: boolean };
     positions: {
         customers: { outstanding: MoneyValue; unpaid_count: number; partial_count: number; overdue: MoneyValue; upcoming_30d: MoneyValue; undated: MoneyValue; truncated?: boolean } | null;
-        suppliers: { month_planned: MoneyValue; month_paid: MoneyValue; month_remaining: MoneyValue; overdue: MoneyValue; overdue_count: number; suppliers_outstanding: MoneyValue; charges_outstanding: MoneyValue } | null;
+        suppliers: { month_planned: MoneyValue; month_paid: MoneyValue; month_remaining: MoneyValue; overdue: MoneyValue; suppliers_outstanding: MoneyValue; charges_outstanding: MoneyValue } | null;
     };
     activity: { current: { ventes_nettes: MoneyValue; facturation: MoneyValue }; previous: { ventes_nettes: MoneyValue; facturation: MoneyValue } };
     forecast: { expected: MoneyValue; remaining_outflows: MoneyValue; overdue: MoneyValue; projected: MoneyValue; shortage: MoneyValue } | null;
@@ -161,7 +161,7 @@ export default function FinanceOverview({ organization, period, storeId, stores,
                                     <Kpi label={t('gf.ov.owedToSuppliers')} href={to('/finance/situation-fin-de-mois/echeanciers-fournisseurs')} emphasis>
                                         <Amount value={suppliers.suppliers_outstanding} strong />
                                     </Kpi>
-                                    <Kpi label={t('gf.ov.overdue')} href={to('/finance/situation-fin-de-mois/echeanciers-fournisseurs')} hint={suppliers.overdue_count > 0 ? `${suppliers.overdue_count} ${t('gf.ov.overdueItems')}` : undefined}>
+                                    <Kpi label={t('gf.ov.overdue')} href={to('/finance/situation-fin-de-mois/echeanciers-fournisseurs')}>
                                         <Amount value={suppliers.overdue} tone={isMoneyNonZero(suppliers.overdue) ? 'danger' : undefined} />
                                     </Kpi>
                                     <Kpi label={t('gf.ov.otherCharges')} href={to('/finance/situation-fin-de-mois/charges-recurrentes')}>

@@ -231,6 +231,7 @@ type Props = {
     treasury: Treasury;
     expectedCollections: ExpectedCollection[];
     view?: "closing" | "expenses";
+    overdueNow?: MoneyValue;
     supplierSummary?: { beneficiary: string; currency_code: string; planned: string; paid: string; remaining: string; overdue: string; committed: string; next_due_date: string | null; obligation_count: number }[];
     receivableOrders: ReceivableOrder[];
     collectionAllocationOptions: AllocationOption[];
@@ -720,7 +721,7 @@ export default function MonthlySituation(props: Props) {
                         <Kpi label={t("gf.exp.recorded")} emphasis><Amount value={kpis.planned} strong /></Kpi>
                         <Kpi label={t("gf.exp.paid")}><Amount value={kpis.paid} /></Kpi>
                         <Kpi label={t("gf.exp.unpaid")} emphasis><Amount value={kpis.remaining} strong /></Kpi>
-                        <Kpi label={t("gf.exp.overdue")}><Amount value={kpis.overdue} tone={isMoneyPositive(kpis.overdue) ? "danger" : undefined} /></Kpi>
+                        <Kpi label={t("gf.exp.overdue")}><Amount value={props.overdueNow ?? kpis.overdue} tone={isMoneyPositive(props.overdueNow ?? kpis.overdue) ? "danger" : undefined} /></Kpi>
                     </KpiGroup>
                     <div className="mb-6" />
                 </>

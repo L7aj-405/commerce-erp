@@ -212,6 +212,7 @@ final class FinanceOverviewService
     private function supplierPosition(Organization $organization, FinancePeriod $period, ?Store $store): array
     {
         $kpis = $this->obligations->kpis($organization, $period, $store);
+        $overdue = $this->overdueNow($organization, $period, $store);
         $bySupplier = [];
         $byCharge = [];
         foreach ($this->obligations->remainingByCategory($organization, $period, $store) as $row) {
@@ -226,11 +227,27 @@ final class FinanceOverviewService
             'month_planned' => $kpis['planned'],
             'month_paid' => $kpis['paid'],
             'month_remaining' => $kpis['remaining'],
-            'overdue' => $kpis['overdue'],
-            'overdue_count' => $kpis['overdue_count'],
+            'overdue' => $overdue,
             'suppliers_outstanding' => $bySupplier === [] ? '0.0000' : CurrencyTotals::present($bySupplier),
             'charges_outstanding' => $byCharge === [] ? '0.0000' : CurrencyTotals::present($byCharge),
         ];
+    }
+
+    /**
+     * What is unpaid and already past its due date (today, or the end of a past month), per currency. It comes from the same
+     * per-supplier summary the expenses register shows, so the headline and the table always agree. (The month-end KPI « overdue »
+     * only counts what was already late BEFORE the month started.)
+     *
+     * @return string|array<string,string>
+     */
+    public function overdueNow(Organization $organization, FinancePeriod $period, ?Store $store): string|array
+    {
+        $byCurrency = [];
+        foreach ($this->obligations->supplierSummary($organization, $period, $store) as $row) {
+            $byCurrency[$row['currency_code']] = Decimal::add($byCurrency[$row['currency_code']] ?? '0.0000', $row['overdue']);
+        }
+
+        return $byCurrency === [] ? '0.0000' : CurrencyTotals::present($byCurrency);
     }
 
     /**

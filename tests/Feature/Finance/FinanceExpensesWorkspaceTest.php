@@ -27,11 +27,11 @@ class FinanceExpensesWorkspaceTest extends PaymentTestCase
         $this->activate($this->owner, $this->org, $this->store);
     }
 
-    private function obligation(string $category, string $label, string $amount, string $currency = 'MAD', ?string $beneficiary = 'Atlas Fournitures'): void
+    private function obligation(string $category, string $label, string $amount, string $currency = 'MAD', ?string $beneficiary = 'Atlas Fournitures', ?string $due = null): void
     {
         app(ManageFinanceObligationAction::class)->create($this->owner, $this->org, [
             'store_id' => null, 'category' => $category, 'label' => $label, 'supplier_id' => null, 'beneficiary_name' => $beneficiary,
-            'reference' => null, 'due_date' => now()->toDateString(), 'planned_amount' => $amount, 'currency_code' => $currency,
+            'reference' => null, 'due_date' => $due ?? now()->toDateString(), 'planned_amount' => $amount, 'currency_code' => $currency,
             'planned_payment_method' => 'bank_transfer', 'preferred_financial_account_id' => null, 'notes' => null,
         ]);
     }
@@ -70,5 +70,16 @@ class FinanceExpensesWorkspaceTest extends PaymentTestCase
 
         $this->actingAs($this->owner)->get(route('finance.expenses'))->assertInertia(fn (Assert $page) => $page
             ->where('kpis.planned', ['EUR' => '50.0000', 'MAD' => '100.0000'])->has('supplierSummary', 2));
+    }
+
+    public function test_overdue_headline_matches_the_supplier_table_and_the_overview(): void
+    {
+        $this->obligation('rent', 'Loyer', '4500.0000', beneficiary: 'Bailleur', due: now()->startOfMonth()->toDateString());
+        $this->travelTo(now()->startOfMonth()->addDays(10));
+
+        $this->actingAs($this->owner)->get(route('finance.expenses'))->assertInertia(fn (Assert $page) => $page
+            ->where('overdueNow', '4500.0000')->where('supplierSummary.0.overdue', '4500.0000'));
+        $this->actingAs($this->owner)->get(route('finance.index'))->assertInertia(fn (Assert $page) => $page
+            ->where('overview.positions.suppliers.overdue', '4500.0000'));
     }
 }
