@@ -5,6 +5,7 @@ import { ProgressBar } from '@/components/ui/FinanceVisuals';
 import { useI18n } from '@/i18n';
 import ApplicationShell from '@/layouts/ApplicationShell';
 import { amountIn, currenciesOf, formatBusinessDate, formatMoney, type MoneyValue } from '@/utils/format';
+import { useFinanceFeature } from '@/hooks/useFinanceFeature';
 import { Head, Link } from '@inertiajs/react';
 
 type Account = { id: number; name: string; currency_code: string; configured: boolean; balance: string | null };
@@ -23,6 +24,9 @@ type Props = {
 /** UX-R13: Trésorerie & Dépenses. Actual balances and movements first; the estimate stands apart and says so. */
 export default function FinanceTreasuryWorkspace({ organization, period, accounts, flows, obligations, estimate, pending, upcoming, can }: Props) {
     const { t, locale } = useI18n();
+    const shows = useFinanceFeature();
+    // Instruments still in flight stay visible whatever the level: a pending cheque is an obligation to follow.
+    const inFlight = [pending.incoming, pending.outgoing].some((group) => group && Object.keys(group).length > 0);
     const perCurrency = (map: Record<string, string>) =>
         Object.keys(map).length === 0 ? <Amount value="0" /> : Object.entries(map).map(([currency, value]) => <span key={currency} className="block"><Amount value={value} currency={currency} strong /></span>);
 
@@ -73,7 +77,7 @@ export default function FinanceTreasuryWorkspace({ organization, period, account
                 })}
             </section>
 
-            {(pending.incoming || pending.outgoing || upcoming) && (
+            {(pending.incoming || pending.outgoing || upcoming) && (shows('fin.treasury.pending') || inFlight) && (
                 <section aria-labelledby="ws-pending" className="surface-card mb-5 p-5">
                     <h2 id="ws-pending" className="text-base font-semibold text-ink">{t('gf.tr.pending')}</h2>
                     <p className="mb-3 mt-1 text-[13px] text-ink-muted">{t('gf.tr.pending.help')}</p>

@@ -3,6 +3,7 @@ import { Amount, ComparisonLine, Disclosure, FinancePageHeader, Kpi, KpiGroup, M
 import { useI18n } from '@/i18n';
 import ApplicationShell from '@/layouts/ApplicationShell';
 import { amountIn, currenciesOf, formatMoney, isMoneyNonZero, type MoneyValue } from '@/utils/format';
+import { useFinanceFeature } from '@/hooks/useFinanceFeature';
 import { Head, Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
@@ -64,6 +65,7 @@ function Block({ id, title, help, children }: { id: string; title: string; help?
 /** GF-02: « Vue d'ensemble ». Cash position, month flows, customer / supplier positions and commercial activity are kept apart. */
 export default function FinanceOverview({ organization, period, storeId, stores, overview, trend, can }: Props) {
     const { t, locale } = useI18n();
+    const shows = useFinanceFeature();
     const named = (month: string) => monthLabel(month, locale === 'ar' ? 'ar-MA' : 'fr-FR');
     const [year, month] = period.split('-').map(Number);
     const previousMonth = new Date(Date.UTC(year!, month! - 2, 1)).toISOString().slice(0, 7);
@@ -182,7 +184,7 @@ export default function FinanceOverview({ organization, period, storeId, stores,
                             <Amount value={activity.current.facturation} strong />
                         </Kpi>
                     </KpiGroup>
-                    <div className="surface-card p-5">
+                    {shows('fin.home.trend') && <div className="surface-card p-5">
                         <h3 className="mb-3 text-sm font-semibold text-ink">{t('fx.ws.trend')}</h3>
                         {trend.length === 0 && <p className="text-sm text-ink-muted">{t('fx.ws.noActivity')}</p>}
                         <div className="space-y-5">
@@ -199,11 +201,11 @@ export default function FinanceOverview({ organization, period, storeId, stores,
                                 </div>
                             ))}
                         </div>
-                    </div>
+                    </div>}
                 </div>
             </Block>
 
-            {forecast && (
+            {forecast && shows('fin.overview.forecast') && (
                 <Disclosure summary={t('gf.ov.forecast')}>
                     <p className="mb-3 text-[13px] text-ink-muted">{t('gf.ov.forecast.help')}</p>
                     <KpiGroup label={t('gf.ov.forecast')}>

@@ -118,7 +118,7 @@ export default function FinanceClientsReports({ organization, period, periodLabe
                                     exports={ex(csv(`/finance/clients/rapports/rentabilite/export/csv?${query}`), xl(`/finance/clients/rapports/rentabilite/export/xlsx?${query}`))} />
                             </ReportGroup>
                             )}
-                            {(can.monthEnd || can.supplierInvoices || can.treasury) && (
+                            {(can.monthEnd || can.supplierInvoices || can.treasury) && shows('fin.reports.payables') && (
                             <ReportGroup id="rep-payable" icon={BanknoteIcon} accent="amber" title={t('gf.rep.payable')}>
                                 {can.monthEnd && <ReportRow icon={BanknoteIcon} scope="month" title={t('gf.exp.title')} help={t('gf.rep.expenses.help')} href={`/finance/depenses?${query}`}
                                     exports={can.monthEndExport ? [xl(`/finance/situation-fin-de-mois/export/xlsx?${query}`)] : undefined} exportNote={t('gf.rep.expenses.exportNote')} />}
