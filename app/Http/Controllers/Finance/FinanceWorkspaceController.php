@@ -9,12 +9,12 @@ use App\Services\Finance\CustomerFinanceDashboard;
 use App\Services\Finance\FinanceAccessGuard;
 use App\Services\Finance\FinanceMonthlyReportService;
 use App\Services\Finance\FinanceMonthlySituationService;
+use App\Services\Finance\FinanceOverviewService;
 use App\Services\Finance\FinancePeriod;
 use App\Services\Finance\FinanceTreasuryForecastService;
 use App\Services\Finance\FinancialAccountBalanceService;
 use App\Support\Decimal;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -49,7 +49,7 @@ class FinanceWorkspaceController extends Controller
     }
 
     /** Trésorerie & Dépenses: money on the accounts, what moved this month, and what is still to pay. */
-    public function treasury(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard, FinancialAccountBalanceService $balances, FinanceMonthlyReportService $report, FinanceMonthlySituationService $situation, FinanceTreasuryForecastService $treasury): Response
+    public function treasury(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard, FinancialAccountBalanceService $balances, FinanceMonthlyReportService $report, FinanceMonthlySituationService $situation, FinanceTreasuryForecastService $treasury, FinanceOverviewService $overview): Response
     {
         $organization = $context->organizationOrFail();
         $user = $request->user();
@@ -76,7 +76,7 @@ class FinanceWorkspaceController extends Controller
             // Actual money of the month: customer receipts and refunds (finance.view), outgoing payments (month-end permission).
             'flows' => [
                 'receipts' => $can['receipts'] ? $report->receiptFlowsByCurrency($organization, $period, null) : null,
-                'disbursements' => $can['obligations'] ? $this->disbursements($organization->getKey(), $period) : null,
+                'disbursements' => $can['obligations'] ? $overview->disbursements($organization, $period, null) : null,
             ],
             'obligations' => $can['obligations'] ? [
                 'kpis' => array_intersect_key($situation->kpis($organization, $period, null), array_flip(['planned', 'paid', 'remaining', 'overdue'])),
@@ -117,14 +117,5 @@ class FinanceWorkspaceController extends Controller
         }
 
         return array_diff_key($totals, $incomplete);
-    }
-
-    /** @return array<string, string> posted outgoing payments dated in the month, per currency */
-    private function disbursements(int $organizationId, FinancePeriod $period): array
-    {
-        return DB::table('finance_outgoing_payments')->where('organization_id', $organizationId)->where('status', 'posted')
-            ->whereDate('payment_date', '>=', $period->start->toDateString())->whereDate('payment_date', '<=', $period->end->toDateString())
-            ->groupBy('currency_code')->orderBy('currency_code')->select('currency_code')->selectRaw('ROUND(SUM(amount), 4) as total')->get()
-            ->mapWithKeys(fn ($row) => [$row->currency_code => Decimal::normalize((string) $row->total)])->all();
     }
 }
