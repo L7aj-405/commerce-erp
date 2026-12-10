@@ -83,7 +83,7 @@ class PromotionController extends Controller
         $organization = $this->allow($request, $context, 'promotions.manage');
         $promotion = $manager->save($request->user(), $organization, null, $request->validated());
 
-        return redirect()->route('promotions.edit', $promotion)->with('success', 'promotion.saved');
+        return redirect()->route('promotions.edit', $promotion)->with('success', 'Campagne enregistrée.');
     }
 
     public function update(PromotionRequest $request, ActiveTenantContext $context, Promotion $promotion, PromotionManager $manager): RedirectResponse
@@ -91,7 +91,7 @@ class PromotionController extends Controller
         $organization = $this->allow($request, $context, 'promotions.manage');
         $manager->save($request->user(), $organization, $promotion, $request->validated());
 
-        return back()->with('success', 'promotion.saved');
+        return back()->with('success', 'Campagne enregistrée.');
     }
 
     public function duplicate(Request $request, ActiveTenantContext $context, Promotion $promotion, PromotionManager $manager): RedirectResponse

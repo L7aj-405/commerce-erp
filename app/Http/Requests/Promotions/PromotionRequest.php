@@ -34,7 +34,8 @@ class PromotionRequest extends FormRequest
             'channels.*' => [Rule::in(array_map(fn (SalesOrderSource $s) => $s->value, SalesOrderSource::cases()))],
             'starts_at' => ['nullable', 'date'],
             'ends_at' => ['nullable', 'date', 'after:starts_at'],
-            'tiers' => [Rule::requiredIf($type === PromotionType::QuantityTier->value), 'nullable', 'array', 'min:1', 'max:10'],
+            // Only a quantity-tier campaign needs tiers; the form sends an empty list for the other types.
+            'tiers' => $type === PromotionType::QuantityTier->value ? ['required', 'array', 'min:1', 'max:10'] : ['nullable', 'array', 'max:10'],
             'tiers.*.min_quantity' => ['required_with:tiers', 'integer', 'min:1', 'max:1000000'],
             'tiers.*.type' => ['required_with:tiers', Rule::in([PromotionType::Percentage->value, PromotionType::FixedAmount->value, PromotionType::FixedPrice->value])],
             'tiers.*.value' => ['required_with:tiers', 'decimal:0,4', 'gt:0', 'lte:99999999'],

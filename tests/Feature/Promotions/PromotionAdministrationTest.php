@@ -97,6 +97,23 @@ class PromotionAdministrationTest extends PosTestCase
         $this->assertDatabaseCount('promotions', 0);
     }
 
+    public function test_the_form_payload_with_an_empty_tier_list_is_accepted_for_non_tier_types(): void
+    {
+        $this->actingAs($this->owner)->post('/promotions', $this->payload(['tiers' => []]))->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertNull(Promotion::query()->latest('id')->firstOrFail()->conditions);
+    }
+
+    public function test_a_quantity_tier_campaign_stores_its_tiers(): void
+    {
+        $this->actingAs($this->owner)->post('/promotions', $this->payload([
+            'type' => 'quantity_tier', 'value' => null,
+            'tiers' => [['min_quantity' => 3, 'type' => 'percentage', 'value' => '5'], ['min_quantity' => 10, 'type' => 'percentage', 'value' => '12']],
+        ]))->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertCount(2, Promotion::query()->latest('id')->firstOrFail()->conditions['tiers']);
+    }
+
     public function test_every_action_is_forbidden_without_the_matching_permission(): void
     {
         $promotion = $this->create();

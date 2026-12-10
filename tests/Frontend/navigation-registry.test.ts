@@ -108,6 +108,7 @@ const ARCHITECTURE: [string, string, [string, string[]][]][] = [
         ['Produits', ['/catalog/products', '/catalog/products/import']],
         ['Articles hors stock', ['/catalog/non-stock-items']],
         ['Prix d’achat', ['/catalog/purchase-prices']],
+        ['Promotions & Remises', ['/promotions']],
         ['Référentiels', ['/catalog/categories', '/catalog/brands', '/catalog/units', '/catalog/tax-rates']],
     ]],
     // GF-01: ONE Finance module, five destinations (sections). Customer money and supplier money keep separate destinations.
@@ -161,6 +162,8 @@ const SURFACED: Record<string, string[]> = {
     '/sales/exchanges': ['sales_exchanges.view'],
     // FC-03.3-F: the accounting package page is a new destination, authorized by finance.export only.
     '/finance/dossier-comptable': ['finance.export'],
+    // Promotions & Remises: a new destination authorized by promotions.view only.
+    '/promotions': ['promotions.view'],
     // UX-R12: the Finance feature-level screen, readable with the settings permissions (saving needs settings.update).
     '/settings/finance-experience': ['settings.view', 'settings.update'],
     // GF-04/05: the expenses & disbursements register (same permission as the month-end situation).
