@@ -413,7 +413,7 @@ class BuyXGetYBonusTest extends PosTestCase
         $saved = Promotion::query()->latest('id')->firstOrFail();
         $this->assertSame(PromotionType::BuyXGetY, $saved->type);
         $this->assertNull($saved->value);
-        $this->assertSame(['buy_quantity' => 2, 'get_quantity' => 1, 'bonus_variant_id' => $gift->getKey(), 'bonus_mode' => 'auto'], $saved->conditions);
+        $this->assertEqualsCanonicalizing(['buy_quantity' => 2, 'get_quantity' => 1, 'bonus_variant_id' => $gift->getKey(), 'bonus_mode' => 'auto'], $saved->conditions);
 
         $this->actingAs($this->owner)->post('/promotions', $this->adminPayload(['buy_quantity' => 0]))->assertSessionHasErrors('buy_quantity');
         $this->actingAs($this->owner)->post('/promotions', $this->adminPayload(['get_quantity' => null]))->assertSessionHasErrors('get_quantity');

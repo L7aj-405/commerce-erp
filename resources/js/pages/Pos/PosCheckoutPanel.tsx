@@ -173,7 +173,7 @@ export default function PosCheckoutPanel({
 
     // Authoritative merchandise TTC (net HT + VAT, after item + global discounts), from the server.
     const merchandiseNetTtc = Number(sale.summary.net_excl_tax) + Number(sale.summary.tax_total);
-    const discountTotal = Number(sale.summary.line_discount_total) + Number(sale.summary.global_discount_amount);
+    const discountTotal = Number(sale.summary.line_discount_total) + Number(sale.summary.global_discount_amount) + Number(sale.summary.cart_promotion_amount ?? 0);
     // Shipping is edited locally for instant feedback; it is a VAT-free amount (HT === TTC).
     const shippingNumeric = checkoutState.fulfillment_mode === 'delivery' ? Math.max(0, Number(checkoutState.shipping_fee) || 0) : 0;
     const currentTotal = useMemo(() => Math.max(0, merchandiseNetTtc + shippingNumeric).toFixed(4), [merchandiseNetTtc, shippingNumeric]);
