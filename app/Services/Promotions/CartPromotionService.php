@@ -3,15 +3,18 @@
 namespace App\Services\Promotions;
 
 use App\Enums\PromotionConflictMode;
+use App\Enums\QuotationStatus;
 use App\Enums\SalesOrderDiscountType;
 use App\Enums\SalesOrderLineType;
 use App\Enums\SalesOrderSource;
 use App\Enums\SalesOrderStatus;
 use App\Models\Promotion;
+use App\Models\Quotation;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderLine;
 use App\Services\ProductPriceResolver;
 use App\Services\SalesLineCalculator;
+use App\Services\SalesOrderTotalsCalculator;
 use App\Support\Decimal;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
@@ -75,12 +78,12 @@ class CartPromotionService
     /**
      * @return array{amount: string, name: string|null, primary_id: int|null, snapshot: array<string, mixed>|null}
      */
-    public function plan(SalesOrder $order, ?CarbonInterface $now = null): array
+    public function plan($order, ?CarbonInterface $now = null): array
     {
         $now = $now ?? now();
         $order->loadMissing(['lines.productVariant.product', 'store']);
         $storeId = $order->store_id ? (int) $order->store_id : null;
-        $channel = $order->source?->value ?? 'pos';
+        $channel = $order instanceof SalesOrder ? ($order->source?->value ?? 'pos') : 'manual';
 
         /** @var Collection<int, Promotion> $campaigns */
         $campaigns = $this->engine->livePromotions((int) $order->organization_id, $now)
@@ -88,29 +91,33 @@ class CartPromotionService
             ->sortBy([['activated_at', 'asc'], ['id', 'asc']])
             ->values();
 
-        $lines = $order->lines->filter(fn (SalesOrderLine $line) => ! $line->is_bonus
-            && $line->reference !== '__POS_SHIPPING__'
+        $lines = $order->lines->filter(fn ($line) => ! ($line->is_bonus ?? false)
+            && ($line->reference ?? null) !== '__POS_SHIPPING__'
             && Decimal::compare((string) $line->taxable_amount, '0.0000') > 0)->values();
 
         if ($campaigns->isEmpty() || $lines->isEmpty()) {
             return ['amount' => '0.0000', 'name' => null, 'primary_id' => null, 'snapshot' => null];
         }
 
-        $promoted = $lines->mapWithKeys(fn (SalesOrderLine $line) => [(int) $line->getKey() => $this->isPromoted($line, $order)])->all();
-        $taken = $lines->mapWithKeys(fn (SalesOrderLine $line) => [(int) $line->getKey() => '0.0000'])->all();
+        $promoted = $lines->mapWithKeys(fn ($line) => [(int) $line->getKey() => $this->isPromoted($line, $order)])->all();
+        $taken = $lines->mapWithKeys(fn ($line) => [(int) $line->getKey() => '0.0000'])->all();
         $applied = [];
         $excluded = [];
         $pending = null;
 
         foreach ($campaigns as $campaign) {
             $exclusive = $campaign->conflict_mode === PromotionConflictMode::ExcludeExisting;
+            // Best offer competes with what is already applied: it works on the untouched lines and replaces the
+            // earlier basket discount only when strictly larger (same rule as the line engine).
+            $best = $campaign->conflict_mode === PromotionConflictMode::BestOffer;
+            $working = $best ? array_map(fn () => '0.0000', $taken) : $taken;
             if ($exclusive && $applied !== []) {
                 $excluded[] = $this->entry($campaign, 'existing_campaign');
 
                 continue;
             }
 
-            $eligible = $lines->filter(fn (SalesOrderLine $line) => $this->lineEligible($campaign, $line, $storeId, $channel)
+            $eligible = $lines->filter(fn ($line) => $this->lineEligible($campaign, $line, $storeId, $channel)
                 && ! ($exclusive && $promoted[(int) $line->getKey()]))->values();
             if ($eligible->isEmpty()) {
                 $excluded[] = $this->entry($campaign, 'no_eligible_line');
@@ -118,7 +125,7 @@ class CartPromotionService
                 continue;
             }
 
-            [$baseExcl, $baseIncl] = $this->bases($eligible, $taken);
+            [$baseExcl, $baseIncl] = $this->bases($eligible, $working);
             $minimum = Decimal::normalize((string) ($campaign->conditions['min_purchase'] ?? '0'));
             if (Decimal::compare($baseIncl, $minimum) < 0) {
                 $excluded[] = $this->entry($campaign, 'minimum_not_reached') + ['min_purchase' => $minimum, 'missing_incl_tax' => Decimal::subtract($minimum, $baseIncl)];
@@ -133,11 +140,22 @@ class CartPromotionService
             }
 
             $shares = DiscountAllocator::allocate(
-                $eligible->map(fn (SalesOrderLine $line) => Decimal::subtract((string) $line->taxable_amount, $taken[(int) $line->getKey()]))->all(),
+                $eligible->map(fn ($line) => Decimal::subtract((string) $line->taxable_amount, $working[(int) $line->getKey()]))->all(),
                 $amount,
             );
             if ($campaign->type->value === 'cart_fixed' && $campaign->amount_basis === 'ttc') {
-                $shares = $this->exactTtc($eligible->values(), $taken, $shares, $baseIncl, Decimal::normalize((string) $campaign->value));
+                $shares = $this->exactTtc($eligible->values(), $working, $shares, $baseIncl, Decimal::normalize((string) $campaign->value));
+            }
+            if ($best) {
+                $candidate = array_reduce($shares, fn (string $c, string $s) => Decimal::add($c, $s), '0.0000');
+                $current = array_reduce($applied, fn (string $c, array $a) => Decimal::add($c, $a['amount']), '0.0000');
+                if (Decimal::compare($candidate, $current) <= 0) {
+                    $excluded[] = $this->entry($campaign, 'better_offer_exists');
+
+                    continue;
+                }
+                $applied = [];
+                $taken = $working;
             }
             foreach ($eligible->values() as $i => $line) {
                 $taken[(int) $line->getKey()] = Decimal::add($taken[(int) $line->getKey()], $shares[$i]);
@@ -151,9 +169,9 @@ class CartPromotionService
                 'conflict_mode' => $campaign->conflict_mode->value,
                 'min_purchase' => $minimum,
                 'amount' => Decimal::normalize(array_reduce($shares, fn (string $c, string $s) => Decimal::add($c, $s), '0.0000')),
-                'line_ids' => $eligible->map(fn (SalesOrderLine $line) => (int) $line->getKey())->all(),
+                'line_ids' => $eligible->map(fn ($line) => (int) $line->getKey())->all(),
                 // The exact HT share of each eligible line: the calculator and the invoice read these, never recompute.
-                'shares' => $eligible->values()->mapWithKeys(fn (SalesOrderLine $line, int $i) => [(string) $line->getKey() => $shares[$i]])->all(),
+                'shares' => $eligible->values()->mapWithKeys(fn ($line, int $i) => [(string) $line->getKey() => $shares[$i]])->all(),
             ];
         }
 
@@ -229,10 +247,10 @@ class CartPromotionService
     }
 
     /** The line's TTC total once `$extra` HT more has been taken off it (same maths as the checkout bake). */
-    private function lineTotal(SalesOrderLine $line, string $extra): string
+    private function lineTotal($line, string $extra): string
     {
         $promotion = Decimal::normalize((string) ($line->promotion_discount_amount ?? '0'));
-        $discount = Decimal::add((string) $line->discount_amount, $extra);
+        $discount = Decimal::add(Decimal::subtract((string) $line->discount_amount, (string) ($line->cart_promotion_share ?? '0')), $extra);
         if (Decimal::compare($discount, (string) $line->subtotal_excl_tax) > 0) {
             $discount = (string) $line->subtotal_excl_tax;
         }
@@ -244,20 +262,20 @@ class CartPromotionService
     }
 
     /** A line already discounted by a price campaign or an imported (WooCommerce) promotion. */
-    private function isPromoted(SalesOrderLine $line, SalesOrder $order): bool
+    private function isPromoted($line, $order): bool
     {
         if ($line->promotion_id !== null && Decimal::compare((string) ($line->promotion_discount_amount ?? '0'), '0') > 0) {
             return true;
         }
         $variant = $line->productVariant;
-        if (! $variant || $line->line_type !== SalesOrderLineType::Catalog) {
+        if (! $variant) {
             return false;
         }
 
         return $this->resolver->importedPromotion($variant, $this->resolver->resolve($variant, $order->store)) !== null;
     }
 
-    private function lineEligible(Promotion $campaign, SalesOrderLine $line, ?int $storeId, string $channel): bool
+    private function lineEligible(Promotion $campaign, $line, ?int $storeId, string $channel): bool
     {
         $variant = $line->productVariant;
         if (! $variant) {
@@ -308,5 +326,93 @@ class CartPromotionService
     private function entry(Promotion $campaign, string $reason): array
     {
         return ['promotion_id' => (int) $campaign->getKey(), 'name' => $campaign->name, 'reason' => $reason];
+    }
+
+    /**
+     * Quotations and non-POS sales orders (drafts only): the basket discount is evaluated on the lines as they
+     * stand WITHOUT any share it already carries (so re-evaluating never compounds), stored on the header, and
+     * its per-line share is written into each line's own totals (`cart_promotion_share`, inside discount_amount),
+     * so subtotals, VAT, TTC, invoices, returns and credit notes all read plain line figures. An issued quote or a
+     * confirmed order is never touched; a converted quote's order is frozen at the quoted terms.
+     *
+     * @param  SalesOrder|Quotation  $document
+     */
+    public function syncDocument($document): void
+    {
+        $isOrder = $document instanceof SalesOrder;
+        if ($isOrder ? ($document->status !== SalesOrderStatus::Draft || $document->source === SalesOrderSource::Pos)
+            : $document->status !== QuotationStatus::Draft) {
+            return;
+        }
+        if (($document->cart_promotion_snapshot['frozen'] ?? false) === true) {
+            return;
+        }
+
+        $document->unsetRelation('lines');
+        $document->load(['lines.productVariant.product', 'store']);
+        foreach ($document->lines as $line) {
+            $this->recalculateLine($line, '0.0000'); // in memory: the neutral figures the plan works from
+        }
+
+        $plan = $this->plan($document);
+        $shares = [];
+        foreach ($plan['snapshot']['campaigns'] ?? [] as $campaign) {
+            foreach ($campaign['shares'] ?? [] as $lineId => $share) {
+                $shares[(int) $lineId] = Decimal::add($shares[(int) $lineId] ?? '0.0000', $share);
+            }
+        }
+        $plan['snapshot'] = $plan['snapshot'] === null ? null : $plan['snapshot'] + ['allocation' => array_map('strval', $shares)];
+
+        foreach ($document->lines as $line) {
+            $share = $shares[(int) $line->getKey()] ?? '0.0000';
+            $this->recalculateLine($line, $share);
+            $line->save();
+        }
+
+        $document->cart_promotion_id = $plan['primary_id'];
+        $document->cart_promotion_name = $plan['name'];
+        $document->cart_promotion_amount = $plan['amount'];
+        $document->cart_promotion_snapshot = $plan['snapshot'];
+        $document->save();
+        $document->load('lines');
+        if ($isOrder) {
+            app(SalesOrderTotalsCalculator::class)->recalculate($document);
+        }
+    }
+
+    /** Carries a Devis's basket terms to the order made from it and freezes them (no re-evaluation). */
+    public function carryFromQuotation(SalesOrder $order, Quotation $quotation, array $lineMap): void
+    {
+        $order->load('lines');
+        $quoted = $quotation->cart_promotion_snapshot;
+        foreach ($quotation->lines as $quoteLine) {
+            $orderLineId = $lineMap[(int) $quoteLine->getKey()] ?? null;
+            $orderLine = $orderLineId ? $order->lines->firstWhere('id', $orderLineId) : null;
+            if ($orderLine) {
+                $this->recalculateLine($orderLine, Decimal::normalize((string) $quoteLine->cart_promotion_share));
+                $orderLine->save();
+            }
+        }
+        $order->cart_promotion_id = $quotation->cart_promotion_id;
+        $order->cart_promotion_name = $quotation->cart_promotion_name;
+        $order->cart_promotion_amount = $quotation->cart_promotion_amount;
+        $order->cart_promotion_snapshot = is_array($quoted) ? $quoted + ['frozen' => true] : ['frozen' => true, 'campaigns' => []];
+        $order->save();
+        app(SalesOrderTotalsCalculator::class)->recalculate($order->fresh());
+    }
+
+    /** Line figures with `$share` (HT) of basket discount on top of the line's own promotion and manual discount. */
+    private function recalculateLine($line, string $share): void
+    {
+        $promotion = Decimal::normalize((string) ($line->promotion_discount_amount ?? '0'));
+        $whole = ! ($line instanceof SalesOrderLine && $line->line_type === SalesOrderLineType::Custom);
+        $calculated = $this->lineCalculator->calculate(
+            $line->quantity, $line->unit_price_excl_tax, $line->tax_rate, $line->discount_type, (string) $line->discount_value,
+            $whole, Decimal::add($promotion, $share),
+        );
+        foreach ($calculated as $field => $value) {
+            $line->{$field} = $value;
+        }
+        $line->cart_promotion_share = $share;
     }
 }

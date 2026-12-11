@@ -355,4 +355,22 @@ class CartPromotionTest extends PosTestCase
         $this->expectException(ValidationException::class); // nothing left to refund on that line
         app(CreateCustomerReturnAction::class)->execute($this->owner, $draft->fresh(), [['sales_order_line_id' => $lineA->id, 'quantity' => '1.0000']], 'Retour', 'restock', (string) Str::uuid());
     }
+
+    public function test_best_offer_keeps_only_the_larger_basket_discount(): void
+    {
+        $best = PromotionConflictMode::BestOffer;
+        $this->campaign(PromotionType::CartPercentage, '10.0000', ['name' => '10 %', 'mode' => $best, 'activated_at' => CarbonImmutable::now()->subDays(3)]);
+        $this->campaign(PromotionType::CartFixed, '100.0000', ['name' => '100 DH', 'mode' => $best, 'activated_at' => CarbonImmutable::now()->subDays(2)]);
+        $draft = $this->draft();
+
+        $summary = $this->add($draft, $this->variant(), '5')->assertOk()->json('active_sale.summary'); // 600 TTC
+        $this->assertSame('100 DH', $summary['cart_promotion_name'], '100 beats 10 % of 600 = 60');
+        $this->assertSame('500.0000', $summary['total']);
+
+        $smaller = $this->campaign(PromotionType::CartFixed, '20.0000', ['name' => '20 DH', 'mode' => $best, 'activated_at' => CarbonImmutable::now()->subDay()]);
+        $again = $this->add($draft, $this->variant(), '1')->assertOk()->json('active_sale.summary'); // 720 TTC: 10 % = 72, fixed 100
+        $this->assertSame('100 DH', $again['cart_promotion_name']);
+        $this->assertSame('620.0000', $again['total'], 'only one basket discount: never 100 + 72');
+        $this->assertNotNull($smaller);
+    }
 }

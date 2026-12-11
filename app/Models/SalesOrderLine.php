@@ -40,6 +40,7 @@ class SalesOrderLine extends Model
             'margin_amount_snapshot' => 'decimal:4',
             'margin_rate_snapshot' => 'decimal:4',
             'promotion_discount_amount' => 'decimal:4',
+            'cart_promotion_share' => 'decimal:4',
             'promotion_snapshot' => 'array',
             'is_bonus' => 'boolean',
         ];

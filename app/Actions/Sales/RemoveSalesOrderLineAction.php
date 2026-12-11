@@ -48,6 +48,7 @@ class RemoveSalesOrderLineAction
             $this->bonus->sync($actor, $order);
             // Basket promotions follow the cart total (threshold reached / lost).
             $this->cartPromotion->sync($order->unsetRelation('lines'));
+            $this->cartPromotion->syncDocument($order->unsetRelation('lines'));
         });
     }
 }

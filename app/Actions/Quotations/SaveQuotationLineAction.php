@@ -59,6 +59,7 @@ class SaveQuotationLineAction
             }
 
             // A non-stock line (or a line switched to one) never keeps a stale promotion trail.
+            $columns['cart_promotion_share'] = '0.0000'; // recomputed by the basket sync (reconcileTotals)
             $columns += ['promotion_id' => null, 'promotion_name' => null, 'promotion_discount_amount' => '0.0000', 'promotion_snapshot' => null];
 
             $line ??= new QuotationLine;

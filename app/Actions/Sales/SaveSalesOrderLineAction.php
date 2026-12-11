@@ -152,6 +152,7 @@ class SaveSalesOrderLineAction
             $line->tax_name = $taxName;
             $line->tax_unresolved = $taxUnresolved;
             $line->discount_type = $discountType;
+            $line->cart_promotion_share = '0.0000'; // recomputed by the basket sync below
             foreach ($calculated as $field => $value) {
                 $line->{$field} = $value;
             }
@@ -192,6 +193,7 @@ class SaveSalesOrderLineAction
             $this->bonus->sync($actor, $order);
             // Basket promotions follow the cart total (threshold reached / lost).
             $this->cartPromotion->sync($order->unsetRelation('lines'));
+            $this->cartPromotion->syncDocument($order->unsetRelation('lines'));
 
             return $line->load('allocations.warehouse');
         });
