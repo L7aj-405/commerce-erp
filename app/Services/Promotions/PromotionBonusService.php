@@ -282,7 +282,7 @@ class PromotionBonusService
         $line->cost_status = 'pending';
         $line->save();
 
-        $line->allocations()->delete();
+        $line->allocations()->where('organization_id', $line->organization_id)->delete();
         $warehouse = $this->warehouse($order, $variant);
         if ($warehouse) {
             foreach ($this->stock->planProvisional($order, $warehouse, $variant, $calc['quantity'], $line) as $prepared) {
@@ -304,7 +304,7 @@ class PromotionBonusService
 
     private function remove(User $actor, SalesOrder $order, SalesOrderLine $line): void
     {
-        $line->allocations()->delete();
+        $line->allocations()->where('organization_id', $line->organization_id)->delete();
         $line->delete();
         $this->audit->record('sales_order.bonus_removed', $actor, $order->organization, $order->store, $order, newValues: [
             'order_number' => $order->order_number, 'promotion_id' => $line->bonus_promotion_id, 'product_variant_id' => $line->product_variant_id,
