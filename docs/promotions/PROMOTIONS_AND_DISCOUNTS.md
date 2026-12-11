@@ -78,8 +78,8 @@ lines, the exact per-line HT shares and any unreached threshold).
   (per-line VAT rounding never leaves a sub-cent balance). Never more than the base.
 * **Stacking** (the campaign's conflict mode): `exclude_existing` (default) leaves out lines that already carry a price
   campaign or an imported WooCommerce promotion and yields to a basket campaign that already applied; `cumulative`
-  takes the lines as they stand, on top of whatever applied before. `best_offer` is not offered for baskets (a basket
-  discount replaces no price, so there is nothing to compare) and is rejected by the admin request.
+  takes the lines as they stand, on top of whatever applied before. `best_offer` competes with the basket discount already applied: it is computed on the untouched lines and replaces the earlier one only when strictly larger, so two basket discounts never stack unintentionally (excluded entries are recorded as `better_offer_exists`).
+* **Quotations and non-POS orders** (migration `2026_12_11_000006`): draft documents get the basket discount too; each line stores its HT share (`cart_promotion_share`, inside the line discount) and the header stores the campaign record. It follows the lines while the document is a draft, is never re-evaluated once the quote is issued, and converting a quote carries the quoted terms to the order frozen (`snapshot.frozen`).
 * **Manual discounts**: `sales_orders.apply_discount` is enforced server-side for the cart discount too. The manual cart
   discount is taken from what the lines still hold after the basket promotion, allocated by the same
   `DiscountAllocator`. A campaign with `allows_manual_discount = false` refuses any manual discount on its lines/cart (422).
@@ -163,5 +163,5 @@ and issued documents are never touched.
 * POS price min/max filters use `default_sale_price` (basis-mixed, as before this work).
 * Bonus VAT: a free item carries 0 VAT; a jurisdiction that taxes free goods would need a rule on top.
 * Quantity-tier promotions evaluate the quantity of ONE line, not the whole cart of one article.
-* Basket promotions apply to POS carts; `best_offer` is not available for them.
+* Basket promotions apply to POS drafts, quotation drafts and manual sales-order drafts; invoices copy the order's record.
 * A fixed basket amount is exact for a single-rate cart; across mixed VAT rates it is exact to 0.0001 of the TTC total but the VAT split follows the allocation.
