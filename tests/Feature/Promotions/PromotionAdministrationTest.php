@@ -244,6 +244,18 @@ class PromotionAdministrationTest extends PosTestCase
         $this->assertSame('108.0000', $row['current_price']);
     }
 
+    public function test_a_live_basket_campaign_does_not_exclude_products_from_a_price_campaign_preview(): void
+    {
+        $product = $this->product('Chaise');
+        $basket = $this->create(['name' => 'Panier', 'type' => 'cart_percentage', 'applies_to_all' => true, 'conditions' => ['min_purchase' => '0']]);
+        $this->actingAs($this->owner)->post("/promotions/{$basket->id}/activate")->assertRedirect();
+        $price = $this->create(['name' => 'Prix', 'value' => '20', 'applies_to_all' => false, 'include' => ['product' => [$product->id]]]);
+
+        $summary = $this->actingAs($this->owner)->getJson("/promotions/{$price->id}/preview")->json('data');
+        $this->assertSame(1, $summary['eligible'], 'a basket discount leaves the line price alone');
+        $this->assertSame(0, $summary['excluded']);
+    }
+
     public function test_search_endpoint_is_tenant_scoped_and_permissioned(): void
     {
         $this->product('Cherchable');

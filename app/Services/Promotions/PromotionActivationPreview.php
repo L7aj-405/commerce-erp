@@ -199,7 +199,9 @@ class PromotionActivationPreview
 
     private function eligible(int $orgId, Promotion $candidate, $live): Builder
     {
-        // Evaluated as the newest campaign: every live one is older.
+        // Evaluated as the newest campaign: every live one is older. Only campaigns that change a line price can
+        // take a product away from a price campaign: Buy X get Y and basket campaigns leave the price untouched.
+        $live = $live->filter(fn (Promotion $p) => $p->type->changesLinePrice())->values();
         $asNewest = $this->activeClone($candidate);
 
         return $this->eligibility->constrainEffective($this->base($orgId), $asNewest, $live, null, self::CHANNEL, $this->engine);
