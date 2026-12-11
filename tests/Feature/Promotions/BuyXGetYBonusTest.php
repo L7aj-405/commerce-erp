@@ -419,6 +419,14 @@ class BuyXGetYBonusTest extends PosTestCase
         $this->actingAs($this->owner)->post('/promotions', $this->adminPayload(['get_quantity' => null]))->assertSessionHasErrors('get_quantity');
     }
 
+    public function test_best_offer_is_refused_for_a_buy_x_get_y_campaign(): void
+    {
+        $this->actingAs($this->owner)->post('/promotions', $this->adminPayload(['conflict_mode' => 'best_offer']))->assertSessionHasErrors('conflict_mode');
+        $this->assertSame(0, Promotion::query()->count());
+        $this->actingAs($this->owner)->post('/promotions', $this->adminPayload(['conflict_mode' => 'cumulative']))->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame(1, Promotion::query()->count());
+    }
+
     public function test_a_bonus_article_of_another_organisation_is_refused(): void
     {
         $otherOwner = User::factory()->create();

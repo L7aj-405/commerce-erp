@@ -36,7 +36,10 @@ class PromotionRequest extends FormRequest
             'min_purchase' => ['nullable', 'decimal:0,4', 'min:0', 'lte:99999999'],
             'allows_manual_discount' => ['nullable', 'boolean'],
             'amount_basis' => ['nullable', Rule::in(['ttc', 'ht'])],
-            'conflict_mode' => ['nullable', Rule::enum(PromotionConflictMode::class)],
+            // Buy X Get Y has no price to compare, so "best offer" is meaningless for it: only exclude/cumulate.
+            'conflict_mode' => ['nullable', $type === PromotionType::BuyXGetY->value
+                ? Rule::in([PromotionConflictMode::ExcludeExisting->value, PromotionConflictMode::Cumulative->value])
+                : Rule::enum(PromotionConflictMode::class)],
             'applies_to_all' => ['nullable', 'boolean'],
             'channels' => ['nullable', 'array'],
             'channels.*' => [Rule::in(array_map(fn (SalesOrderSource $s) => $s->value, SalesOrderSource::cases()))],

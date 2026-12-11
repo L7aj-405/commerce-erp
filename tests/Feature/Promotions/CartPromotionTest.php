@@ -3,11 +3,13 @@
 namespace Tests\Feature\Promotions;
 
 use App\Actions\Documents\CreateFullInvoiceFromSalesOrderAction;
+use App\Actions\Documents\IssueInvoiceAction;
 use App\Actions\Returns\CreateCustomerReturnAction;
 use App\Enums\PromotionConflictMode;
 use App\Enums\PromotionStatus;
 use App\Enums\PromotionTargetType;
 use App\Enums\PromotionType;
+use App\Models\CreditNote;
 use App\Models\Organization;
 use App\Models\ProductVariant;
 use App\Models\Promotion;
@@ -16,6 +18,7 @@ use App\Models\SalesOrder;
 use App\Models\Store;
 use App\Models\User;
 use App\Models\Warehouse;
+use App\Support\Decimal;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -55,6 +58,17 @@ class CartPromotionTest extends PosTestCase
     private function variant(string $ttc = '120.0000'): ProductVariant
     {
         $tax = $this->createTaxRate($this->org, 'TVA '.(++$this->sequence), '20.0000');
+        $product = $this->createProduct($this->org, 'Article '.$this->sequence, null, ['public_price_ttc' => $ttc, 'tax_rate_id' => $tax->id]);
+        $variant = $product->variants->first();
+        $this->openStock($this->owner, $this->org, $this->warehouse, $variant, '100.0000');
+
+        return $variant;
+    }
+
+    /** An article at an arbitrary VAT rate. */
+    private function variantAt(string $ttc, string $rate): ProductVariant
+    {
+        $tax = $this->createTaxRate($this->org, 'TVA '.(++$this->sequence), $rate);
         $product = $this->createProduct($this->org, 'Article '.$this->sequence, null, ['public_price_ttc' => $ttc, 'tax_rate_id' => $tax->id]);
         $variant = $product->variants->first();
         $this->openStock($this->owner, $this->org, $this->warehouse, $variant, '100.0000');
@@ -372,5 +386,33 @@ class CartPromotionTest extends PosTestCase
         $this->assertSame('100 DH', $again['cart_promotion_name']);
         $this->assertSame('620.0000', $again['total'], 'only one basket discount: never 100 + 72');
         $this->assertNotNull($smaller);
+    }
+
+    public function test_a_basket_discount_over_mixed_vat_rates_reconciles_across_order_invoice_and_return(): void
+    {
+        $this->campaign(PromotionType::CartPercentage, '10.0000');
+        $draft = $this->draft();
+        $this->add($draft, $this->variantAt('120.0000', '20.0000'), '1')->assertOk();
+        $this->add($draft, $this->variantAt('110.0000', '10.0000'), '1')->assertOk(); // 230 TTC, basket -10 % = 207
+        $this->pay($draft, '207.0000')->assertRedirect();
+
+        $order = $draft->fresh()->load('lines');
+        $this->assertSame('207.0000', $order->total_incl_tax);
+        $sum = fn (string $field) => $order->lines->reduce(fn (string $c, $l) => Decimal::add($c, (string) $l->{$field}), '0.0000');
+        $this->assertSame($order->total_incl_tax, $sum('total_incl_tax'), 'line totals add up to the order total');
+        $this->assertSame($order->tax_total, $sum('tax_amount'), 'order VAT is the sum of each line at its own rate');
+        $this->assertSame($order->total_incl_tax, Decimal::add($sum('taxable_amount'), $order->tax_total), 'HT + VAT = TTC');
+        $this->assertNotSame($sum('tax_amount'), Decimal::multiply($order->total_incl_tax, '0.1667'), 'VAT is not a single blended rate');
+
+        $invoice = app(IssueInvoiceAction::class)->execute($this->owner, app(CreateFullInvoiceFromSalesOrderAction::class)->execute($this->owner, $order, ['invoice_date' => now()->toDateString()]));
+        $this->assertSame('207.0000', $invoice->total_incl_tax);
+        $this->assertSame($order->tax_total, $invoice->tax_total);
+
+        $return = app(CreateCustomerReturnAction::class)->execute($this->owner, $order->fresh(), $order->lines->map(fn ($l) => ['sales_order_line_id' => $l->id, 'quantity' => '1.0000'])->all(), 'Retour', 'restock', (string) Str::uuid());
+        $this->assertSame('207.0000', $return->total_incl_tax, 'a full return refunds exactly what was paid');
+        $this->assertSame($order->tax_total, $return->tax_total, 'and gives back the same VAT per rate');
+        $notes = CreditNote::query()->where('customer_return_id', $return->id)->get();
+        $this->assertSame('207.0000', $notes->reduce(fn (string $c, $n) => Decimal::add($c, (string) $n->total_incl_tax), '0.0000'));
+        $this->assertSame($invoice->tax_total, $notes->reduce(fn (string $c, $n) => Decimal::add($c, (string) $n->tax_total), '0.0000'), 'credit notes reverse the invoice VAT exactly');
     }
 }

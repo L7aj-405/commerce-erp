@@ -261,7 +261,7 @@ export default function PromotionForm({ promotion, options, can }: Props) {
                             </label>
                             <label className={label}>
                                 {t('promo.form.type')}
-                                <select value={data.type} onChange={(event) => { const next = event.target.value as PromotionSummary['type']; setData((current) => ({ ...current, type: next, conflict_mode: current.conflict_mode })); }} className={select}>
+                                <select value={data.type} onChange={(event) => { const next = event.target.value as PromotionSummary['type']; setData((current) => ({ ...current, type: next, conflict_mode: next === 'buy_x_get_y' && current.conflict_mode === 'best_offer' ? 'exclude_existing' : current.conflict_mode })); }} className={select}>
                                     {(['percentage', 'fixed_amount', 'fixed_price', 'quantity_tier', 'buy_x_get_y', 'cart_percentage', 'cart_fixed'] as const).map((type) => (
                                         <option key={type} value={type}>{tt(`promo.type.${type}`)}</option>
                                     ))}
@@ -393,7 +393,7 @@ export default function PromotionForm({ promotion, options, can }: Props) {
                         <label className={label}>
                             {t('promo.form.conflictMode')}
                             <select value={data.conflict_mode} onChange={(event) => setData('conflict_mode', event.target.value)} className={select}>
-                                {(['exclude_existing', 'cumulative', 'best_offer'] as const).map((mode) => <option key={mode} value={mode}>{tt(`promo.mode.${mode}.label`)}</option>)}
+                                {(isBonus ? ['exclude_existing', 'cumulative'] as const : ['exclude_existing', 'cumulative', 'best_offer'] as const).map((mode) => <option key={mode} value={mode}>{tt(`promo.mode.${mode}.label`)}</option>)}
                             </select>
                             <span className="mt-1 block text-[12px] font-normal text-ink-muted">{tt(`promo.mode.${data.conflict_mode}.effect`)}</span>
                         </label>

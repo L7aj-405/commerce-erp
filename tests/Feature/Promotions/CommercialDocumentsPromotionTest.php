@@ -8,6 +8,7 @@ use App\Actions\Returns\CreateCustomerReturnAction;
 use App\Enums\PromotionConflictMode;
 use App\Enums\PromotionStatus;
 use App\Enums\PromotionType;
+use App\Models\CustomerReturn;
 use App\Models\Organization;
 use App\Models\ProductVariant;
 use App\Models\Promotion;
@@ -18,6 +19,7 @@ use App\Models\User;
 use App\Models\Warehouse;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Tests\Support\PosTestCase;
 
 /**
@@ -191,5 +193,58 @@ class CommercialDocumentsPromotionTest extends PosTestCase
         $bonusLine = $bonusOrder->lines()->where('is_bonus', true)->sole();
         $bonusReturn = app(CreateCustomerReturnAction::class)->execute($this->owner, $bonusOrder->fresh(), [['sales_order_line_id' => $bonusLine->id, 'quantity' => '1.0000']], 'Retour', 'restock', (string) Str::uuid());
         $this->assertSame('0.0000', $bonusReturn->total_incl_tax, 'a free item refunds nothing');
+    }
+
+    public function test_returning_the_paid_units_while_keeping_the_free_one_is_refused(): void
+    {
+        $this->campaign(PromotionType::BuyXGetY);
+        $order = $this->sell($this->variant(), '2'); // 2 paid + 1 free
+        $paid = $order->lines()->where('is_bonus', false)->sole();
+        $bonus = $order->lines()->where('is_bonus', true)->sole();
+
+        try {
+            app(CreateCustomerReturnAction::class)->execute($this->owner, $order->fresh(), [['sales_order_line_id' => $paid->id, 'quantity' => '2.0000']], 'Retour', 'restock', (string) Str::uuid());
+            $this->fail('the free unit must follow the paid ones');
+        } catch (ValidationException $e) {
+            $this->assertArrayHasKey('lines', $e->errors());
+        }
+        $this->assertSame(0, CustomerReturn::query()->count());
+
+        $return = app(CreateCustomerReturnAction::class)->execute($this->owner, $order->fresh(), [
+            ['sales_order_line_id' => $paid->id, 'quantity' => '2.0000'],
+            ['sales_order_line_id' => $bonus->id, 'quantity' => '1.0000'],
+        ], 'Retour', 'restock', (string) Str::uuid());
+        $this->assertSame('240.0000', $return->total_incl_tax, 'the two paid units are refunded, the free one adds nothing');
+    }
+
+    public function test_a_partial_paid_return_that_drops_below_the_threshold_must_take_the_bonus_back(): void
+    {
+        $this->campaign(PromotionType::BuyXGetY);
+        $order = $this->sell($this->variant(), '4'); // 4 paid + 2 free
+        $paid = $order->lines()->where('is_bonus', false)->sole();
+        $bonus = $order->lines()->where('is_bonus', true)->sole();
+
+        // Keeping 3 paid still earns 1 free: one free unit must go back with the paid unit.
+        $this->assertThrows(fn () => app(CreateCustomerReturnAction::class)->execute($this->owner, $order->fresh(), [['sales_order_line_id' => $paid->id, 'quantity' => '1.0000']], 'Retour', 'restock', (string) Str::uuid()), ValidationException::class);
+
+        $return = app(CreateCustomerReturnAction::class)->execute($this->owner, $order->fresh(), [
+            ['sales_order_line_id' => $paid->id, 'quantity' => '1.0000'],
+            ['sales_order_line_id' => $bonus->id, 'quantity' => '1.0000'],
+        ], 'Retour', 'restock', (string) Str::uuid());
+        $this->assertSame('120.0000', $return->total_incl_tax);
+
+        // Keeping 3 paid earns 1 free, which is the one left: returning one more paid unit (2 kept → still 1 free) is fine.
+        $second = app(CreateCustomerReturnAction::class)->execute($this->owner, $order->fresh(), [['sales_order_line_id' => $paid->id, 'quantity' => '1.0000']], 'Retour', 'restock', (string) Str::uuid());
+        $this->assertSame('120.0000', $second->total_incl_tax);
+    }
+
+    public function test_returning_only_the_free_unit_is_always_allowed(): void
+    {
+        $this->campaign(PromotionType::BuyXGetY);
+        $order = $this->sell($this->variant(), '2');
+        $bonus = $order->lines()->where('is_bonus', true)->sole();
+
+        $return = app(CreateCustomerReturnAction::class)->execute($this->owner, $order->fresh(), [['sales_order_line_id' => $bonus->id, 'quantity' => '1.0000']], 'Retour', 'restock', (string) Str::uuid());
+        $this->assertSame('0.0000', $return->total_incl_tax);
     }
 }

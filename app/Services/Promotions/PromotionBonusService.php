@@ -155,6 +155,9 @@ class PromotionBonusService
             if (! $campaign) {
                 continue;
             }
+            if ($campaign->conflict_mode === PromotionConflictMode::BestOffer) {
+                continue; // not a valid mode for a bonus campaign: never silently treated as cumulative
+            }
             if ($campaign->conflict_mode === PromotionConflictMode::ExcludeExisting
                 && ($source->promotion_id !== null || $this->resolver->importedPromotion($variant, $this->resolver->resolve($variant, $order->store)) !== null)) {
                 continue;

@@ -62,6 +62,9 @@ class PromotionManager
             $promotion->value = in_array($type, [PromotionType::QuantityTier, PromotionType::BuyXGetY], true) ? null : $data['value'];
             $promotion->amount_basis = $data['amount_basis'] ?? 'ttc';
             $promotion->conflict_mode = PromotionConflictMode::from($data['conflict_mode'] ?? PromotionConflictMode::ExcludeExisting->value);
+            if ($type === PromotionType::BuyXGetY && $promotion->conflict_mode === PromotionConflictMode::BestOffer) {
+                throw ValidationException::withMessages(['conflict_mode' => 'Le mode « meilleure offre » ne s’applique pas à une campagne Achetez X, obtenez Y.']);
+            }
             $promotion->applies_to_all = (bool) ($data['applies_to_all'] ?? false);
             $promotion->channels = ($data['channels'] ?? []) === [] ? null : array_values($data['channels']);
             $promotion->starts_at = $data['starts_at'] ?? null;
