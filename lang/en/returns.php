@@ -9,6 +9,7 @@ return [
     'destination_inactive' => 'The receiving warehouse of :product is no longer active. Cancel this return and recreate it with another warehouse.',
     'select_lines' => 'Select at least one item to return, with a quantity greater than zero.',
     'line_fully_claimed' => 'The item :product has already been returned in full (or is on a pending return). No further return is possible.',
+    'bonus_must_follow' => 'Returning :product while keeping the free item :bonus is not allowed: the offer no longer applies. Also return :quantity unit(s) of :bonus.',
     'nothing_returnable_for_exchange' => 'Every delivered unit has already been returned or is awaiting reception.',
     'exchange_amounts_changed' => 'The amounts changed since the simulation. Review the updated figures and confirm again.',
 ];

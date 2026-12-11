@@ -23,6 +23,9 @@ type Line = {
     quantity: string;
     unit_price_incl_tax: string;
     total_incl_tax: string;
+    paid_unit_incl_tax: string;
+    promotion_name: string | null;
+    is_bonus: boolean;
     delivered: string;
     already_returned: string;
     returnable: string;
@@ -225,6 +228,8 @@ export default function ReturnCreate({
                                         "alreadyReturned",
                                         "returnable",
                                         "historicalPrice",
+                                        "paidPrice",
+                                        "refundable",
                                         "quantity",
                                         "destination",
                                     ].map((key) => (
@@ -278,6 +283,24 @@ export default function ReturnCreate({
                                                 line.unit_price_incl_tax,
                                                 order.currency_code,
                                             )}
+                                        </td>
+                                        <td className="p-3" data-testid="return-paid-price">
+                                            {line.is_bonus ? (
+                                                <span className="text-ink-muted">{t("returns.bonusLine" as Parameters<typeof t>[0])}</span>
+                                            ) : (
+                                                <>
+                                                    <strong>{formatMoney(line.paid_unit_incl_tax, order.currency_code)}</strong>
+                                                    {Number(line.paid_unit_incl_tax) < Number(line.unit_price_incl_tax) && (
+                                                        <span className="block text-[12px] text-ink-muted">
+                                                            {t("returns.discountApplied" as Parameters<typeof t>[0])} −{formatMoney(String(Number(line.unit_price_incl_tax) - Number(line.paid_unit_incl_tax)), order.currency_code)}
+                                                            {line.promotion_name ? <> · <bdi>{line.promotion_name}</bdi></> : null}
+                                                        </span>
+                                                    )}
+                                                </>
+                                            )}
+                                        </td>
+                                        <td className="p-3 tabular-nums" data-testid="return-refundable">
+                                            {formatMoney(String((Number(form.data.lines[index]?.quantity) || 0) * Number(line.paid_unit_incl_tax)), order.currency_code)}
                                         </td>
                                         <td className="p-3">
                                             <input

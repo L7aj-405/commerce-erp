@@ -16,8 +16,8 @@ class SalesLineCalculator
         SalesOrderDiscountType $discountType,
         string $discountValue,
         bool $wholeQuantity = true,
-    ): array
-    {
+        string $promotionDiscount = '0',
+    ): array {
         $quantity = $wholeQuantity
             ? $this->positiveIntegerQuantity($quantity)
             : Decimal::positive($quantity, 'quantity');
@@ -32,11 +32,18 @@ class SalesLineCalculator
         $discountValue = $discountType === SalesOrderDiscountType::None
             ? Decimal::normalize('0')
             : Decimal::nonNegative($discountValue, 'discount_value');
-        $discountExclTax = match ($discountType) {
+        // A promotion's HT discount (PromotionPricingEngine) is part of `discount_amount`; the
+        // manual discount (type/value) is applied on top, a percentage on what the promotion left.
+        $promotionDiscount = Decimal::nonNegative($promotionDiscount, 'promotion_discount');
+        if (Decimal::compare($promotionDiscount, $subtotal) > 0) {
+            throw ValidationException::withMessages(['discount_value' => 'The discount may not exceed the line subtotal.']);
+        }
+        $manualDiscount = match ($discountType) {
             SalesOrderDiscountType::None => Decimal::normalize('0'),
             SalesOrderDiscountType::Fixed => $discountValue,
-            SalesOrderDiscountType::Percentage => $this->percentageDiscount($subtotal, $discountValue),
+            SalesOrderDiscountType::Percentage => $this->percentageDiscount(Decimal::subtract($subtotal, $promotionDiscount), $discountValue),
         };
+        $discountExclTax = Decimal::add($promotionDiscount, $manualDiscount);
         if (Decimal::compare($discountExclTax, $subtotal) > 0) {
             throw ValidationException::withMessages(['discount_value' => 'The discount may not exceed the line subtotal.']);
         }
@@ -76,5 +83,4 @@ class SalesLineCalculator
 
         return Decimal::percentage($subtotal, $percentage);
     }
-
 }

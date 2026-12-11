@@ -9,6 +9,7 @@ return [
     'destination_inactive' => 'L’entrepôt de réception de :product n’est plus actif. Annulez ce retour et recréez-le avec un autre entrepôt.',
     'select_lines' => 'Sélectionnez au moins un article à retourner, avec une quantité supérieure à zéro.',
     'line_fully_claimed' => 'L’article :product a déjà été entièrement retourné (ou figure sur un retour en cours). Aucun nouveau retour n’est possible.',
+    'bonus_must_follow' => 'Retourner :product en conservant l’article offert :bonus n’est pas possible : l’offre ne s’applique plus. Retournez aussi :quantity unité(s) de :bonus.',
     'nothing_returnable_for_exchange' => 'Toutes les unités livrées ont déjà été retournées ou attendent leur réception.',
     'exchange_amounts_changed' => 'Les montants ont changé depuis la simulation. Vérifiez les chiffres mis à jour puis confirmez à nouveau.',
 ];

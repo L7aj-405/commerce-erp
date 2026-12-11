@@ -14,6 +14,7 @@ use App\Services\AuditLogger;
 use App\Services\CustomerReturnNumberGenerator;
 use App\Services\Finance\FinanceClosedPeriodGuard;
 use App\Services\ReturnPolicyService;
+use App\Services\Returns\BonusReturnPolicy;
 use App\Services\Returns\CreditNoteDrafter;
 use App\Services\Returns\ReturnableQuantities;
 use App\Services\Returns\ReturnDestinations;
@@ -125,6 +126,8 @@ class CreateCustomerReturnAction
                     : null;
                 $prepared[] = [$line, $quantity, $this->amounts($line, $quantity, $remaining, $previousAmounts), $destination];
             }
+            // Buy X Get Y: free units may not be kept once the paid units that earned them are returned.
+            app(BonusReturnPolicy::class)->assert($order, collect($prepared)->mapWithKeys(fn (array $row) => [(int) $row[0]->id => $row[1]])->all());
             $fullOrderReturn = $allRemaining && $this->allOrderQuantitiesSelected($order, $prepared);
             if (! $policy['allow_partial'] && ! $fullOrderReturn) {
                 throw ValidationException::withMessages(['lines' => 'Les retours partiels sont désactivés.']);

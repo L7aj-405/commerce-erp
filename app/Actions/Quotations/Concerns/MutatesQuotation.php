@@ -5,6 +5,7 @@ namespace App\Actions\Quotations\Concerns;
 use App\Enums\QuotationStatus;
 use App\Models\Quotation;
 use App\Models\QuotationLine;
+use App\Services\Promotions\CartPromotionService;
 use App\Services\QuotationTotals;
 use Illuminate\Validation\ValidationException;
 
@@ -43,6 +44,8 @@ trait MutatesQuotation
     /** Recompute the Devis aggregates strictly from its persisted lines. */
     private function reconcileTotals(Quotation $quotation): void
     {
+        // Basket promotions follow the lines (threshold reached / lost) before the totals are summed.
+        app(CartPromotionService::class)->syncDocument($quotation);
         $quotation->load('lines');
 
         foreach (QuotationTotals::sum($quotation->lines) as $field => $value) {

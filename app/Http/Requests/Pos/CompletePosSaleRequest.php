@@ -57,6 +57,8 @@ class CompletePosSaleRequest extends FormRequest
             'lines.*.tax_rate_id' => ['nullable', 'integer'],
             'lines.*.discount_type' => ['required', Rule::enum(SalesOrderDiscountType::class)],
             'lines.*.discount_value' => ['nullable', 'decimal:0,4', 'gte:0'],
+            // The total the seller reviewed. A cart whose server-side price differs is not charged.
+            'expected_total' => ['nullable', 'decimal:0,4', 'gte:0'],
             'fulfillment_mode' => ['nullable', 'in:pickup,delivery'],
             'fulfillment_origin' => ['nullable', Rule::enum(PosFulfillmentOrigin::class)],
         ];

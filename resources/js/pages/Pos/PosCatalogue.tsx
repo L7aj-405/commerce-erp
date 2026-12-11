@@ -7,7 +7,9 @@ import { useI18n } from '@/i18n';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CatalogueFilters } from './PosFilters';
 import PosProductCard from './PosProductCard';
-import type { ProductResult } from './types';
+import { hasPromotion, OriginalPrice, PromoBadge, sellingPriceInclTax } from './PosPromoPrice';
+import PosPromoBar from './PosPromoBar';
+import type { PosCampaign, ProductResult } from './types';
 
 type Props = {
     warehouseId: number | null;
@@ -17,6 +19,9 @@ type Props = {
     /** True briefly right after this product was added (success pulse). */
     justAdded: (productId: number) => boolean;
     onAdd: (product: ProductResult) => void;
+    /** Live campaigns (announcement bar). Empty when none, or when the campaign list failed to load. */
+    campaigns?: PosCampaign[];
+    onSelectPromotion?: (next: number | 'all' | null) => void;
 };
 
 type Payload = {
@@ -26,7 +31,7 @@ type Payload = {
 
 const columnChoices = Array.from({ length: MAX_COLUMNS - MIN_COLUMNS + 1 }, (_, index) => MIN_COLUMNS + index);
 
-export default function PosCatalogue({ warehouseId, filters, isAdding, justAdded, onAdd }: Props) {
+export default function PosCatalogue({ warehouseId, filters, isAdding, justAdded, onAdd, campaigns = [], onSelectPromotion }: Props) {
     const { t } = useI18n();
     const { preferences, update } = usePosPreferences();
     const { viewMode, cardSize, columns, showImages, showLocalStock, showCompanyStock } = preferences;
@@ -74,6 +79,7 @@ export default function PosCatalogue({ warehouseId, filters, isAdding, justAdded
         if (filters.categoryId) params.set('category_id', String(filters.categoryId));
         if (filters.priceMin) params.set('price_min', filters.priceMin);
         if (filters.priceMax) params.set('price_max', filters.priceMax);
+        if (filters.promotion !== null) params.set('promotion', String(filters.promotion));
         if (barcode) params.set('barcode', barcode);
 
         try {
@@ -141,6 +147,7 @@ export default function PosCatalogue({ warehouseId, filters, isAdding, justAdded
         <div className="flex min-h-0 min-w-0 flex-1 flex-col rounded-card border border-line bg-surface">
             {/* Search + display controls */}
             <div className="shrink-0 space-y-3 border-b border-line p-3.5">
+                {onSelectPromotion && <PosPromoBar campaigns={campaigns} active={filters.promotion} onSelect={onSelectPromotion} />}
                 <div className="flex items-center gap-2">
                     <div className="relative min-w-0 flex-1">
                         <svg className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 text-ink-faint" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -320,12 +327,15 @@ export default function PosCatalogue({ warehouseId, filters, isAdding, justAdded
                                                 </td>
                                             )}
                                             <td className={`px-3 ${pad}`}>
-                                                <p className="font-medium text-ink">{product.product_name}</p>
+                                                <p className="font-medium text-ink">{product.product_name} <PromoBadge product={product} className="ms-1 align-middle" /></p>
                                                 {product.variant_name && <p className="text-xs text-ink-muted">{product.variant_name}</p>}
                                             </td>
                                             <td className={`px-3 ${pad} text-ink-muted`}>{product.sku ?? '—'}</td>
                                             <td className={`px-3 ${pad} text-ink-muted`}>{product.brand?.name ?? '—'}</td>
-                                            <td className={`px-3 ${pad} text-end font-medium text-ink`}><Money value={product.unit_price_incl_tax} /></td>
+                                            <td className={`px-3 ${pad} text-end font-medium ${hasPromotion(product) ? 'text-danger' : 'text-ink'}`}>
+                                                <Money value={sellingPriceInclTax(product)} />
+                                                <OriginalPrice product={product} className="block text-xs font-normal" />
+                                            </td>
                                             {showLocalStock && <td className={`px-3 ${pad} text-end ${local > 0 ? 'text-success' : 'text-warning'}`}><Quantity value={product.stock.available} /></td>}
                                             {showCompanyStock && (
                                                 <td className={`px-3 ${pad} text-end ${total > 0 ? 'text-ink-muted' : 'text-warning'}`}>

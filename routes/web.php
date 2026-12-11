@@ -90,6 +90,7 @@ use App\Http\Controllers\Procurement\PurchaseOrderController;
 use App\Http\Controllers\Procurement\QuotationSupplierRequestController;
 use App\Http\Controllers\Procurement\SupplierCatalogController;
 use App\Http\Controllers\Procurement\SupplierController;
+use App\Http\Controllers\Promotions\PromotionController;
 use App\Http\Controllers\PublicLegalController;
 use App\Http\Controllers\Quotations\QuotationController;
 use App\Http\Controllers\Quotations\QuotationConversionController;
@@ -441,9 +442,25 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
     Route::get('/document-stamp/image', [OrganizationDocumentStampController::class, 'image'])->name('document-stamp.image');
     Route::get('/document-stamp/preview', [OrganizationDocumentStampController::class, 'preview'])->name('document-stamp.preview');
 
+    Route::prefix('promotions')->name('promotions.')->group(function () {
+        Route::get('/', [PromotionController::class, 'index'])->name('index');
+        Route::get('/create', [PromotionController::class, 'create'])->name('create');
+        Route::get('/search', [PromotionController::class, 'search'])->name('search');
+        Route::post('/', [PromotionController::class, 'store'])->name('store');
+        Route::get('/{promotion}/edit', [PromotionController::class, 'edit'])->name('edit');
+        Route::patch('/{promotion}', [PromotionController::class, 'update'])->name('update');
+        Route::post('/{promotion}/duplicate', [PromotionController::class, 'duplicate'])->name('duplicate');
+        Route::post('/{promotion}/activate', [PromotionController::class, 'activate'])->name('activate');
+        Route::post('/{promotion}/pause', [PromotionController::class, 'pause'])->name('pause');
+        Route::post('/{promotion}/archive', [PromotionController::class, 'archive'])->name('archive');
+        Route::get('/{promotion}/preview', [PromotionController::class, 'preview'])->name('preview');
+        Route::get('/{promotion}/preview/rows', [PromotionController::class, 'previewRows'])->name('preview.rows');
+    });
+
     Route::prefix('pos')->name('pos.')->group(function () {
         Route::get('/', [PosController::class, 'index'])->name('index');
         Route::get('/products', [PosController::class, 'products'])->name('products.index');
+        Route::get('/promotions', [PosController::class, 'promotions'])->name('promotions.index');
         Route::get('/customers', [PosController::class, 'customers'])->name('customers.index');
         Route::post('/customers', [PosController::class, 'storeCustomer'])->name('customers.store');
         Route::patch('/customers/{customer}', [PosController::class, 'updateCustomer'])->name('customers.update');
@@ -452,6 +469,7 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::post('/drafts/{order}/lines', [PosController::class, 'storeDraftLine'])->name('drafts.lines.store');
         Route::patch('/drafts/{order}/lines/{line}', [PosController::class, 'updateDraftLine'])->name('drafts.lines.update');
         Route::delete('/drafts/{order}/lines/{line}', [PosController::class, 'destroyDraftLine'])->name('drafts.lines.destroy');
+        Route::post('/drafts/{order}/bonus-offers', [PosController::class, 'acceptBonusOffer'])->name('drafts.bonus-offers.accept');
         Route::post('/drafts/{order}/hold', [PosController::class, 'holdDraft'])->name('drafts.hold');
         Route::post('/drafts/{order}/resume', [PosController::class, 'resumeDraft'])->name('drafts.resume');
         Route::delete('/drafts/{order}', [PosController::class, 'destroyDraft'])->name('drafts.destroy');

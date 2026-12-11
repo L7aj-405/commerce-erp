@@ -175,6 +175,7 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
                 },
                 { href: '/catalog/non-stock-items', label: t('nav.nonStockItems'), permission: 'quotations.view', icon: <IconAlertBox /> },
                 { href: '/catalog/purchase-prices', label: t('nav.purchasePrices'), permission: 'product_cost.view', icon: <IconBanknote /> },
+                { href: '/promotions', label: t('nav.promotions'), permission: 'promotions.view', icon: <IconPercent /> },
                 {
                     key: 'catalog-reference',
                     label: t('nav.section.references'),

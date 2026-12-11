@@ -9,7 +9,7 @@ import { useI18n } from '@/i18n';
 import PosLayout from '@/layouts/PosLayout';
 import { Head, Link, router } from '@inertiajs/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { abandonEmptyCartKeepalive, isStaleDraftError, posJson } from './api';
+import { abandonEmptyCartKeepalive, isStaleDraftError, posJson, type PosRequestError } from './api';
 import HeldSalesDrawer from './HeldSalesDrawer';
 import PosCartPanel from './PosCartPanel';
 import PosCatalogue from './PosCatalogue';
@@ -21,12 +21,15 @@ import PosFilters, { emptyFilters, filtersActive, type CatalogueFilters } from '
 import PosReceipt from './PosReceipt';
 import PosReviewModal from './PosReviewModal';
 import PosSuccessToast from './PosSuccessToast';
+import PosAdditionalDiscountDialog from './PosAdditionalDiscountDialog';
+import PosPriceChangeDialog from './PosPriceChangeDialog';
+import { usePosCampaigns } from './usePosCampaigns';
 import PosSourcingModal from './PosSourcingModal';
 import type { SourcingTransport } from '@/pages/Quotations/Sourcing';
 import { newOperationId } from './pos-shared';
 import { useCustomerCheckoutGuard } from './useCustomerCheckoutGuard';
 import type { Account, CheckoutState, PosPending, ReviewData } from './pos-shared';
-import type { ActiveSale, CartLine, Customer, HeldSale, Option, ProductResult, StockConflict, Supplier, Warehouse } from './types';
+import type { ActiveSale, AdditionalDiscountConfirmation, BonusOffer, CartLine, Customer, HeldSale, Option, PriceChange, ProductResult, StockConflict, Supplier, Warehouse } from './types';
 
 type Store = { id: number; name: string; code: string };
 type CompletedOrder = {
@@ -84,6 +87,8 @@ type Props = {
     completedOrder: CompletedOrder | null;
     /** Finalization rejected because stock changed since the cart was opened. */
     stockConflict: StockConflict | null;
+    /** Finalization refused because a promotion changed the amount; the cart was re-priced. */
+    priceChange: PriceChange | null;
 };
 
 const PRINT_FLAG = 'pos.print_receipt';
@@ -103,6 +108,7 @@ export default function PosIndex({
     financialAccounts,
     completedOrder,
     stockConflict: initialStockConflict,
+    priceChange: initialPriceChange,
 }: Props) {
     const { t } = useI18n();
     const confirm = useConfirm();
@@ -114,6 +120,13 @@ export default function PosIndex({
     const [activeSale, setActiveSale] = useState<ActiveSale | null>(initialActiveSale);
     const [heldSales, setHeldSales] = useState<HeldSale[]>(initialHeldSales);
     const [filters, setFilters] = useState<CatalogueFilters>(emptyFilters);
+    const { campaigns } = usePosCampaigns();
+    const selectPromotion = useCallback((promotion: number | 'all' | null) => setFilters((current) => ({ ...current, promotion })), []);
+    // A filter on a campaign that has since ended must not leave the catalogue empty and stuck.
+    useEffect(() => {
+        if (typeof filters.promotion === 'number' && !campaigns.some((campaign) => campaign.id === filters.promotion)) selectPromotion(null);
+        if (filters.promotion === 'all' && campaigns.length === 0) selectPromotion(null);
+    }, [campaigns, filters.promotion, selectPromotion]);
     const [panelMode, setPanelMode] = useState<'cart' | 'checkout'>('cart');
     const [reviewData, setReviewData] = useState<ReviewData | null>(null);
     const [reviewError, setReviewError] = useState<string | null>(null);
@@ -128,6 +141,18 @@ export default function PosIndex({
     const [mobileCartOpen, setMobileCartOpen] = useState(false);
     const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
     const [stockConflict, setStockConflict] = useState<StockConflict | null>(initialStockConflict);
+    const [priceChange, setPriceChange] = useState<PriceChange | null>(initialPriceChange);
+    // A manual discount asked on an article that already has a promotion waits here for the seller's confirmation.
+    const [extraDiscount, setExtraDiscount] = useState<{ lineId: number; overrides: Record<string, string | number | boolean | null>; confirmation: AdditionalDiscountConfirmation } | null>(null);
+    useEffect(() => {
+        setPriceChange(initialPriceChange);
+        if (initialPriceChange) {
+            setReviewData(null);
+            setCompleting(false);
+            setPanelMode('cart');
+            setMobileCartOpen(true);
+        }
+    }, [initialPriceChange]);
     const [sourcingOpen, setSourcingOpen] = useState(false);
     const [converting, setConverting] = useState(false);
 
@@ -261,7 +286,7 @@ export default function PosIndex({
         return activeSaleRef.current?.lines.find((line) => line.id === lineId) ?? fallback;
     }
 
-    function lineBody(line: CartLine, overrides: Record<string, string | number | null>) {
+    function lineBody(line: CartLine, overrides: Record<string, string | number | boolean | null>) {
         return {
             line_type: line.line_type,
             product_variant_id: line.product_variant_id ?? null,
@@ -301,7 +326,7 @@ export default function PosIndex({
     }
 
     /** Serialised, latest-wins per line: rapid +/- or discount edits never land out of order. */
-    function enqueueLineWrite(lineId: number, overrides: Record<string, string | number | null>, optimistic?: number) {
+    function enqueueLineWrite(lineId: number, overrides: Record<string, string | number | boolean | null>, optimistic?: number) {
         const key = `line:update:${lineId}`;
         if (optimistic !== undefined) {
             setOptimisticQty((current) => ({ ...current, [lineId]: optimistic }));
@@ -316,6 +341,11 @@ export default function PosIndex({
                 }
             } catch (error) {
                 setOptimisticQty((current) => omitKey(current, lineId));
+                const failure = error as PosRequestError;
+                if (failure.status === 409 && failure.code === 'additional_discount_confirmation_required' && failure.payload?.confirmation) {
+                    setExtraDiscount({ lineId, overrides, confirmation: { ...(failure.payload.confirmation as Omit<AdditionalDiscountConfirmation, 'message'>), message: String(failure.payload.message ?? '') } });
+                    return;
+                }
                 toast.error(posErrorMessage(error, t('pos.operationFailed')));
             } finally {
                 pending.stop(key);
@@ -339,6 +369,16 @@ export default function PosIndex({
         void perform(`line:remove:${line.id}`, async () => {
             setOptimisticQty((current) => omitKey(current, line.id));
             sync(await posJson<DraftStatePayload>(`/pos/drafts/${activeSaleRef.current?.id}/lines/${line.id}`, { method: 'DELETE' }));
+        });
+    }
+
+    /** The seller confirms a Buy X get Y bonus; the server adds the "Offert" line and returns the cart. */
+    function acceptBonus(offer: BonusOffer) {
+        if (!activeSaleRef.current) return;
+        void perform(`bonus:${offer.promotion_id}:${offer.source_line_id}`, async () => {
+            sync(await posJson<DraftStatePayload>(`/pos/drafts/${activeSaleRef.current?.id}/bonus-offers`, {
+                body: { promotion_id: offer.promotion_id, source_line_id: offer.source_line_id },
+            }));
         });
     }
 
@@ -572,6 +612,8 @@ export default function PosIndex({
             {
                 client_operation_id: operationIdRef.current,
                 order_id: activeSaleRef.current.id,
+                // What the seller reviewed: the server refuses to charge a different amount.
+                expected_total: reviewData.totals.total,
                 fulfillment_mode: reviewData.fulfillment_mode,
                 fulfillment_origin: reviewData.fulfillment_origin,
                 payments: reviewData.payments.map((payment) => ({
@@ -687,7 +729,7 @@ export default function PosIndex({
                 {isDesktop ? (
                     /* 3-zone workspace */
                     <div className="flex min-h-0 flex-1 gap-3">
-                        {filtersInline && <PosFilters brands={brands} categories={categories} value={filters} onChange={setFilters} />}
+                        {filtersInline && <PosFilters brands={brands} categories={categories} value={filters} onChange={setFilters} campaigns={campaigns} />}
 
                         <div className="flex min-h-0 min-w-0 flex-1">
                             <PosCatalogue
@@ -696,6 +738,8 @@ export default function PosIndex({
                                 isAdding={(id) => pending.isPending(`product:add:${id}`)}
                                 justAdded={(id) => addedFlash[id] !== undefined}
                                 onAdd={addProduct}
+                                campaigns={campaigns}
+                                onSelectPromotion={selectPromotion}
                             />
                         </div>
 
@@ -713,6 +757,7 @@ export default function PosIndex({
                                     onQuantityChange={changeQuantity}
                                     onDiscountChange={changeLineDiscount}
                                     onRemove={removeLine}
+                                    onAcceptBonus={acceptBonus}
                                     onGlobalDiscountChange={changeGlobalDiscount}
                                     onHold={() => holdCurrent(false)}
                                     onNewSale={createNewSale}
@@ -750,6 +795,8 @@ export default function PosIndex({
                                 isAdding={(id) => pending.isPending(`product:add:${id}`)}
                                 justAdded={(id) => addedFlash[id] !== undefined}
                                 onAdd={addProduct}
+                                campaigns={campaigns}
+                                onSelectPromotion={selectPromotion}
                             />
                         </div>
 
@@ -787,6 +834,7 @@ export default function PosIndex({
                             onQuantityChange={changeQuantity}
                             onDiscountChange={changeLineDiscount}
                             onRemove={removeLine}
+                            onAcceptBonus={acceptBonus}
                             onGlobalDiscountChange={changeGlobalDiscount}
                             onHold={() => holdCurrent(false)}
                             onNewSale={createNewSale}
@@ -857,7 +905,7 @@ export default function PosIndex({
                     </button>
                 }
             >
-                <PosFilters variant="sheet" brands={brands} categories={categories} value={filters} onChange={setFilters} />
+                <PosFilters variant="sheet" brands={brands} categories={categories} value={filters} onChange={setFilters} campaigns={campaigns} />
             </Sheet>
 
             <HeldSalesDrawer
@@ -897,6 +945,19 @@ export default function PosIndex({
                     onConfirm={confirmSale}
                 />
             )}
+
+            <PosPriceChangeDialog change={priceChange} currencyCode={currencyCode} onAcknowledge={() => setPriceChange(null)} />
+            <PosAdditionalDiscountDialog
+                confirmation={extraDiscount?.confirmation ?? null}
+                currencyCode={currencyCode}
+                onCancel={() => setExtraDiscount(null)}
+                onConfirm={() => {
+                    if (!extraDiscount) return;
+                    const pendingRequest = extraDiscount;
+                    setExtraDiscount(null);
+                    enqueueLineWrite(pendingRequest.lineId, { ...pendingRequest.overrides, confirm_additional_discount: true });
+                }}
+            />
 
             {completedOrder && successVisible && (
                 <PosSuccessToast

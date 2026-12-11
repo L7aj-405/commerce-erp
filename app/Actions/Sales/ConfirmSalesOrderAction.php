@@ -218,7 +218,11 @@ class ConfirmSalesOrderAction
                     }
                     $preferred = $line->allocations->first()?->warehouse
                         ?? $this->stock->preferredWarehouse($order, $line->productVariant);
-                    $line->allocations()->delete();
+                    // Scoped by organization on purpose: without it MySQL cannot use an index that starts with the line
+                    // and scans the whole table, taking next-key locks on EVERY order's allocation rows before this
+                    // transaction asks for the balance lock - the inverse of the order a concurrent confirmation uses
+                    // (balance, then its own allocation row), which deadlocks.
+                    $line->allocations()->where('organization_id', $order->organization_id)->delete();
                     if (Decimal::compare($companyTarget, '0') > 0) {
                         if (! $preferred) {
                             throw ValidationException::withMessages([

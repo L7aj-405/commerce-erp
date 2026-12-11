@@ -369,6 +369,17 @@
   },
   {
     "kind": "page",
+    "href": "/promotions",
+    "anyOf": [
+      "promotions.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
     "href": "/catalog/categories",
     "anyOf": [
       "categories.view"
