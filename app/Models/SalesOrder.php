@@ -51,6 +51,8 @@ class SalesOrder extends Model
             'cancelled_at' => 'datetime',
             'fulfilled_at' => 'datetime',
             'pos_global_discount_value' => 'decimal:4',
+            'cart_promotion_amount' => 'decimal:4',
+            'cart_promotion_snapshot' => 'array',
             'pos_shipping_fee' => 'decimal:4',
             'pos_held_at' => 'datetime',
             'pos_last_activity_at' => 'datetime',

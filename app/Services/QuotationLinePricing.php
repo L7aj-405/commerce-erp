@@ -8,6 +8,7 @@ use App\Enums\SalesOrderDiscountType;
 use App\Models\NonStockItem;
 use App\Models\ProductVariant;
 use App\Models\Store;
+use App\Services\Promotions\PromotionPricingEngine;
 use App\Support\Decimal;
 use Illuminate\Validation\ValidationException;
 
@@ -29,11 +30,12 @@ class QuotationLinePricing
         private readonly ProductPriceResolver $priceResolver,
         private readonly PriceCalculator $prices,
         private readonly SalesLineCalculator $calculator,
+        private readonly PromotionPricingEngine $promotions,
     ) {}
 
     /**
      * @param  array{quantity: string, price_input_mode?: string|null, unit_price?: string|null, discount_type?: string|null, discount_value?: string|null}  $input
-     * @return array<string, mixed>  Column set ready to persist on quotation_lines (identity + calculated money fields).
+     * @return array<string, mixed> Column set ready to persist on quotation_lines (identity + calculated money fields).
      */
     public function forCatalog(ProductVariant $variant, ?Store $store, array $input): array
     {
@@ -44,7 +46,7 @@ class QuotationLinePricing
             ]);
         }
 
-        return $this->assemble([
+        $columns = $this->assemble([
             'line_type' => QuotationLineType::Catalog,
             'product_variant_id' => $variant->getKey(),
             'non_stock_item_id' => null,
@@ -59,6 +61,53 @@ class QuotationLinePricing
             'default_ht' => $price['unit_price_ht'],
             'default_ttc' => $price['unit_price_ttc'] ?? $this->prices->inclusive($price['unit_price_ht'] ?? '0', $price['tax_rate_value']),
         ], $input, defaultMode: PriceInputMode::Ht);
+
+        return $this->withPromotion($columns, $variant, $store, $price, $input);
+    }
+
+    /**
+     * A Devis line left at the catalogue price gets the live campaigns, exactly as a POS or order line
+     * does. A price the employee typed in (different from the catalogue's) is a negotiated price and is
+     * never promoted. The result is stored on the line, so once the Devis is issued it is never
+     * re-evaluated; converting it carries these terms to the order.
+     *
+     * @param  array<string, mixed>  $columns
+     * @param  array<string, mixed>  $price
+     * @param  array<string, mixed>  $input
+     * @return array<string, mixed>
+     */
+    private function withPromotion(array $columns, ProductVariant $variant, ?Store $store, array $price, array $input): array
+    {
+        $none = ['promotion_id' => null, 'promotion_name' => null, 'promotion_discount_amount' => '0.0000', 'promotion_snapshot' => null];
+        if ($price['unit_price_ht'] === null) {
+            return $columns + $none;
+        }
+        $atCataloguePrice = Decimal::compare((string) $columns['unit_price_excl_tax'], Decimal::normalize((string) $price['unit_price_ht'])) === 0
+            || ($price['unit_price_ttc'] !== null && Decimal::compare((string) $columns['unit_price_incl_tax'], Decimal::normalize((string) $price['unit_price_ttc'])) === 0);
+        if (! $atCataloguePrice) {
+            return $columns + $none;
+        }
+
+        $outcome = $this->promotions->price(
+            $variant, $store?->getKey() ? (int) $store->getKey() : null, 'manual', (string) $input['quantity'],
+            Decimal::normalize((string) $price['unit_price_ht']), (string) $price['tax_rate_value'], $price,
+        );
+        if (! $outcome->hasDiscount()) {
+            return $columns + $none;
+        }
+
+        $calc = $this->calculator->calculate(
+            (string) $input['quantity'], $outcome->baseUnitExclTax, (string) $price['tax_rate_value'],
+            $columns['discount_type'], (string) ($input['discount_value'] ?? '0'), true, $outcome->discountAmount,
+        );
+        $primary = $outcome->primary();
+
+        return array_merge($columns, $calc, [
+            'promotion_id' => $primary['promotion_id'],
+            'promotion_name' => mb_substr((string) $primary['name'], 0, 160),
+            'promotion_discount_amount' => $outcome->discountAmount,
+            'promotion_snapshot' => $outcome->snapshot(),
+        ]);
     }
 
     /**

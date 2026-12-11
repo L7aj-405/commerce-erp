@@ -21,6 +21,7 @@ use App\Services\InventoryReservationManager;
 use App\Services\Policies\PolicyResolver;
 use App\Services\Pos\PosOrderCompletionEligibility;
 use App\Services\ProductPriceResolver;
+use App\Services\Promotions\CataloguePromotionPricing;
 use App\Services\SaleLineMarginCalculator;
 use App\Services\SalesLineCalculator;
 use App\Services\SalesOrderPaymentCalculator;
@@ -51,6 +52,7 @@ class AddItemsToCompletedPosOrderAction
         private readonly SaleLineMarginCalculator $margins,
         private readonly CustomerCreditGuard $credit,
         private readonly PolicyResolver $policies,
+        private readonly CataloguePromotionPricing $promotions,
     ) {}
 
     /** @param list<array{product_variant_id: int, quantity: string}> $items */
@@ -122,12 +124,11 @@ class AddItemsToCompletedPosOrderAction
                             'lines' => "La TVA ou le prix HT de {$variant->product->name} n’est pas configuré.",
                         ]);
                     }
-                    $calculated = $this->lines->calculate(
-                        $item['quantity'],
-                        $price['unit_price_ht'],
-                        $price['tax_rate_value'],
-                        SalesOrderDiscountType::None,
-                        '0',
+                    // The NEW items are priced with today's live campaigns (same engine as the POS). The
+                    // lines already on the sale are never touched: they keep the snapshot they were sold under.
+                    ['calculated' => $calculated, 'outcome' => $promotion] = $this->promotions->line(
+                        $variant, $order->store_id ? (int) $order->store_id : null, $order->source?->value ?? 'manual',
+                        (string) $item['quantity'], $price,
                     );
 
                     $line = new SalesOrderLine;
@@ -148,6 +149,7 @@ class AddItemsToCompletedPosOrderAction
                     foreach ($calculated as $field => $value) {
                         $line->{$field} = $value;
                     }
+                    CataloguePromotionPricing::stamp($line, $promotion);
                     foreach ($this->margins->calculate(
                         $calculated['taxable_amount'],
                         $calculated['quantity'],

@@ -4,12 +4,12 @@ namespace App\Services\Returns;
 
 use App\Actions\Returns\CreateCustomerReturnAction;
 use App\Enums\CatalogStatus;
-use App\Enums\SalesOrderDiscountType;
 use App\Models\CustomerReturnLine;
 use App\Models\ProductVariant;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderLine;
 use App\Services\ProductPriceResolver;
+use App\Services\Promotions\CataloguePromotionPricing;
 use App\Services\SalesLineCalculator;
 use App\Services\SalesOrderPaymentCalculator;
 use App\Support\Decimal;
@@ -29,6 +29,7 @@ class ExchangeSimulator
         private readonly ProductPriceResolver $prices,
         private readonly SalesLineCalculator $lines,
         private readonly SalesOrderPaymentCalculator $payments,
+        private readonly CataloguePromotionPricing $promotions,
     ) {}
 
     /** Current position of the order, before any exchange. @return array<string, string> */
@@ -95,7 +96,7 @@ class ExchangeSimulator
                 throw ValidationException::withMessages(['replacement_items' => "Le prix ou la TVA de {$variant->product->name} n’est pas configuré."]);
             }
             $quantity = Decimal::positive($item['quantity'], 'replacement_items.quantity');
-            $calculated = $this->lines->calculate($quantity, $price['unit_price_ht'], $price['tax_rate_value'], SalesOrderDiscountType::None, '0');
+            $calculated = $this->promotions->line($variant, $order->store_id ? (int) $order->store_id : null, $order->source?->value ?? 'manual', Decimal::normalize($quantity), $price)['calculated'];
             $newTotal = Decimal::add($newTotal, $calculated['total_incl_tax']);
             $replacement[] = [
                 'product_variant_id' => (int) $variant->id, 'article' => trim($variant->product->name.' — '.$variant->label, ' —'),

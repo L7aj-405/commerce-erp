@@ -29,6 +29,7 @@ use App\Models\FinancialAccount;
 use App\Models\InventoryBalance;
 use App\Models\Organization;
 use App\Models\ProductVariant;
+use App\Models\Promotion;
 use App\Models\QuotationSupplierAvailabilityRequest;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderLine;
@@ -40,12 +41,15 @@ use App\Services\AuditLogger;
 use App\Services\CustomerManager;
 use App\Services\Pos\PosCartSourcing;
 use App\Services\Pos\PosDraftLifecycle;
+use App\Services\Pos\PosDraftPriceRevalidator;
 use App\Services\Pos\PosLocations;
 use App\Services\PosDraftCheckoutCalculator;
 use App\Services\Procurement\SupplierCatalogQuery;
 use App\Services\Procurement\SupplierOptionsQuery;
 use App\Services\Procurement\SupplierRecommendationService;
 use App\Services\ProductPriceResolver;
+use App\Services\Promotions\PosPromotionPresenter;
+use App\Services\Promotions\PromotionBonusService;
 use App\Services\SalesOrderPaymentCalculator;
 use App\Support\BusinessTime;
 use App\Support\Decimal;
@@ -159,6 +163,7 @@ class PosController extends Controller
             // Set by a finalization rejected for a stock conflict: the operator is
             // back on the SAME cart, with the affected articles listed.
             'stockConflict' => $request->session()->get('pos.stock_conflict'),
+            'priceChange' => $request->session()->get('pos.price_change'),
             'financialAccounts' => $financialAccounts,
             'brands' => Brand::query()->where('organization_id', $organization->getKey())->where('status', CatalogStatus::Active->value)->orderBy('name')->get(['id', 'name']),
             'categories' => Category::query()->where('organization_id', $organization->getKey())->where('status', CatalogStatus::Active->value)->orderBy('name')->get(['id', 'name']),
@@ -184,7 +189,25 @@ class PosController extends Controller
         ]);
     }
 
-    public function products(Request $request, ActiveTenantContext $context, ProductPriceResolver $priceResolver): JsonResponse
+    /**
+     * Live campaigns of the active organisation/store, for the POS announcement bar and filters.
+     * Evaluated against the clock on every call, so an ended campaign is simply absent.
+     */
+    public function promotions(Request $request, ActiveTenantContext $context, PosPromotionPresenter $promotions): JsonResponse
+    {
+        [$organization] = $this->operationalContext($request, $context);
+        abort_unless(
+            $request->user()->hasPermission($organization, 'products.view')
+            && $request->user()->hasPermission($organization, 'inventory.view'),
+            403,
+        );
+
+        return response()->json([
+            'data' => $promotions->campaigns((int) $organization->getKey(), $context->store()?->getKey(), SalesOrderSource::Pos->value),
+        ]);
+    }
+
+    public function products(Request $request, ActiveTenantContext $context, ProductPriceResolver $priceResolver, PosPromotionPresenter $promotions): JsonResponse
     {
         [$organization] = $this->operationalContext($request, $context);
         $store = $context->store();
@@ -203,9 +226,12 @@ class PosController extends Controller
             'availability' => ['nullable', 'in:all,in_stock,out_of_stock'],
             'price_min' => ['nullable', 'numeric', 'min:0'],
             'price_max' => ['nullable', 'numeric', 'min:0'],
+            'promotion' => ['nullable', 'string', 'regex:/^(all|[0-9]+)$/'],
             'page' => ['nullable', 'integer', 'min:1'],
         ]);
         $warehouse = $this->warehouse($organization, (int) $filters['warehouse_id']);
+        $storeId = $store?->getKey() ? (int) $store->getKey() : null;
+        $liveCampaigns = $promotions->liveFor((int) $organization->getKey(), $storeId, SalesOrderSource::Pos->value);
 
         // Phase 4: Test Mode reads the Test stock ledger (routed table).
         $balances = InventoryBalance::environmentTable();
@@ -232,6 +258,7 @@ class PosController extends Controller
                     ->when($filters['category_id'] ?? null, fn ($q, $categoryId) => $q->where('default_category_id', $categoryId));
             })
             ->when($filters['barcode'] ?? null, fn ($query, string $barcode) => $query->where('barcode', trim($barcode)))
+            ->when($filters['promotion'] ?? null, fn ($query, string $promotion) => $promotions->constrainCatalogue($query, $promotion, $liveCampaigns, $storeId, SalesOrderSource::Pos->value))
             ->when(isset($filters['price_min']), fn ($query) => $query->where('default_sale_price', '>=', (string) $filters['price_min']))
             ->when(isset($filters['price_max']), fn ($query) => $query->where('default_sale_price', '<=', (string) $filters['price_max']))
             ->when($filters['search'] ?? null, fn ($query, string $search) => $query->where(fn ($query) => $query
@@ -256,6 +283,7 @@ class PosController extends Controller
                 'product_variants.label', 'product_variants.sku', 'product_variants.reference',
                 'product_variants.barcode', 'product_variants.image_url', 'product_variants.default_sale_price',
                 'product_variants.public_price_ttc', 'product_variants.unit_price_ht', 'product_variants.tax_rate_id',
+                'product_variants.regular_sale_price', 'product_variants.promotional_sale_price',
             ])
             ->selectRaw('COALESCE(organization_stock.total_available, 0) as organization_total_available')
             ->orderByRaw('CASE WHEN COALESCE(organization_stock.total_available, 0) > 0 THEN 0 ELSE 1 END')
@@ -267,7 +295,7 @@ class PosController extends Controller
 
         $defaultTaxRate = $priceResolver->defaultTaxRate($store, $organization->getKey());
 
-        $items = $variants->getCollection()->map(function (ProductVariant $variant) use ($priceResolver, $defaultTaxRate) {
+        $items = $variants->getCollection()->map(function (ProductVariant $variant) use ($priceResolver, $defaultTaxRate, $promotions, $liveCampaigns, $storeId) {
             $balance = $variant->inventoryBalances->first();
             $price = $priceResolver->resolveWith($variant, $defaultTaxRate);
 
@@ -287,6 +315,12 @@ class PosController extends Controller
                 'unit_price_excl_tax' => $price['unit_price_ht'] ?? '0.0000',
                 'unit_price_incl_tax' => $price['unit_price_ttc'] ?? $variant->default_sale_price,
                 'default_sale_price' => $variant->default_sale_price,
+                // Imported promotion (display only): original price + discount %, or null.
+                'imported_promotion' => $priceResolver->importedPromotion($variant, $price),
+                // A live ERP campaign (server-evaluated, quantity 1); null when none applies.
+                'promotion' => $promotions->productPromotion($variant, $price, $storeId, SalesOrderSource::Pos->value, $liveCampaigns),
+                // A "buy X get Y free" offer the card advertises (never a price change), or null.
+                'bonus_offer' => $promotions->productBonus($variant, $storeId, SalesOrderSource::Pos->value, $liveCampaigns),
                 'tax_rate' => $price['tax_rate_id'] ? ['id' => $price['tax_rate_id'], 'name' => $price['tax_name'], 'rate' => $price['tax_rate_value']] : null,
                 'ht_source' => $price['ht_source'],
                 'tax_config_missing' => $price['config_missing'],
@@ -481,6 +515,20 @@ class PosController extends Controller
             $order->pos_warehouse_id = $warehouse->getKey();
         }
 
+        if (array_key_exists('global_discount_type', $data)
+            && ($data['global_discount_type'] ?? 'none') !== 'none' && Decimal::compare((string) ($data['global_discount_value'] ?? '0'), '0') > 0) {
+            // A manual discount on the whole cart needs the discount permission (checked here, not only hidden in the UI) ...
+            abort_unless($request->user()->hasPermission($organization, 'sales_orders.apply_discount'), 403);
+            // ... and every campaign already earned by this cart must allow a discount on top.
+            $ids = $order->lines()->whereNotNull('promotion_id')->pluck('promotion_id')
+                ->merge(collect($order->cart_promotion_snapshot['campaigns'] ?? [])->pluck('promotion_id'))->unique()->values()->all();
+            $blocking = $ids === [] ? collect() : Promotion::query()->withoutGlobalScopes()->where('organization_id', $order->organization_id)
+                ->whereIn('id', $ids)->where('allows_manual_discount', false)->pluck('name');
+            if ($blocking->isNotEmpty()) {
+                throw ValidationException::withMessages(['global_discount_type' => 'La promotion « '.$blocking->implode(', ').' » n’autorise pas de remise supplémentaire sur le panier.']);
+            }
+        }
+
         if (array_key_exists('global_discount_type', $data)) {
             $order->pos_global_discount_type = $data['global_discount_type'] ?? SalesOrderDiscountType::None->value;
             $order->pos_global_discount_value = Decimal::normalize((string) ($data['global_discount_value'] ?? '0'));
@@ -596,6 +644,25 @@ class PosController extends Controller
         // The (now possibly empty) cart is KEPT and reused by the next add: no new draft
         // number is burned per add/remove cycle. Empty carts are hidden from Sales Order
         // lists and swept by pos:cleanup-drafts after the empty-cart grace period.
+        $this->lifecycle()->touch($order);
+
+        return $this->draftStateResponse($organization, $store, $order->fresh($this->draftRelations()), $posSummary);
+    }
+
+    /** The seller confirms a Buy X get Y bonus that its campaign asks to be confirmed. */
+    public function acceptBonusOffer(Request $request, ActiveTenantContext $context, SalesOrder $order, PromotionBonusService $bonus, PosDraftCheckoutCalculator $posSummary): JsonResponse
+    {
+        [$organization, $store] = $this->operationalContext($request, $context);
+        $this->authorize('update', $order);
+        $this->ensurePosDraft($order);
+        $data = $request->validate([
+            'promotion_id' => ['required', 'integer'],
+            'source_line_id' => ['required', 'integer'],
+        ]);
+        // Only a line of THIS draft can earn a bonus; the campaign must be one of this organisation's.
+        abort_unless($order->lines()->whereKey($data['source_line_id'])->where('is_bonus', false)->exists(), 404);
+        abort_unless(Promotion::query()->where('organization_id', $organization->getKey())->whereKey($data['promotion_id'])->exists(), 404);
+        $bonus->sync($request->user(), $order, [['promotion_id' => (int) $data['promotion_id'], 'source_line_id' => (int) $data['source_line_id']]]);
         $this->lifecycle()->touch($order);
 
         return $this->draftStateResponse($organization, $store, $order->fresh($this->draftRelations()), $posSummary);
@@ -727,13 +794,32 @@ class PosController extends Controller
         return app(PosDraftLifecycle::class);
     }
 
-    public function complete(CompletePosSaleRequest $request, ActiveTenantContext $context, CreatePosSaleAction $action): RedirectResponse|JsonResponse
+    public function complete(CompletePosSaleRequest $request, ActiveTenantContext $context, CreatePosSaleAction $action, PosDraftPriceRevalidator $revalidator): RedirectResponse|JsonResponse
     {
         [$organization, $store] = $this->operationalContext($request, $context);
         $data = $request->validated();
 
         foreach (['sales_orders.create', 'sales_orders.update', 'sales_orders.confirm', 'payments.create'] as $permission) {
             abort_unless($request->user()->hasPermission($organization, $permission), 403);
+        }
+
+        // Promotions may have started or ended since the lines were added: re-price the draft now and
+        // refuse to charge an amount the seller has not seen (the draft itself is already updated).
+        if (isset($data['order_id'])) {
+            $check = $revalidator->revalidate($request->user(), $organization, $store, (int) $data['order_id']);
+            $seenDifferent = isset($data['expected_total']) && Decimal::compare(Decimal::normalize($data['expected_total']), $check['new_total']) !== 0;
+            if ($check['changed'] || $seenDifferent) {
+                $payload = [
+                    'previous_total' => isset($data['expected_total']) ? Decimal::normalize($data['expected_total']) : $check['previous_total'],
+                    'new_total' => $check['new_total'],
+                    'changes' => $check['changes'],
+                ];
+                if ($request->expectsJson()) {
+                    return response()->json(['message' => 'Le prix du panier a changé.', 'price_change' => $payload], 409);
+                }
+
+                return redirect()->route('pos.index')->with('pos.price_change', $payload);
+            }
         }
 
         try {
@@ -937,6 +1023,7 @@ class PosController extends Controller
             'tax_rate_id' => ['nullable', 'integer'],
             'discount_type' => ['required', 'in:none,fixed,percentage'],
             'discount_value' => ['nullable', 'decimal:0,4', 'gte:0'],
+            'confirm_additional_discount' => ['nullable', 'boolean'],
         ]);
 
         $data['quantity'] = Decimal::normalize($data['quantity']);
@@ -1218,6 +1305,10 @@ class PosController extends Controller
                 'discount_value' => $line->discount_value,
                 'line_subtotal' => $line->subtotal_excl_tax,
                 'line_discount' => $line->discount_amount,
+                'promotion' => app(PosPromotionPresenter::class)->cartLinePromotion($line),
+                // "Offert" line: derived from a paid line, read-only for the seller.
+                'is_bonus' => (bool) $line->is_bonus,
+                'bonus_source_line_id' => $line->bonus_source_line_id ? (int) $line->bonus_source_line_id : null,
                 'line_taxable' => $line->taxable_amount,
                 'line_tax_amount' => $line->tax_amount,
                 'line_total' => $line->total_incl_tax,
@@ -1267,6 +1358,8 @@ class PosController extends Controller
             'requires_replenishment' => Decimal::compare($remoteRequired, '0.0000') > 0,
             'remote_required' => $remoteRequired,
             'procurement_deficit' => $warnings !== [],
+            // Buy X get Y campaigns that ask the seller to confirm the bonus before it is added.
+            'bonus_offers' => $order->status === SalesOrderStatus::Draft ? app(PromotionBonusService::class)->pendingOffers($order) : [],
             'sourcing_summary' => $sourcing['summary'],
             'awaiting_supplier_procurement' => $order->awaitingSupplierProcurement(),
             'procurements_count' => $order->lines->sum(fn (SalesOrderLine $line) => $line->procurements
@@ -1286,7 +1379,14 @@ class PosController extends Controller
                 'merchandise_total' => $summary['merchandise_total'],
                 'subtotal_excl_tax' => $summary['subtotal_excl_tax'],
                 'line_discount_total' => $summary['line_discount_total'],
+                'promotion_discount_total' => $summary['promotion_discount_total'],
+                'manual_line_discount_total' => $summary['manual_line_discount_total'],
+                'total_savings' => $summary['total_savings'],
                 'global_discount_amount' => $summary['global_discount_amount'],
+                'cart_promotion_amount' => $summary['cart_promotion_amount'],
+                'cart_promotion_name' => $summary['cart_promotion_name'],
+                // Basket campaign not yet earned: what is still missing (shown as "add X to unlock").
+                'cart_promotion_pending' => $order->status === SalesOrderStatus::Draft ? ($order->cart_promotion_snapshot['pending'] ?? null) : null,
                 'net_excl_tax' => $summary['net_excl_tax'],
                 'tax_total' => $summary['tax_total'],
                 'shipping_fee' => $summary['shipping_fee'],

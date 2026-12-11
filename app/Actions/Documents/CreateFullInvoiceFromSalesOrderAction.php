@@ -19,6 +19,7 @@ use App\Services\DocumentSnapshotVerifier;
 use App\Services\DocumentTemplateRegistry;
 use App\Services\Payments\OrderPaymentMethodSummary;
 use App\Support\BusinessTime;
+use App\Support\Decimal;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -142,6 +143,27 @@ class CreateFullInvoiceFromSalesOrderAction
                 $invoice->{$field} = $value;
             }
             $invoice->netted_returns = $this->coverage->snapshot($netted);
+            // Basket promotion: the immutable record of what the cart earned, limited to the lines this invoice bills.
+            $cart = $order->cart_promotion_snapshot;
+            if (is_array($cart) && Decimal::compare((string) $order->cart_promotion_amount, '0') > 0) {
+                $allocation = $cart['allocation'] ?? null;
+                $billed = (string) $order->cart_promotion_amount;
+                if ($allocation !== null) {
+                    // Only what the retained quantities of each line carry (a partly returned line keeps its share pro rata).
+                    $billed = '0.0000';
+                    foreach ($retained as $lineId => $values) {
+                        $source = $order->lines->firstWhere('id', $lineId);
+                        $share = (string) ($allocation[(string) $lineId] ?? '0');
+                        if ($source && Decimal::compare((string) $source->quantity, '0') > 0) {
+                            $billed = Decimal::add($billed, Decimal::divide(Decimal::multiply($share, $values['quantity']), (string) $source->quantity, 4));
+                        }
+                    }
+                }
+                $invoice->cart_promotion_id = $order->cart_promotion_id;
+                $invoice->cart_promotion_name = $order->cart_promotion_name;
+                $invoice->cart_promotion_amount = Decimal::normalize($billed);
+                $invoice->cart_promotion_snapshot = $cart;
+            }
             $invoice->notes = $data['notes'] ?? null;
             $invoice->seller_snapshot = $this->sellerProfile->snapshot($order->organization, $order->store);
             $invoice->template_version = $this->templates->currentInvoiceVersion();
@@ -167,6 +189,16 @@ class CreateFullInvoiceFromSalesOrderAction
                 if ($source->discount_type === SalesOrderDiscountType::Fixed) {
                     $line->discount_value = $values['discount_amount'];
                 }
+                // The promotion trail travels with the line, verbatim and immutable. The promotional part of
+                // the discount follows the retained share (a netted return keeps its proportion).
+                $line->promotion_id = $source->promotion_id;
+                $line->promotion_name = $source->promotion_name;
+                $line->promotion_snapshot = $source->promotion_snapshot;
+                $line->is_bonus = (bool) $source->is_bonus;
+                $sourceDiscount = Decimal::normalize((string) $source->discount_amount);
+                $line->promotion_discount_amount = Decimal::compare($sourceDiscount, '0.0000') > 0
+                    ? Decimal::divide(Decimal::multiply(Decimal::normalize((string) $source->promotion_discount_amount), Decimal::normalize((string) $values['discount_amount'])), $sourceDiscount, 4)
+                    : '0.0000';
                 $line->save();
             }
 

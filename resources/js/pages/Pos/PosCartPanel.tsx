@@ -7,7 +7,7 @@ import { useI18n } from '@/i18n';
 import { useEffect, useRef, useState } from 'react';
 import type { PosPending } from './pos-shared';
 import PosCustomerCard from './PosCustomerCard';
-import type { ActiveSale, CartLine, Customer, StockConflict } from './types';
+import type { ActiveSale, BonusOffer, CartLine, Customer, StockConflict } from './types';
 
 type Props = {
     sale: ActiveSale | null;
@@ -23,6 +23,8 @@ type Props = {
     onQuantityChange: (line: CartLine, quantity: number) => void;
     onDiscountChange: (line: CartLine, type: CartLine['discount_type'], value: string) => void;
     onRemove: (line: CartLine) => void;
+    /** Adds a Buy X get Y bonus the campaign asks the seller to confirm. */
+    onAcceptBonus: (offer: BonusOffer) => void;
     onGlobalDiscountChange: (type: 'none' | 'fixed' | 'percentage', value: string) => void;
     onHold: () => void;
     onNewSale: () => void;
@@ -140,6 +142,7 @@ export default function PosCartPanel({
     onQuantityChange,
     onDiscountChange,
     onRemove,
+    onAcceptBonus,
     onGlobalDiscountChange,
     onHold,
     onNewSale,
@@ -257,6 +260,22 @@ export default function PosCartPanel({
                         <p className="mt-3 text-sm font-medium text-ink">{t('pos.emptyCart')}</p><p className="mt-1 text-[13px] text-ink-muted">{t('pos.emptyCartHelp')}</p>
                     </div>
                 ) : (
+                    <>
+                    {(sale?.bonus_offers ?? []).length > 0 && (
+                        <div className="space-y-1.5 border-b border-line bg-success-soft/40 px-3 py-2" data-testid="pos-bonus-offers">
+                            {(sale?.bonus_offers ?? []).map((offer) => (
+                                <div key={`${offer.promotion_id}:${offer.source_line_id}`} className="flex items-center justify-between gap-2 text-[13px]">
+                                    <p className="min-w-0 text-ink" dir="auto">
+                                        <span className="font-semibold">{offer.promotion}</span>{' '}
+                                        <span className="text-ink-muted">· {offer.quantity} × {offer.description}</span>
+                                    </p>
+                                    <Button size="sm" onClick={() => onAcceptBonus(offer)} disabled={!offer.available}>
+                                        {t('pos.bonus.accept')}
+                                    </Button>
+                                </div>
+                            ))}
+                        </div>
+                    )}
                     <ul className="divide-y divide-line">
                         {lines.map((line) => {
                             const removing = pending.removing(line.id);
@@ -275,6 +294,11 @@ export default function PosCartPanel({
                                                     <p className="truncate text-[12px] text-ink-muted">{line.sku ?? line.reference}</p>
                                                 )}
                                             </div>
+                                            {line.is_bonus ? (
+                                                <span className="shrink-0 rounded-full bg-success-soft px-2 py-0.5 text-[11px] font-semibold text-success" data-testid="pos-bonus-tag">
+                                                    {t('pos.bonus.free')}
+                                                </span>
+                                            ) : (
                                             <IconButton
                                                 label={`${t('pos.remove')} : ${line.description}`}
                                                 size="sm"
@@ -289,9 +313,15 @@ export default function PosCartPanel({
                                                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13" /></svg>
                                                 )}
                                             </IconButton>
+                                            )}
                                         </div>
 
                                         <div className="mt-2 flex items-center justify-between gap-2">
+                                            {line.is_bonus ? (
+                                                <span className="inline-flex items-center rounded-full border border-line px-3 py-1.5 text-[13px] font-semibold text-ink tabular-nums" title={t('pos.bonus.locked')}>
+                                                    × {Math.max(1, Math.trunc(Number(line.quantity) || 1))}
+                                                </span>
+                                            ) : (
                                             <div className="inline-flex items-center rounded-full border border-line-strong">
                                                 <button
                                                     type="button"
@@ -316,6 +346,7 @@ export default function PosCartPanel({
                                                     +
                                                 </button>
                                             </div>
+                                            )}
                                             <div className="text-end">
                                                 <p className="text-[12px] text-ink-muted">
                                                     <Money value={line.unit_price_incl_tax ?? line.unit_price_excl_tax} currency={currencyCode} /> {t('pos.vatIncluded')} / {t('pos.unit')}
@@ -324,10 +355,16 @@ export default function PosCartPanel({
                                                     <p className="text-[11px] text-ink-faint line-through"><Money value={line.line_subtotal ?? '0'} currency={currencyCode} /></p>
                                                 )}
                                                 <p className="text-sm font-semibold text-ink tabular-nums"><Money value={line.line_total ?? '0'} currency={currencyCode} /></p>
+                                                {line.promotion && !line.is_bonus && (
+                                                    <p className="mt-0.5 inline-flex max-w-full items-center gap-1 rounded-full bg-danger-soft px-1.5 py-0.5 text-[11px] font-medium text-danger" title={line.promotion.name}>
+                                                        <span className="truncate">{line.promotion.name}</span>
+                                                        <span className="shrink-0 tabular-nums">- <Money value={line.promotion.discount_incl_tax} currency={currencyCode} /></span>
+                                                    </p>
+                                                )}
                                             </div>
                                         </div>
 
-                                        {canApplyDiscount && (
+                                        {canApplyDiscount && !line.is_bonus && (
                                             <LineDiscount line={line} pending={linePending} onChange={(type, value) => onDiscountChange(line, type, value)} />
                                         )}
 
@@ -373,6 +410,7 @@ export default function PosCartPanel({
                             );
                         })}
                     </ul>
+                    </>
                 )}
             </div>
 
@@ -406,11 +444,25 @@ export default function PosCartPanel({
 
                 <dl className={`space-y-1 text-sm tabular-nums transition-opacity ${pending.recalculating ? 'opacity-70' : ''}`}>
                     <div className="flex justify-between"><dt className="text-ink-muted">{t('pos.grossExcl')}</dt><dd><Money value={summary?.subtotal_excl_tax ?? '0'} currency={currencyCode} /></dd></div>
-                    {Number(summary?.line_discount_total ?? 0) > 0 && (
-                        <div className="flex justify-between"><dt className="text-ink-muted">{t('pos.itemDiscountsExcl')}</dt><dd className="text-success">- <Money value={summary?.line_discount_total ?? '0'} currency={currencyCode} /></dd></div>
+                    {Number(summary?.promotion_discount_total ?? 0) > 0 && (
+                        <div className="flex justify-between"><dt className="text-ink-muted">{t('pos.promotionDiscountsExcl')}</dt><dd className="text-success">- <Money value={summary?.promotion_discount_total ?? '0'} currency={currencyCode} /></dd></div>
+                    )}
+                    {Number(summary?.manual_line_discount_total ?? summary?.line_discount_total ?? 0) > 0 && (
+                        <div className="flex justify-between"><dt className="text-ink-muted">{t('pos.itemDiscountsExcl')}</dt><dd className="text-success">- <Money value={summary?.manual_line_discount_total ?? summary?.line_discount_total ?? '0'} currency={currencyCode} /></dd></div>
                     )}
                     {Number(summary?.global_discount_amount ?? 0) > 0 && (
                         <div className="flex justify-between"><dt className="text-ink-muted">{t('pos.globalDiscountExcl')}</dt><dd className="text-success">- <Money value={summary?.global_discount_amount ?? '0'} currency={currencyCode} /></dd></div>
+                    )}
+                    {Number(summary?.cart_promotion_amount ?? 0) > 0 && (
+                        <div className="flex justify-between" data-testid="pos-cart-promotion"><dt className="text-ink-muted"><span dir="auto">{summary?.cart_promotion_name ?? t('pos.cartPromotionExcl')}</span> <span className="text-[11px]">({t('pos.cartPromotionExcl')})</span></dt><dd className="text-success">- <Money value={summary?.cart_promotion_amount ?? '0'} currency={currencyCode} /></dd></div>
+                    )}
+                    {summary?.cart_promotion_pending && (
+                        <div className="rounded-lg border border-dashed border-line px-2.5 py-1.5 text-[12px] text-ink-muted" data-testid="pos-cart-promotion-pending">
+                            {t('pos.cartPromotionPending')} <span className="font-semibold text-ink tabular-nums"><Money value={summary.cart_promotion_pending.missing_incl_tax} currency={currencyCode} /></span> — <span dir="auto">{summary.cart_promotion_pending.name}</span>
+                        </div>
+                    )}
+                    {Number(summary?.total_savings ?? 0) > 0 && (Number(summary?.promotion_discount_total ?? 0) > 0 || Number(summary?.cart_promotion_amount ?? 0) > 0) && (
+                        <div className="flex justify-between text-[12px]"><dt className="font-medium text-success">{t('pos.totalSavingsExcl')}</dt><dd className="font-medium text-success"><Money value={summary?.total_savings ?? '0'} currency={currencyCode} /></dd></div>
                     )}
                     <div className="flex justify-between"><dt className="text-ink-muted">{t('pos.vat')}</dt><dd><Money value={summary?.tax_total ?? '0'} currency={currencyCode} /></dd></div>
                     {Number(summary?.shipping_fee ?? 0) > 0 && (

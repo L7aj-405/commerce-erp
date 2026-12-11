@@ -18,6 +18,7 @@ use App\Models\User;
 use App\Models\Warehouse;
 use App\Services\AuditLogger;
 use App\Services\Procurement\SalesOrderProcurementPlanner;
+use App\Services\Promotions\CartPromotionService;
 use App\Support\BusinessTime;
 use App\Support\Decimal;
 use Illuminate\Support\Facades\DB;
@@ -111,9 +112,10 @@ class ConvertQuotationToSalesOrderAction
             );
 
             $warnings = [];
+            $lineMap = [];
             foreach ($quotation->lines as $line) {
                 if ($line->line_type === QuotationLineType::Catalog) {
-                    $this->saveLine->execute($actor, $order, [
+                    $lineMap[(int) $line->getKey()] = $this->saveLine->execute($actor, $order, [
                         'line_type' => 'catalog',
                         'product_variant_id' => $line->product_variant_id,
                         'warehouse_id' => $warehouse->getKey(),
@@ -121,14 +123,14 @@ class ConvertQuotationToSalesOrderAction
                         'unit_price_excl_tax' => (string) $line->unit_price_excl_tax,
                         'discount_type' => $line->discount_type->value,
                         'discount_value' => (string) $line->discount_value,
-                    ]);
+                    ], null, $line->promotion_snapshot ?? []); // the customer keeps the terms they were quoted
 
                     $warning = $this->stockWarning($quotation, $line);
                     if ($warning !== null) {
                         $warnings[] = $warning;
                     }
                 } else {
-                    $this->saveLine->execute($actor, $order, [
+                    $lineMap[(int) $line->getKey()] = $this->saveLine->execute($actor, $order, [
                         'line_type' => 'custom',
                         'description' => $line->description,
                         'reference' => $line->reference,
@@ -141,6 +143,9 @@ class ConvertQuotationToSalesOrderAction
                     ]);
                 }
             }
+
+            // The customer keeps the basket terms they were quoted: carried line by line and frozen.
+            app(CartPromotionService::class)->carryFromQuotation($order, $quotation, array_map(fn ($l) => $l->getKey(), $lineMap));
 
             $quotation->status = QuotationStatus::Converted;
             $quotation->converted_at = now();

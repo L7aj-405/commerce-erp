@@ -151,6 +151,22 @@ class PosStockAllocator
             }, InventoryQuantity::ZERO);
     }
 
+    /**
+     * Stock a bonus line may still take: what is free once every PAID line of the draft has its
+     * share. Existing bonus lines are ignored because the bonus plan re-derives all of them.
+     */
+    public function availableForBonus(SalesOrder $order, ProductVariant $variant): string
+    {
+        $alreadyAllocated = $this->otherDraftAllocations($order, $variant, null, true);
+
+        return $this->eligibleBalances($order->organization_id, $variant->getKey())
+            ->reduce(function (string $total, InventoryBalance $balance) use ($alreadyAllocated) {
+                $available = InventoryQuantity::subtract($balance->available, $alreadyAllocated->get($balance->warehouse_id, InventoryQuantity::ZERO));
+
+                return InventoryQuantity::compare($available, InventoryQuantity::ZERO) > 0 ? InventoryQuantity::add($total, $available) : $total;
+            }, InventoryQuantity::ZERO);
+    }
+
     public function totalAvailable(int $organizationId, int $variantId): string
     {
         return $this->eligibleBalances($organizationId, $variantId)
@@ -210,14 +226,15 @@ class PosStockAllocator
     }
 
     /** @return Collection<int, string> */
-    private function otherDraftAllocations(SalesOrder $order, ProductVariant $variant, ?SalesOrderLine $ignoreLine): Collection
+    private function otherDraftAllocations(SalesOrder $order, ProductVariant $variant, ?SalesOrderLine $ignoreLine, bool $ignoreBonusLines = false): Collection
     {
         return SalesOrderInventoryAllocation::query()
             ->where('organization_id', $order->organization_id)
             ->when($ignoreLine, fn ($query) => $query->where('sales_order_line_id', '!=', $ignoreLine->getKey()))
             ->whereHas('salesOrderLine', fn ($query) => $query
                 ->where('sales_order_id', $order->getKey())
-                ->where('product_variant_id', $variant->getKey()))
+                ->where('product_variant_id', $variant->getKey())
+                ->when($ignoreBonusLines, fn ($q) => $q->where('is_bonus', false)))
             ->get(['warehouse_id', 'quantity'])
             ->groupBy('warehouse_id')
             ->map(fn (Collection $allocations) => $allocations->reduce(

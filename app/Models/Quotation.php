@@ -31,6 +31,8 @@ class Quotation extends Model
     protected function casts(): array
     {
         return [
+            'cart_promotion_amount' => 'decimal:4',
+            'cart_promotion_snapshot' => 'array',
             'status' => QuotationStatus::class,
             'quotation_date' => 'date',
             'valid_until' => 'date',

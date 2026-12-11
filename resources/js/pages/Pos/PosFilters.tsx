@@ -2,7 +2,7 @@ import { NumericInput } from '@/components/pos/primitives';
 import { useI18n } from '@/i18n';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import type { Option } from './types';
+import type { Option, PosCampaign } from './types';
 
 export type CatalogueFilters = {
     brandId: number | null;
@@ -10,6 +10,8 @@ export type CatalogueFilters = {
     availability: 'all' | 'in_stock' | 'out_of_stock';
     priceMin: string;
     priceMax: string;
+    /** 'all' = every product on a live promotion; a number = one campaign's eligible products. */
+    promotion: number | 'all' | null;
 };
 
 export const emptyFilters: CatalogueFilters = {
@@ -18,10 +20,12 @@ export const emptyFilters: CatalogueFilters = {
     availability: 'all',
     priceMin: '',
     priceMax: '',
+    promotion: null,
 };
 
 export function filtersActive(filters: CatalogueFilters): boolean {
     return (
+        filters.promotion !== null ||
         filters.brandId !== null ||
         filters.categoryId !== null ||
         filters.availability !== 'all' ||
@@ -35,6 +39,8 @@ type Props = {
     categories: Option[];
     value: CatalogueFilters;
     onChange: (next: CatalogueFilters) => void;
+    /** Live campaigns; the "Promotions" group only exists while at least one is live. */
+    campaigns?: PosCampaign[];
     /** `sheet` drops the fixed sidebar width/border for use inside a mobile bottom sheet. */
     variant?: 'sidebar' | 'sheet';
 };
@@ -78,7 +84,7 @@ function OptionRow({ active, label, onClick }: { active: boolean; label: string;
     );
 }
 
-export default function PosFilters({ brands, categories, value, onChange, variant = 'sidebar' }: Props) {
+export default function PosFilters({ brands, categories, value, onChange, campaigns = [], variant = 'sidebar' }: Props) {
     const { t } = useI18n();
     const set = (patch: Partial<CatalogueFilters>) => onChange({ ...value, ...patch });
     const isSheet = variant === 'sheet';
@@ -104,6 +110,22 @@ export default function PosFilters({ brands, categories, value, onChange, varian
             )}
 
             <div className={`min-h-0 flex-1 overflow-y-auto ${isSheet ? 'px-4' : 'px-3.5'}`}>
+                {campaigns.length > 0 && (
+                    <Group title={t('pos.promo.group')}>
+                        <div className="space-y-0.5">
+                            <OptionRow active={value.promotion === 'all'} label={t('pos.promo.filterAll')} onClick={() => set({ promotion: value.promotion === 'all' ? null : 'all' })} />
+                            {campaigns.filter((campaign) => campaign.show_filter).map((campaign) => (
+                                <OptionRow
+                                    key={campaign.id}
+                                    active={value.promotion === campaign.id}
+                                    label={campaign.filter_label?.trim() || campaign.public_title?.trim() || campaign.name}
+                                    onClick={() => set({ promotion: value.promotion === campaign.id ? null : campaign.id })}
+                                />
+                            ))}
+                        </div>
+                    </Group>
+                )}
+
                 <Group title={t('pos.availability')}>
                     <div className="space-y-0.5">
                         <OptionRow active={value.availability === 'all'} label={t('pos.allProducts')} onClick={() => set({ availability: 'all' })} /><OptionRow active={value.availability === 'in_stock'} label={t('pos.inStockCompany')} onClick={() => set({ availability: 'in_stock' })} /><OptionRow active={value.availability === 'out_of_stock'} label={t('pos.outOfStock')} onClick={() => set({ availability: 'out_of_stock' })} />

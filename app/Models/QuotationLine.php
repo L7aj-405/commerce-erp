@@ -34,6 +34,9 @@ class QuotationLine extends Model
             'tax_rate' => 'decimal:4',
             'tax_amount' => 'decimal:4',
             'total_incl_tax' => 'decimal:4',
+            'promotion_discount_amount' => 'decimal:4',
+            'cart_promotion_share' => 'decimal:4',
+            'promotion_snapshot' => 'array',
         ];
     }
 

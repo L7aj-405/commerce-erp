@@ -7,7 +7,7 @@ function xsrfToken(): string | null {
     return match ? decodeURIComponent(match[1]) : null;
 }
 
-export type PosRequestError = Error & { errors?: Record<string, string[]>; status?: number };
+export type PosRequestError = Error & { errors?: Record<string, string[]>; status?: number; code?: string; payload?: Record<string, unknown> };
 
 /** True when the cart no longer exists / is no longer an open draft (expired, discarded, converted). */
 export function isStaleDraftError(error: unknown): boolean {
@@ -41,6 +41,17 @@ export async function posJson<T>(url: string, options: { method?: 'POST' | 'PATC
     const payload = await response.text();
     const failure = new Error(payload || 'POS request failed.') as PosRequestError;
     failure.status = response.status;
+    if (response.status === 409) {
+        // A 409 may carry a structured, actionable answer (e.g. a confirmation the seller must give).
+        try {
+            const body = JSON.parse(payload) as Record<string, unknown>;
+            failure.payload = body;
+            failure.code = typeof body.code === 'string' ? body.code : undefined;
+            if (typeof body.message === 'string') failure.message = body.message;
+        } catch {
+            /* plain-text conflict: keep the raw message */
+        }
+    }
     throw failure;
 }
 
