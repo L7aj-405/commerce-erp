@@ -29,6 +29,8 @@
     table.lines th, table.lines td { padding: 3px 1.4mm; vertical-align: top; text-align: left; word-wrap: break-word; overflow: hidden; }
     table.lines th { font-weight: bold; vertical-align: bottom; }
     table.lines .num { text-align: right; }
+    .rtl, .bidi { white-space: nowrap; }
+    table.lines td .rtl, table.lines th .rtl { display: block; text-align: right; }
 @if ($pro)
     table.lines th { background: {{ $accent }}; color: #ffffff; }
     table.lines td { border-bottom: 0.5px solid #d9dbd3; }
@@ -47,7 +49,7 @@
 </head>
 <body>
     @if ($pro)
-        <div class="footer">{{ \Illuminate\Support\Str::limit((string) $document->identity['name'], 70) }}{{ $document->identity['name'] ? ' · ' : '' }}{{ \Illuminate\Support\Str::limit($document->title, 60) }} · {{ $document->generatedAt }}</div>
+        <div class="footer">{{ \App\Services\Exports\RtlText::visual(\Illuminate\Support\Str::limit((string) $document->identity['name'], 70)) }}{{ $document->identity['name'] ? ' · ' : '' }}{{ \App\Services\Exports\RtlText::visual(\Illuminate\Support\Str::limit($document->title, 60)) }} · {{ $document->generatedAt }}</div>
     @endif
 
     @if (! $raw)
@@ -58,13 +60,13 @@
                         @php([$logoWidth, $logoHeight] = $document->logo->fit(50, 18))
                         <img src="data:image/png;base64,{{ base64_encode($document->logo->png) }}" style="width: {{ number_format($logoWidth, 2, '.', '') }}mm; height: {{ number_format($logoHeight, 2, '.', '') }}mm; margin-bottom: 2mm;" alt="">
                     @endif
-                    @if ($document->identity['name'])<div class="company">{{ $document->identity['name'] }}</div>@endif
-                    <div class="meta">@foreach ($document->identity['lines'] as $line){{ $line }}<br>@endforeach</div>
+                    @if ($document->identity['name'])<div class="company">{{ $text($document->identity['name'], $available * 0.55, 11, true) }}</div>@endif
+                    <div class="meta">@foreach ($document->identity['lines'] as $line){{ $text($line, $available * 0.55 - 8, 6.8) }}<br>@endforeach</div>
                 </td>
                 <td style="width: 45%;">
-                    <div class="title">{{ $document->title }}</div>
+                    <div class="title">{{ $text($document->title, $available * 0.45, 13, true) }}</div>
                     @foreach ($document->facts as [$name, $value])
-                        <div class="fact"><span>{{ $name }} :</span> <b>{{ $value }}</b></div>
+                        <div class="fact"><span>{{ $name }} :</span> <b>{{ $text((string) $value, $available * 0.3, 7, true) }}</b></div>
                     @endforeach
                     <div class="fact"><span>Généré le :</span> {{ $document->generatedAt }}</div>
                 </td>
@@ -77,7 +79,7 @@
         <thead>
             <tr>
                 @foreach ($document->columns as $index => $column)
-                    <th class="{{ in_array($column['type'], $numeric, true) ? 'num' : '' }}" style="width: {{ number_format($widths[$index], 3, '.', '') }}%;">{{ $column['label'] }}</th>
+                    <th class="{{ in_array($column['type'], $numeric, true) ? 'num' : '' }}" style="width: {{ number_format($widths[$index], 3, '.', '') }}%;">{{ $text($column['label'], $available * $widths[$index] / 100 - 2.8, $fontSize, true) }}</th>
                 @endforeach
             </tr>
         </thead>
@@ -87,10 +89,10 @@
                 @php($stripe = $row['kind'] === 'row' ? ! $stripe : $stripe)
                 <tr class="{{ $row['kind'] }}{{ in_array($row['kind'], ['row', 'line'], true) && ! $stripe ? ' alt' : '' }}">
                     @if ($row['kind'] === 'group' || $row['kind'] === 'total_label')
-                        <td colspan="{{ count($document->columns) }}">{{ $row['label'] }}</td>
+                        <td colspan="{{ count($document->columns) }}">{{ $text((string) $row['label'], $available - 2.8, $fontSize, true) }}</td>
                     @else
                         @foreach ($document->columns as $index => $column)
-                            <td class="{{ in_array($column['type'], $numeric, true) ? 'num' : '' }}" style="width: {{ number_format($widths[$index], 3, '.', '') }}%;">{{ $index === 0 && $row['label'] !== null ? $row['label'] : $row['text'][$index] }}</td>
+                            <td class="{{ in_array($column['type'], $numeric, true) ? 'num' : '' }}" style="width: {{ number_format($widths[$index], 3, '.', '') }}%;">{{ $text((string) ($index === 0 && $row['label'] !== null ? $row['label'] : $row['text'][$index]), $available * $widths[$index] / 100 - 2.8, $fontSize, ! in_array($row['kind'], ['row', 'line'], true)) }}</td>
                         @endforeach
                     @endif
                 </tr>
@@ -99,7 +101,7 @@
     </table>
 
     @foreach ($document->notes as $note)
-        <div class="note">{{ $note }}</div>
+        <div class="note">{{ $text($note, $available, 6.5) }}</div>
     @endforeach
 </body>
 </html>

@@ -40,6 +40,7 @@ export type ExportOptions = {
     filters: ExportFilter[];
     formats: Record<ExportFormat, FormatState>;
     last_format: ExportFormat;
+    limits: { pdf: { records: number; rows: number }; xlsx: { records: number } };
 };
 
 export const copyConfig = (config: ExportConfig): ExportConfig => ({

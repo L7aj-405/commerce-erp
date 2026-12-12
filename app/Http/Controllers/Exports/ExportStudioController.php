@@ -65,6 +65,10 @@ class ExportStudioController extends Controller
             'columns' => array_map(fn ($column) => $column->toArray(), $columns),
             'filters' => $definition->filters($user, $organization, is_array($filters) ? $filters : []),
             'formats' => $formats,
+            'limits' => [
+                'pdf' => ['records' => ExportStudio::PDF_MAX_RECORDS, 'rows' => ExportStudio::PDF_MAX_ROWS],
+                'xlsx' => ['records' => ExportStudio::XLSX_MAX_RECORDS],
+            ],
             'last_format' => $preferences->first()?->format ?? 'pdf',
         ]));
     }

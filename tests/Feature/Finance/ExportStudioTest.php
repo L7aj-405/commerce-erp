@@ -9,8 +9,10 @@ use App\Models\AuditLog;
 use App\Models\Supplier;
 use App\Models\User;
 use App\Services\Exports\ExportReportRegistry;
+use App\Services\Exports\RtlText;
 use App\Services\Finance\FinanceCaEncaisseService;
 use App\Services\Finance\FinancePeriod;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use OpenSpout\Reader\XLSX\Reader;
@@ -217,14 +219,101 @@ class ExportStudioTest extends InvoiceRegisterTestCase
         $this->postJson('/exports/invoices/preview', ['config' => $this->config('pdf', $all)])->assertOk();
     }
 
-    public function test_arabic_text_is_refused_in_pdf_and_kept_in_excel(): void
+    public function test_arabic_text_is_rendered_in_pdf_and_kept_as_typed_in_excel(): void
     {
+        $long = 'شركة الأطلس للتوزيع والخدمات التجارية بالدار البيضاء';
         $this->invoice(['customer_name' => 'محمد العلوي']);
-        $columns = ['number', 'customer'];
+        $this->invoice(['customer_name' => $long]);
+        $columns = ['number', 'customer', 'ttc'];
 
-        $this->postJson('/exports/invoices/preview', ['config' => $this->config('pdf', $columns)])->assertStatus(422)->assertJsonValidationErrors('content');
+        foreach (['professional', 'simple', 'raw'] as $mode) {
+            $pdf = $this->pdfText($this->postJson('/exports/invoices/download', ['config' => $this->config('pdf', $columns, ['mode' => $mode, 'title' => 'تقرير الفواتير'])])->assertOk()->getContent());
+            $this->assertStringContainsString($this->squash(RtlText::visual('محمد العلوي')), $pdf, $mode);
+            // Every word of the long name is printed, wrapped or not.
+            foreach (explode(' ', $long) as $word) {
+                $this->assertStringContainsString(RtlText::visual($word), $pdf, $mode);
+            }
+        }
         $sheet = $this->sheet($this->postJson('/exports/invoices/download', ['config' => $this->config('xlsx', $columns, ['mode' => 'raw'])])->assertOk());
-        $this->assertSame('محمد العلوي', $sheet[1][1]);
+        $this->assertContains('محمد العلوي', array_column($sheet, 1));
+        $this->assertContains($long, array_column($sheet, 1));
+    }
+
+    public function test_the_downloaded_files_hold_the_previewed_columns_filters_rows_and_totals(): void
+    {
+        $atlas = $this->invoice(['customer_name' => 'Atlas'], '1000.0000');
+        $this->invoice(['customer_name' => 'Nadia'], '500.0000');
+        $this->pay($atlas, '250.0000');
+        $columns = ['outstanding', 'customer', 'number'];
+        $filters = ['status' => 'partial'];
+
+        $preview = $this->postJson('/exports/invoices/preview', ['config' => $this->config('xlsx', $columns), 'filters' => $filters])->assertOk();
+        $sheet = $this->sheet($this->postJson('/exports/invoices/download', ['config' => $this->config('xlsx', $columns), 'filters' => $filters])->assertOk());
+        $header = array_search(array_column($preview->json('columns'), 'label'), array_map(fn (array $row) => array_slice($row, 0, 3), $sheet), true);
+        $body = array_slice($sheet, $header + 1);
+
+        $this->assertSame(['Reste à payer', 'Client', 'N° facture'], array_column($preview->json('columns'), 'label'));
+        $this->assertCount(count($preview->json('rows')), $body);
+        $this->assertEquals([750, 'Atlas'], array_slice($body[0], 0, 2));
+        $this->assertSame('Total MAD', $body[1][0]);
+        $this->assertEquals(750, $body[2][0], 'the total is a number cell');
+        $this->assertStringNotContainsString('Nadia', json_encode($sheet));
+
+        $pdf = $this->pdfText($this->postJson('/exports/invoices/download', ['config' => $this->config('pdf', $columns), 'filters' => $filters])->assertOk()->getContent());
+        foreach ($preview->json('rows') as $row) {
+            foreach (array_filter($row['cells']) as $cell) {
+                $this->assertStringContainsString($this->squash($cell), $pdf);
+            }
+        }
+        $this->assertStringNotContainsString('Nadia', $pdf);
+        $this->assertLessThan(strpos($pdf, $this->squash('Client')), strpos($pdf, $this->squash('Reste')));
+    }
+
+    public function test_the_pdf_limit_is_announced_and_never_truncates(): void
+    {
+        $this->assertSame(500, $this->getJson('/exports/inventory_movements/options')->assertOk()->json('limits.pdf.records'));
+        $movement = (array) DB::table('inventory_movements')->first();
+        if ($movement === []) {
+            $this->returnableInvoice('FAC-2026-9001');
+            $movement = (array) DB::table('inventory_movements')->first();
+        }
+        unset($movement['id']);
+        $rows = [];
+        for ($i = DB::table('inventory_movements')->count(); $i <= 500; $i++) {
+            $rows[] = array_replace($movement, array_key_exists('uuid', $movement) ? ['uuid' => (string) Str::uuid()] : []);
+        }
+        foreach (array_chunk($rows, 100) as $chunk) {
+            DB::table('inventory_movements')->insert($chunk);
+        }
+
+        $body = ['config' => $this->config('pdf', ['date', 'quantity'])];
+        $body['config']['columns'] = [];
+        foreach (['preview', 'download'] as $action) {
+            $this->postJson("/exports/inventory_movements/{$action}", $body)->assertStatus(422)->assertJsonValidationErrors('rows');
+        }
+        $this->postJson('/exports/inventory_movements/download', ['config' => ['format' => 'xlsx', 'mode' => 'raw', 'columns' => []]])->assertOk();
+    }
+
+    public function test_saved_templates_survive_a_new_session_and_stay_inside_their_scope(): void
+    {
+        $this->invoice();
+        foreach (['pdf', 'xlsx'] as $format) {
+            $this->postJson('/exports/invoices/templates', ['name' => 'Mensuel', 'config' => $this->config($format, ['number'])])->assertCreated();
+        }
+        $this->post('/logout');
+        $this->assertGuest();
+        $this->activate($this->owner, $this->org, $this->store);
+        $this->actingAs($this->owner);
+
+        $options = $this->getJson('/exports/invoices/options')->assertOk();
+        foreach (['pdf', 'xlsx'] as $format) {
+            $this->assertContains('Mensuel', array_column($options->json("formats.{$format}.templates"), 'name'));
+        }
+        $this->assertCount(3, $this->getJson('/exports/receivables_aging/options')->json('formats.pdf.templates'));
+
+        $other = $this->createOrganization($this->owner, 'Seconde société');
+        $this->activate($this->owner, $other, $this->createStore($other, $this->owner, 'Fès'));
+        $this->assertCount(3, $this->getJson('/exports/invoices/options')->assertOk()->json('formats.pdf.templates'));
     }
 
     public function test_the_supplier_filter_narrows_obligations_and_stays_in_the_organization(): void
@@ -253,6 +342,31 @@ class ExportStudioTest extends InvoiceRegisterTestCase
         $this->get('/finance/facturation/export/xlsx?month=2026-11')->assertOk();
         $this->get('/finance/facturation/export/pdf?month=2026-11')->assertOk();
         $this->get('/finance/ca-encaisse/export/dossier?month=2026-11')->assertOk();
+    }
+
+    /** The characters drawn by the PDF, in drawing order, without spaces (Dompdf writes UTF-16BE strings). */
+    private function pdfText(string $pdf): string
+    {
+        preg_match_all('/stream\r?\n(.*?)\r?\nendstream/s', $pdf, $streams);
+        $text = '';
+        foreach ($streams[1] as $stream) {
+            $content = @gzuncompress($stream);
+            if ($content === false || ! str_contains($content, 'BT')) {
+                continue;
+            }
+            preg_match_all('/\(((?:\\\\.|[^\\\\)])*)\)/s', $content, $strings);
+            foreach ($strings[1] as $string) {
+                $bytes = preg_replace_callback('/\\\\(.)/s', fn (array $m) => $m[1] === 'r' ? "\r" : ($m[1] === 'n' ? "\n" : $m[1]), $string);
+                $text .= mb_convert_encoding($bytes, 'UTF-8', 'UTF-16BE');
+            }
+        }
+
+        return $this->squash($text);
+    }
+
+    private function squash(string $value): string
+    {
+        return preg_replace('/[\s\x{00A0}\x{202F}]+/u', '', $value);
     }
 
     /** One row at least for every report. */

@@ -3,6 +3,9 @@
 namespace App\Services\Exports;
 
 use App\Contracts\PdfGenerator;
+use Dompdf\Dompdf;
+use Dompdf\FontMetrics;
+use Illuminate\Support\HtmlString;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -10,7 +13,7 @@ use Illuminate\Validation\ValidationException;
  *
  * Legibility is a rule: every column gets the width its longest unbreakable value needs. When the selection does not fit
  * the page, the type size steps down to a floor; below it the export is refused rather than clipped or overlapped.
- * Arabic and Hebrew are refused: Dompdf neither shapes nor reorders them.
+ * Arabic and Hebrew are shaped, wrapped and ordered here (RtlText): Dompdf draws characters as it receives them.
  */
 class ExportPdfRenderer
 {
@@ -22,6 +25,10 @@ class ExportPdfRenderer
     private const PADDING_MM = 2.8;
 
     private const PAGES = ['landscape' => 297, 'portrait' => 210];
+
+    private const MM_PER_PT = 0.352778;
+
+    private ?FontMetrics $metrics = null;
 
     public function __construct(private readonly PdfGenerator $pdf, private readonly ExportCellFormatter $formatter) {}
 
@@ -35,7 +42,6 @@ class ExportPdfRenderer
             'text' => array_map(fn (array $column) => isset($row['label']) && $column['key'] === $document->columns[0]['key']
                 ? '' : $this->formatter->text($document, $row, $column), $document->columns),
         ], $document->rows);
-        $this->refuseUnsupported($document, $rows);
         $layout = $this->layout($document, $config, $rows);
 
         $html = view('exports.report-pdf', [
@@ -44,6 +50,9 @@ class ExportPdfRenderer
             'rows' => $rows,
             'widths' => $layout['widths'],
             'fontSize' => $layout['font'],
+            // Printable text of the page, in millimetres; returns escaped HTML.
+            'text' => fn (string $value, float $width, float $size, bool $bold = false): HtmlString => $this->html($value, $width, $size, $bold),
+            'available' => self::PAGES[$config->orientation] - 2 * $config->margin,
         ])->render();
 
         return [
@@ -114,6 +123,9 @@ class ExportPdfRenderer
 
     private function width(string $value, float $font): float
     {
+        if (RtlText::contains($value)) {
+            return $this->measure(RtlText::visual($value), $font, false);
+        }
         [$digit, $capital, $other] = self::GLYPHS;
         $digits = preg_match_all('/[0-9]/', $value);
         $capitals = preg_match_all('/[A-Z]/', $value);
@@ -121,15 +133,22 @@ class ExportPdfRenderer
         return ($digits * $digit + $capitals * $capital + (mb_strlen($value) - $digits - $capitals) * $other) * $font;
     }
 
-    /** @param  list<array{label: ?string, text: list<string>}>  $rows */
-    private function refuseUnsupported(ExportDocument $document, array $rows): void
+    private function html(string $value, float $width, float $size, bool $bold): HtmlString
     {
-        $text = [$document->title, (string) $document->identity['name'], ...$document->identity['lines'], ...array_column($document->facts, 1)];
-        foreach ($rows as $row) {
-            $text = [...$text, (string) $row['label'], ...$row['text']];
+        if (! RtlText::contains($value)) {
+            return new HtmlString(e($value));
         }
-        if (preg_match('/[\p{Arabic}\p{Hebrew}]/u', implode(' ', $text)) === 1) {
-            throw ValidationException::withMessages(['content' => 'Le contenu comporte des caractères arabes ou hébreux que le moteur PDF actuel afficherait de façon illisible : exportez en Excel ou masquez la colonne concernée.']);
-        }
+        // A little narrower than the box, so Dompdf never wraps a prepared line a second time.
+        $lines = RtlText::lines($value, max(1.0, $width - 0.6), fn (string $line) => $this->measure($line, $size, $bold));
+
+        return new HtmlString('<span class="'.(RtlText::isRtlParagraph($value) ? 'rtl' : 'bidi').'">'.implode('<br>', array_map(fn (string $line) => e($line), $lines)).'</span>');
+    }
+
+    /** The printed width of a line in DejaVu Sans, in millimetres. */
+    private function measure(string $value, float $size, bool $bold): float
+    {
+        $this->metrics ??= (new Dompdf)->getFontMetrics();
+
+        return $this->metrics->getTextWidth($value, $this->metrics->getFont('DejaVu Sans', $bold ? 'bold' : 'normal'), $size) * self::MM_PER_PT;
     }
 }

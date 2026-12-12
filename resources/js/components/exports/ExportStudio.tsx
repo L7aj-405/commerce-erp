@@ -360,6 +360,11 @@ function Studio({ reports, downloads, onClose }: { reports: StudioReport[]; down
                                         </label>
                                     ))}
                                 </div>
+                                <p className="text-[13px] text-ink-muted">
+                                    {config.format === 'pdf'
+                                        ? t('xs.limit.pdf').replace('{records}', String(options.limits.pdf.records)).replace('{rows}', String(options.limits.pdf.rows)).replace('{xlsx}', String(options.limits.xlsx.records))
+                                        : t('xs.limit.xlsx').replace('{xlsx}', String(options.limits.xlsx.records))}
+                                </p>
                             </Section>
 
                             <Section title={t('xs.template')}>
@@ -552,7 +557,11 @@ function Studio({ reports, downloads, onClose }: { reports: StudioReport[]; down
                             <a href={preview.pdf} target="_blank" rel="noopener" className="self-end text-[13px] font-medium text-ink underline">
                                 {t('xs.openPdf')}
                             </a>
-                            <iframe title={t('xs.preview')} src={preview.pdf} className="min-h-0 w-full flex-1 rounded-field border border-line bg-white" />
+                            {navigator.pdfViewerEnabled === false ? (
+                                <p className="m-auto max-w-xs text-center text-sm text-ink-muted">{t('xs.noViewer')}</p>
+                            ) : (
+                                <iframe title={t('xs.preview')} src={preview.pdf} className="min-h-0 w-full flex-1 rounded-field border border-line bg-white" />
+                            )}
                         </>
                     )}
                     {preview?.sheet && <SpreadsheetPreview sheet={preview.sheet} />}
