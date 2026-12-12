@@ -1,0 +1,40 @@
+<?php
+
+namespace App\Services\Exports;
+
+use App\Models\Organization;
+use App\Models\User;
+
+/** The one list of exportable reports. */
+final class ExportReportRegistry
+{
+    private const REPORTS = [
+        'collections' => Reports\CollectionsReport::class,
+        'collection_movements' => Reports\CollectionMovementsReport::class,
+        'invoices' => Reports\InvoicesReport::class,
+        'unbilled_orders' => Reports\UnbilledOrdersReport::class,
+        'receivables_aging' => Reports\ReceivablesAgingReport::class,
+        'supplier_balances' => Reports\SupplierBalancesReport::class,
+        'supplier_obligations' => Reports\SupplierObligationsReport::class,
+        'disbursements' => Reports\DisbursementsReport::class,
+        'account_movements' => Reports\AccountMovementsReport::class,
+        'inventory_stock' => Reports\InventoryStockReport::class,
+        'inventory_movements' => Reports\InventoryMovementsReport::class,
+    ];
+
+    /** @return list<string> */
+    public static function keys(): array
+    {
+        return array_keys(self::REPORTS);
+    }
+
+    /** 404 for an unknown report, 403 for a member who may not export it. */
+    public function forMember(string $key, User $user, Organization $organization): ExportReport
+    {
+        abort_unless(isset(self::REPORTS[$key]), 404);
+        $report = app(self::REPORTS[$key]);
+        abort_unless($report->allows($user, $organization), 403);
+
+        return $report;
+    }
+}

@@ -3,10 +3,9 @@ import { withFinanceReturn } from '@/components/shell/FinanceReturnLink';
 import BillingReconciliation, { type Reconciliation } from '@/components/finance/BillingReconciliation';
 import { SectionTabs, useCurrentPath, useSection } from '@/components/finance/FinanceClientsKit';
 import FinanceFilters, { type FinanceStore } from '@/components/finance/FinanceFilters';
-import InvoiceRegisterExport from '@/components/finance/InvoiceRegisterExport';
+import ExportStudio from '@/components/exports/ExportStudio';
 import InvoiceRegisterToolbar from '@/components/finance/InvoiceRegisterToolbar';
 import UnbilledRegister, { type UnbilledData } from '@/components/finance/UnbilledRegister';
-import UnbilledRegisterExport from '@/components/finance/UnbilledRegisterExport';
 import { Button } from '@/components/ui/Button';
 import { ColumnVisibilityMenu } from '@/components/ui/ColumnVisibilityMenu';
 import { useColumnVisibility, type ColumnDef } from '@/hooks/useColumnVisibility';
@@ -19,7 +18,7 @@ import { ProgressBar } from '@/components/ui/FinanceVisuals';
 import { useI18n } from '@/i18n';
 import ApplicationShell from '@/layouts/ApplicationShell';
 import { formatBusinessDate, formatMoney, type MoneyValue } from '@/utils/format';
-import { filterParams, type PdfLayout, type RegisterFilters } from '@/utils/invoiceRegister';
+import { exportQuery, filterParams, type PdfLayout, type RegisterFilters } from '@/utils/invoiceRegister';
 import { unbilledParams, type UnbilledFilters } from '@/utils/unbilledRegister';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 
@@ -147,9 +146,12 @@ export default function FinanceFacturation({ organization, period, periodLabel, 
                 description={`${organization.name} · ${periodLabel}`}
                 actions={
                     section === 'invoices' && can.export ? (
-                        <InvoiceRegisterExport period={period} monthText={monthText} storeId={storeId} storeName={store?.name ?? null} filters={filters} total={invoices.total} layout={pdfLayout} />
+                        <ExportStudio
+                            reports={[{ key: 'invoices', filters: { month: period, store_id: storeId, ...filterParams(filters) } }]}
+                            downloads={[{ label: t('finance.cash.invoicesZip'), href: `/finance/facturation/export/invoices-zip?${exportQuery(period, storeId, filters)}`, filename: `Factures_${period}.zip` }]}
+                        />
                     ) : section === 'unbilled' && can.export && unbilled ? (
-                        <UnbilledRegisterExport period={period} monthText={monthText} storeId={storeId} storeName={store?.name ?? null} filters={unbilledFilters} total={unbilled.orders.total} layout={unbilledPdfLayout} />
+                        <ExportStudio reports={[{ key: 'unbilled_orders', filters: { month: period, store_id: storeId, ...unbilledParams(unbilledFilters) } }]} />
                     ) : undefined
                 }
             />

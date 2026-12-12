@@ -1,14 +1,12 @@
 import FinanceFilters, { type FinanceStore } from '@/components/finance/FinanceFilters';
+import ExportStudio from '@/components/exports/ExportStudio';
 import { ParentTabs } from '@/components/finance/FinanceClientsKit';
 import SoldLines, { type SoldLine } from '@/components/finance/SoldLines';
 import PageHeader from '@/components/ui/PageHeader';
 import EmptyState from '@/components/ui/EmptyState';
-import { Dropdown } from '@/components/ui/Menu';
 import { Badge } from '@/components/ui/StatusBadge';
 import type { StatusVariant } from '@/components/ui/StatusBadge';
 import { TablePager, TableShell } from '@/components/ui/TableShell';
-import { Spinner } from '@/components/ui/Spinner';
-import { useToast } from '@/components/ui/toast';
 import ApplicationShell from '@/layouts/ApplicationShell';
 import { useI18n } from '@/i18n';
 import { formatDate, formatMoney, isMoneyNegative, type MoneyValue } from '@/utils/format';
@@ -197,14 +195,13 @@ export default function FinanceCaEncaisse({ organization, period, periodLabel, s
                 description={`${organization.name} · ${periodLabel} · ${t('finance.cash.description')}`}
                 actions={
                     can.export ? (
-                        <ExportMenu
-                            xlsxHref={`/finance/ca-encaisse/export/xlsx?${q}`}
-                            dossierHref={`/finance/ca-encaisse/export/dossier?${q}`}
-                            pdfHrefBase={`/finance/ca-encaisse/export/pdf?${q}`}
-                            zipHref={`/finance/ca-encaisse/export/invoices-zip?${q}`}
-                            packageHref={`/finance/ca-encaisse/export/full-package?${q}`}
-                            zipFilename={`Factures_${period}.zip`}
-                            packageFilename={`Package_CA_${period}.zip`}
+                        <ExportStudio
+                            reports={(['collections', 'collection_movements'] as const).map((key) => ({ key, filters: { month: period, store_id: storeId, ...filterParams() } }))}
+                            downloads={[
+                                { label: t('finance.cash.dossierZip'), href: `/finance/ca-encaisse/export/full-package?${q}`, filename: `Package_CA_${period}.zip` },
+                                { label: t('finance.cash.dossierXlsx'), href: `/finance/ca-encaisse/export/dossier?${q}`, filename: `Dossier_${period}.xlsx` },
+                                { label: t('finance.cash.invoicesZip'), href: `/finance/ca-encaisse/export/invoices-zip?${q}`, filename: `Factures_${period}.zip` },
+                            ]}
                         />
                     ) : undefined
                 }
@@ -502,117 +499,5 @@ export default function FinanceCaEncaisse({ organization, period, periodLabel, s
                 </div>
             </details>
         </ApplicationShell>
-    );
-}
-
-/**
- * Unified "Exporter" menu — Excel, the PDF report (either orientation), and
- * the invoice ZIP — replacing what used to be two separate action buttons.
- * A single dropdown keeps the header action area from growing a third
- * button that would crowd the mobile layout (see the app-wide responsive
- * pass): plain `<a>` downloads for Excel/PDF (never Inertia's `<Link>`,
- * which would try to render the binary response as a page), and a
- * fetch-then-save flow for the ZIP so a "no invoices"/oversized-selection
- * error can be shown as a message instead of downloading a corrupt file.
- */
-function ExportMenu({
-    xlsxHref,
-    dossierHref,
-    pdfHrefBase,
-    zipHref,
-    packageHref,
-    zipFilename,
-    packageFilename,
-}: {
-    xlsxHref: string;
-    dossierHref: string;
-    pdfHrefBase: string;
-    zipHref: string;
-    packageHref: string;
-    zipFilename: string;
-    packageFilename: string;
-}) {
-    const { t } = useI18n();
-    const [zipBusy, setZipBusy] = useState(false);
-    const toast = useToast();
-    const itemClass =
-        'flex min-h-10 w-full cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-start text-sm text-ink transition-soft hover:bg-sage focus-visible:bg-sage focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:cursor-not-allowed disabled:opacity-60';
-
-    const downloadZip = async (href: string, filename: string, errorMessage: string) => {
-        if (zipBusy) return;
-        setZipBusy(true);
-        try {
-            const response = await fetch(href, { headers: { Accept: 'application/json' } });
-            if (!response.ok) {
-                const data = (await response.json().catch(() => ({}))) as { message?: string };
-                toast.error(data.message ?? errorMessage);
-                return;
-            }
-            const blob = await response.blob();
-            const url = URL.createObjectURL(blob);
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = filename;
-            document.body.appendChild(link);
-            link.click();
-            link.remove();
-            URL.revokeObjectURL(url);
-        } catch {
-            toast.error(errorMessage);
-        } finally {
-            setZipBusy(false);
-        }
-    };
-
-    return (
-        <Dropdown
-            label={zipBusy ? t('finance.cash.generatingZip') : t('finance.cash.exportDossier')}
-            icon={zipBusy ? <Spinner size="xs" /> : undefined}
-            align="end"
-            width="w-64"
-            buttonClassName="inline-flex min-h-10 cursor-pointer items-center justify-center gap-1.5 rounded-field border border-line-strong bg-surface px-3.5 text-sm font-medium text-ink transition-soft hover:bg-raised"
-        >
-            <button
-                type="button"
-                onClick={() => downloadZip(packageHref, packageFilename, t('finance.cash.packageExportFailed'))}
-                disabled={zipBusy}
-                aria-busy={zipBusy || undefined}
-                className={`${itemClass} font-semibold`}
-            >
-                {t('finance.cash.dossierZip')}
-            </button>
-            <a href={dossierHref} className={itemClass}>
-                {t('finance.cash.dossierXlsx')}
-            </a>
-            <div className="my-1 border-t border-line" role="separator" />
-            <a href={xlsxHref} className={itemClass}>
-                Excel (.xlsx) — {t('finance.cash.title')}
-            </a>
-            <a href={`${pdfHrefBase}&orientation=landscape`} className={itemClass}>
-                {t('finance.cash.pdfLandscape')}
-            </a>
-            <a href={`${pdfHrefBase}&orientation=portrait`} className={itemClass}>
-                {t('finance.cash.pdfPortrait')}
-            </a>
-            <div className="my-1 border-t border-line" role="separator" />
-            <button
-                type="button"
-                onClick={() => downloadZip(zipHref, zipFilename, t('finance.cash.invoiceExportFailed'))}
-                disabled={zipBusy}
-                aria-busy={zipBusy || undefined}
-                className={itemClass}
-            >
-                {t('finance.cash.invoicesZip')}
-            </button>
-            <button
-                type="button"
-                onClick={() => downloadZip(packageHref, packageFilename, t('finance.cash.packageExportFailed'))}
-                disabled={zipBusy}
-                aria-busy={zipBusy || undefined}
-                className={itemClass}
-            >
-                {t('finance.cash.fullPackage')}
-            </button>
-        </Dropdown>
     );
 }

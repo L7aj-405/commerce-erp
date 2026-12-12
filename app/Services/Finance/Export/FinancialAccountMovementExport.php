@@ -34,9 +34,9 @@ class FinancialAccountMovementExport
         'supplier_payment_reversal' => 'Annulation paiement fournisseur',
     ];
 
-    private const STATUS_LABELS = ['posted' => 'Comptabilisé', 'reversed' => 'Annulé'];
+    public const STATUS_LABELS = ['posted' => 'Comptabilisé', 'reversed' => 'Annulé'];
 
-    private const SCOPE_LABELS = [
+    public const SCOPE_LABELS = [
         'in_balance' => '',
         'pre_opening' => 'Avant solde d’ouverture — hors solde',
         'after_as_of' => 'Postérieur à la date du jour — hors solde courant',
@@ -59,11 +59,7 @@ class FinancialAccountMovementExport
     private function line(array $row, bool $withRunning): array
     {
         $money = fn (?string $v) => $v ?? '';
-        $description = trim(implode(' · ', array_filter([
-            $row['counterparty'],
-            $row['documents'] === [] ? null : implode(', ', $row['documents']),
-            $row['instrument'] ? ucfirst((string) $row['instrument']['type']).' '.$row['instrument']['number'].' ('.$row['instrument']['state'].')' : null,
-        ])));
+        $description = $this->description($row);
         $linked = $row['linked'] ? (self::TYPE_LABELS[$row['linked']['type']] ?? $row['linked']['type']).' '.($row['reference'] ?? '') : '';
 
         return array_values(array_filter([
@@ -86,7 +82,17 @@ class FinancialAccountMovementExport
         ], fn ($v, $i) => ! ($withRunning === false && $i === 8), ARRAY_FILTER_USE_BOTH));
     }
 
-    private function method(?string $method): string
+    /** @param array<string,mixed> $row */
+    public function description(array $row): string
+    {
+        return trim(implode(' · ', array_filter([
+            $row['counterparty'],
+            $row['documents'] === [] ? null : implode(', ', $row['documents']),
+            $row['instrument'] ? ucfirst((string) $row['instrument']['type']).' '.$row['instrument']['number'].' ('.$row['instrument']['state'].')' : null,
+        ])));
+    }
+
+    public function method(?string $method): string
     {
         if ($method === null || $method === '') {
             return '';

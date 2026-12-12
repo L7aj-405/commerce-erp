@@ -1,4 +1,5 @@
 import { Alert } from '@/components/ui/Alert';
+import ExportStudio from '@/components/exports/ExportStudio';
 import { Button, ButtonLink, DownloadLink } from '@/components/ui/Button';
 import { SelectField, TextField } from '@/components/ui/form';
 import PageHeader from '@/components/ui/PageHeader';
@@ -95,14 +96,11 @@ export default function AccountMovements({ account, position, running, filters, 
                             {t('accountMovements.backToAccounts')}
                         </ButtonLink>
                         {can.export && (
-                            <>
-                                <DownloadLink href={`${base}/export/csv${query ? `?${query}` : ''}`} variant="secondary" size="sm" title={t('accountMovements.exportHint')}>
-                                    {t('accountMovements.exportCsv')}
-                                </DownloadLink>
-                                <DownloadLink href={`${base}/export/xlsx${query ? `?${query}` : ''}`} variant="secondary" size="sm" title={t('accountMovements.exportHint')}>
-                                    {t('accountMovements.exportXlsx')}
-                                </DownloadLink>
-                            </>
+                            <ExportStudio
+                                size="sm"
+                                reports={[{ key: 'account_movements', filters: { account: account.id, ...clean(form) } }]}
+                                downloads={[{ label: t('accountMovements.exportCsv'), href: `${base}/export/csv${query ? `?${query}` : ''}`, filename: `mouvements-${account.code}.csv` }]}
+                            />
                         )}
                     </div>
                 }

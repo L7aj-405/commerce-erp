@@ -12,6 +12,7 @@ use App\Models\InventoryBalance;
 use App\Models\ProductVariant;
 use App\Models\Warehouse;
 use App\Services\ActiveTenantContext;
+use App\Services\Inventory\InventoryStockQuery;
 use App\Services\ShowroomReplenishmentPlanner;
 use App\Support\InventoryQuantity;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -42,43 +43,12 @@ class InventoryStockController extends Controller
             ->get(['id', 'name', 'code']);
 
         $selectedWarehouseId = $filters['warehouse'] ?? null;
-        $variants = ProductVariant::query()
-            ->where('organization_id', $organization->getKey())
-            ->where('status', 'active')
+        $variants = app(InventoryStockQuery::class)->variants($organization, $filters)
             ->with([
                 'product:id,name,brand_id,default_category_id,image_url',
                 'product.brand:id,name',
                 'product.defaultCategory:id,name',
             ])
-            ->when($filters['search'] ?? null, function ($query, string $search) {
-                $query->where(function ($query) use ($search) {
-                    $query->where('sku', 'like', "%{$search}%")
-                        ->orWhere('label', 'like', "%{$search}%")
-                        ->orWhere('reference', 'like', "%{$search}%")
-                        ->orWhere('barcode', 'like', "%{$search}%")
-                        ->orWhereHas('product', fn ($product) => $product
-                            ->where('name', 'like', "%{$search}%")
-                            ->orWhereHas('brand', fn ($brand) => $brand->where('name', 'like', "%{$search}%")));
-                });
-            })
-            ->when($filters['brand'] ?? null, fn ($query, int $brand) => $query->whereHas('product', fn ($product) => $product->where('brand_id', $brand)))
-            ->when($filters['category'] ?? null, fn ($query, int $category) => $query->whereHas('product', fn ($product) => $product->where('default_category_id', $category)))
-            ->when($selectedWarehouseId, fn ($query, int $warehouseId) => $query->whereHas('inventoryBalances', fn ($balance) => $balance
-                ->where('organization_id', $organization->getKey())
-                ->where('warehouse_id', $warehouseId)))
-            ->when($filters['availability'] ?? null, function ($query, string $availability) use ($organization, $selectedWarehouseId) {
-                $query->whereHas('inventoryBalances', function ($balance) use ($organization, $selectedWarehouseId, $availability) {
-                    $balance->where('organization_id', $organization->getKey());
-                    if ($selectedWarehouseId) {
-                        $balance->where('warehouse_id', $selectedWarehouseId);
-                    }
-                    match ($availability) {
-                        'in_stock' => $balance->whereRaw('(on_hand - reserved) > 0'),
-                        'out_of_stock' => $balance->whereRaw('(on_hand - reserved) <= 0'),
-                        'low_stock' => $balance->whereRaw('(on_hand - reserved) > 0')->whereRaw('(on_hand - reserved) <= 5'),
-                    };
-                });
-            })
             ->orderBy('sku')
             ->paginate(20)
             ->withQueryString();

@@ -10,7 +10,7 @@ on:
   pull_request:
     branches: [main, staging]
   push:
-    branches: [main, staging]
+    branches: [main, staging, feat/ex-01-universal-export-studio]
   workflow_dispatch:
 
 # Least privilege: the token can only read the repository contents.

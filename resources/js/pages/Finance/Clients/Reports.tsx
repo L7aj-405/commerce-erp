@@ -1,4 +1,5 @@
 import { useFinanceFeature } from '@/hooks/useFinanceFeature';
+import ExportStudio from '@/components/exports/ExportStudio';
 import FinanceFilters, { type FinanceStore } from '@/components/finance/FinanceFilters';
 import { ParentTabs, UNAVAILABLE, useSection } from '@/components/finance/FinanceClientsKit';
 import ReportTrends, { type Trends } from '@/components/finance/ReportTrends';
@@ -71,7 +72,18 @@ export default function FinanceClientsReports({ organization, period, periodLabe
     return (
         <ApplicationShell wide>
             <Head title={`${t('nav.fin.reports')} — Finance`} />
-            <PageHeader title={t('nav.fin.reports')} description={`${organization.name} · ${periodLabel} · ${storeName}`} />
+            <PageHeader
+                title={t('nav.fin.reports')}
+                description={`${organization.name} · ${periodLabel} · ${storeName}`}
+                actions={
+                    <ExportStudio
+                        reports={[
+                            ...(can.export ? ['collections', 'collection_movements', 'invoices', 'unbilled_orders', 'receivables_aging'] : []),
+                            ...(can.monthEndExport ? ['disbursements', 'supplier_obligations', 'supplier_balances'] : []),
+                        ].map((key) => ({ key, filters: { month: period, store_id: storeId } }))}
+                    />
+                }
+            />
             <ParentTabs group="reports" active={section} />
             <FinanceFilters path="/finance/clients/rapports" extra={{ section }} period={period} storeId={storeId} stores={stores} />
 
