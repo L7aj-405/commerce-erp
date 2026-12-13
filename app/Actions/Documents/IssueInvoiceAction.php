@@ -30,6 +30,7 @@ use App\Services\Sales\AnonymousInvoiceIdentityRule;
 use App\Services\SalesOrderPaymentCalculator;
 use App\Services\Sandbox\SandboxDocumentNumberGenerator;
 use App\Support\InventoryQuantity;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -65,7 +66,12 @@ class IssueInvoiceAction
         $this->authorizeInvoice($actor, $invoice, 'invoices.issue');
 
         if ($invoice->isSourced()) {
-            return DB::transaction(fn () => $this->issueSourced($actor, $invoice));
+            // Source orders read BEFORE the transaction (immutable): the first statement inside must be the locking read,
+            // or MySQL REPEATABLE READ would serve the re-checks below from a snapshot taken before the order lock.
+            $orderIds = InvoiceLineSource::query()->where('organization_id', $invoice->organization_id)->where('invoice_id', $invoice->getKey())
+                ->distinct()->orderBy('sales_order_id')->pluck('sales_order_id');
+
+            return DB::transaction(fn () => $this->issueSourced($actor, $invoice, $orderIds));
         }
 
         return DB::transaction(function () use ($actor, $invoice) {
@@ -207,10 +213,9 @@ class IssueInvoiceAction
      * quantities are re-checked against the ledger (excluding this draft), then the usual issuance rules apply per order:
      * open period, commercial payment policy, immutable snapshots, own number in its own family.
      */
-    private function issueSourced(User $actor, Invoice $invoice): Invoice
+    /** @param  Collection<int, int>  $orderIds */
+    private function issueSourced(User $actor, Invoice $invoice, Collection $orderIds): Invoice
     {
-        $orderIds = InvoiceLineSource::query()->where('organization_id', $invoice->organization_id)->where('invoice_id', $invoice->getKey())
-            ->distinct()->orderBy('sales_order_id')->pluck('sales_order_id');
         $orders = SalesOrder::query()->where('organization_id', $invoice->organization_id)->whereIn('id', $orderIds)->orderBy('id')->lockForUpdate()->get();
         $invoice = Invoice::query()->where('organization_id', $invoice->organization_id)->where('store_id', $invoice->store_id)
             ->whereKey($invoice->getKey())->lockForUpdate()->with(['organization', 'store', 'lines', 'sources', 'family'])->firstOrFail();

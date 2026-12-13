@@ -114,9 +114,12 @@ class InvoiceSettlementLedger
         abort_unless($actor->active_organization_id === $payment->organization_id && $payment->organization_id === $invoice->organization_id
             && $actor->hasPermission($payment->organization_id, 'finance.customers.settlements.manage'), 403);
 
-        DB::transaction(function () use ($actor, $payment, $invoice, $amount, $reason) {
-            $orderIds = DB::table('invoice_line_sources')->where('organization_id', $invoice->organization_id)->where('invoice_id', $invoice->getKey())
-                ->distinct()->orderBy('sales_order_id')->pluck('sales_order_id');
+        // Read BEFORE the transaction (the sources of an invoice never change): on MySQL REPEATABLE READ the first plain
+        // read inside a transaction fixes its snapshot, so the first statement inside must be the locking read. Otherwise
+        // a session that waited for the order lock would compute from money other sessions have already taken.
+        $orderIds = DB::table('invoice_line_sources')->where('organization_id', $invoice->organization_id)->where('invoice_id', $invoice->getKey())
+            ->distinct()->orderBy('sales_order_id')->pluck('sales_order_id');
+        DB::transaction(function () use ($actor, $payment, $invoice, $amount, $reason, $orderIds) {
             $orders = SalesOrder::query()->where('organization_id', $invoice->organization_id)->whereIn('id', $orderIds)->orderBy('id')->lockForUpdate()->with('organization')->get();
             $payment = Payment::query()->where('organization_id', $payment->organization_id)->whereKey($payment->getKey())->lockForUpdate()->firstOrFail();
             $invoice = Invoice::query()->where('organization_id', $invoice->organization_id)->whereKey($invoice->getKey())->firstOrFail();
