@@ -1,4 +1,5 @@
 import SandboxStockBadge from '@/components/SandboxStockBadge';
+import ExportStudio from '@/components/exports/ExportStudio';
 import { AdvancedFilterBar, ChoiceFilter, FilterSearch } from '@/components/ui/AdvancedFilterBar';
 import type { FilterChip } from '@/components/ui/AdvancedFilterBar';
 import { Button } from '@/components/ui/Button';
@@ -62,7 +63,7 @@ export default function MovementIndex({ movements, filters, warehouses }: Props)
     return (
         <InventoryLayout wide>
             <Head title={t('inventory.movements.title')} />
-            <PageHeader title={t('inventory.movements.title')} description={t('inventory.movements.description')} />
+            <PageHeader title={t('inventory.movements.title')} description={t('inventory.movements.description')} actions={<ExportStudio reports={[{ key: 'inventory_movements', filters: current }]} />} />
             <SandboxStockBadge />
 
             <div className="mb-4">

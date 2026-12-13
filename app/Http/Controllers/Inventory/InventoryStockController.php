@@ -9,9 +9,13 @@ use App\Enums\InventoryMovementType;
 use App\Enums\WarehouseStatus;
 use App\Http\Controllers\Controller;
 use App\Models\InventoryBalance;
+use App\Models\InventoryMovement;
+use App\Models\Organization;
 use App\Models\ProductVariant;
 use App\Models\Warehouse;
 use App\Services\ActiveTenantContext;
+use App\Services\Inventory\InventoryStockQuery;
+use App\Services\Sandbox\SandboxContext;
 use App\Services\ShowroomReplenishmentPlanner;
 use App\Support\InventoryQuantity;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -42,43 +46,12 @@ class InventoryStockController extends Controller
             ->get(['id', 'name', 'code']);
 
         $selectedWarehouseId = $filters['warehouse'] ?? null;
-        $variants = ProductVariant::query()
-            ->where('organization_id', $organization->getKey())
-            ->where('status', 'active')
+        $variants = app(InventoryStockQuery::class)->variants($organization, $filters)
             ->with([
                 'product:id,name,brand_id,default_category_id,image_url',
                 'product.brand:id,name',
                 'product.defaultCategory:id,name',
             ])
-            ->when($filters['search'] ?? null, function ($query, string $search) {
-                $query->where(function ($query) use ($search) {
-                    $query->where('sku', 'like', "%{$search}%")
-                        ->orWhere('label', 'like', "%{$search}%")
-                        ->orWhere('reference', 'like', "%{$search}%")
-                        ->orWhere('barcode', 'like', "%{$search}%")
-                        ->orWhereHas('product', fn ($product) => $product
-                            ->where('name', 'like', "%{$search}%")
-                            ->orWhereHas('brand', fn ($brand) => $brand->where('name', 'like', "%{$search}%")));
-                });
-            })
-            ->when($filters['brand'] ?? null, fn ($query, int $brand) => $query->whereHas('product', fn ($product) => $product->where('brand_id', $brand)))
-            ->when($filters['category'] ?? null, fn ($query, int $category) => $query->whereHas('product', fn ($product) => $product->where('default_category_id', $category)))
-            ->when($selectedWarehouseId, fn ($query, int $warehouseId) => $query->whereHas('inventoryBalances', fn ($balance) => $balance
-                ->where('organization_id', $organization->getKey())
-                ->where('warehouse_id', $warehouseId)))
-            ->when($filters['availability'] ?? null, function ($query, string $availability) use ($organization, $selectedWarehouseId) {
-                $query->whereHas('inventoryBalances', function ($balance) use ($organization, $selectedWarehouseId, $availability) {
-                    $balance->where('organization_id', $organization->getKey());
-                    if ($selectedWarehouseId) {
-                        $balance->where('warehouse_id', $selectedWarehouseId);
-                    }
-                    match ($availability) {
-                        'in_stock' => $balance->whereRaw('(on_hand - reserved) > 0'),
-                        'out_of_stock' => $balance->whereRaw('(on_hand - reserved) <= 0'),
-                        'low_stock' => $balance->whereRaw('(on_hand - reserved) > 0')->whereRaw('(on_hand - reserved) <= 5'),
-                    };
-                });
-            })
             ->orderBy('sku')
             ->paginate(20)
             ->withQueryString();
@@ -90,11 +63,11 @@ class InventoryStockController extends Controller
         );
 
         $canOpen = $request->user()->can('opening', [InventoryBalance::class, $organization])
-            && ! app(\App\Services\Sandbox\SandboxContext::class)->isSandbox();
+            && ! app(SandboxContext::class)->isSandbox();
         $warehouseScope = $selectedWarehouseId ? [(int) $selectedWarehouseId] : $warehouses->pluck('id')->map(fn ($id) => (int) $id)->all();
         $movedByVariant = [];
         if ($canOpen && $variants->items() !== []) {
-            \App\Models\InventoryMovement::query()
+            InventoryMovement::query()
                 ->where('organization_id', $organization->getKey())
                 ->whereIn('product_variant_id', collect($variants->items())->pluck('id'))
                 ->whereIn('warehouse_id', $warehouseScope)
@@ -185,7 +158,7 @@ class InventoryStockController extends Controller
         // A stock-out adjustment records physical reality and is never blocked,
         // but it may leave open transfer requests promising more than remains.
         // Transfer requests are Production-only, so Test stock-outs have no promises to check.
-        if ($type === InventoryMovementType::AdjustmentOut && ! app(\App\Services\Sandbox\SandboxContext::class)->isSandbox()) {
+        if ($type === InventoryMovementType::AdjustmentOut && ! app(SandboxContext::class)->isSandbox()) {
             $shortfall = $planner->promiseShortfalls($organization->getKey(), $warehouse->getKey(), [$variant->getKey()])[$variant->getKey()] ?? null;
             if ($shortfall !== null) {
                 return back()->with('success', sprintf(
@@ -214,14 +187,14 @@ class InventoryStockController extends Controller
         ));
     }
 
-    private function applyManualAdjustment(Request $request, \App\Models\Organization $organization, ManualStockAdjustmentAction $manual): RedirectResponse
+    private function applyManualAdjustment(Request $request, Organization $organization, ManualStockAdjustmentAction $manual): RedirectResponse
     {
         $data = $request->validate($this->manualRules($organization->getKey(), true));
         $warehouse = $this->warehouse($organization->getKey(), $data['warehouse_id']);
         $variant = $this->variant($organization->getKey(), $data['product_variant_id']);
         $movement = $manual->execute($request->user(), $organization, $warehouse, $variant, $data['operation'], $data['quantity'], $data['reason'], $data['reference'] ?? null, $data['expected_on_hand']);
 
-        if ($movement->movement_type === InventoryMovementType::AdjustmentOut && ! app(\App\Services\Sandbox\SandboxContext::class)->isSandbox()) {
+        if ($movement->movement_type === InventoryMovementType::AdjustmentOut && ! app(SandboxContext::class)->isSandbox()) {
             $shortfall = app(ShowroomReplenishmentPlanner::class)->promiseShortfalls($organization->getKey(), $warehouse->getKey(), [$variant->getKey()])[$variant->getKey()] ?? null;
             if ($shortfall !== null) {
                 return back()->with('success', sprintf(
@@ -278,73 +251,73 @@ class InventoryStockController extends Controller
      * @return array<int, array<int, array{name: string, code: string, on_hand: string, reserved: string, available: string}>>
      */
     private function stockByVariant(
-    int $organizationId,
-    LengthAwarePaginator $variants,
-    array $warehouseIds
-): array {
-    $variantIds = collect($variants->items())
-        ->pluck('id')
-        ->values()
-        ->all();
+        int $organizationId,
+        LengthAwarePaginator $variants,
+        array $warehouseIds
+    ): array {
+        $variantIds = collect($variants->items())
+            ->pluck('id')
+            ->values()
+            ->all();
 
-    if ($variantIds === [] || $warehouseIds === []) {
-        return [];
-    }
+        if ($variantIds === [] || $warehouseIds === []) {
+            return [];
+        }
 
-    // Phase 4: routed table (sandbox ledger in Test Mode).
-    $balances = InventoryBalance::environmentTable();
-    $rows = InventoryBalance::query()
-        ->join('warehouses', function ($join) use ($balances) {
-            $join->on(
-                'warehouses.id',
-                '=',
-                $balances.'.warehouse_id'
-            )->on(
-                'warehouses.organization_id',
-                '=',
-                $balances.'.organization_id'
+        // Phase 4: routed table (sandbox ledger in Test Mode).
+        $balances = InventoryBalance::environmentTable();
+        $rows = InventoryBalance::query()
+            ->join('warehouses', function ($join) use ($balances) {
+                $join->on(
+                    'warehouses.id',
+                    '=',
+                    $balances.'.warehouse_id'
+                )->on(
+                    'warehouses.organization_id',
+                    '=',
+                    $balances.'.organization_id'
+                );
+            })
+            ->where(
+                $balances.'.organization_id',
+                $organizationId
+            )
+            ->whereIn(
+                $balances.'.product_variant_id',
+                $variantIds
+            )
+            ->whereIn(
+                $balances.'.warehouse_id',
+                $warehouseIds
+            )
+            ->orderBy('warehouses.name')
+            ->get([
+                $balances.'.product_variant_id',
+                $balances.'.on_hand',
+                $balances.'.reserved',
+                'warehouses.id as warehouse_id',
+                'warehouses.name',
+                'warehouses.code',
+            ]);
+
+        $stock = [];
+
+        foreach ($rows as $row) {
+            $available = InventoryQuantity::subtract(
+                $row->on_hand,
+                $row->reserved
             );
-        })
-        ->where(
-            $balances.'.organization_id',
-            $organizationId
-        )
-        ->whereIn(
-            $balances.'.product_variant_id',
-            $variantIds
-        )
-        ->whereIn(
-            $balances.'.warehouse_id',
-            $warehouseIds
-        )
-        ->orderBy('warehouses.name')
-        ->get([
-            $balances.'.product_variant_id',
-            $balances.'.on_hand',
-            $balances.'.reserved',
-            'warehouses.id as warehouse_id',
-            'warehouses.name',
-            'warehouses.code',
-        ]);
 
-    $stock = [];
+            $stock[$row->product_variant_id][$row->warehouse_id] = [
+                'id' => $row->warehouse_id,
+                'name' => $row->name,
+                'code' => $row->code,
+                'on_hand' => $row->on_hand,
+                'reserved' => $row->reserved,
+                'available' => $available,
+            ];
+        }
 
-    foreach ($rows as $row) {
-        $available = InventoryQuantity::subtract(
-            $row->on_hand,
-            $row->reserved
-        );
-
-        $stock[$row->product_variant_id][$row->warehouse_id] = [
-            'id' => $row->warehouse_id,
-            'name' => $row->name,
-            'code' => $row->code,
-            'on_hand' => $row->on_hand,
-            'reserved' => $row->reserved,
-            'available' => $available,
-        ];
+        return $stock;
     }
-
-    return $stock;
-}
 }

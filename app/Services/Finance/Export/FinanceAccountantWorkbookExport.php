@@ -2,12 +2,12 @@
 
 namespace App\Services\Finance\Export;
 
-use App\Enums\FinanceObligationCategory;
 use App\Models\Organization;
 use App\Models\Store;
 use App\Services\Finance\CurrencyTotals;
 use App\Services\Finance\FinanceAccountingDocumentSelector;
 use App\Services\Finance\FinanceCustomerMovementRegister;
+use App\Services\Finance\FinanceDisbursementRegister;
 use App\Services\Finance\FinanceMonthlyReportService;
 use App\Services\Finance\FinancePeriod;
 use App\Support\Decimal;
@@ -15,7 +15,6 @@ use App\Support\SpreadsheetSafeText;
 use DateTimeImmutable;
 use DateTimeZone;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 use OpenSpout\Common\Entity\Cell;
 use OpenSpout\Common\Entity\Cell\DateTimeCell;
 use OpenSpout\Common\Entity\Cell\EmptyCell;
@@ -338,25 +337,13 @@ class FinanceAccountantWorkbookExport
         }
         $sheet->setSheetView((new SheetView)->setFreezeRow(2));
         $writer->addRow(new Row(array_map(fn (string $h) => new StringCell($h, $this->header()), ['Paiement', 'Date', 'Bénéficiaire / fournisseur', 'Mode', 'Compte financier', 'Montant', 'Charges / obligations réglées', 'Référence', $this->withCurrency ? 'Devise' : ''])));
-        $payments = DB::table('finance_outgoing_payments as p')
-            ->leftJoin('financial_accounts as fa', fn ($join) => $join->on('fa.id', '=', 'p.financial_account_id')->on('fa.organization_id', '=', 'p.organization_id'))
-            ->leftJoin('suppliers as s', fn ($join) => $join->on('s.id', '=', 'p.supplier_id')->on('s.organization_id', '=', 'p.organization_id'))
-            ->where('p.organization_id', $organization->getKey())->where('p.status', 'posted')
-            ->when($store, fn ($query) => $query->where('p.store_id', $store->getKey()))
-            ->whereDate('p.payment_date', '>=', $period->start->toDateString())->whereDate('p.payment_date', '<=', $period->end->toDateString())
-            ->orderBy('p.payment_date')->orderBy('p.id')
-            ->get(['p.id', 'p.payment_number', 'p.payment_date', 'p.payment_method', 'p.amount', 'p.currency_code', 'p.reference', 'p.beneficiary_name', 's.name as supplier', 'fa.name as account']);
-        $labels = $payments->isEmpty() ? collect() : DB::table('finance_outgoing_payment_allocations as a')
-            ->join('finance_obligations as o', fn ($join) => $join->on('o.id', '=', 'a.obligation_id')->on('o.organization_id', '=', 'a.organization_id'))
-            ->where('a.organization_id', $organization->getKey())->whereIn('a.outgoing_payment_id', $payments->pluck('id')->all())
-            ->orderBy('o.due_date')->get(['a.outgoing_payment_id', 'o.category', 'o.label', 'o.obligation_number'])->groupBy('outgoing_payment_id');
+        $payments = app(FinanceDisbursementRegister::class)->posted($organization, $period, $store);
         $total = array_fill_keys($this->currencies, '0.0000');
         foreach ($payments as $payment) {
-            $settled = collect($labels[$payment->id] ?? [])->map(fn ($row) => FinanceObligationCategory::tryFrom((string) $row->category)?->label().' — '.$row->label.' ('.$row->obligation_number.')')->implode(' ; ');
             $writer->addRow(new Row([
                 $this->text((string) $payment->payment_number), $this->date(substr((string) $payment->payment_date, 0, 10)), $this->text((string) ($payment->supplier ?: $payment->beneficiary_name ?: '—')),
                 $this->text((string) $payment->payment_method), $this->text((string) ($payment->account ?? '')), $this->money((string) $payment->amount, (string) $payment->currency_code),
-                $this->text($settled), $this->text((string) ($payment->reference ?? '')), ...$this->code((string) $payment->currency_code),
+                $this->text($payment->settled), $this->text((string) ($payment->reference ?? '')), ...$this->code((string) $payment->currency_code),
             ]));
             $total[$payment->currency_code] = Decimal::add($total[$payment->currency_code] ?? '0.0000', (string) $payment->amount);
         }

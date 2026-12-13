@@ -1,4 +1,5 @@
 import ProductImage from '@/components/catalog/ProductImage';
+import ExportStudio from '@/components/exports/ExportStudio';
 import SandboxStockBadge from '@/components/SandboxStockBadge';
 import { AdvancedFilterBar, ChoiceFilter, FilterSearch } from '@/components/ui/AdvancedFilterBar';
 import type { FilterChip } from '@/components/ui/AdvancedFilterBar';
@@ -74,7 +75,12 @@ export default function StockIndex({ balances, filters, warehouses, brands, cate
             <PageHeader
                 title={t('inventory.stock.title')}
                 description={t('inventory.stock.description')}
-                actions={can.transfer ? <ButtonLink href="/inventory/transfers/create">{t('inventory.stock.newTransfer')}</ButtonLink> : undefined}
+                actions={
+                    <div className="flex flex-wrap items-center gap-2">
+                        <ExportStudio reports={[{ key: 'inventory_stock', filters: current }]} />
+                        {can.transfer && <ButtonLink href="/inventory/transfers/create">{t('inventory.stock.newTransfer')}</ButtonLink>}
+                    </div>
+                }
             />
             <SandboxStockBadge />
 
