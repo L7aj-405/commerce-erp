@@ -223,6 +223,10 @@ class CustomerReturnController extends Controller
                 'disposition' => $line->disposition, 'held' => app(ReturnConditionStock::class)->held($line),
                 'condition' => DB::table('inventory_condition_movements')->where('organization_id', $line->organization_id)
                     ->where('customer_return_line_id', $line->id)->where('kind', 'received')->value('condition'),
+                'released' => ltrim(InventoryQuantity::normalize((string) DB::table('inventory_condition_movements')->where('organization_id', $line->organization_id)
+                    ->where('customer_return_line_id', $line->id)->where('kind', 'released')->sum('quantity')), '-'), // signed ledger rows: shown as quantities
+                'written_off' => ltrim(InventoryQuantity::normalize((string) DB::table('inventory_condition_movements')->where('organization_id', $line->organization_id)
+                    ->where('customer_return_line_id', $line->id)->where('kind', 'written_off')->sum('quantity')), '-'), // signed ledger rows: shown as quantities
                 'invoice_number' => $line->invoice_line_id ? DB::table('invoice_lines as il')->join('invoices as i', 'i.id', '=', 'il.invoice_id')
                     ->where('il.organization_id', $line->organization_id)->where('il.id', $line->invoice_line_id)->value('i.invoice_number') : null,
             ]]),

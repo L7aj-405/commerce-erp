@@ -30,7 +30,7 @@ type Props = {
     refundSummary: { refunded: string; remaining: string; eligible: string } | null;
     payments: PaymentOption[];
     can: { receive: boolean; cancel: boolean; refund: boolean; processFinancials: boolean; viewOrder: boolean };
-    conditions?: Record<number, { disposition: string | null; held: string; condition: string | null; invoice_number: string | null }>;
+    conditions?: Record<number, { disposition: string | null; held: string; condition: string | null; invoice_number: string | null; released?: string; written_off?: string }>;
     canInspect?: boolean;
 };
 
@@ -165,9 +165,11 @@ export default function ReturnShow({
                     )}
                     <p className="sm:col-span-4 text-sm text-ink-muted">
                         {t("returns.disposition")} :{" "}
-                        {item.disposition === "restock"
-                            ? t("returns.restockDisposition")
-                            : t("returns.damagedDisposition")}{" "}
+                        {Object.values(conditions).some((c) => c.disposition)
+                            ? t("cp6.disposition.perLine")
+                            : item.disposition === "restock"
+                              ? t("returns.restockDisposition")
+                              : t("returns.damagedDisposition")}{" "}
                         · {t("returns.warehouse")} :{" "}
                         {[...new Set(item.lines.map((line: any) => (line.warehouse ?? item.warehouse)?.name).filter(Boolean))].join(", ") ||
                             t("returns.noStockItem")}
@@ -194,13 +196,15 @@ export default function ReturnShow({
                                 {formatQuantity(line.quantity)}
                                 {showAmounts && <> · {formatMoney(line.total_incl_tax, item.currency_code)}</>}
                             </span>
-                            {(conditions[line.id]?.disposition || conditions[line.id]?.invoice_number || Number(conditions[line.id]?.held) > 0) && (
+                            {(conditions[line.id]?.disposition || conditions[line.id]?.invoice_number || conditions[line.id]?.condition) && (
                                 <div className="w-full text-[13px] text-ink-muted">
                                     {conditions[line.id]?.disposition && <span>{t(`cp6.disposition.${conditions[line.id]!.disposition}` as TranslationKey)}</span>}
                                     {conditions[line.id]?.invoice_number && <span> · {t("cp6.creditedOn")} {conditions[line.id]!.invoice_number}</span>}
                                     {Number(conditions[line.id]?.held) > 0 && (
                                         <span> · {t("cp6.held")} : {formatQuantity(conditions[line.id]!.held)} ({t(`cp6.disposition.${conditions[line.id]!.condition}` as TranslationKey)})</span>
                                     )}
+                                    {Number(conditions[line.id]?.released) > 0 && <span> · {t("cp6.released")} : {formatQuantity(conditions[line.id]!.released!)}</span>}
+                                    {Number(conditions[line.id]?.written_off) > 0 && <span> · {t("cp6.writtenOff")} : {formatQuantity(conditions[line.id]!.written_off!)}</span>}
                                     {canInspect && Number(conditions[line.id]?.held) > 0 && (
                                         <InspectForm returnId={item.id} lineId={line.id} held={conditions[line.id]!.held} condition={conditions[line.id]!.condition} />
                                     )}

@@ -7,6 +7,7 @@ use App\Models\Invoice;
 use App\Services\Sandbox\SandboxDocumentMarking;
 use App\Support\Decimal;
 use App\Support\FrenchNumberToWords;
+use Illuminate\Support\Facades\DB;
 
 class InvoiceDocumentRenderer
 {
@@ -45,6 +46,15 @@ class InvoiceDocumentRenderer
                 'representative' => $invoice->representative_name,
                 'payment_method' => $invoice->payment_method_summary,
                 'notes' => $invoice->notes,
+                // CP-04: a partial / consolidated invoice names the orders and delivery notes it bills (immutable sources).
+                'scope' => $invoice->scope,
+                'sources' => $invoice->isSourced() ? DB::table('invoice_line_sources as s')
+                    ->join('sales_orders as so', 'so.id', '=', 's.sales_order_id')
+                    ->leftJoin('delivery_note_lines as dl', 'dl.id', '=', 's.delivery_note_line_id')->leftJoin('delivery_notes as dn', 'dn.id', '=', 'dl.delivery_note_id')
+                    ->where('s.organization_id', $invoice->organization_id)->where('s.invoice_id', $invoice->getKey())
+                    ->orderBy('so.id')->get(['so.order_number', 'dn.delivery_note_number'])
+                    ->groupBy('order_number')->map(fn ($rows, $order) => $order.(($bl = $rows->pluck('delivery_note_number')->filter()->unique()->implode(', ')) !== '' ? ' (BL '.$bl.')' : ''))
+                    ->values()->all() : [],
                 // Immutable references to the received returns this invoice already nets (snapshotted at drafting).
                 'netted_returns' => collect($invoice->netted_returns ?? [])->map(fn (array $row) => $row['return_number'] ?? null)
                     ->filter()->unique()->values()->all(),

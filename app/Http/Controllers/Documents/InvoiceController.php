@@ -181,7 +181,8 @@ class InvoiceController extends Controller
             : null;
         $history = $this->correctionHistory($invoice);
         $currentVersion = collect($history)->firstWhere('is_current', true);
-        $orderExpandedAfterInvoice = $invoice->status === InvoiceStatus::Issued
+        // A partial / consolidated invoice never represents the whole order: the "order changed after this invoice" notice is for full invoices.
+        $orderExpandedAfterInvoice = $invoice->status === InvoiceStatus::Issued && ! $invoice->isSourced()
             && ! app(InvoiceCoverage::class)->representsCurrentOrder($invoice, $invoice->salesOrder->loadMissing('lines'));
         $creditNotes = CreditNote::query()->where('organization_id', $invoice->organization_id)
             ->where('sales_order_id', $invoice->sales_order_id)->where('status', 'issued')->orderBy('issued_at')
@@ -210,6 +211,9 @@ class InvoiceController extends Controller
             $pendingCredit = '0.0000';
             $receivable = $position['outstanding'];
             $refundObligation = '0.0000';
+            // The financial position block shows THIS invoice's settlement, not the primary order's collections.
+            $paymentSummary = [...$paymentSummary, 'paid' => $position['settled'], 'collected' => $position['settled'], 'refunded' => '0.0000',
+                'net' => $position['settled'], 'remaining' => $position['outstanding']];
             $sourced = [
                 'scope' => $invoice->scope,
                 'position' => $position,
