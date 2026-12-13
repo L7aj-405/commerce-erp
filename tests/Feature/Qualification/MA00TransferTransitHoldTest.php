@@ -14,6 +14,7 @@ use App\Models\InventoryReservation;
 use App\Models\TransferRequest;
 use App\Models\User;
 use App\Models\WarehouseReplenishmentSetting;
+use App\Services\Inventory\TransferTransitHold;
 use App\Services\ShowroomReplenishmentPlanner;
 use Illuminate\Validation\ValidationException;
 use Tests\Support\PosTestCase;
@@ -137,5 +138,37 @@ class MA00TransferTransitHoldTest extends PosTestCase
         // 5 on hand, 2 held for the truck: 3 remain, exactly as before shipping (not 1).
         $this->assertSame('2.0000', InventoryBalance::query()->where('warehouse_id', $depot->id)->where('product_variant_id', $variant->id)->value('reserved'));
         $this->assertSame('3.0000', $planner->transferableAt($org->id, $depot->id, $variant->id));
+    }
+
+    /** CP-07: the predeployment report finds a legacy shipped transfer (no hold) and changes nothing. */
+    public function test_transit_hold_report_lists_legacy_shipments_without_modifying_anything(): void
+    {
+        $owner = User::factory()->create();
+        $org = $this->createOrganization($owner);
+        $store = $this->createStore($org, $owner);
+        $showroom = $this->createWarehouse($org, 'Showroom');
+        $depot = $this->createWarehouse($org, 'Dépôt');
+        $variant = $this->createProduct($org, 'Article', 'ART3', ['default_sale_price' => '100.0000'])->variants->first();
+        $this->activate($owner, $org, $store);
+        $this->openStock($owner, $org, $depot, $variant, '2.0000');
+        $setting = new WarehouseReplenishmentSetting;
+        $setting->organization_id = $org->id;
+        $setting->warehouse_id = $showroom->id;
+        $setting->auto_replenish = true;
+        $setting->default_minimum_quantity = '2.0000';
+        $setting->save();
+        $request = TransferRequest::query()->whereKey(app(PlanShowroomReplenishmentAction::class)->execute($owner, $org, $showroom)[0])->firstOrFail();
+        app(PrepareTransferRequestAction::class)->execute($owner, $request->fresh());
+        app(ShipTransferRequestAction::class)->execute($owner, $request->fresh());
+
+        $this->artisan('inventory:transit-hold-report')->expectsOutputToContain('Rien à traiter')->assertSuccessful();
+
+        // Simulate a shipment made before MA-00: no transit hold at the source.
+        app(TransferTransitHold::class)->release($owner, $request->fresh());
+        $before = [InventoryReservation::query()->count(), InventoryBalance::query()->get(['on_hand', 'reserved'])->toArray(), $request->fresh()->status];
+
+        $this->artisan('inventory:transit-hold-report', ['--organization' => $org->id])
+            ->expectsOutputToContain('1 ligne(s) de transfert expédiées sans réservation de transit')->assertSuccessful();
+        $this->assertSame($before, [InventoryReservation::query()->count(), InventoryBalance::query()->get(['on_hand', 'reserved'])->toArray(), $request->fresh()->status], 'read-only');
     }
 }
