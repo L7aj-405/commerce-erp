@@ -3,6 +3,7 @@
 namespace Tests\Feature\CommercialPolicies;
 
 use App\Actions\Payments\ReversePaymentAction;
+use App\Models\AuditLog;
 use App\Models\Invoice;
 use App\Models\Payment;
 use App\Models\SalesOrder;
@@ -67,6 +68,37 @@ class InvoiceSettlementTest extends CommercialFlowTestCase
         $ledger->assign($this->owner, $advance, $this->invoice2, '1000.0000', 'Client demande à solder la 2e facture');
         $this->assertSame(['2000.0000', '5000.0000'], [
             $ledger->invoicePosition($this->invoice1->fresh())['outstanding'], $ledger->invoicePosition($this->invoice2->fresh())['outstanding']]);
+    }
+
+    public function test_a_manual_assignment_through_the_advance_is_recorded_as_manual_with_actor_and_reason(): void
+    {
+        // FIX-03: the advance allocation recalculates the order; its oldest-due sync used to settle invoice 1 `auto` with that
+        // money, which assign then moved (release + manual). The user's intent must be ONE manual row on the invoice they chose.
+        $order = $this->twoInvoices();
+        $advance = $this->receipt('3000.0000');
+        $ledger = app(InvoiceSettlementLedger::class);
+        $paymentsBefore = Payment::query()->where('organization_id', $this->organization->id)->count();
+
+        $ledger->assign($this->owner, $advance, $this->invoice2, '3000.0000', 'Le client règle la 2e livraison');
+
+        $rows = DB::table('invoice_settlements')->where('payment_id', $advance->id)->get();
+        $this->assertCount(1, $rows, 'no auto row moved afterwards: '.json_encode($rows));
+        $this->assertSame(['manual', 'Le client règle la 2e livraison', $this->owner->id, $this->invoice2->id, '3000.0000'], [
+            $rows[0]->kind, $rows[0]->reason, (int) $rows[0]->created_by_user_id, (int) $rows[0]->invoice_id, Decimal::normalize((string) $rows[0]->amount)]);
+        // Amounts are those the previous behaviour reached; no extra payment, the allocation is the advance itself.
+        $this->assertSame(['4000.0000', '3000.0000'], [
+            $ledger->invoicePosition($this->invoice1->fresh())['outstanding'], $ledger->invoicePosition($this->invoice2->fresh())['outstanding']]);
+        $this->assertSame($paymentsBefore, Payment::query()->where('organization_id', $this->organization->id)->count());
+        $this->assertSame('3000.0000', Decimal::normalize((string) DB::table('payment_allocations')->where('payment_id', $advance->id)->where('sales_order_id', $order->id)->sum('amount')));
+        $audit = AuditLog::query()->where('event', 'invoice_settlement.assigned')->latest('id')->first();
+        $this->assertNotNull($audit);
+        $this->assertSame($this->owner->id, (int) $audit->actor_id);
+        $this->assertSame('Le client règle la 2e livraison', $audit->new_values['reason'] ?? null);
+
+        // Money of another payment that the user did not assign keeps settling oldest due first, `auto`.
+        $other = $this->receipt('500.0000', [[$order, '500.0000']]);
+        $this->assertSame('auto', DB::table('invoice_settlements')->where('payment_id', $other->id)->value('kind'));
+        $this->assertSame((int) $this->invoice1->id, (int) DB::table('invoice_settlements')->where('payment_id', $other->id)->value('invoice_id'));
     }
 
     public function test_payments_on_the_order_settle_oldest_due_first_and_a_reversal_releases_them(): void

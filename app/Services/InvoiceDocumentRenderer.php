@@ -148,11 +148,14 @@ class InvoiceDocumentRenderer
     private function discountLabel($lines): string
     {
         $discounted = $lines->filter(fn ($line) => Decimal::compare($line->discount_amount, '0') !== 0);
-        if ($discounted->isEmpty() || $discounted->contains(fn ($line) => $line->discount_type->value !== 'percentage')) {
+        // FIX-04: a rate on the totals row is only true when EVERY line carries that same percentage. With undiscounted
+        // lines, amount discounts or several rates, the row shows the amount alone; each line keeps its own discount.
+        if ($discounted->isEmpty() || $discounted->count() !== $lines->count()
+            || $discounted->contains(fn ($line) => $line->discount_type?->value !== 'percentage')) {
             return __('documents.discount', locale: config('documents.locale'));
         }
 
-        $rates = $discounted->pluck('discount_value')->map(fn ($value) => (string) $value)->unique()->values();
+        $rates = $discounted->pluck('discount_value')->map(fn ($value) => Decimal::normalize((string) $value))->unique()->values();
 
         return $rates->count() === 1
             ? __('documents.discount', locale: config('documents.locale')).' ('.$this->format->decimal($rates->first()).' %)'

@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Services\AuditLogger;
 use App\Support\BusinessTime;
 use App\Support\Decimal;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -31,6 +32,14 @@ use Illuminate\Validation\ValidationException;
  */
 class InvoiceSettlementLedger
 {
+    /**
+     * The payment a manual assignment is distributing (FIX-03). While it is set, the automatic oldest-due step of sync() leaves
+     * that payment's free money alone, so the money the user assigns is written as ONE `manual` row (actor + reason) instead
+     * of being attributed `auto` by the recalculation that the advance allocation triggers. Static because every caller
+     * resolves its own ledger instance; always reset in a finally block (same request, same transaction).
+     */
+    private static ?int $manualPaymentId = null;
+
     public function __construct(private readonly FinanceClosedPeriodGuard $periods, private readonly AuditLogger $audit) {}
 
     public function hasSourcedInvoices(SalesOrder $order): bool
@@ -88,6 +97,9 @@ class InvoiceSettlementLedger
                 if (Decimal::compare($open, '0') <= 0) {
                     break;
                 }
+                if ($paymentId === self::$manualPaymentId) {
+                    continue;
+                }
                 $free = Decimal::subtract($row['net'], $this->sum($attr[$paymentId] ?? []));
                 $take = $this->min($open, $free);
                 if (Decimal::compare($take, '0') > 0) {
@@ -131,42 +143,15 @@ class InvoiceSettlementLedger
                 throw ValidationException::withMessages(['payment' => 'Ce règlement ne peut pas régler cette facture (statut, devise ou client).']);
             }
             $target = Decimal::add($this->attributedTo($payment, $invoice), $amount);
+            self::$manualPaymentId = (int) $payment->getKey();
+            try {
+                $this->assignOrders($actor, $orders, $payment, $invoice, $target, $reason);
+            } finally {
+                self::$manualPaymentId = null;
+            }
+            // Whatever the user did not assign is attributed exactly as before (oldest due first, `auto`).
             foreach ($orders as $order) {
-                $wanted = Decimal::subtract($target, $this->attributedTo($payment, $invoice));
-                if (Decimal::compare($wanted, '0') <= 0) {
-                    break;
-                }
                 $this->sync($order, $actor);
-                [$parts, $attr, $want, $free, $movable] = $this->assignState($order, $payment, $invoice, $wanted);
-                if ($parts === null) {
-                    continue;
-                }
-                if (Decimal::compare($movable, $want) < 0 && Decimal::compare($advance = $this->availableAdvance($payment), '0') > 0) {
-                    // The allocation recalculates the order, whose sync may settle this invoice with that money at once.
-                    app(ManageCustomerAdvanceAction::class)->allocate($actor, $payment,
-                        [['sales_order_id' => $order->getKey(), 'amount' => $this->min(Decimal::subtract($want, $movable), $advance)]]);
-                    $wanted = Decimal::subtract($target, $this->attributedTo($payment, $invoice));
-                    [$parts, $attr, $want, $free, $movable] = $this->assignState($order, $payment, $invoice, $wanted);
-                }
-                $today = BusinessTime::today($order->organization);
-                $this->periods->assertOpen($order->organization_id, $today, 'payment_date');
-                // Free money first, then the same payment's money moved off the order's other invoices (latest due first).
-                $take = $this->min($want, $free);
-                $fromOthers = Decimal::subtract($want, $take);
-                foreach (array_reverse(array_keys($parts)) as $otherId) {
-                    if (Decimal::compare($fromOthers, '0') <= 0) {
-                        break;
-                    }
-                    $move = $otherId === $invoice->getKey() ? '0.0000' : $this->min($fromOthers, $attr[$payment->getKey()][$otherId] ?? '0');
-                    if (Decimal::compare($move, '0') > 0) {
-                        $this->write($order, $payment->getKey(), $otherId, Decimal::subtract('0', $move), $today, 'release', 'Réaffectation vers '.$invoice->invoice_number, $actor);
-                        $fromOthers = Decimal::subtract($fromOthers, $move);
-                        $take = Decimal::add($take, $move);
-                    }
-                }
-                if (Decimal::compare($take, '0') > 0) {
-                    $this->write($order, $payment->getKey(), $invoice->getKey(), $take, $today, 'manual', $reason, $actor);
-                }
             }
             $left = Decimal::subtract($target, $this->attributedTo($payment, $invoice));
             if (Decimal::compare($left, '0') > 0) {
@@ -179,6 +164,48 @@ class InvoiceSettlementLedger
                 'settled' => $this->attributedTo($payment, $invoice),
             ]);
         }, 3);
+    }
+
+    /** @param  Collection<int, SalesOrder>  $orders  locked, ascending */
+    private function assignOrders(User $actor, $orders, Payment $payment, Invoice $invoice, string $target, ?string $reason): void
+    {
+        foreach ($orders as $order) {
+            $wanted = Decimal::subtract($target, $this->attributedTo($payment, $invoice));
+            if (Decimal::compare($wanted, '0') <= 0) {
+                break;
+            }
+            $this->sync($order, $actor);
+            [$parts, $attr, $want, $free, $movable] = $this->assignState($order, $payment, $invoice, $wanted);
+            if ($parts === null) {
+                continue;
+            }
+            if (Decimal::compare($movable, $want) < 0 && Decimal::compare($advance = $this->availableAdvance($payment), '0') > 0) {
+                // The allocation recalculates the order; its sync leaves this payment's money free (manual hold above).
+                app(ManageCustomerAdvanceAction::class)->allocate($actor, $payment,
+                    [['sales_order_id' => $order->getKey(), 'amount' => $this->min(Decimal::subtract($want, $movable), $advance)]]);
+                $wanted = Decimal::subtract($target, $this->attributedTo($payment, $invoice));
+                [$parts, $attr, $want, $free, $movable] = $this->assignState($order, $payment, $invoice, $wanted);
+            }
+            $today = BusinessTime::today($order->organization);
+            $this->periods->assertOpen($order->organization_id, $today, 'payment_date');
+            // Free money first, then the same payment's money moved off the order's other invoices (latest due first).
+            $take = $this->min($want, $free);
+            $fromOthers = Decimal::subtract($want, $take);
+            foreach (array_reverse(array_keys($parts)) as $otherId) {
+                if (Decimal::compare($fromOthers, '0') <= 0) {
+                    break;
+                }
+                $move = $otherId === $invoice->getKey() ? '0.0000' : $this->min($fromOthers, $attr[$payment->getKey()][$otherId] ?? '0');
+                if (Decimal::compare($move, '0') > 0) {
+                    $this->write($order, $payment->getKey(), $otherId, Decimal::subtract('0', $move), $today, 'release', 'Réaffectation vers '.$invoice->invoice_number, $actor);
+                    $fromOthers = Decimal::subtract($fromOthers, $move);
+                    $take = Decimal::add($take, $move);
+                }
+            }
+            if (Decimal::compare($take, '0') > 0) {
+                $this->write($order, $payment->getKey(), $invoice->getKey(), $take, $today, 'manual', $reason, $actor);
+            }
+        }
     }
 
     /** @return array{0: ?array, 1: array, 2: string, 3: string, 4: string} parts, attributions, wanted here, free money, movable money */

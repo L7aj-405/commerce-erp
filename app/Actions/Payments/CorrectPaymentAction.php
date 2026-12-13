@@ -66,19 +66,25 @@ class CorrectPaymentAction
         }
         $reference = trim((string) ($data['reference'] ?? '')) ?: null;
         $accountId = (int) $data['financial_account_id'];
-        // Read before the transaction so the invoice rows can be locked by key, in issuance's order.
-        $invoiceIds = Invoice::query()->where('organization_id', $payment->organization_id)
-            ->whereIn('sales_order_id', $payment->allocations()->pluck('sales_order_id'))->orderBy('id')->pluck('id');
+        // Read before the transaction (the first statement inside must be a locking read): the orders this payment is on.
+        $orderIds = PaymentAllocation::query()->where('organization_id', $payment->organization_id)
+            ->where('payment_id', $payment->getKey())->distinct()->orderBy('sales_order_id')->pluck('sales_order_id');
 
-        return DB::transaction(function () use ($actor, $payment, $data, $reason, $method, $reference, $accountId, $invoiceIds) {
-            // Locking reads first: invoices, then orders, then payment, then account.
-            if ($invoiceIds->isNotEmpty()) {
-                Invoice::query()->whereIn('id', $invoiceIds)->orderBy('id')->lockForUpdate()->get(['id']);
-            }
-            $orderIds = PaymentAllocation::query()->where('organization_id', $payment->organization_id)
-                ->where('payment_id', $payment->getKey())->orderBy('sales_order_id')->lockForUpdate()->pluck('sales_order_id');
+        return DB::transaction(function () use ($actor, $payment, $data, $reason, $method, $reference, $accountId, $orderIds) {
+            // ERP lock order (FIX-02): sales orders -> invoices (by primary key) -> allocations -> payment -> account, as invoice
+            // issuance (order -> invoice -> allocations -> payments) and payment reversal (orders -> payment) take them.
+            // The former invoices -> orders sequence deadlocked against issuance.
             $orders = SalesOrder::query()->where('organization_id', $payment->organization_id)->whereIn('id', $orderIds)
                 ->orderBy('id')->lockForUpdate()->get();
+            // Invoice creators lock the order first: with the orders held, the ids read here are complete.
+            $invoiceIds = Invoice::query()->where('organization_id', $payment->organization_id)->whereIn('sales_order_id', $orderIds)->orderBy('id')->pluck('id');
+            Invoice::query()->whereIn('id', $invoiceIds)->orderBy('id')->lockForUpdate()->get(['id']);
+            $lockedOrderIds = PaymentAllocation::query()->where('organization_id', $payment->organization_id)
+                ->where('payment_id', $payment->getKey())->orderBy('sales_order_id')->lockForUpdate()->pluck('sales_order_id')->unique()->values();
+            if ($lockedOrderIds->diff($orderIds)->isNotEmpty()) {
+                // The payment was allocated to another order meanwhile: that order is not locked, so nothing is changed.
+                throw ValidationException::withMessages(['payment' => 'Ce règlement vient d’être affecté à une autre commande : réessayez la correction.']);
+            }
             $original = Payment::query()->where('organization_id', $payment->organization_id)->where('store_id', $payment->store_id)
                 ->whereKey($payment->getKey())->lockForUpdate()->with(['allocations', 'organization', 'store', 'financialAccount'])->firstOrFail();
 
