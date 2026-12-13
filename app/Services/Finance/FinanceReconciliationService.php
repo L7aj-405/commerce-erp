@@ -71,10 +71,12 @@ class FinanceReconciliationService
             ->whereNotExists(fn ($sub) => $sub->select(DB::raw(1))->from('invoices')
                 ->whereColumn('invoices.sales_order_id', 'sales_orders.id')
                 ->where('invoices.organization_id', $organization->getKey())
-                ->whereNull('invoices.sandbox_id')
+                ->whereNull('invoices.sandbox_id')->where('invoices.scope', Invoice::SCOPE_FULL)
                 ->whereIn('invoices.status', [InvoiceStatus::Issued->value, InvoiceStatus::Superseded->value]));
+        // CP-05: an order billed by partial invoices is unbilled only for what those invoices do not claim.
         $unbilled = Decimal::normalize((string) DB::query()->fromSub($unbilledQuery->toBase(), 'u')
-            ->selectRaw('COALESCE(SUM(outstanding_raw), 0) as total')->value('total'));
+            ->leftJoinSub($this->receivables->sourcedDueByOrderQuery($organization, $asOf), 'sd', 'sd.sales_order_id', '=', 'u.id')
+            ->selectRaw('COALESCE(SUM(u.outstanding_raw - COALESCE(sd.due_amount, 0)), 0) as total')->value('total'));
 
         // FC033-D02: what an issued invoice does not cover (POS complement, revision not yet re-invoiced) is unbilled too.
         $unbilled = Decimal::add($unbilled, $this->receivables->uncoveredUnbilledAsOf($organization, $asOf, null));

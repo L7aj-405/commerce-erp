@@ -30,7 +30,7 @@ class InvoiceCoverage
     public function effectiveInvoice(SalesOrder $order): ?Invoice
     {
         return Invoice::query()->where('organization_id', $order->organization_id)->where('sales_order_id', $order->getKey())
-            ->where('status', InvoiceStatus::Issued->value)->latest('version')->with('lines:id,invoice_id,sales_order_line_id,quantity')->first();
+            ->where('scope', Invoice::SCOPE_FULL)->where('status', InvoiceStatus::Issued->value)->latest('version')->with('lines:id,invoice_id,sales_order_line_id,quantity')->first();
     }
 
     /**

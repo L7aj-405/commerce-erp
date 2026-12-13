@@ -143,6 +143,28 @@ final class CommercialPolicyResolver
         return ['allowed' => false, 'source' => self::SOURCE_PLATFORM];
     }
 
+    /**
+     * CP-04: partial invoices (selected delivered quantities / delivery notes) and consolidated invoices (several notes or
+     * orders of one customer). customer override (covers both) > organization > platform default (false: one full
+     * invoice family per order, the historical behaviour).
+     *
+     * @return array{partial: bool, consolidated: bool, source: string}
+     */
+    public function invoicingModes(Organization $organization, ?Customer $customer): array
+    {
+        $override = $customer === null ? null : DB::table('customer_financial_terms')
+            ->where('organization_id', $organization->getKey())->where('customer_id', $customer->getKey())->value('partial_invoicing');
+        $stored = (array) data_get($organization->settings, self::SETTINGS_KEY.'.invoicing_modes', []);
+        if ($override !== null) {
+            return ['partial' => (bool) $override, 'consolidated' => (bool) $override && (bool) ($stored['consolidated_invoices'] ?? true), 'source' => self::SOURCE_CUSTOMER];
+        }
+        if (array_key_exists('partial_invoices', $stored)) {
+            return ['partial' => (bool) $stored['partial_invoices'], 'consolidated' => (bool) $stored['partial_invoices'] && (bool) ($stored['consolidated_invoices'] ?? false), 'source' => self::SOURCE_ORGANIZATION];
+        }
+
+        return ['partial' => false, 'consolidated' => false, 'source' => self::SOURCE_PLATFORM];
+    }
+
     /** @return array{allowed: bool, source: string} */
     public function partialDeliveryNotesForOrder(SalesOrder $order): array
     {

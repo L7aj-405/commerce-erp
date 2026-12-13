@@ -13,6 +13,7 @@ use App\Models\SalesOrder;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Documents\InvoiceCoverage;
+use App\Services\Documents\InvoicedQuantityLedger;
 use App\Services\Documents\InvoiceEligibility;
 use App\Services\DocumentSellerProfile;
 use App\Services\DocumentSnapshotVerifier;
@@ -73,8 +74,12 @@ class CreateFullInvoiceFromSalesOrderAction
                 throw ValidationException::withMessages(['order' => $refusal]);
             }
 
+            // CP-04: an order invoiced by partial / consolidated invoices never also gets a full invoice (double billing).
+            if (app(InvoicedQuantityLedger::class)->hasActiveSourcedInvoice($order)) {
+                throw ValidationException::withMessages(['order' => 'Cette commande est facturée par factures partielles : poursuivez la facturation partielle.']);
+            }
             $activeInvoices = Invoice::query()->where('organization_id', $order->organization_id)
-                ->where('sales_order_id', $order->getKey())
+                ->where('sales_order_id', $order->getKey())->where('scope', Invoice::SCOPE_FULL)
                 ->whereIn('status', [InvoiceStatus::Draft->value, InvoiceStatus::Issued->value]);
             if ($revision) {
                 if ((clone $activeInvoices)->where('sales_order_revision_id', $revision->getKey())->exists()
@@ -86,7 +91,7 @@ class CreateFullInvoiceFromSalesOrderAction
             }
 
             $latestIssued = Invoice::query()->where('organization_id', $order->organization_id)
-                ->where('sales_order_id', $order->getKey())
+                ->where('sales_order_id', $order->getKey())->where('scope', Invoice::SCOPE_FULL)
                 ->where('status', InvoiceStatus::Issued->value)
                 ->latest('version')->lockForUpdate()->with('lines:id,invoice_id,sales_order_line_id,quantity')->first();
             $previousInvoice = $revision ? $latestIssued : null;

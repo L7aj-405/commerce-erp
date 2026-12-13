@@ -3,16 +3,22 @@
 namespace Tests\Support;
 
 use App\Actions\Documents\CreateFullDeliveryNoteFromSalesOrderAction;
+use App\Actions\Documents\CreateSourcedInvoiceAction;
 use App\Actions\Documents\IssueDeliveryNoteAction;
+use App\Actions\Documents\IssueInvoiceAction;
+use App\Actions\Finance\Customers\RecordCustomerSettlementAction;
 use App\Actions\Fulfillment\HandFulfillmentToCarrierAction;
 use App\Actions\Fulfillment\MarkFulfillmentDeliveredAction;
 use App\Actions\Sales\ConfirmSalesOrderAction;
 use App\Models\Customer;
 use App\Models\DeliveryNote;
+use App\Models\FinancialAccount;
 use App\Models\Fulfillment;
 use App\Models\InventoryBalance;
+use App\Models\Invoice;
 use App\Models\Organization;
 use App\Models\OrganizationContact;
+use App\Models\Payment;
 use App\Models\ProductVariant;
 use App\Models\SalesOrder;
 use App\Models\Store;
@@ -20,6 +26,7 @@ use App\Models\User;
 use App\Models\Warehouse;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * CP-03..CP-06 shared fixture: a professional customer ordering 10 units at 1 000 MAD (no tax), partial deliveries and
@@ -65,6 +72,35 @@ abstract class CommercialFlowTestCase extends DocumentTestCase
             ['organization_id' => $this->organization->id, 'customer_id' => $this->customer->id],
             ['partial_delivery_notes' => $allowed, 'created_at' => now(), 'updated_at' => now()],
         );
+    }
+
+    protected ?FinancialAccount $account = null;
+
+    /** A customer receipt through the real settlement action; no allocation = an advance. */
+    protected function receipt(string $amount, array $allocations = [], string $method = 'bank_transfer'): Payment
+    {
+        $this->account ??= $this->createFinancialAccount($this->organization, ['type' => 'bank', 'accepted_methods' => ['cash', 'bank_transfer', 'card', 'cheque']]);
+
+        return app(RecordCustomerSettlementAction::class)->execute($this->owner, $this->customer, [
+            'financial_account_id' => $this->account->id, 'method' => $method, 'amount' => $amount, 'payment_date' => now()->toDateString(),
+            'allocations' => array_map(fn ($r) => ['sales_order_id' => $r[0]->id, 'amount' => $r[1]], $allocations),
+        ], (string) Str::uuid());
+    }
+
+    protected function enablePartialInvoicing(bool $allowed = true): void
+    {
+        DB::table('customer_financial_terms')->updateOrInsert(
+            ['organization_id' => $this->organization->id, 'customer_id' => $this->customer->id],
+            ['partial_invoicing' => $allowed, 'updated_at' => now()],
+        );
+    }
+
+    /** @param array<string, mixed> $data */
+    protected function sourcedInvoice(array $data, bool $issue = true): Invoice
+    {
+        $invoice = app(CreateSourcedInvoiceAction::class)->execute($this->owner, ['invoice_date' => '2026-10-29', ...$data]);
+
+        return $issue ? app(IssueInvoiceAction::class)->execute($this->owner, $invoice)->fresh(['lines', 'sources']) : $invoice;
     }
 
     protected function order(string $quantity = '10', ?Customer $customer = null): SalesOrder

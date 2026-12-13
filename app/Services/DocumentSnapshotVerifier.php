@@ -7,6 +7,7 @@ use App\Enums\SalesOrderDiscountType;
 use App\Models\CustomerReturnLine;
 use App\Models\DeliveryNote;
 use App\Models\Invoice;
+use App\Models\SalesOrderLine;
 use App\Services\Documents\InvoiceCoverage;
 use App\Support\Decimal;
 use Illuminate\Validation\ValidationException;
@@ -27,6 +28,13 @@ class DocumentSnapshotVerifier
             }
         } elseif ($invoice->version !== 1) {
             $this->invalid('The first Invoice in a family must be Version 1.');
+        }
+
+        // CP-04: a partial / consolidated invoice is verified against its sources, never against "the whole order".
+        if ($invoice->isSourced()) {
+            $this->verifySourcedInvoice($invoice);
+
+            return;
         }
 
         // A post-issue correction Draft/Invoice may intentionally differ from the
@@ -173,6 +181,69 @@ class DocumentSnapshotVerifier
         foreach ($totals as $field => $value) {
             if (Decimal::compare($invoice->{$field}, $value) !== 0) {
                 $this->invalid("Correction Invoice {$field} does not reconcile with its own line snapshots.");
+            }
+        }
+    }
+
+    /**
+     * CP-04: every line is backed by sources whose quantities and amounts add up to it exactly; each source belongs to
+     * its order (same tenant, currency and customer); line snapshots equal the order line; header = Σ lines.
+     */
+    public function verifySourcedInvoice(Invoice $invoice): void
+    {
+        $invoice->loadMissing(['lines', 'sources']);
+        if ($invoice->lines->isEmpty()) {
+            $this->invalid('A partial invoice must bill at least one line.');
+        }
+        $orderLines = SalesOrderLine::query()->where('organization_id', $invoice->organization_id)
+            ->whereIn('id', $invoice->sources->pluck('sales_order_line_id'))->with('salesOrder:id,organization_id,customer_id,currency_code,store_id')->get()->keyBy('id');
+        $totals = ['subtotal_excl_tax' => '0.0000', 'discount_total' => '0.0000', 'tax_total' => '0.0000', 'total_incl_tax' => '0.0000'];
+        foreach ($invoice->lines as $line) {
+            $sources = $invoice->sources->where('invoice_line_id', $line->getKey());
+            $source = $orderLines->get($line->sales_order_line_id);
+            if ($sources->isEmpty() || ! $source || $sources->contains(fn ($s) => (int) $s->sales_order_line_id !== (int) $line->sales_order_line_id
+                || (int) $s->sales_order_id !== (int) $source->sales_order_id)) {
+                $this->invalid('An Invoice line is not linked to its authoritative Sales Order line.');
+            }
+            $order = $source->salesOrder;
+            if ((int) $order->organization_id !== (int) $invoice->organization_id || $order->currency_code !== $invoice->currency_code
+                || (int) $order->customer_id !== (int) $invoice->customer_id || (int) $order->store_id !== (int) $invoice->store_id) {
+                $this->invalid('A partial invoice source belongs to another customer, currency or store.');
+            }
+            foreach (['product_name', 'variant_name', 'sku', 'reference', 'unit_label', 'tax_name'] as $field) {
+                if ($line->{$field} !== $source->{$field}) {
+                    $this->invalid("Invoice line {$field} differs from the Sales Order snapshot.");
+                }
+            }
+            foreach (['unit_price_excl_tax', 'unit_price_incl_tax', 'tax_rate'] as $field) {
+                if (Decimal::compare($line->{$field}, $source->{$field}) !== 0) {
+                    $this->invalid("Invoice line {$field} differs from the Sales Order snapshot.");
+                }
+            }
+            if (Decimal::compare($line->quantity, '0') <= 0 || Decimal::compare($line->quantity, $source->quantity) > 0) {
+                $this->invalid('A partial invoice line quantity is outside its order line.');
+            }
+            foreach (['quantity', 'subtotal_excl_tax', 'discount_amount', 'taxable_amount', 'tax_amount', 'total_incl_tax'] as $field) {
+                $sum = $sources->reduce(fn (string $carry, $s) => Decimal::add($carry, (string) $s->{$field}), '0.0000');
+                if (Decimal::compare($sum, $line->{$field}) !== 0) {
+                    $this->invalid("Invoice line {$field} does not reconcile with its sources.");
+                }
+            }
+            if (Decimal::compare(Decimal::subtract($line->subtotal_excl_tax, $line->discount_amount), $line->taxable_amount) !== 0
+                || Decimal::compare(Decimal::add($line->taxable_amount, $line->tax_amount), $line->total_incl_tax) !== 0) {
+                $this->invalid('A partial invoice line is arithmetically inconsistent.');
+            }
+            $totals['subtotal_excl_tax'] = Decimal::add($totals['subtotal_excl_tax'], $line->subtotal_excl_tax);
+            $totals['discount_total'] = Decimal::add($totals['discount_total'], $line->discount_amount);
+            $totals['tax_total'] = Decimal::add($totals['tax_total'], $line->tax_amount);
+            $totals['total_incl_tax'] = Decimal::add($totals['total_incl_tax'], $line->total_incl_tax);
+        }
+        if ($invoice->sources->pluck('invoice_line_id')->diff($invoice->lines->pluck('id'))->isNotEmpty()) {
+            $this->invalid('A partial invoice source points to a line of another invoice.');
+        }
+        foreach ($totals as $field => $value) {
+            if (Decimal::compare($invoice->{$field}, $value) !== 0) {
+                $this->invalid("Invoice {$field} does not reconcile with its immutable line snapshots.");
             }
         }
     }
