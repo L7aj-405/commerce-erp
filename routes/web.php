@@ -332,6 +332,7 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
     Route::get('/settings/commercial-policies', [CommercialPolicyController::class, 'show'])->name('settings.commercial-policies.show');
     Route::put('/settings/commercial-policies/invoicing', [CommercialPolicyController::class, 'updateInvoicing'])->middleware('throttle:20,1')->name('settings.commercial-policies.invoicing');
     Route::put('/settings/commercial-policies/terms', [CommercialPolicyController::class, 'updateTerms'])->middleware('throttle:20,1')->name('settings.commercial-policies.terms');
+    Route::put('/settings/commercial-policies/section/{section}', [CommercialPolicyController::class, 'updateSection'])->whereIn('section', ['delivery', 'invoicing_modes', 'settlement', 'returns'])->middleware('throttle:20,1')->name('settings.commercial-policies.section');
     Route::get('/return-policy', [ReturnPolicyController::class, 'edit'])->name('return-policy.edit');
     Route::put('/return-policy', [ReturnPolicyController::class, 'update'])->name('return-policy.update');
     Route::get('/organization-backups', [OrganizationBackupController::class, 'index'])->name('organization-backups.index');

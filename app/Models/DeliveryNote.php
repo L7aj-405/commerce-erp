@@ -14,6 +14,11 @@ class DeliveryNote extends Model
     use ScopesToActiveStore;
     use ScopesToSandbox;
 
+    /** CP-03: every historical note is 'full'; a 'partial' note documents selected quantities of the order. */
+    public const SCOPE_FULL = 'full';
+
+    public const SCOPE_PARTIAL = 'partial';
+
     protected $guarded = ['*'];
 
     public function sandboxLinks(): array

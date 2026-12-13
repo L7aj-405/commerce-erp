@@ -123,6 +123,35 @@ final class CommercialPolicyResolver
     }
 
     /**
+     * CP-03: may this customer receive partial / multiple delivery notes? customer override > organization > platform
+     * default (false = one full delivery note per order, the historical behaviour).
+     *
+     * @return array{allowed: bool, source: string}
+     */
+    public function partialDeliveryNotes(Organization $organization, ?Customer $customer): array
+    {
+        $terms = $customer === null ? null : DB::table('customer_financial_terms')
+            ->where('organization_id', $organization->getKey())->where('customer_id', $customer->getKey())->value('partial_delivery_notes');
+        if ($terms !== null) {
+            return ['allowed' => (bool) $terms, 'source' => self::SOURCE_CUSTOMER];
+        }
+        $stored = data_get($organization->settings, self::SETTINGS_KEY.'.delivery.partial_delivery_notes');
+        if (is_bool($stored)) {
+            return ['allowed' => $stored, 'source' => self::SOURCE_ORGANIZATION];
+        }
+
+        return ['allowed' => false, 'source' => self::SOURCE_PLATFORM];
+    }
+
+    /** @return array{allowed: bool, source: string} */
+    public function partialDeliveryNotesForOrder(SalesOrder $order): array
+    {
+        $customer = $order->customer_id === null ? null : ($order->relationLoaded('customer') ? $order->customer : $order->customer()->first());
+
+        return $this->partialDeliveryNotes($order->organization, $customer);
+    }
+
+    /**
      * Why the order cannot be invoiced yet, or null. Timing applies when drafting AND issuing; the payment requirement
      * applies when issuing (drafting an unpaid invoice was always allowed and stays so). Only POSTED payment allocations
      * count as received (SalesOrderPaymentCalculator): pending cheques, effets, promises and expected collections never do.

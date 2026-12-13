@@ -41,6 +41,8 @@ class SaveCustomerFinancialTermsAction
             'invoicing_policy' => CustomerInvoicingPolicy::tryFrom((string) ($data['invoicing_policy'] ?? ''))?->value,
             // CP-02: NULL = inherit the organization default (never "on confirmation" by accident).
             'invoice_timing' => InvoiceTiming::tryFrom((string) ($data['invoice_timing'] ?? ''))?->value,
+            // CP-03: NULL = inherit the organization policy for partial / multiple delivery notes.
+            'partial_delivery_notes' => isset($data['partial_delivery_notes']) && $data['partial_delivery_notes'] !== '' ? (bool) $data['partial_delivery_notes'] : null,
             'financial_status' => in_array($data['financial_status'] ?? 'normal', self::STATUSES, true) ? ($data['financial_status'] ?? 'normal') : 'normal',
         ];
         DB::transaction(function () use ($actor, $customer, $row) {

@@ -37,6 +37,8 @@ import {
     paymentStatusLabel,
     paymentStatusTone,
 } from '@/utils/labels';
+import DeliveryQuantities from '@/components/documents/DeliveryQuantities';
+import type { DeliveryQuantityRow } from '@/components/documents/DeliveryQuantities';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import type { SharedPageProps } from '@/types/app';
 import type { FormEvent, ReactNode } from 'react';
@@ -255,7 +257,12 @@ type Props = {
     payments: Payment[];
     refunds: Refund[];
     financialAccounts: Account[];
-    documents: { invoices: InvoiceDoc[]; deliveryNotes: { id: number; delivery_note_number: string | null; delivery_date: string; status: string }[] };
+    documents: {
+        invoices: InvoiceDoc[];
+        deliveryNotes: { id: number; delivery_note_number: string | null; delivery_date: string; status: string; scope?: string }[];
+        deliveryQuantities?: DeliveryQuantityRow[];
+        partialDeliveryNotes?: boolean;
+    };
     awaitingReplenishment: boolean;
     /** POS orders only: delivery method, fulfillment origin and customer reservations per warehouse. */
     fulfillmentRouting: FulfillmentRouting | null;
@@ -547,7 +554,11 @@ export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, line
     const activeDeliveryNote = documents.deliveryNotes.find((n) => n.status !== 'cancelled') ?? null;
     // Test Mode (Phase 3): a Test draft order produces non-official Test documents.
     const documentableStatus = order.status === 'confirmed' || (order.sandbox_id != null && order.status === 'draft');
-    const canCreateDeliveryNoteForOrder = documentableStatus && order.fulfillment_status === 'unfulfilled' && !activeDeliveryNote && can.createDeliveryNote;
+    // CP-03: with partial delivery notes allowed, another note can be created while quantities remain undocumented.
+    const undocumentedRemains = (documents.deliveryQuantities ?? []).some((row) => Number(row.remaining) > 0);
+    const canCreateDeliveryNoteForOrder = documents.partialDeliveryNotes
+        ? documentableStatus && order.fulfillment_status !== 'cancelled' && undocumentedRemains && can.createDeliveryNote
+        : documentableStatus && order.fulfillment_status === 'unfulfilled' && !activeDeliveryNote && can.createDeliveryNote;
     const isCompany = (order.customer?.type ?? 'individual') === 'company' || !!order.customer_company;
     const net = (Number(order.subtotal_excl_tax) - Number(order.discount_total)).toFixed(4);
     const hasDiscount = Number(order.discount_total) > 0;
@@ -1544,6 +1555,9 @@ export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, line
                         ))}
                         {documents.deliveryNotes.length === 0 && <li className="text-ink-muted">{t('orders.show.noDeliveryNote')}</li>}
                     </ul>
+                    {documents.partialDeliveryNotes && documents.deliveryQuantities && documents.deliveryQuantities.length > 0 && (
+                        <div className="mt-4"><DeliveryQuantities rows={documents.deliveryQuantities} /></div>
+                    )}
                 </section>
             )}
 

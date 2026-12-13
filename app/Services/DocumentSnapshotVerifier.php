@@ -181,14 +181,21 @@ class DocumentSnapshotVerifier
     {
         $note->loadMissing(['lines', 'salesOrder.lines']);
         $sourceLines = $note->salesOrder->lines->keyBy('id');
-        if ($note->lines->count() !== $sourceLines->count()) {
+        $partial = $note->scope === DeliveryNote::SCOPE_PARTIAL;
+        // A full note states every order line; a partial note (CP-03) states a subset, each with 0 < quantity <= ordered.
+        if (! $partial && $note->lines->count() !== $sourceLines->count()) {
             $this->invalid('Delivery Note lines no longer represent the complete fulfilled Order.');
+        }
+        if ($partial && ($note->lines->isEmpty() || $note->lines->pluck('sales_order_line_id')->duplicates()->isNotEmpty())) {
+            $this->invalid('A partial Delivery Note must state each order line at most once.');
         }
         foreach ($note->lines as $line) {
             $source = $sourceLines->get($line->sales_order_line_id);
+            $quantityMismatch = $partial
+                ? (Decimal::compare($line->quantity, '0') <= 0 || Decimal::compare($line->quantity, $source?->quantity ?? '0') > 0)
+                : ($source !== null && Decimal::compare($line->quantity, $source->quantity) !== 0);
             if (! $source || $line->line_type !== $source->line_type || $line->product_variant_id !== $source->product_variant_id
-                || $line->position !== $source->position || $line->description !== $source->product_name
-                || Decimal::compare($line->quantity, $source->quantity) !== 0) {
+                || $line->position !== $source->position || $line->description !== $source->product_name || $quantityMismatch) {
                 $this->invalid('A Delivery Note line exceeds or differs from the fulfilled Sales Order snapshot.');
             }
             foreach (['product_name', 'variant_name', 'sku', 'reference', 'unit_label'] as $field) {

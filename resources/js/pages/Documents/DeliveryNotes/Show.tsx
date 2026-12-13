@@ -8,11 +8,13 @@ import { useI18n } from '@/i18n';
 import SalesLayout from '@/layouts/SalesLayout';
 import { formatDate, formatDateTime } from '@/utils/format';
 import { deliveryNoteStatusTone } from '@/utils/labels';
+import DeliveryQuantities from '@/components/documents/DeliveryQuantities';
+import type { DeliveryQuantityRow } from '@/components/documents/DeliveryQuantities';
 import { Head, Link, useForm } from '@inertiajs/react';
 import type { FormEvent, ReactNode } from 'react';
 import { useState } from 'react';
 
-type Line = { id: number; description: string; product_name: string | null; variant_name: string | null; sku: string | null; reference: string | null; unit_label: string | null; quantity: string };
+type Line = { id: number; sales_order_line_id: number; description: string; product_name: string | null; variant_name: string | null; sku: string | null; reference: string | null; unit_label: string | null; quantity: string };
 type Note = {
     sandbox_id?: number | null;
     id: number;
@@ -31,7 +33,13 @@ type Note = {
     lines: Line[];
     issued_by: { name: string } | null;
 };
-type Props = { deliveryNote: Note; can: { updateDraft: boolean; issue: boolean; backdate: boolean; email: boolean; configureMail: boolean }; mailConfigured: boolean };
+type Props = {
+    deliveryNote: Note;
+    can: { updateDraft: boolean; issue: boolean; backdate: boolean; email: boolean; configureMail: boolean };
+    mailConfigured: boolean;
+    quantities: DeliveryQuantityRow[];
+    partialPolicy: { allowed: boolean; source: string };
+};
 
 const docLink =
     'inline-flex min-h-10 items-center justify-center gap-2 rounded-field border border-line-strong bg-surface px-4 text-sm font-semibold text-ink shadow-xs transition-soft hover:bg-sage';
@@ -45,7 +53,7 @@ function Detail({ term, children }: { term: string; children: ReactNode }) {
     );
 }
 
-export default function DeliveryNoteShow({ deliveryNote: note, can, mailConfigured }: Props) {
+export default function DeliveryNoteShow({ deliveryNote: note, can, mailConfigured, quantities, partialPolicy }: Props) {
     const { t } = useI18n();
     const statusLabel: Record<string, string> = { draft: t('deliveryNotes.draft'), issued: t('deliveryNotes.issued'), cancelled: t('deliveryNotes.cancelled') };
     const form = useForm({
@@ -205,6 +213,13 @@ export default function DeliveryNoteShow({ deliveryNote: note, can, mailConfigur
                             </table>
                         </div>
                     </section>
+
+                    <DeliveryQuantities
+                        rows={quantities}
+                        draft={isDraft && can.updateDraft && partialPolicy.allowed
+                            ? { id: note.id, deliveryDate: form.data.delivery_date, quantities: Object.fromEntries(note.lines.map((l) => [l.sales_order_line_id, String(Number(l.quantity))])) }
+                            : null}
+                    />
 
                     {isDraft && can.updateDraft && (
                         <form onSubmit={update} className="surface-card grid gap-4 p-5 md:grid-cols-2">

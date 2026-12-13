@@ -74,6 +74,13 @@ class CommercialPolicyController extends Controller
         return back()->with('success', 'Conditions de facturation enregistrées. Elles s’appliquent aux prochaines factures ; les factures émises ne changent pas.');
     }
 
+    public function updateSection(Request $request, string $section, ActiveTenantContext $context, UpdateCommercialPoliciesAction $action): RedirectResponse
+    {
+        $action->executeSection($request->user(), $context->organizationOrFail(), $section, $request->except(['_token', '_method']));
+
+        return back()->with('success', 'Paramètres enregistrés. Ils s’appliquent aux prochains documents ; les documents émis ne changent pas.');
+    }
+
     public function updateTerms(Request $request, ActiveTenantContext $context, UpdateOrganizationPoliciesAction $action): RedirectResponse
     {
         $data = $request->validate(['sales_order_payment_term_days' => ['present', 'nullable'], 'invoice_payment_term_days' => ['present', 'nullable'], 'reason' => ['required', 'string']]);

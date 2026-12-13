@@ -25,6 +25,11 @@ class UpdateCommercialPoliciesAction
 
     public const PERMISSION = 'settings.billing.manage';
 
+    /** Validation of each additional section; only implemented and tested behaviours appear here. */
+    public const SECTIONS = [
+        'delivery' => ['partial_delivery_notes' => ['nullable', 'boolean']],
+    ];
+
     public function __construct(private readonly AuditLogger $audit) {}
 
     /** @param array<string, mixed> $data keys: individual, company, deposit_percent, timing, reason */
@@ -66,5 +71,45 @@ class UpdateCommercialPoliciesAction
             $this->audit->record(self::EVENT, $actor, $organization, auditable: $organization,
                 oldValues: ['invoicing' => $old], newValues: ['invoicing' => $new, 'reason' => $valid['reason']]);
         });
+    }
+
+    /**
+     * CP-03..: other policy sections (delivery, invoicing modes, settlement, returns). Each key is validated by its own
+     * rule; null resets to the platform default. One audited revision per call.
+     *
+     * @param  array<string, mixed>  $data  section values + reason
+     */
+    public function executeSection(User $actor, Organization $organization, string $section, array $data): void
+    {
+        abort_if(app(SandboxContext::class)->isRestricted(), 404);
+        abort_unless((int) $actor->active_organization_id === (int) $organization->getKey() && $organization->status === 'active'
+            && $actor->hasPermission($organization, self::PERMISSION), 403);
+        $rules = self::SECTIONS[$section] ?? abort(404);
+        $valid = Validator::make($data, $rules + ['reason' => ['required', 'string', 'min:5', 'max:500']])->validate();
+        $new = array_filter(array_intersect_key($valid, $rules), fn ($v) => $v !== null);
+        $new = array_map(fn ($v) => is_string($v) && in_array($v, ['0', '1'], true) ? $v === '1' : $v, $new);
+        if (($message = $this->incompatibility($section, $new, $organization)) !== null) {
+            throw ValidationException::withMessages([$section => $message]);
+        }
+
+        DB::transaction(function () use ($actor, $organization, $section, $new, $valid) {
+            $organization = Organization::query()->whereKey($organization->getKey())->lockForUpdate()->firstOrFail();
+            $settings = $organization->settings ?? [];
+            $old = (array) data_get($settings, CommercialPolicyResolver::SETTINGS_KEY.'.'.$section, []);
+            if ($old == $new) {
+                throw ValidationException::withMessages(['reason' => 'Aucune modification à enregistrer.']);
+            }
+            $settings[CommercialPolicyResolver::SETTINGS_KEY][$section] = $new;
+            $organization->settings = $settings;
+            $organization->save();
+            $this->audit->record(self::EVENT, $actor, $organization, auditable: $organization,
+                oldValues: [$section => $old], newValues: [$section => $new, 'reason' => $valid['reason']]);
+        });
+    }
+
+    /** Incompatible combinations, refused before saving. */
+    private function incompatibility(string $section, array $new, Organization $organization): ?string
+    {
+        return null;
     }
 }

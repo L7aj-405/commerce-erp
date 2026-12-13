@@ -33,9 +33,11 @@ use App\Models\SalesOrderInventoryAllocation;
 use App\Models\Supplier;
 use App\Models\Warehouse;
 use App\Services\ActiveTenantContext;
+use App\Services\Documents\DeliveryQuantityLedger;
 use App\Services\Documents\InvoiceCoverage;
 use App\Services\Documents\InvoiceEligibility;
 use App\Services\Fulfillment\FulfillmentQuery;
+use App\Services\Policies\CommercialPolicyResolver;
 use App\Services\Pos\PosDraftLifecycle;
 use App\Services\Pos\PosOrderCompletionEligibility;
 use App\Services\PosStockAllocator;
@@ -346,7 +348,10 @@ class SalesOrderController extends Controller
                 : [],
             'documents' => [
                 'invoices' => $invoices,
-                'deliveryNotes' => $order->deliveryNotes()->latest('id')->get(['id', 'delivery_note_number', 'delivery_date', 'status']),
+                'deliveryNotes' => $order->deliveryNotes()->latest('id')->get(['id', 'delivery_note_number', 'delivery_date', 'status', 'scope']),
+                // CP-03: per-line documented / remaining quantities and whether partial notes are allowed.
+                'deliveryQuantities' => app(DeliveryQuantityLedger::class)->rows($order),
+                'partialDeliveryNotes' => app(CommercialPolicyResolver::class)->partialDeliveryNotesForOrder($order)['allowed'],
             ],
             'activeCorrection' => $activeCorrection,
             'pendingReplacementInvoice' => $pendingReplacementInvoice,

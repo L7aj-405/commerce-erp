@@ -175,7 +175,10 @@ class CustomerAccountsController extends Controller
                 'commercialConditions' => (function () use ($organization, $customer) {
                     $p = app(CommercialPolicyResolver::class)->invoicing($organization, $customer);
 
-                    return ['requirement' => $p['requirement']->value, 'requirement_source' => $p['requirement_source'], 'deposit_percent' => $p['deposit_percent'],
+                    $d = app(CommercialPolicyResolver::class)->partialDeliveryNotes($organization, $customer);
+
+                    return ['partial_delivery_notes' => $d['allowed'], 'partial_delivery_source' => $d['source'],
+                        'requirement' => $p['requirement']->value, 'requirement_source' => $p['requirement_source'], 'deposit_percent' => $p['deposit_percent'],
                         'deposit_source' => $p['deposit_source'], 'timing' => $p['timing']->value, 'timing_source' => $p['timing_source']];
                 })(),
             ];
@@ -240,7 +243,8 @@ class CustomerAccountsController extends Controller
             'min_deposit_percent' => ['nullable', 'numeric', 'min:0', 'max:100'], 'overdue_tolerance_days' => ['nullable', 'integer', 'min:0', 'max:365'],
             'policy' => ['required', Rule::in(SaveCustomerFinancialTermsAction::POLICIES)], 'financial_status' => ['required', Rule::in(SaveCustomerFinancialTermsAction::STATUSES)],
             'invoicing_policy' => ['nullable', Rule::in(array_column(CustomerInvoicingPolicy::cases(), 'value'))],
-            'invoice_timing' => ['nullable', Rule::in(array_column(InvoiceTiming::cases(), 'value'))]]);
+            'invoice_timing' => ['nullable', Rule::in(array_column(InvoiceTiming::cases(), 'value'))],
+            'partial_delivery_notes' => ['nullable', 'boolean']]);
         $action->execute($request->user(), $customer, $data);
 
         return back()->with('success', 'Conditions financières enregistrées.');
