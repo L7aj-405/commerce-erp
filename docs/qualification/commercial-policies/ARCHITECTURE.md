@@ -47,7 +47,9 @@ Tenant scoping: active organization only, `SandboxContext` restricted → 404.
 Full invoices are unchanged and keep the order-level payment view. Partial and consolidated invoices are read from
 their own settlements everywhere (invoice page, register, exports, attention signals, receivables), so a consolidated
 invoice is never counted on top of its orders' remainders.
-Locking: sourced issuance locks the orders and lines **before** the first read; `assign` locks the payment first and reads
+Lock order (one for the whole ERP): sales orders (ascending id) → customer credit terms → invoices (by primary key) → payment
+allocations → payments / refunds → number family / settlements; the first statement of a transaction is a locking read.
+Sourced issuance locks the orders and lines **before** the first read; `assign` locks the payment first and reads
 immutable order ids before the transaction (MySQL REPEATABLE READ snapshots are fixed by the first plain read).
 
 ## Non-retroactivity
