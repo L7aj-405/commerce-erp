@@ -6,6 +6,7 @@ import type { BadgeTone } from "@/utils/labels";
 import { useState } from "react";
 import SalesLayout from "@/layouts/SalesLayout";
 import { useI18n } from "@/i18n";
+import type { TranslationKey } from "@/i18n/translations";
 import { formatDate, formatMoney, formatQuantity } from "@/utils/format";
 import { Head, Link, useForm } from "@inertiajs/react";
 import { newOperationId } from '@/utils/uuid';
@@ -29,7 +30,35 @@ type Props = {
     refundSummary: { refunded: string; remaining: string; eligible: string } | null;
     payments: PaymentOption[];
     can: { receive: boolean; cancel: boolean; refund: boolean; processFinancials: boolean; viewOrder: boolean };
+    conditions?: Record<number, { disposition: string | null; held: string; condition: string | null; invoice_number: string | null }>;
+    canInspect?: boolean;
 };
+
+/** CP-06: inspection of held units (quarantine: release and/or write off; damaged: write off only). */
+function InspectForm({ returnId, lineId, held, condition }: { returnId: number; lineId: number; held: string; condition: string | null }) {
+    const { t } = useI18n();
+    const form = useForm({ release: condition === "damaged" ? "0" : held, reason: "" });
+    return (
+        <form
+            className="mt-2 flex flex-wrap items-end gap-2"
+            onSubmit={(e) => { e.preventDefault(); form.post(`/sales/returns/${returnId}/lines/${lineId}/inspect`, { preserveScroll: true }); }}
+            aria-label={t("cp6.inspect.title")}
+        >
+            {condition !== "damaged" && (
+                <label className="text-[13px]">
+                    {t("cp6.inspect.release")}
+                    <input className="control-input ms-2 h-9 w-24" inputMode="decimal" dir="ltr" value={form.data.release} onChange={(e) => form.setData("release", e.target.value)} />
+                </label>
+            )}
+            <label className="text-[13px]">
+                {t("cp6.inspect.reason")}
+                <input className="control-input ms-2 h-9 w-56" value={form.data.reason} onChange={(e) => form.setData("reason", e.target.value)} required />
+            </label>
+            <Button type="submit" size="sm" variant="outline" disabled={form.processing}>{condition === "damaged" ? t("cp6.inspect.writeOff") : t("cp6.inspect.submit")}</Button>
+            {(form.errors.release || form.errors.reason) && <p role="alert" className="w-full text-[13px] text-danger">{form.errors.release ?? form.errors.reason}</p>}
+        </form>
+    );
+}
 
 export default function ReturnShow({
     customerReturn: item,
@@ -39,6 +68,8 @@ export default function ReturnShow({
     refundSummary,
     payments,
     can,
+    conditions = {},
+    canInspect = false,
 }: Props) {
     const { t } = useI18n();
     const cancel = useForm({ reason: "" });
@@ -150,7 +181,7 @@ export default function ReturnShow({
                     {item.lines.map((line: any) => (
                         <div
                             key={line.id}
-                            className="mt-2 flex justify-between border-t border-line pt-2 text-sm"
+                            className="mt-2 flex flex-wrap justify-between border-t border-line pt-2 text-sm"
                         >
                             <span>
                                 {line.reference || line.sku} ·{" "}
@@ -163,6 +194,18 @@ export default function ReturnShow({
                                 {formatQuantity(line.quantity)}
                                 {showAmounts && <> · {formatMoney(line.total_incl_tax, item.currency_code)}</>}
                             </span>
+                            {(conditions[line.id]?.disposition || conditions[line.id]?.invoice_number || Number(conditions[line.id]?.held) > 0) && (
+                                <div className="w-full text-[13px] text-ink-muted">
+                                    {conditions[line.id]?.disposition && <span>{t(`cp6.disposition.${conditions[line.id]!.disposition}` as TranslationKey)}</span>}
+                                    {conditions[line.id]?.invoice_number && <span> · {t("cp6.creditedOn")} {conditions[line.id]!.invoice_number}</span>}
+                                    {Number(conditions[line.id]?.held) > 0 && (
+                                        <span> · {t("cp6.held")} : {formatQuantity(conditions[line.id]!.held)} ({t(`cp6.disposition.${conditions[line.id]!.condition}` as TranslationKey)})</span>
+                                    )}
+                                    {canInspect && Number(conditions[line.id]?.held) > 0 && (
+                                        <InspectForm returnId={item.id} lineId={line.id} held={conditions[line.id]!.held} condition={conditions[line.id]!.condition} />
+                                    )}
+                                </div>
+                            )}
                         </div>
                     ))}
                 </section>

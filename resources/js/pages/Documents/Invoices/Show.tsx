@@ -6,6 +6,8 @@ import CustomerIdentificationNotice from '@/components/customers/CustomerIdentif
 import type { CustomerAssignment } from '@/components/customers/assignment';
 import { Button, ButtonLink } from '@/components/ui/Button';
 import SendDocumentEmailModal from '@/components/documents/SendDocumentEmailModal';
+import SourcedInvoiceSettlement from '@/components/documents/SourcedInvoiceSettlement';
+import type { SourcedInvoiceInfo } from '@/components/documents/SourcedInvoiceSettlement';
 import StampDocumentAction from '@/components/documents/StampDocumentAction';
 import ActivityTimeline from '@/components/timeline/ActivityTimeline';
 import { useI18n } from '@/i18n';
@@ -129,6 +131,7 @@ type Props = {
     currentVersion: HistoryEntry | null;
     orderExpandedAfterInvoice: boolean;
     relatedOrderPaymentSummary: { paid: string; collected: string; refunded: string; net: string; remaining: string; status: string };
+    sourced?: SourcedInvoiceInfo | null;
     issueBlockedReason: string | null;
     issuePolicyBlock: string | null;
     creditNotes: { id: number; credit_note_number: string; credit_note_date: string; total_incl_tax: string }[];
@@ -165,6 +168,7 @@ export default function InvoiceShow({
     currentVersion,
     orderExpandedAfterInvoice,
     relatedOrderPaymentSummary,
+    sourced = null,
     issueBlockedReason,
     issuePolicyBlock,
     creditNotes,
@@ -442,6 +446,7 @@ export default function InvoiceShow({
                             </p>
                         )}
                     </section>
+                    {sourced && <SourcedInvoiceSettlement invoiceId={invoice.id} currency={currency} info={sourced} />}
 
                     <section className="surface-card p-4 text-sm">
                         <p className="font-medium text-ink">{t('invoices.financialPosition')} <span className="ms-1 rounded-full bg-raised px-2 py-0.5 text-[11px] font-normal text-ink-muted">{t('ux21.doc.operational')}</span></p>

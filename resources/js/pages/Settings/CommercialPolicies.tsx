@@ -16,6 +16,8 @@ type Props = {
         invoicing: { individual: Effective<string>; company: Effective<string>; deposit_percent: Effective<string>; timing: Effective<string> };
         payment_terms: { sales_order_days: Effective<number>; invoice_days: Effective<number> };
         credit: { enforcement: 'off' | 'warn' | 'block'; deduct_advances: boolean };
+        delivery: { partial_delivery_notes: Effective<boolean> };
+        invoicing_modes: { partial_invoices: Effective<boolean>; consolidated_invoices: Effective<boolean> };
     };
     stored: { individual: string | null; company: string | null; deposit_percent: string | null; timing: string | null };
     options: { requirements: Option[]; timings: Option[] };
@@ -27,6 +29,46 @@ type Props = {
 
 const SECTIONS = ['general', 'invoicing', 'delivery', 'payments', 'returns', 'pricing', 'customers', 'history'] as const;
 type Section = (typeof SECTIONS)[number];
+
+type SectionField = { key: string; label: string; help: string; effective: Effective<boolean> };
+
+/** CP-03..CP-06 organization switches: tri-state (inherit platform default / allow / refuse), audited with a reason. */
+function SectionForm({ section, fields, canEdit }: { section: 'delivery' | 'invoicing_modes'; fields: SectionField[]; canEdit: boolean }) {
+    const { t } = useI18n();
+    const errors = usePage<{ errors?: Record<string, string> }>().props.errors ?? {};
+    const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(fields.map((f) => [f.key, f.effective.source === 'platform' ? '' : f.effective.value ? '1' : '0'])));
+    const [reason, setReason] = useState('');
+    const submit = (e: FormEvent) => {
+        e.preventDefault();
+        const payload: Record<string, string | boolean | null> = { reason };
+        fields.forEach((f) => { payload[f.key] = values[f.key] === '' ? null : values[f.key] === '1'; });
+        router.put(`/settings/commercial-policies/section/${section}`, payload, { preserveScroll: true, onSuccess: () => setReason('') });
+    };
+    return (
+        <form onSubmit={submit} className="space-y-3">
+            {fields.map((f) => (
+                <div key={f.key}>
+                    <SelectField label={f.label} value={values[f.key]} disabled={!canEdit} error={errors[f.key]} onChange={(e) => setValues({ ...values, [f.key]: e.target.value })}>
+                        <option value="">{t('cp.inherit')} — {t('cp.refused')}</option>
+                        <option value="1">{t('cp.allowed')}</option>
+                        <option value="0">{t('cp.refused')}</option>
+                    </SelectField>
+                    <p className="mt-1 text-[12px] text-ink-muted">{f.help} · {t('cp.effective')} : <strong>{t(f.effective.value ? 'cp.allowed' : 'cp.refused')}</strong> ({t(`cp.source.${f.effective.source}` as TranslationKey)})</p>
+                </div>
+            ))}
+            {errors[section] && <p role="alert" className="text-[13px] text-danger">{errors[section]}</p>}
+            {canEdit ? (
+                <>
+                    <TextField label={t('cp.reason')} value={reason} error={errors.reason} required onChange={(e) => setReason(e.target.value)} />
+                    <p className="text-[12px] text-ink-muted">{t('cp.notRetroactive')}</p>
+                    <Button type="submit">{t('common.save')}</Button>
+                </>
+            ) : (
+                <p role="note" className="text-[13px] text-ink-muted">{t('cp.readOnly')}</p>
+            )}
+        </form>
+    );
+}
 
 function Card({ title, children }: { title: string; children: ReactNode }) {
     return (
@@ -147,7 +189,18 @@ export default function CommercialPolicies({ organization, policies, stored, opt
                     )}
                     {section === 'delivery' && (
                         <Card title={t('cp.section.delivery')}>
-                            <Row name={t('cp.delivery.mode')} value={t('cp.delivery.full')} help={t('cp.delivery.help')} />
+                            <SectionForm section="delivery" canEdit={can.updateInvoicing} fields={[
+                                { key: 'partial_delivery_notes', label: t('cp.delivery.partial'), help: t('cp.delivery.partialHelp'), effective: policies.delivery.partial_delivery_notes },
+                            ]} />
+                        </Card>
+                    )}
+                    {section === 'invoicing' && (
+                        <Card title={t('cp.modes.title')}>
+                            <SectionForm section="invoicing_modes" canEdit={can.updateInvoicing} fields={[
+                                { key: 'partial_invoices', label: t('cp.modes.partial'), help: t('cp.modes.partialHelp'), effective: policies.invoicing_modes.partial_invoices },
+                                { key: 'consolidated_invoices', label: t('cp.modes.consolidated'), help: t('cp.modes.consolidatedHelp'), effective: policies.invoicing_modes.consolidated_invoices },
+                            ]} />
+                            <p className="text-[12px] text-ink-muted">{t('cp.modes.settlement')}</p>
                         </Card>
                     )}
                     {section === 'payments' && (
@@ -172,6 +225,7 @@ export default function CommercialPolicies({ organization, policies, stored, opt
                     {section === 'returns' && (
                         <Card title={t('cp.section.returns')}>
                             <p className="text-sm text-ink-muted">{t('cp.returns.help')}</p>
+                            <p className="text-sm text-ink-muted">{t('cp.returns.sourced')}</p>
                             {returns.store && <p className="text-sm">{t('cp.returns.store')} : <strong>{returns.store.name}</strong></p>}
                             <ButtonLink href="/return-policy" variant="outline" size="sm">{t('cp.returns.edit')}</ButtonLink>
                         </Card>

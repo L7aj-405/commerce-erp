@@ -3,6 +3,7 @@ import SandboxReturnsBadge from "@/components/SandboxReturnsBadge";
 import { Button } from "@/components/ui/Button";
 import SalesLayout from "@/layouts/SalesLayout";
 import { useI18n } from "@/i18n";
+import type { TranslationKey } from "@/i18n/translations";
 import {
     formatDateTime as formatDate,
     formatMoney,
@@ -33,6 +34,7 @@ type Line = {
     default_warehouse_id: number | null;
     warehouse_ids: number[];
     requires_destination: boolean;
+    invoice_candidates?: { invoice_id: number; invoice_number: string | null; creditable: string }[];
 };
 type Policy = {
     enabled: boolean;
@@ -84,9 +86,11 @@ export default function ReturnCreate({
             sales_order_line_id: line.id,
             quantity: "",
             warehouse_id: line.default_warehouse_id ?? ("" as number | ""),
+            disposition: "" as string,
+            invoice_id: "" as number | "",
         })),
     });
-    const setLine = (id: number, change: { quantity?: string; warehouse_id?: number | "" }) =>
+    const setLine = (id: number, change: { quantity?: string; warehouse_id?: number | ""; disposition?: string; invoice_id?: number | "" }) =>
         form.setData(
             "lines",
             form.data.lines.map((line) =>
@@ -107,7 +111,8 @@ export default function ReturnCreate({
         e.preventDefault();
         form.transform((data) => ({
             ...data,
-            lines: data.lines.filter((line) => Number(line.quantity) > 0),
+            lines: data.lines.filter((line) => Number(line.quantity) > 0)
+                .map((line) => ({ ...line, disposition: line.disposition || null, invoice_id: line.invoice_id || null })),
         }));
         form.post(submitUrl);
     };
@@ -346,6 +351,33 @@ export default function ReturnCreate({
                                                                 {warehouse.name}
                                                             </option>
                                                         ))}
+                                                </select>
+                                            )}
+                                            {/* CP-06: physical outcome per line, and the invoice to credit on partial / consolidated invoicing. */}
+                                            <select
+                                                value={form.data.lines[index]?.disposition ?? ""}
+                                                onChange={(e) => setLine(line.id, { disposition: e.target.value })}
+                                                disabled={Number(line.returnable) <= 0}
+                                                aria-label={`${t("cp6.disposition.label")} · ${line.product_name}`}
+                                                className="control-select mt-1 min-w-40"
+                                            >
+                                                <option value="">{t("cp6.disposition.header")}</option>
+                                                {(line.stock ? ["resalable", "quarantine", "damaged", "no_return"] : ["no_return"]).map((d) => (
+                                                    <option key={d} value={d}>{t(`cp6.disposition.${d}` as TranslationKey)}</option>
+                                                ))}
+                                            </select>
+                                            {(line.invoice_candidates ?? []).length > 0 && (
+                                                <select
+                                                    value={form.data.lines[index]?.invoice_id ?? ""}
+                                                    onChange={(e) => setLine(line.id, { invoice_id: e.target.value ? Number(e.target.value) : "" })}
+                                                    disabled={Number(line.returnable) <= 0}
+                                                    aria-label={`${t("cp6.invoice.label")} · ${line.product_name}`}
+                                                    className="control-select mt-1 min-w-40"
+                                                >
+                                                    <option value="">{t("cp6.invoice.auto")}</option>
+                                                    {(line.invoice_candidates ?? []).map((c) => (
+                                                        <option key={c.invoice_id} value={c.invoice_id}>{c.invoice_number} — {t("cp6.invoice.creditable")} {formatQuantity(c.creditable)}</option>
+                                                    ))}
                                                 </select>
                                             )}
                                         </td>

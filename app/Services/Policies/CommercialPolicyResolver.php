@@ -246,6 +246,14 @@ final class CommercialPolicyResolver
                 'invoice_days' => ['value' => $this->policies->invoicePaymentTermDays($organization), 'source' => $organization->getAttribute('invoice_payment_term_days') === null ? self::SOURCE_PLATFORM : self::SOURCE_ORGANIZATION],
             ],
             'credit' => ['enforcement' => CustomerCreditGuard::enforcement($organization), 'deduct_advances' => CustomerCreditGuard::deductsAdvances($organization)],
+            // CP-03..CP-06: organization-level effective values (customers may override partial delivery / partial invoicing).
+            'delivery' => ['partial_delivery_notes' => ['value' => ($d = $this->partialDeliveryNotes($organization, null))['allowed'], 'source' => $d['source'], 'inherited_value' => false]],
+            'invoicing_modes' => (function () use ($organization) {
+                $m = $this->invoicingModes($organization, null);
+
+                return ['partial_invoices' => ['value' => $m['partial'], 'source' => $m['source'], 'inherited_value' => false],
+                    'consolidated_invoices' => ['value' => $m['consolidated'], 'source' => $m['source'], 'inherited_value' => false]];
+            })(),
         ];
     }
 

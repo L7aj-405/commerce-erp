@@ -177,7 +177,10 @@ class CustomerAccountsController extends Controller
 
                     $d = app(CommercialPolicyResolver::class)->partialDeliveryNotes($organization, $customer);
 
+                    $m = app(CommercialPolicyResolver::class)->invoicingModes($organization, $customer);
+
                     return ['partial_delivery_notes' => $d['allowed'], 'partial_delivery_source' => $d['source'],
+                        'partial_invoices' => $m['partial'], 'consolidated_invoices' => $m['consolidated'], 'invoicing_modes_source' => $m['source'],
                         'requirement' => $p['requirement']->value, 'requirement_source' => $p['requirement_source'], 'deposit_percent' => $p['deposit_percent'],
                         'deposit_source' => $p['deposit_source'], 'timing' => $p['timing']->value, 'timing_source' => $p['timing_source']];
                 })(),
@@ -244,7 +247,7 @@ class CustomerAccountsController extends Controller
             'policy' => ['required', Rule::in(SaveCustomerFinancialTermsAction::POLICIES)], 'financial_status' => ['required', Rule::in(SaveCustomerFinancialTermsAction::STATUSES)],
             'invoicing_policy' => ['nullable', Rule::in(array_column(CustomerInvoicingPolicy::cases(), 'value'))],
             'invoice_timing' => ['nullable', Rule::in(array_column(InvoiceTiming::cases(), 'value'))],
-            'partial_delivery_notes' => ['nullable', 'boolean']]);
+            'partial_delivery_notes' => ['nullable', 'boolean'], 'partial_invoicing' => ['nullable', 'boolean']]);
         $action->execute($request->user(), $customer, $data);
 
         return back()->with('success', 'Conditions financières enregistrées.');

@@ -28,6 +28,7 @@ class UpdateCommercialPoliciesAction
     /** Validation of each additional section; only implemented and tested behaviours appear here. */
     public const SECTIONS = [
         'delivery' => ['partial_delivery_notes' => ['nullable', 'boolean']],
+        'invoicing_modes' => ['partial_invoices' => ['nullable', 'boolean'], 'consolidated_invoices' => ['nullable', 'boolean']],
     ];
 
     public function __construct(private readonly AuditLogger $audit) {}
@@ -110,6 +111,10 @@ class UpdateCommercialPoliciesAction
     /** Incompatible combinations, refused before saving. */
     private function incompatibility(string $section, array $new, Organization $organization): ?string
     {
+        if ($section === 'invoicing_modes' && ($new['consolidated_invoices'] ?? false) && ! ($new['partial_invoices'] ?? false)) {
+            return 'La facturation groupée exige la facturation partielle (une facture groupée est une facture partielle sur plusieurs commandes).';
+        }
+
         return null;
     }
 }

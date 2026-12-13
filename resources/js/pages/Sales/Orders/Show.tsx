@@ -39,6 +39,8 @@ import {
 } from '@/utils/labels';
 import DeliveryQuantities from '@/components/documents/DeliveryQuantities';
 import type { DeliveryQuantityRow } from '@/components/documents/DeliveryQuantities';
+import PartialInvoicePanel from '@/components/documents/PartialInvoicePanel';
+import type { InvoiceQuantityRow } from '@/components/documents/PartialInvoicePanel';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import type { SharedPageProps } from '@/types/app';
 import type { FormEvent, ReactNode } from 'react';
@@ -87,6 +89,7 @@ type Order = {
     sandbox_id?: number | null;
     order_number: string;
     source: string;
+    customer_id?: number | null;
     customer_name: string | null;
     customer_company: string | null;
     customer_email: string | null;
@@ -262,6 +265,9 @@ type Props = {
         deliveryNotes: { id: number; delivery_note_number: string | null; delivery_date: string; status: string; scope?: string }[];
         deliveryQuantities?: DeliveryQuantityRow[];
         partialDeliveryNotes?: boolean;
+        invoiceQuantities?: InvoiceQuantityRow[];
+        invoicingModes?: { partial: boolean; consolidated: boolean; source: string };
+        hasFullInvoice?: boolean;
     };
     awaitingReplenishment: boolean;
     /** POS orders only: delivery method, fulfillment origin and customer reservations per warehouse. */
@@ -1557,6 +1563,12 @@ export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, line
                     </ul>
                     {documents.partialDeliveryNotes && documents.deliveryQuantities && documents.deliveryQuantities.length > 0 && (
                         <div className="mt-4"><DeliveryQuantities rows={documents.deliveryQuantities} /></div>
+                    )}
+                    {documents.invoicingModes?.partial && !documents.hasFullInvoice && documents.invoiceQuantities && documents.invoiceQuantities.length > 0 && (
+                        <div className="mt-4">
+                            <PartialInvoicePanel orderId={order.id} customerId={order.customer_id ?? null} rows={documents.invoiceQuantities} modes={documents.invoicingModes}
+                                deliveryNotes={documents.deliveryNotes} canCreate={order.status === 'confirmed'} />
+                        </div>
                     )}
                 </section>
             )}
