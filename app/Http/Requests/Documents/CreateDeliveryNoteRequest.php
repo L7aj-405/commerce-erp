@@ -16,6 +16,6 @@ class CreateDeliveryNoteRequest extends FormRequest
     {
         return ['delivery_date' => ['nullable', 'date_format:Y-m-d'], 'notes' => ['nullable', 'string', 'max:5000'],
             // CP-03: order line id => quantity (partial delivery note). Absent = everything still undocumented.
-            'lines' => ['nullable', 'array', 'max:500'], 'lines.*' => ['nullable', 'numeric', 'min:0']];
+            'lines' => ['nullable', 'array', 'max:500'], 'lines.*' => ['nullable']];
     }
 }

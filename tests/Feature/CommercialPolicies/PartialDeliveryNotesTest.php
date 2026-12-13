@@ -44,8 +44,10 @@ class PartialDeliveryNotesTest extends CommercialFlowTestCase
         $note = $this->deliveryNote($order);
         $this->assertSame([DeliveryNote::SCOPE_FULL, '10.0000'], [$note->scope, $note->lines->sole()->quantity]);
         $this->assertValidationFails(fn () => $this->deliveryNote($order), 'one active full note');
-        $this->assertValidationFails(fn () => app(CreateFullDeliveryNoteFromSalesOrderAction::class)->execute($this->owner, $this->order('5'),
-            ['lines' => [1 => '2']]), 'partial refused by policy');
+        // Without the policy a quantity payload is ignored (historical contract, H05): the note stays full.
+        $other = $this->order('5');
+        $ignored = app(CreateFullDeliveryNoteFromSalesOrderAction::class)->execute($this->owner, $other, ['lines' => [$other->lines()->first()->id => '2']]);
+        $this->assertSame([DeliveryNote::SCOPE_FULL, '5.0000'], [$ignored->scope, $ignored->lines->sole()->quantity]);
     }
 
     public function test_draft_quantities_are_editable_and_cannot_claim_quantities_of_another_note(): void

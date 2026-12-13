@@ -55,7 +55,7 @@ class UpdateDeliveryNoteDraftAction
             }
             $note->delivery_date = $date;
             $note->save();
-            $quantities = $order !== null ? $this->replaceLines($note, $order, (array) $data['lines']) : null;
+            $quantities = $order !== null ? $this->replaceLines($note, $order, CreateFullDeliveryNoteFromSalesOrderAction::normalizeLines($data['lines']) ?? []) : null;
             if ($quantities !== null) {
                 $updatedFields[] = 'lines';
             }

@@ -61,12 +61,10 @@ class CreateFullDeliveryNoteFromSalesOrderAction
             }
             // Quantity-based rule (replaces "one active full note"): documented quantities can never exceed the order.
             $documented = $this->ledger->documented($order);
-            $requested = $data['lines'] ?? null;
+            // Historical contract: without the partial policy a quantity payload is ignored and the note stays full.
+            $requested = $partialAllowed ? self::normalizeLines($data['lines'] ?? null) : null;
             if ($documented !== [] && ! $partialAllowed) {
                 throw ValidationException::withMessages(['order' => 'This Sales Order already has an active full Delivery Note.']);
-            }
-            if ($requested !== null && ! $partialAllowed) {
-                throw ValidationException::withMessages(['lines' => 'Les bons de livraison partiels ne sont pas autorisés pour ce client (Paramètres commerciaux).']);
             }
             $quantities = $this->quantities($order, $documented, $requested);
             $partial = $order->lines->contains(fn ($line) => InventoryQuantity::compare($quantities[$line->getKey()] ?? '0', (string) $line->quantity) !== 0);
@@ -128,6 +126,28 @@ class CreateFullDeliveryNoteFromSalesOrderAction
      * @param  array<int|string, mixed>|null  $requested  order line id => quantity
      * @return array<int, string>
      */
+    /**
+     * Accepts [lineId => qty] or [['sales_order_line_id' => id, 'quantity' => qty], ...].
+     *
+     * @return array<int, string>|null
+     */
+    public static function normalizeLines(mixed $lines): ?array
+    {
+        if (! is_array($lines)) {
+            return null;
+        }
+        $out = [];
+        foreach ($lines as $key => $value) {
+            [$id, $qty] = is_array($value) ? [$value['sales_order_line_id'] ?? null, $value['quantity'] ?? null] : [$key, $value];
+            if (! is_numeric($id) || ! is_numeric($qty)) {
+                throw ValidationException::withMessages(['lines' => 'Quantité de ligne invalide.']);
+            }
+            $out[(int) $id] = (string) $qty;
+        }
+
+        return $out;
+    }
+
     private function quantities(SalesOrder $order, array $documented, ?array $requested): array
     {
         $lines = $order->lines->keyBy(fn ($line) => (int) $line->getKey());
