@@ -35,6 +35,7 @@ use App\Http\Controllers\Documents\DocumentStampController;
 use App\Http\Controllers\Documents\DocumentTemplateStudioController;
 use App\Http\Controllers\Documents\InvoiceController;
 use App\Http\Controllers\Documents\InvoiceCorrectionLineController;
+use App\Http\Controllers\Exports\ExportStudioController;
 use App\Http\Controllers\Finance\CommissionDashboardController;
 use App\Http\Controllers\Finance\CommissionLedgerController;
 use App\Http\Controllers\Finance\CommissionRuleController;
@@ -844,6 +845,18 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
     // Salesperson self-service commission view — always scoped to the
     // authenticated user (commissions.own.view), never to a request parameter.
     Route::get('/my-commissions', [MyCommissionController::class, 'index'])->name('commissions.own');
+
+    // Export Studio: one preview/download pipeline for the report exports. Each report definition authorizes itself.
+    Route::prefix('exports')->name('exports.')->group(function () {
+        Route::middleware('throttle:60,1,export-preview')->group(function () {
+            Route::get('/{report}/options', [ExportStudioController::class, 'options'])->name('options');
+            Route::post('/{report}/preview', [ExportStudioController::class, 'preview'])->name('preview');
+            Route::post('/{report}/templates', [ExportStudioController::class, 'storeTemplate'])->name('templates.store');
+            Route::put('/{report}/templates/{template}', [ExportStudioController::class, 'updateTemplate'])->whereNumber('template')->name('templates.update');
+            Route::delete('/{report}/templates/{template}', [ExportStudioController::class, 'destroyTemplate'])->whereNumber('template')->name('templates.destroy');
+        });
+        Route::post('/{report}/download', [ExportStudioController::class, 'download'])->middleware('throttle:10,1,export-download')->name('download');
+    });
 
     // Finance V1 — read-only reporting over existing Sales/Invoice/Payment data.
     // Authorization is Finance's own path (finance.view / finance.export /

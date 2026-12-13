@@ -8,6 +8,7 @@ const widths = {
     md: 'max-w-xl',
     lg: 'max-w-3xl',
     xl: 'max-w-5xl',
+    full: 'max-w-[96rem]',
 } as const;
 
 /**

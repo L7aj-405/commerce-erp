@@ -1,4 +1,5 @@
 import { MoneyLines, SegmentedBar } from '@/components/finance/FinanceUi';
+import ExportStudio from '@/components/exports/ExportStudio';
 import { PageNav } from '@/components/finance/PageNav';
 import { Alert } from '@/components/ui/Alert';
 import { Button, ButtonLink, DownloadLink } from '@/components/ui/Button';
@@ -54,10 +55,11 @@ export function AgingSection({ aging, canExport, query, openingByCurrency = {} }
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <p className="text-sm text-ink-muted">{t('fc3.aging.asOf')} <strong>{formatBusinessDate(aging.as_of)}</strong> — {t('fc3.aging.note')} {t('ux11.aging.contractual')}</p>
                 {canExport && (
-                    <div className="flex gap-2">
-                        <DownloadLink href={`/finance/clients/creances/balance-agee/export/csv?${query}`} variant="secondary" size="sm">CSV</DownloadLink>
-                        <DownloadLink href={`/finance/clients/creances/balance-agee/export/xlsx?${query}`} variant="secondary" size="sm">Excel</DownloadLink>
-                    </div>
+                    <ExportStudio
+                        size="sm"
+                        reports={[{ key: 'receivables_aging', filters: Object.fromEntries(new URLSearchParams(query)) }]}
+                        downloads={[{ label: 'CSV', href: `/finance/clients/creances/balance-agee/export/csv?${query}`, filename: 'balance-agee.csv' }]}
+                    />
                 )}
             </div>
             {aging.truncated && <div className="mb-3"><Alert tone="warning">{t('fc2.accounts.tooMany')}</Alert></div>}

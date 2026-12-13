@@ -1,4 +1,5 @@
 import { useFinanceFeature } from '@/hooks/useFinanceFeature';
+import ExportStudio from "@/components/exports/ExportStudio";
 import DatePicker from "@/components/ui/DatePicker";
 import FinanceFilters, {
     type FinanceStore,
@@ -551,12 +552,13 @@ export default function MonthlySituation(props: Props) {
                             {t("finance.monthEnd.recurringCharges")}
                         </ButtonLink>
                         {can.export && (
-                            <DownloadLink
-                                href={`/finance/situation-fin-de-mois/export/xlsx?${exportQuery}`}
-                                variant="secondary"
-                            >
-                                {t("common.exportExcel")}
-                            </DownloadLink>
+                            <ExportStudio
+                                reports={(expenses
+                                    ? ["disbursements", "supplier_obligations", "supplier_balances"]
+                                    : ["supplier_obligations", "supplier_balances", "disbursements"]
+                                ).map((key) => ({ key, filters: { ...Object.fromEntries(new URLSearchParams(exportQuery)) } }))}
+                                downloads={[{ label: t("common.exportExcel"), href: `/finance/situation-fin-de-mois/export/xlsx?${exportQuery}`, filename: `situation-${period}.xlsx` }]}
+                            />
                         )}
                         {can.manage && !expenses && (
                             <Button

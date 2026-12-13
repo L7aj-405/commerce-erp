@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\InventoryMovement;
 use App\Models\Warehouse;
 use App\Services\ActiveTenantContext;
+use App\Services\Inventory\InventoryMovementQuery;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
@@ -22,20 +23,13 @@ class InventoryMovementController extends Controller
             'warehouse' => ['nullable', 'integer', Rule::exists('warehouses', 'id')->where('organization_id', $organization->getKey())],
         ]);
 
-        $movements = InventoryMovement::query()
-            ->where('organization_id', $organization->getKey())
+        $movements = app(InventoryMovementQuery::class)->movements($organization, $filters)
             ->with([
                 'warehouse:id,name,code',
                 'productVariant:id,product_id,label,sku',
                 'productVariant.product:id,name',
                 'performedBy:id,name',
             ])
-            ->when($filters['warehouse'] ?? null, fn ($query, int $warehouse) => $query->where('warehouse_id', $warehouse))
-            ->when($filters['search'] ?? null, function ($query, string $search) {
-                $query->whereHas('productVariant', fn ($query) => $query
-                    ->where('sku', 'like', "%{$search}%")
-                    ->orWhereHas('product', fn ($query) => $query->where('name', 'like', "%{$search}%")));
-            })
             ->latest('created_at')
             ->paginate(25)
             ->withQueryString();
