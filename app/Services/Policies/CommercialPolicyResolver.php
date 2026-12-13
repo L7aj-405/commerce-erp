@@ -35,7 +35,7 @@ final class CommercialPolicyResolver
     public const SETTINGS_KEY = 'commercial_policies';
 
     /** Corrected wording (an issued invoice does not mean a fully paid sale; that depends on the customer's policy). */
-    public const FULL_PAYMENT_REQUIRED_MESSAGE = "Ce client est facturé après paiement intégral : enregistrez d'abord le paiement du solde restant sur la commande (bouton « Enregistrer un paiement »), puis émettez la facture. Pour facturer avant paiement, modifiez la condition de facturation du client ou la règle de l'organisation.";
+    public const FULL_PAYMENT_REQUIRED_MESSAGE = "La facture ne peut être émise qu'après le règlement intégral de la commande : c'est la condition de facturation de ce client (une facture émise est un document comptable définitif). Enregistrez d'abord le paiement du solde restant sur la commande (bouton « Enregistrer un paiement »), puis émettez la facture. Pour facturer avant paiement, modifiez la condition du client ou la règle de l'organisation.";
 
     public const SOURCE_CUSTOMER = 'customer';
 
