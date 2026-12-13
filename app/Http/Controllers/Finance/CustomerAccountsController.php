@@ -10,7 +10,9 @@ use App\Actions\Finance\Customers\SaveCustomerFinancialTermsAction;
 use App\Contracts\PdfGenerator;
 use App\Enums\CustomerInvoicingPolicy;
 use App\Enums\CustomerStatus;
+use App\Enums\CustomerType;
 use App\Enums\InvoiceStatus;
+use App\Enums\InvoiceTiming;
 use App\Http\Controllers\Controller;
 use App\Models\Customer;
 use App\Models\Invoice;
@@ -30,6 +32,7 @@ use App\Services\Finance\CustomerOpenOrders;
 use App\Services\Finance\CustomerStatementService;
 use App\Services\Finance\Export\TabularExport;
 use App\Services\Finance\FinanceAccessGuard;
+use App\Services\Policies\CommercialPolicyResolver;
 use App\Services\SalesOrderPaymentCalculator;
 use App\Services\Sandbox\SandboxContext;
 use App\Support\Decimal;
@@ -167,7 +170,14 @@ class CustomerAccountsController extends Controller
                 'openings' => DB::table('customer_opening_balances')->where('organization_id', $organization->getKey())->where('customer_id', $customer->getKey())->orderByDesc('effective_date')->orderByDesc('id')->get(),
                 'exceptions' => DB::table('customer_credit_exceptions')->where('organization_id', $organization->getKey())->where('customer_id', $customer->getKey())->orderByDesc('id')->limit(20)->get(),
                 'enforcement' => CustomerCreditGuard::enforcement($organization),
-                'invoicingPolicy' => ['effective' => app(CustomerInvoicingPolicyResolver::class)->forCustomer($customer)->value, 'default' => CustomerInvoicingPolicy::defaultFor($customer->type)->value],
+                'invoicingPolicy' => ['effective' => app(CustomerInvoicingPolicyResolver::class)->forCustomer($customer)->value, 'default' => app(CommercialPolicyResolver::class)->storedDefaults($organization)[$customer->type === CustomerType::Company ? 'company' : 'individual'] ?? CustomerInvoicingPolicy::defaultFor($customer->type)->value],
+                // CP-02: effective commercial conditions with their source (customer / organization / default).
+                'commercialConditions' => (function () use ($organization, $customer) {
+                    $p = app(CommercialPolicyResolver::class)->invoicing($organization, $customer);
+
+                    return ['requirement' => $p['requirement']->value, 'requirement_source' => $p['requirement_source'], 'deposit_percent' => $p['deposit_percent'],
+                        'deposit_source' => $p['deposit_source'], 'timing' => $p['timing']->value, 'timing_source' => $p['timing_source']];
+                })(),
             ];
         }
 
@@ -229,7 +239,8 @@ class CustomerAccountsController extends Controller
         $data = $request->validate(['credit_enabled' => ['boolean'], 'credit_limit' => ['nullable', 'decimal:0,4'], 'payment_term_days' => ['nullable', 'integer', 'min:0', 'max:365'],
             'min_deposit_percent' => ['nullable', 'numeric', 'min:0', 'max:100'], 'overdue_tolerance_days' => ['nullable', 'integer', 'min:0', 'max:365'],
             'policy' => ['required', Rule::in(SaveCustomerFinancialTermsAction::POLICIES)], 'financial_status' => ['required', Rule::in(SaveCustomerFinancialTermsAction::STATUSES)],
-            'invoicing_policy' => ['nullable', Rule::in(array_column(CustomerInvoicingPolicy::cases(), 'value'))]]);
+            'invoicing_policy' => ['nullable', Rule::in(array_column(CustomerInvoicingPolicy::cases(), 'value'))],
+            'invoice_timing' => ['nullable', Rule::in(array_column(InvoiceTiming::cases(), 'value'))]]);
         $action->execute($request->user(), $customer, $data);
 
         return back()->with('success', 'Conditions financières enregistrées.');

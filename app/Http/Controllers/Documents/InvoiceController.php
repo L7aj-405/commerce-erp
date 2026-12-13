@@ -24,6 +24,7 @@ use App\Services\DocumentValueFormatter;
 use App\Services\Finance\FinanceReceivablesService;
 use App\Services\OrganizationOutboundMailService;
 use App\Services\Payments\IssuedInvoicePaymentReview;
+use App\Services\Policies\CommercialPolicyResolver;
 use App\Services\Sales\AnonymousInvoiceIdentityRule;
 use App\Services\Sales\CustomerAssignmentSummary;
 use App\Services\SalesOrderPaymentCalculator;
@@ -245,6 +246,9 @@ class InvoiceController extends Controller
             'creditSummary' => ['credited' => $credited, 'pending' => $pendingCredit, 'net' => $netAfterCredits, 'receivable' => $receivable, 'refund_obligation' => $refundObligation, 'state' => Decimal::compare($credited, '0') === 0 ? 'none' : (Decimal::compare($credited, $invoice->total_incl_tax) >= 0 ? 'full' : 'partial')],
             // FC033-D01: the same server rule IssueInvoiceAction enforces, so the button states why it would be refused.
             'issueBlockedReason' => $invoice->status === InvoiceStatus::Draft ? app(InvoiceEligibility::class)->refusalReason($invoice->salesOrder) : null,
+            // CP-02: payment requirement and timing from the commercial policy resolver - the page never re-derives them.
+            'issuePolicyBlock' => $invoice->status === InvoiceStatus::Draft && $invoice->sandbox_id === null && $invoice->salesOrder
+                ? app(CommercialPolicyResolver::class)->invoiceRefusal($invoice->salesOrder, issuing: true) : null,
             'mailConfigured' => $mail->isConfigured($invoice->organization),
             'stamp' => [
                 'applied' => $stampRenderable,

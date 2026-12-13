@@ -301,6 +301,7 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
                     icon: <IconChecklist />,
                     items: [
                         { href: '/quotation-settings', label: t('nav.ia.quotationSettings'), permission: SETTINGS_PERMISSIONS, icon: <IconFileText /> },
+                        { href: '/settings/commercial-policies', label: t('nav.commercialPolicies'), permission: SETTINGS_PERMISSIONS, icon: <IconChecklist /> },
                         { href: '/return-policy', label: t('nav.returnPolicy'), permission: SETTINGS_PERMISSIONS, icon: <IconRotateBack /> },
                         { href: '/customer-credit-settings', label: t('nav.customerCreditPolicy'), permission: 'finance.customers.terms.manage', icon: <IconShield /> },
                         { href: '/settings/finance-experience', label: t('nav.financeExperience'), permission: SETTINGS_PERMISSIONS, icon: <IconSliders /> },

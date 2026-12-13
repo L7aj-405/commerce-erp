@@ -130,6 +130,7 @@ type Props = {
     orderExpandedAfterInvoice: boolean;
     relatedOrderPaymentSummary: { paid: string; collected: string; refunded: string; net: string; remaining: string; status: string };
     issueBlockedReason: string | null;
+    issuePolicyBlock: string | null;
     creditNotes: { id: number; credit_note_number: string; credit_note_date: string; total_incl_tax: string }[];
     creditSummary: { credited: string; pending: string; net: string; receivable: string; refund_obligation: string; state: 'none' | 'partial' | 'full' };
     sharing: Sharing | null;
@@ -165,6 +166,7 @@ export default function InvoiceShow({
     orderExpandedAfterInvoice,
     relatedOrderPaymentSummary,
     issueBlockedReason,
+    issuePolicyBlock,
     creditNotes,
     creditSummary,
     sharing,
@@ -195,7 +197,8 @@ export default function InvoiceShow({
     });
     const issueForm = useForm({});
     const cancellation = useForm({ reason: '' });
-    const issueBlockedByPayment = isDraft && Number(relatedOrderPaymentSummary.remaining) > 0.00005;
+    // CP-02: the server decides (customer policy, deposit, timing); never a client-side "remaining > 0" rule.
+    const issueBlockedByPayment = isDraft && Boolean(issuePolicyBlock);
     // A locked field stays editable while it still holds text, so an older draft can be cleared.
     const locked = (field: 'customer_name' | 'customer_company' | 'customer_tax_identifier' | 'customer_email' | 'customer_phone' | 'billing_address') =>
         identityLocked && !invoice[field];
@@ -541,7 +544,7 @@ export default function InvoiceShow({
                                                     <p className="font-medium">
                                                         {t('invoices.fullPaymentRequired')}
                                                     </p>
-                                                    <p className="mt-1 font-normal">{t('invoices.fullPaymentReason')}</p>
+                                                    <p className="mt-1 font-normal">{issuePolicyBlock}</p>
                                                     <p className="mt-1">
                                                         {t('invoices.paid')} : {formatMoney(relatedOrderPaymentSummary.net, currency)} · {t('invoices.remaining')} :{' '}
                                                         {formatMoney(relatedOrderPaymentSummary.remaining, currency)}

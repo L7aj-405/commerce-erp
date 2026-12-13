@@ -3,6 +3,7 @@
 namespace App\Actions\Finance\Customers;
 
 use App\Enums\CustomerInvoicingPolicy;
+use App\Enums\InvoiceTiming;
 use App\Models\Customer;
 use App\Models\User;
 use App\Services\AuditLogger;
@@ -38,6 +39,8 @@ class SaveCustomerFinancialTermsAction
             'overdue_tolerance_days' => (int) ($data['overdue_tolerance_days'] ?? 0),
             'policy' => in_array($data['policy'] ?? 'warn', self::POLICIES, true) ? ($data['policy'] ?? 'warn') : 'warn',
             'invoicing_policy' => CustomerInvoicingPolicy::tryFrom((string) ($data['invoicing_policy'] ?? ''))?->value,
+            // CP-02: NULL = inherit the organization default (never "on confirmation" by accident).
+            'invoice_timing' => InvoiceTiming::tryFrom((string) ($data['invoice_timing'] ?? ''))?->value,
             'financial_status' => in_array($data['financial_status'] ?? 'normal', self::STATUSES, true) ? ($data['financial_status'] ?? 'normal') : 'normal',
         ];
         DB::transaction(function () use ($actor, $customer, $row) {

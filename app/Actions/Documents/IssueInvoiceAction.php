@@ -19,9 +19,9 @@ use App\Services\Documents\InvoiceEligibility;
 use App\Services\DocumentSellerProfile;
 use App\Services\DocumentSnapshotVerifier;
 use App\Services\DocumentTemplateRegistry;
-use App\Services\Finance\CustomerInvoicingPolicyResolver;
 use App\Services\Finance\FinanceClosedPeriodGuard;
 use App\Services\InvoiceNumberGenerator;
+use App\Services\Policies\CommercialPolicyResolver;
 use App\Services\Policies\PolicyResolver;
 use App\Services\Sales\AnonymousInvoiceIdentityRule;
 use App\Services\SalesOrderPaymentCalculator;
@@ -38,7 +38,7 @@ class IssueInvoiceAction
      * ('invoice') and same blocking rule as before; the text now explains the
      * business reason and the next step.
      */
-    public const FULL_PAYMENT_REQUIRED_MESSAGE = "La facture ne peut être émise qu'après le règlement intégral de la commande : une facture émise est un document comptable définitif qui constate une vente entièrement encaissée. Enregistrez d'abord le paiement du solde restant sur la commande (bouton « Enregistrer un paiement »), puis émettez la facture.";
+    public const FULL_PAYMENT_REQUIRED_MESSAGE = CommercialPolicyResolver::FULL_PAYMENT_REQUIRED_MESSAGE;
 
     public function __construct(
         private readonly InvoiceNumberGenerator $numbers,
@@ -50,7 +50,7 @@ class IssueInvoiceAction
         private readonly SandboxDocumentNumberGenerator $testNumbers,
         private readonly FinanceClosedPeriodGuard $periods,
         private readonly PolicyResolver $policies,
-        private readonly CustomerInvoicingPolicyResolver $invoicingPolicy,
+        private readonly CommercialPolicyResolver $commercialPolicies,
         private readonly InvoiceEligibility $eligibility,
         private readonly InvoiceCoverage $coverage,
         private readonly AnonymousInvoiceIdentityRule $anonymousIdentity,
@@ -108,10 +108,9 @@ class IssueInvoiceAction
             if (! $test) {
                 $this->lockPaymentState($order);
             }
-            if (! $test && ! $this->invoicingPolicy->allowsIssuance($order, $this->payments->remainingAmount($order))) {
-                throw ValidationException::withMessages([
-                    'invoice' => self::FULL_PAYMENT_REQUIRED_MESSAGE,
-                ]);
+            // CP-02: payment requirement and invoice timing, from the ONE commercial policy resolver (with its source).
+            if (! $test && ($refusal = $this->commercialPolicies->invoiceRefusal($order, issuing: true)) !== null) {
+                throw ValidationException::withMessages(['invoice' => $refusal]);
             }
             // F-03: an issued invoice is an accounting posting dated invoice_date (it keys the fiscal sequence
             // year and every monthly report). Refused when that month is closed. Issuing a correction also

@@ -18,6 +18,7 @@ use App\Services\DocumentSellerProfile;
 use App\Services\DocumentSnapshotVerifier;
 use App\Services\DocumentTemplateRegistry;
 use App\Services\Payments\OrderPaymentMethodSummary;
+use App\Services\Policies\CommercialPolicyResolver;
 use App\Support\BusinessTime;
 use App\Support\Decimal;
 use Illuminate\Support\Facades\DB;
@@ -35,6 +36,7 @@ class CreateFullInvoiceFromSalesOrderAction
         private readonly InvoiceEligibility $eligibility,
         private readonly InvoiceCoverage $coverage,
         private readonly OrderPaymentMethodSummary $paymentMethods,
+        private readonly CommercialPolicyResolver $commercialPolicies,
     ) {}
 
     /** @param array<string, mixed> $data */
@@ -64,6 +66,10 @@ class CreateFullInvoiceFromSalesOrderAction
             }
 
             if (($refusal = $this->eligibility->refusalReason($order, lock: true)) !== null) {
+                throw ValidationException::withMessages(['order' => $refusal]);
+            }
+            // CP-02: invoice timing (delivery reached). The payment requirement is checked at issuance only.
+            if ($order->sandbox_id === null && ($refusal = $this->commercialPolicies->invoiceRefusal($order, issuing: false)) !== null) {
                 throw ValidationException::withMessages(['order' => $refusal]);
             }
 

@@ -112,6 +112,7 @@ use App\Http\Controllers\Sales\SalesOrderLifecycleController;
 use App\Http\Controllers\Sales\SalesOrderLineController;
 use App\Http\Controllers\Settings\ActiveSessionController;
 use App\Http\Controllers\Settings\ActivityAuditController;
+use App\Http\Controllers\Settings\CommercialPolicyController;
 use App\Http\Controllers\Settings\FinanceExperienceController;
 use App\Http\Controllers\Settings\InventoryIntegrityController;
 use App\Http\Controllers\Settings\McpConnectionController;
@@ -327,6 +328,10 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
     Route::get('/email-settings', [OrganizationMailSettingController::class, 'edit'])->name('email-settings.edit');
     Route::put('/email-settings', [OrganizationMailSettingController::class, 'update'])
         ->middleware('throttle:6,1')->name('email-settings.update');
+    // CP-01 « Paramètres commerciaux »: the central commercial policy page (credit and return editors stay linked from it).
+    Route::get('/settings/commercial-policies', [CommercialPolicyController::class, 'show'])->name('settings.commercial-policies.show');
+    Route::put('/settings/commercial-policies/invoicing', [CommercialPolicyController::class, 'updateInvoicing'])->middleware('throttle:20,1')->name('settings.commercial-policies.invoicing');
+    Route::put('/settings/commercial-policies/terms', [CommercialPolicyController::class, 'updateTerms'])->middleware('throttle:20,1')->name('settings.commercial-policies.terms');
     Route::get('/return-policy', [ReturnPolicyController::class, 'edit'])->name('return-policy.edit');
     Route::put('/return-policy', [ReturnPolicyController::class, 'update'])->name('return-policy.update');
     Route::get('/organization-backups', [OrganizationBackupController::class, 'index'])->name('organization-backups.index');
