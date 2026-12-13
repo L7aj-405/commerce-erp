@@ -14,9 +14,9 @@ Legend: **Supported** = enforced server-side and tested · **Partial** = stored/
 | Payment-term days (order / invoice / customer) | Supported | `PolicyResolver`, `UpdateOrganizationPoliciesAction` | Supported, editable from the center |
 | Credit-limit control off/warn/block | Supported | `CustomerCreditGuard` | Supported, shown + linked |
 | Return windows org > store | Supported | `ReturnPolicyService` | Supported, linked |
-| Partial / multiple BL per order | Absent (one active full BL per order) | `CreateFullDeliveryNoteFromSalesOrderAction:53` | Absent — CP-03 blocker |
-| Partial / consolidated invoices | Absent (one versioned invoice family per order) | `invoice_family_id`, `InvoiceCoverage` | Absent — CP-04 blocker |
-| Invoice-level allocation, cheque/LCN instruments | Absent (allocations keyed by order) | `payment_allocations (payment_id, sales_order_id)` | Absent — CP-05 blocker |
-| Returns → credit notes, exchanges | Supported (per return × invoice) | `credit_notes` unique | Unchanged; CP-06 extensions blocked by CP-04 |
+| Partial / multiple BL per order | Absent (one active full BL per order) | `CreateFullDeliveryNoteFromSalesOrderAction:53` | **Supported** (CP-03, policy-gated; BL document-only) |
+| Partial / consolidated invoices | Absent (one versioned invoice family per order) | `invoice_family_id`, `InvoiceCoverage` | **Supported** (CP-04: `invoices.scope` + `invoice_line_sources`; full invoices unchanged) |
+| Invoice-level allocation, cheque/LCN instruments | Allocations keyed by order; instruments supported (received → submitted → cleared / rejected) | `payment_allocations`, `ManageCustomerInstrumentAction` | **Supported** (CP-05: `invoice_settlements` attributes order allocations to sourced invoices; instruments unchanged) |
+| Returns → credit notes, exchanges | Supported (per return × invoice) | `credit_notes` unique | **Supported** on partial / consolidated invoices (CP-06), per-line disposition and quarantine inspection |
 | Discount caps by role | Absent | — | Absent, not exposed |
 | Physical partial delivery (fulfillments) | Supported | `FulfillmentEngine::lineState` | Reused by invoice timing |

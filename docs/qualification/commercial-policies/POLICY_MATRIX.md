@@ -12,4 +12,9 @@
 | Overdue tolerance days | int | 0 | — | `overdue_tolerance_days` | **No** — labelled informational | — |
 | `invoice_issuance` (column) | — | — | — | — | **No** — superseded, not read | `PolicyInactivityTest` |
 | `credit_limit_enforcement` (column) | — | — | — | — | **No** — duplicate, not read | `PolicyInactivityTest` |
-| Partial/multiple BL, partial/consolidated invoices, invoice-level allocations, instruments, discount caps | — | — | — | — | **Not implemented, not exposed** | — |
+| Partial / multiple BL | allowed / not allowed | not allowed | `commercial_policies.delivery.partial_delivery_notes` | `partial_delivery_notes` | Yes, at BL creation | `PartialDeliveryNotesTest` |
+| Invoicing modes | full · partial by quantities · partial by BL · consolidated by BL | full only | `commercial_policies.invoicing_modes` | `partial_invoicing` | Yes, at draft + issue (sources re-checked under lock) | `PartialInvoicingTest`, `PolicyCenterIntegrationTest` |
+| Incompatible combination | invoicing by BL without partial BL | — | refused at save (422) | — | Yes | `PolicyCenterIntegrationTest` |
+| Invoice-level settlement | automatic oldest-due + manual assignment | on for sourced invoices | — | — | Yes (≤ allocation, ≤ invoice due) | `InvoiceSettlementTest` |
+| Return disposition per line | resalable · damaged · quarantine · no_return | header disposition | — | — | Yes; quarantine inspected (release / write-off) | `SourcedReturnsTest` |
+| Discount caps by role | — | — | — | — | **Not implemented, not exposed** | — |

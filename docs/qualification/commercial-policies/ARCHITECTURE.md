@@ -35,5 +35,20 @@ Timing uses `FulfillmentEngine::lineState()` on catalog lines (custom/service li
 One writer per setting; the center (`/settings/commercial-policies`) edits the first two and links to the others.
 Tenant scoping: active organization only, `SandboxContext` restricted → 404.
 
+## CP-03..CP-06 data model (attribution, not a second engine)
+| Concern | Structure | Writer | Reader |
+|---|---|---|---|
+| Partial BL | `delivery_notes.scope`, `delivery_note_lines.ordered_quantity` | partial BL action (document only, no stock) | order quantities panel |
+| What an invoice bills | `invoices.scope` + `invoice_line_sources (invoice_line → order line, BL line, qty, amounts)` | `IssueInvoiceAction::issueSourced`, `SourcedInvoiceController` | `InvoiceCoverage`, `invoices:source-report`, invoice PDF |
+| Who paid which invoice | `invoice_settlements` (append-only, signed: auto / manual / release) | `InvoiceSettlementLedger::sync` (from `SalesOrderPaymentCalculator::recalculate`) and `::assign` | `invoicePosition`, `FinanceInvoiceReadModel`, receivables (`sourcedDueByOrderQuery`) |
+| Returned goods per invoice | `customer_return_lines.invoice_line_id`, `.disposition` | `ReturnInvoiceAttribution`, return reception | credit note per (return, invoice) |
+| Held stock | `inventory_condition_movements` (signed: held +, released / written-off −) | reception, `inspect()` | return page, `inventory:*` reports |
+
+Full invoices are unchanged and keep the order-level payment view. Partial and consolidated invoices are read from
+their own settlements everywhere (invoice page, register, exports, attention signals, receivables), so a consolidated
+invoice is never counted on top of its orders' remainders.
+Locking: sourced issuance locks the orders and lines **before** the first read; `assign` locks the payment first and reads
+immutable order ids before the transaction (MySQL REPEATABLE READ snapshots are fixed by the first plain read).
+
 ## Non-retroactivity
 Policies are read at the decision moment. Issued invoices, stamped due dates and issued BL are never recomputed (tested).
