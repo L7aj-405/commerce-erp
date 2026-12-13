@@ -94,6 +94,30 @@ class InvoiceSettlementTest extends CommercialFlowTestCase
         $this->assertSame(['1500.0000', '6000.0000'], [$position['receivable'], $position['unbilled']], 'receivable + unbilled = 7 500 remaining');
     }
 
+    public function test_a_consolidated_invoice_never_duplicates_debt_across_its_orders(): void
+    {
+        $a = $this->order('2');
+        $b = $this->order('3');
+        $this->ship($a, '2');
+        $this->ship($b, '3');
+        $invoice = $this->sourcedInvoice(['delivery_note_ids' => [$this->deliveryNote($a, '2')->id, $this->deliveryNote($b, '3')->id]]);
+        $this->receipt('1500.0000', [[$a, '1500.0000']]);
+
+        $ledger = app(InvoiceSettlementLedger::class);
+        $this->assertSame(['5000.0000', '1500.0000', '3500.0000'], array_values(array_intersect_key($ledger->invoicePosition($invoice->fresh()),
+            array_flip(['total', 'settled', 'outstanding']))));
+        $this->assertSame('1500.0000', Decimal::normalize((string) DB::table('invoice_settlements')->where('sales_order_id', $a->id)->sum('amount')));
+        $this->assertSame(0, DB::table('invoice_settlements')->where('sales_order_id', $b->id)->count(), 'order A money never settles order B');
+
+        $receivables = app(FinanceReceivablesService::class);
+        $position = $receivables->customerPositionAsOf($this->organization, $this->customer->id, [$this->store->id]);
+        $this->assertSame(['3500.0000', '0.0000'], [$position['receivable'], $position['unbilled']]);
+        $this->assertSame('3500.0000', $receivables->orderExposureSummaryAsOf($this->organization, Carbon::parse('2999-12-31'), null)['total']);
+        $this->assertSame('3500.0000', $receivables->totalAsOf($this->organization, Carbon::parse('2999-12-31'), null));
+        $this->assertSame(1, Invoice::query()->where('scope', Invoice::SCOPE_CONSOLIDATED)->count(), 'one invoice row, not one per order');
+        $this->assertSame('pass', app(FinanceReconciliationService::class)->r1ReceivablesEqualExposure($this->organization)['status']);
+    }
+
     private function twoInvoices(): SalesOrder
     {
         $order = $this->order('10');

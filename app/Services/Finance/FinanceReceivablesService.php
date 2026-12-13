@@ -786,7 +786,7 @@ class FinanceReceivablesService
 
         return DB::table('customer_return_lines as rl')
             ->join('customer_returns as r', fn ($join) => $join->on('r.id', '=', 'rl.customer_return_id')->on('r.organization_id', '=', 'rl.organization_id'))
-            ->where('rl.organization_id', $organizationId)->whereNull('r.sandbox_id')->where('r.status', 'received')
+            ->where('rl.organization_id', $organizationId)->whereNull('r.sandbox_id')->where('r.status', 'received')->whereNull('rl.invoice_line_id')
             ->where('r.received_at', '<', SalesOrderPaymentCalculator::endOfLocalDayUtc($organizationId, $asOf))
             ->whereExists(fn ($billed) => $billed->selectRaw('1')->from('invoice_lines as il')
                 ->join('invoices as bi', fn ($join) => $join->on('bi.id', '=', 'il.invoice_id')->on('bi.organization_id', '=', 'il.organization_id'))
@@ -1172,12 +1172,29 @@ class FinanceReceivablesService
             // version after a POS addendum/exchange. Aggregate the economic
             // effect at the stable SalesOrder boundary (full invoices).
             ->leftJoinSub($creditsByKey, 'credits', fn ($j) => $j->whereRaw("credits.kind = {$kind}")->whereRaw("credits.ref = {$ref}"))
-            ->leftJoinSub($this->pendingCreditQuery($organization, $asOf), 'pending', fn ($j) => $j->on('pending.sales_order_id', '=', 'invoices.sales_order_id')
-                ->where('invoices.scope', '=', Invoice::SCOPE_FULL))
+            ->leftJoinSub(DB::query()->fromSub($this->pendingCreditQuery($organization, $asOf), 'pf')->selectRaw("'o' as kind, pf.sales_order_id as ref, pf.pending_amount")
+                ->unionAll($this->sourcedPendingQuery($organization, $asOf)->groupBy('il.invoice_id')->selectRaw("'i' as kind, il.invoice_id as ref, SUM(rl.total_incl_tax) as pending_amount")),
+                'pending', fn ($j) => $j->whereRaw("pending.kind = {$kind}")->whereRaw("pending.ref = {$ref}"))
             ->where('invoices.organization_id', $organization->getKey())
             ->where('invoices.status', InvoiceStatus::Issued->value)
             ->whereDate('invoices.invoice_date', '<=', $asOf->toDateString())
             ->when($store, fn ($query) => $query->where('invoices.store_id', $store->getKey()));
+    }
+
+    /** CP-06: received return lines attributed to a partial / consolidated invoice line, with no issued credit note yet (aliases rl, il). */
+    private function sourcedPendingQuery(Organization $organization, Carbon $asOf): \Illuminate\Database\Query\Builder
+    {
+        $organizationId = (int) $organization->getKey();
+        $date = $asOf->toDateString();
+
+        return DB::table('customer_return_lines as rl')
+            ->join('customer_returns as r', fn ($join) => $join->on('r.id', '=', 'rl.customer_return_id')->on('r.organization_id', '=', 'rl.organization_id'))
+            ->join('invoice_lines as il', fn ($join) => $join->on('il.id', '=', 'rl.invoice_line_id')->on('il.organization_id', '=', 'rl.organization_id'))
+            ->where('rl.organization_id', $organizationId)->whereNull('r.sandbox_id')->where('r.status', 'received')
+            ->where('r.received_at', '<', SalesOrderPaymentCalculator::endOfLocalDayUtc($organizationId, $asOf))
+            ->whereNotExists(fn ($credit) => $credit->selectRaw('1')->from('credit_note_lines as cl')
+                ->join('credit_notes as c', 'c.id', '=', 'cl.credit_note_id')
+                ->whereColumn('cl.customer_return_line_id', 'rl.id')->where('c.status', 'issued')->whereDate('c.credit_note_date', '<=', $date));
     }
 
     /** CP-05: settlement rows of posted payments effective on or before a date (alias st). */
@@ -1208,12 +1225,14 @@ class FinanceReceivablesService
             ->whereDate('cn.credit_note_date', '<=', $date)
             ->groupBy('cn.sales_order_id')->selectRaw('cn.sales_order_id, SUM(cn.total_incl_tax) as amount');
         $settled = $this->settledQuery($organization, $date)->groupBy('st.sales_order_id')->selectRaw('st.sales_order_id, SUM(st.amount) as amount');
+        $pending = $this->sourcedPendingQuery($organization, $asOf)->groupBy('r.sales_order_id')->selectRaw('r.sales_order_id, SUM(rl.total_incl_tax) as amount');
 
         return DB::query()->fromSub($billed, 'sb')
             ->leftJoinSub($credited, 'sc', 'sc.sales_order_id', '=', 'sb.sales_order_id')
             ->leftJoinSub($settled, 'ss', 'ss.sales_order_id', '=', 'sb.sales_order_id')
+            ->leftJoinSub($pending, 'sp', 'sp.sales_order_id', '=', 'sb.sales_order_id')
             ->select('sb.sales_order_id')
-            ->selectRaw('ROUND(sb.amount - COALESCE(sc.amount, 0) - COALESCE(ss.amount, 0), 4) as due_amount');
+            ->selectRaw('ROUND(sb.amount - COALESCE(sc.amount, 0) - COALESCE(sp.amount, 0) - COALESCE(ss.amount, 0), 4) as due_amount');
     }
 
     private function toOutstandingRow(object $row): array

@@ -18,7 +18,7 @@ class OrganizationDataResetDependencyGraph
     private const ORDER = [
         'finance_expected_collection_matches',
         'document_stamp_appositions',
-        'invoice_settlements', 'invoice_line_sources',
+        'invoice_settlements', 'invoice_line_sources', 'inventory_condition_movements',
         'credit_note_lines', 'customer_exchange_payments', 'payment_corrections', 'payment_refunds',
         'payment_allocations', 'finance_payment_instruments',
         'finance_outgoing_payment_allocations',

@@ -43,7 +43,7 @@ class OrganizationDataResetBundleRegistry
             OrganizationDataResetScope::SalesAndDocuments => array_merge($this->tables($scope, [
                 'finance_expected_collection_matches',
                 'document_stamp_appositions',
-                'invoice_settlements', 'invoice_line_sources',
+                'invoice_settlements', 'invoice_line_sources', 'inventory_condition_movements',
                 'payment_corrections', 'payment_refunds', 'payment_allocations',
                 'credit_note_lines', 'credit_notes',
                 'customer_exchange_payments', 'customer_exchanges',

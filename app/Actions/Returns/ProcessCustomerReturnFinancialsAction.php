@@ -10,6 +10,7 @@ use App\Services\AuditLogger;
 use App\Services\CreditNoteNumberGenerator;
 use App\Services\Documents\InvoiceCoverage;
 use App\Services\Finance\FinanceClosedPeriodGuard;
+use App\Services\Finance\InvoiceSettlementLedger;
 use App\Services\Returns\CreditNoteDrafter;
 use App\Services\Sandbox\SandboxContext;
 use App\Support\BusinessTime;
@@ -63,6 +64,8 @@ class ProcessCustomerReturnFinancialsAction
             foreach ($drafts as $note) {
                 $this->issueCreditNote($actor, $note, $customerReturn);
             }
+            // CP-05/06: a credit note reduces its invoice part; settlements above it move to the order's other open invoices.
+            app(InvoiceSettlementLedger::class)->sync($order, $actor);
 
             $customerReturn->financial_status = self::PROCESSED;
             $customerReturn->financial_processed_at = now();

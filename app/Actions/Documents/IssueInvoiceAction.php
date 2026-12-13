@@ -232,6 +232,11 @@ class IssueInvoiceAction
                     throw ValidationException::withMessages(['invoice' => 'Ce brouillon facture plus que les quantités livrées et non facturées (retour ou autre facture entre-temps).']);
                 }
             }
+            // POS integrity: an anonymous order's invoice may not carry customer identity (same rule as a full invoice).
+            if ($this->anonymousIdentity->applies($invoice, $order)
+                && $this->anonymousIdentity->offendingFields($invoice->getAttributes(), $order) !== []) {
+                throw ValidationException::withMessages(['invoice' => AnonymousInvoiceIdentityRule::MESSAGE]);
+            }
             $this->lockPaymentState($order);
             if (($refusal = $this->commercialPolicies->invoiceRefusal($order, issuing: true)) !== null) {
                 throw ValidationException::withMessages(['invoice' => $refusal]);

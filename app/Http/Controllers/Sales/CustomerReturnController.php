@@ -132,6 +132,7 @@ class CustomerReturnController extends Controller
             'override_policy' => ['sometimes', 'boolean'], 'override_reason' => ['nullable', 'string', 'max:2000'], 'lines' => ['required', 'array', 'min:1'],
             'lines.*.sales_order_line_id' => ['required', 'integer'], 'lines.*.quantity' => ['required', 'numeric', 'gt:0'],
             'lines.*.warehouse_id' => ['nullable', 'integer'],
+            'lines.*.invoice_id' => ['nullable', 'integer'], 'lines.*.disposition' => ['nullable', 'in:resalable,damaged,quarantine,no_return'],
         ], ['lines.required' => __('returns.select_lines'), 'lines.min' => __('returns.select_lines')]);
         $return = $action->execute($request->user(), $order, $data['lines'], (string) ($data['reason'] ?? ''), $data['disposition'], $data['client_operation_id'], (bool) ($data['override_policy'] ?? false), $data['override_reason'] ?? null);
 

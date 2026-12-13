@@ -58,9 +58,10 @@ class InvoiceCoverage
     {
         $effective ??= $this->effectiveInvoice($order);
         $billed = $effective ? $effective->lines->pluck('sales_order_line_id')->map(fn ($id) => (int) $id)->all() : [];
-        [$awaiting, $netted] = $this->uncredited($order, $lock)->partition(fn (CustomerReturnLine $line) => $effective !== null
+        // CP-06: a line attributed to a partial / consolidated invoice line always awaits its credit note on that invoice.
+        [$awaiting, $netted] = $this->uncredited($order, $lock)->partition(fn (CustomerReturnLine $line) => $line->invoice_line_id !== null || ($effective !== null
             && (int) $line->netted_invoice_id !== (int) $effective->getKey()
-            && in_array((int) $line->sales_order_line_id, $billed, true));
+            && in_array((int) $line->sales_order_line_id, $billed, true)));
 
         return ['netted' => $netted->values(), 'awaiting' => $awaiting->values()];
     }
