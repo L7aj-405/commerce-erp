@@ -549,8 +549,11 @@ class SalesOrderProcurementRequirementTest extends QuotationTestCase
         $requirement->status = SupplierProcurementStatus::PendingSupplier;
         $requirement->save();
 
-        // Still a real shortage: the awaited supplier answer is reported.
-        $this->assertSame(SalesOrderProcurementPlanner::UNRESOLVED, $this->planLine($this->plan($order), $this->xlr)['state']);
+        // Still a real shortage: the awaited supplier answer is reported, with the quantity actually missing (never "0 ×").
+        $unresolved = $this->planLine($this->plan($order), $this->xlr);
+        $this->assertSame(SalesOrderProcurementPlanner::UNRESOLVED, $unresolved['state']);
+        $this->assertSame('0.0000', $unresolved['procurement_quantity'], 'nothing is supplier-confirmed yet');
+        $this->assertSame('2.0000', $unresolved['uncovered_quantity'], 'the card shows the 2 missing units');
 
         // Stock now covers the whole line: nothing is uncovered, so nothing is unresolved, required or flagged.
         $this->openStock($this->owner, $this->organization, $this->warehouse, $this->xlr, '5.0000');
