@@ -47,9 +47,11 @@ class InventoryStockReport extends BaseReport
             new ExportColumn('brand', 'Marque', ExportColumn::WRAP, 16, groupable: true),
             new ExportColumn('category', 'Catégorie', ExportColumn::WRAP, 18, groupable: true),
             new ExportColumn('warehouse', 'Entrepôt', ExportColumn::WRAP, 18, simple: true, groupable: true),
-            new ExportColumn('on_hand', 'Physique', ExportColumn::QUANTITY, 11),
-            new ExportColumn('reserved', 'Réservé', ExportColumn::QUANTITY, 11),
-            new ExportColumn('available', 'Disponible', ExportColumn::QUANTITY, 11, simple: true),
+            // UAT-FIX-01 T29: unit counts (no per-product unit of measure), so totals and per-warehouse / category / brand
+            // subtotals are meaningful; without a summable column the "totals" option silently did nothing.
+            new ExportColumn('on_hand', 'Physique', ExportColumn::QUANTITY, 11, summable: true),
+            new ExportColumn('reserved', 'Réservé', ExportColumn::QUANTITY, 11, summable: true),
+            new ExportColumn('available', 'Disponible', ExportColumn::QUANTITY, 11, simple: true, summable: true),
         ];
     }
 

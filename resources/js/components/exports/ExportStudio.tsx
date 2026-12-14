@@ -288,6 +288,8 @@ function Studio({ reports, downloads, onClose }: { reports: StudioReport[]; down
 
     const info = new Map(options?.columns.map((column) => [column.key, column]) ?? []);
     const groupable = options?.columns.filter((column) => column.groupable) ?? [];
+    // UAT-FIX-01 T29: offer totals only when a visible column can actually be summed (otherwise the option did nothing).
+    const summable = config?.columns.some((column) => column.visible && info.get(column.key)?.summable) ?? false;
     const raw = config?.mode === 'raw';
 
     const tabButton = (value: 'settings' | 'preview', text: string) => (
@@ -480,10 +482,12 @@ function Studio({ reports, downloads, onClose }: { reports: StudioReport[]; down
                                             </label>
                                         ))}
                                     </div>
-                                    <label className="flex min-h-9 cursor-pointer items-center gap-2 text-sm text-ink">
-                                        <input type="checkbox" className={check} checked={config.totals} onChange={(e) => change({ totals: e.target.checked })} />
-                                        {t('xs.totals')}
-                                    </label>
+                                    {summable && (
+                                        <label className="flex min-h-9 cursor-pointer items-center gap-2 text-sm text-ink">
+                                            <input type="checkbox" className={check} checked={config.totals} onChange={(e) => change({ totals: e.target.checked })} />
+                                            {t('xs.totals')}
+                                        </label>
+                                    )}
                                     {groupable.length > 0 && (
                                         <label className="block text-[13px] text-ink-muted">
                                             {t('xs.subtotalBy')}
