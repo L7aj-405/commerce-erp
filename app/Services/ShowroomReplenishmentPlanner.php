@@ -77,7 +77,7 @@ class ShowroomReplenishmentPlanner
      * active requests (minimum replenishment / manual lines only).
      *
      * @param  list<int>  $variantIds
-     * @return array<int, string>  variant id => committed quantity
+     * @return array<int, string> variant id => committed quantity
      */
     public function committedOutgoing(int $organizationId, int $sourceWarehouseId, array $variantIds, ?int $excludeRequestId = null): array
     {
@@ -345,7 +345,7 @@ class ShowroomReplenishmentPlanner
      * returned.
      *
      * @param  list<int>  $variantIds
-     * @return array<int, string>  variant id => deficit
+     * @return array<int, string> variant id => deficit
      */
     public function deficits(int $organizationId, int $warehouseId, array $variantIds): array
     {
@@ -425,7 +425,7 @@ class ShowroomReplenishmentPlanner
      * quantity on its way to `$warehouseId` on active requests.
      *
      * @param  list<int>  $variantIds
-     * @return array<int, string>  variant id => quantity (only variants with incoming stock)
+     * @return array<int, string> variant id => quantity (only variants with incoming stock)
      */
     public function incomingFreeMap(int $organizationId, int $warehouseId, array $variantIds, ?int $excludeRequestId = null): array
     {

@@ -115,7 +115,7 @@ class ShipTransferRequestAction
 
     /**
      * @param  array<int|string, int|float|string>  $confirmedLines
-     * @return list<array<string, mixed>>  the lines whose quantity changed
+     * @return list<array<string, mixed>> the lines whose quantity changed
      */
     private function applyReview(TransferRequest $request, array $confirmedLines): array
     {

@@ -39,7 +39,7 @@ class SourcedInvoiceController extends Controller
         // Only this order's lines / notes: a consolidated invoice is created from the customer screen.
         if ($data['mode'] === 'quantities') {
             $ids = $order->lines()->pluck('id')->map(fn ($id) => (int) $id)->all();
-            $data['lines'] = collect($data['lines'])->filter(fn ($l) => in_array((int) $l['sales_order_line_id'], $ids, true) && (float) ($l['quantity'] ?? 0) > 0)->values()->all();
+            $data['lines'] = collect($data['lines'])->filter(fn ($l) => in_array((int) $l['sales_order_line_id'], $ids, true) && InventoryQuantity::compare((string) ($l['quantity'] ?? '0'), InventoryQuantity::ZERO) > 0)->values()->all();
             unset($data['delivery_note_ids']);
         } else {
             $data['delivery_note_ids'] = $order->deliveryNotes()->whereIn('id', $data['delivery_note_ids'])->pluck('id')->all();
