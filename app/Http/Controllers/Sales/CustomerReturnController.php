@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Sales;
 
+use App\Enums\SalesOrderStatus;
 use App\Actions\Returns\CancelCustomerReturnAction;
 use App\Actions\Returns\CreateCustomerReturnAction;
 use App\Actions\Returns\ProcessCustomerReturnFinancialsAction;
@@ -168,12 +169,22 @@ class CustomerReturnController extends Controller
             ->groupBy('payment_id')
             ->pluck('refunded_amount', 'payment_id');
         // What can actually be paid back now (RefundCustomerReturnAction enforces the same bound under lock).
-        $owed = app(SalesOrderPaymentCalculator::class)->owedBackAmount($customerReturn->salesOrder);
+        $calculator = app(SalesOrderPaymentCalculator::class);
+        $owed = $calculator->owedBackAmount($customerReturn->salesOrder);
         $awaiting = $customerReturn->status === 'received'
             && app(ProcessCustomerReturnFinancialsAction::class)->awaitsCreditNote($customerReturn->salesOrder, $customerReturn);
         $creditIssued = $customerReturn->creditNotes->contains(fn ($note) => $note->status === 'issued');
-        $eligibleRefund = $customerReturn->status !== 'received' || $awaiting ? '0.0000'
+        // UAT-FIX-01 T22: a return gives money back only for what was paid ABOVE the order's value after returns. The rest
+        // of the returned value reduces what the customer still owes (debt reduction, documented by the credit note), it
+        // is never "to refund". 10 000 order, 3 000 paid, 2 000 returned: obligation 0, debt reduction 2 000, 5 000 due.
+        $obligation = $customerReturn->status !== 'received' ? '0.0000'
             : (Decimal::compare($owed, $remainingRefund) < 0 ? $owed : $remainingRefund);
+        $eligibleRefund = $awaiting ? '0.0000' : $obligation;
+        $debtReduction = $customerReturn->status !== 'received' ? '0.0000'
+            : Decimal::subtract($remainingRefund, $obligation);
+        $retention = $calculator->retention($customerReturn->salesOrder);
+        $orderOutstanding = Decimal::subtract($retention['commercial_total'], $retention['paid']);
+        $orderOutstanding = $customerReturn->salesOrder->status === SalesOrderStatus::Cancelled || Decimal::compare($orderOutstanding, '0') < 0 ? '0.0000' : $orderOutstanding;
         $payments = $customerReturn->salesOrder->paymentAllocations()
             ->where('organization_id', $customerReturn->organization_id)
             ->whereHas('payment', fn ($query) => $query
@@ -216,7 +227,10 @@ class CustomerReturnController extends Controller
             'stage' => $stage,
             'creditIssued' => $creditIssued,
             'creditSummary' => $visible ? ['issued' => $credited] : null,
-            'refundSummary' => $visible ? ['refunded' => $refunded, 'remaining' => $remainingRefund, 'eligible' => $eligibleRefund] : null,
+            // `remaining` = refund obligation still to pay (never the raw returned value); `debt_reduction` = returned value that
+            // lowered the balance instead; `order_outstanding` = what the customer still owes on the order.
+            'refundSummary' => $visible ? ['refunded' => $refunded, 'remaining' => $obligation, 'eligible' => $eligibleRefund,
+                'debt_reduction' => $debtReduction, 'order_outstanding' => $orderOutstanding] : null,
             'payments' => $visible ? $payments : [],
             // CP-06: units held in quarantine / damaged stock per line, and who may inspect them.
             'conditions' => $customerReturn->lines->mapWithKeys(fn ($line) => [$line->id => [

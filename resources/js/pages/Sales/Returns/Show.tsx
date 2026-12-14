@@ -27,7 +27,8 @@ type Props = {
     creditIssued: boolean;
     // Null for users who may not see amounts (warehouse staff).
     creditSummary: { issued: string } | null;
-    refundSummary: { refunded: string; remaining: string; eligible: string } | null;
+    // UAT-FIX-01 T22: `remaining` is the refund OBLIGATION; returned value that reduced the balance is `debt_reduction`.
+    refundSummary: { refunded: string; remaining: string; eligible: string; debt_reduction: string; order_outstanding: string } | null;
     payments: PaymentOption[];
     can: { receive: boolean; cancel: boolean; refund: boolean; processFinancials: boolean; viewOrder: boolean };
     conditions?: Record<number, { disposition: string | null; held: string; condition: string | null; invoice_number: string | null; released?: string; written_off?: string }>;
@@ -161,6 +162,12 @@ export default function ReturnShow({
                             <Summary label={t("returns.issuedCredit")} value={formatMoney(creditSummary.issued, item.currency_code)} />
                             <Summary label={t("returns.refunded")} value={formatMoney(refundSummary.refunded, item.currency_code)} />
                             <Summary label={t("returns.remainingRefund")} value={formatMoney(refundSummary.remaining, item.currency_code)} />
+                            {item.status === "received" && (
+                                <>
+                                    <Summary label={t("returns.debtReduction")} value={formatMoney(refundSummary.debt_reduction, item.currency_code)} />
+                                    <Summary label={t("returns.orderOutstanding")} value={formatMoney(refundSummary.order_outstanding, item.currency_code)} />
+                                </>
+                            )}
                         </>
                     )}
                     <p className="sm:col-span-4 text-sm text-ink-muted">
@@ -317,7 +324,7 @@ export default function ReturnShow({
                     </section>
                 )}
 
-                {item.status === "received" && stage !== "financial_pending" && refundSummary && Number(refundSummary.remaining) > 0 && Number(refundSummary.eligible) <= 0 && (
+                {item.status === "received" && stage !== "financial_pending" && refundSummary && Number(refundSummary.debt_reduction) > 0 && Number(refundSummary.remaining) <= 0 && (
                     <p className="surface-card p-5 text-sm text-ink-muted">{t("returns.nothingOwed")}</p>
                 )}
 
