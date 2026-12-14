@@ -115,12 +115,35 @@ class FinanceInvoiceReadModel
         $credits = $perOrder->where('kind', 'credit')->pluck('amount', 'sales_order_id');
         $invoiceCounts = $perOrder->where('kind', 'invoices')->pluck('amount', 'sales_order_id');
 
-        return $invoices->map(fn (Invoice $invoice) => $this->summaryRow(
-            $invoice,
-            $paidTotals[$invoice->sales_order_id] ?? '0.0000',
-            $orderedAllocations[$invoice->sales_order_id] ?? [],
-            Decimal::normalize((string) ($credits[$invoice->sales_order_id] ?? '0.0000')),
-        ) + ['order_invoice_count' => (int) ($invoiceCounts[$invoice->sales_order_id] ?? 1)]);
+        // CP-04/05: a partial / consolidated invoice is paid by the settlements attributed to IT and reduced by ITS credit
+        // notes, never by its primary order's receipts (one aggregate query for all of them).
+        $sourcedIds = $invoices->filter(fn (Invoice $invoice) => $invoice->scope !== null && $invoice->scope !== Invoice::SCOPE_FULL)->pluck('id')->all();
+        $settlements = $sourcedIds === [] ? collect() : DB::table('invoice_settlements as s')
+            ->join('payments as p', fn ($j) => $j->on('p.id', '=', 's.payment_id')->on('p.organization_id', '=', 's.organization_id'))
+            ->whereIn('s.organization_id', $organizationIds)->whereIn('s.invoice_id', $sourcedIds)->where('p.status', 'posted')
+            ->whereDate('s.effective_date', '<=', $asOf->toDateString())
+            ->groupBy('s.invoice_id', 's.effective_date')->orderBy('s.effective_date')
+            ->get(['s.invoice_id', 's.effective_date', DB::raw('SUM(s.amount) as amount')])->groupBy('invoice_id');
+        $ownCredits = $sourcedIds === [] ? collect() : DB::table('credit_notes')->whereIn('organization_id', $organizationIds)->whereIn('invoice_id', $sourcedIds)
+            ->where('status', 'issued')->whereDate('credit_note_date', '<=', $asOf->toDateString())
+            ->groupBy('invoice_id')->pluck(DB::raw('SUM(total_incl_tax)'), 'invoice_id');
+
+        return $invoices->map(function (Invoice $invoice) use ($sourcedIds, $settlements, $ownCredits, $paidTotals, $orderedAllocations, $credits, $invoiceCounts) {
+            if (in_array($invoice->id, $sourcedIds, true)) {
+                $rows = ($settlements[$invoice->id] ?? collect())->map(fn ($r) => ['payment_date' => substr((string) $r->effective_date, 0, 10), 'amount' => Decimal::normalize((string) $r->amount)])->values()->all();
+                $paid = array_reduce($rows, fn (string $sum, array $r) => Decimal::add($sum, $r['amount']), '0.0000');
+
+                return $this->summaryRow($invoice, Decimal::compare($paid, '0') > 0 ? $paid : '0.0000', $rows,
+                    Decimal::normalize((string) ($ownCredits[$invoice->id] ?? '0.0000'))) + ['order_invoice_count' => 1];
+            }
+
+            return $this->summaryRow(
+                $invoice,
+                $paidTotals[$invoice->sales_order_id] ?? '0.0000',
+                $orderedAllocations[$invoice->sales_order_id] ?? [],
+                Decimal::normalize((string) ($credits[$invoice->sales_order_id] ?? '0.0000')),
+            ) + ['order_invoice_count' => (int) ($invoiceCounts[$invoice->sales_order_id] ?? 1)];
+        });
     }
 
     /** Mode 1 — Factures émises durant le mois. */

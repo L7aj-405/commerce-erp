@@ -46,7 +46,7 @@ class SelectiveResetCategoryRegistry
                     $this->root('customer_returns', 'return_number', 'COALESCE(received_at, created_at)', 'status', null, ['warehouse_id']),
                     $this->root('customer_exchanges', 'exchange_number', 'created_at', 'status'),
                 ],
-                'owns' => ['customer_return_lines', 'customer_exchange_payments'],
+                'owns' => ['inventory_condition_movements', 'customer_return_lines', 'customer_exchange_payments'],
             ],
             'invoices' => [
                 'module' => 'documents',
@@ -54,7 +54,7 @@ class SelectiveResetCategoryRegistry
                     $this->root('invoices', 'invoice_number', 'invoice_date', 'status', ['customers', 'customer_id', 'display_name']),
                     $this->root('credit_notes', 'credit_note_number', 'credit_note_date', 'status'),
                 ],
-                'owns' => ['invoice_lines', 'credit_note_lines'],
+                'owns' => ['invoice_settlements', 'invoice_line_sources', 'invoice_lines', 'credit_note_lines'],
             ],
             'delivery_notes' => [
                 'module' => 'documents',

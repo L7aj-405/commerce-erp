@@ -10,14 +10,16 @@ use App\Enums\TransferRequestStatus;
 use App\Models\TransferRequest;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\Inventory\TransferTransitHold;
 use App\Services\ShowroomReplenishmentPlanner;
 use App\Support\InventoryQuantity;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
- * preparing → shipped. Still logistics only — the ledger transfer happens on
- * receipt. A shipped request can no longer be cancelled without an explicit
+ * preparing → shipped. The ledger transfer happens on receipt; until then the
+ * free (replenishment / manual) units are held at the source by a reservation
+ * ({@see TransferTransitHold}) so they cannot be sold or moved twice. A shipped request can no longer be cancelled without an explicit
  * operational reverse/return.
  *
  * The optional `$shipment` payload carries the chauffeur / vehicle details
@@ -41,6 +43,7 @@ class ShipTransferRequestAction
     public function __construct(
         private readonly AuditLogger $audit,
         private readonly ShowroomReplenishmentPlanner $planner,
+        private readonly TransferTransitHold $transit,
     ) {}
 
     /**
@@ -79,6 +82,9 @@ class ShipTransferRequestAction
             $request->lock_version = (int) $request->lock_version + 1;
             $request->save();
 
+            // The free units are on the truck: hold them at the source until reception (MA-00 D-01).
+            $this->transit->hold($actor, $request);
+
             if ($adjustments !== []) {
                 $this->audit->record('transfer_request.preparation_adjusted', $actor, $request->organization, auditable: $request, newValues: [
                     'request_number' => $request->request_number,
@@ -109,7 +115,7 @@ class ShipTransferRequestAction
 
     /**
      * @param  array<int|string, int|float|string>  $confirmedLines
-     * @return list<array<string, mixed>>  the lines whose quantity changed
+     * @return list<array<string, mixed>> the lines whose quantity changed
      */
     private function applyReview(TransferRequest $request, array $confirmedLines): array
     {

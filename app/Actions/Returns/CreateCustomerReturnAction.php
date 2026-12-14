@@ -17,7 +17,9 @@ use App\Services\ReturnPolicyService;
 use App\Services\Returns\BonusReturnPolicy;
 use App\Services\Returns\CreditNoteDrafter;
 use App\Services\Returns\ReturnableQuantities;
+use App\Services\Returns\ReturnConditionStock;
 use App\Services\Returns\ReturnDestinations;
+use App\Services\Returns\ReturnInvoiceAttribution;
 use App\Services\Sandbox\SandboxContext;
 use App\Support\BusinessTime;
 use App\Support\Decimal;
@@ -96,6 +98,9 @@ class CreateCustomerReturnAction
 
             $allRemaining = true;
             $prepared = [];
+            // CP-06: on an order billed by partial / consolidated invoices each returned quantity is credited on one invoice line.
+            $attribution = app(ReturnInvoiceAttribution::class);
+            $sourced = $attribution->applies($order);
             $origins = $this->destinations->origins($order, $lines->map(fn (SalesOrderLine $line) => (int) $line->id)->all());
             foreach ($lines as $line) {
                 $quantity = Decimal::positive($requested[$line->id]['quantity'], 'lines.quantity');
@@ -124,7 +129,16 @@ class CreateCustomerReturnAction
                 $destination = $line->product_variant_id
                     ? $this->destinations->resolve($order, $origins[(int) $line->id], $requestedWarehouse === null || $requestedWarehouse === '' ? null : (int) $requestedWarehouse, $line->product_name)
                     : null;
-                $prepared[] = [$line, $quantity, $this->amounts($line, $quantity, $remaining, $previousAmounts), $destination];
+                $lineDisposition = $requested[$line->id]['disposition'] ?? null;
+                if ($lineDisposition !== null && ! in_array($lineDisposition, ReturnConditionStock::DISPOSITIONS, true)) {
+                    throw ValidationException::withMessages(['lines' => 'Disposition de stock invalide.']);
+                }
+                $requestedInvoice = $requested[$line->id]['invoice_id'] ?? null;
+                if ($requestedInvoice !== null && ! $sourced) {
+                    throw ValidationException::withMessages(['lines' => 'Cette commande n’est pas facturée par factures partielles : aucune facture à choisir.']);
+                }
+                $invoiceLineId = $sourced ? $attribution->attribute($order, $line, $quantity, $requestedInvoice === null ? null : (int) $requestedInvoice) : null;
+                $prepared[] = [$line, $quantity, $this->amounts($line, $quantity, $remaining, $previousAmounts), $destination, $invoiceLineId, $lineDisposition];
             }
             // Buy X Get Y: free units may not be kept once the paid units that earned them are returned.
             app(BonusReturnPolicy::class)->assert($order, collect($prepared)->mapWithKeys(fn (array $row) => [(int) $row[0]->id => $row[1]])->all());
@@ -156,13 +170,15 @@ class CreateCustomerReturnAction
             }
             $customerReturn->save();
 
-            foreach ($prepared as $position => [$line, $quantity, $amounts, $destination]) {
+            foreach ($prepared as $position => [$line, $quantity, $amounts, $destination, $invoiceLineId, $lineDisposition]) {
                 $returnLine = new CustomerReturnLine;
                 $returnLine->organization_id = $order->organization_id;
                 $returnLine->customer_return_id = $customerReturn->id;
                 $returnLine->sales_order_line_id = $line->id;
                 $returnLine->product_variant_id = $line->product_variant_id;
                 $returnLine->warehouse_id = $destination;
+                $returnLine->invoice_line_id = $invoiceLineId;
+                $returnLine->disposition = $line->product_variant_id ? $lineDisposition : ($lineDisposition === null ? null : 'no_return');
                 $returnLine->position = $position + 1;
                 foreach (['product_name', 'variant_name', 'sku', 'reference', 'unit_label', 'unit_price_excl_tax', 'unit_price_incl_tax', 'tax_name', 'tax_rate'] as $field) {
                     $returnLine->{$field} = $line->{$field};

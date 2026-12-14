@@ -46,18 +46,31 @@ class CreditNoteDrafter
             ->whereIn('credit_note_id', (clone $notes)->where('status', '!=', 'cancelled')->pluck('id'))->pluck('customer_return_line_id');
         // R01: units the effective invoice already excludes need no credit note.
         $effectiveId = Invoice::query()->where('organization_id', $order->organization_id)->where('sales_order_id', $order->id)
-            ->where('status', InvoiceStatus::Issued->value)->value('id');
-        $returnLines = $customerReturn->lines()->get()->whereNotIn('id', $creditedLines->all())
+            ->where('scope', Invoice::SCOPE_FULL)->where('status', InvoiceStatus::Issued->value)->value('id');
+        $pending = $customerReturn->lines()->get()->whereNotIn('id', $creditedLines->all());
+        // CP-06: lines attributed to a partial / consolidated invoice line are credited on THAT invoice (one note per invoice).
+        $sourced = $pending->whereNotNull('invoice_line_id');
+        $returnLines = $pending->whereNull('invoice_line_id')
             ->reject(fn ($line) => $effectiveId !== null && (int) $line->netted_invoice_id === (int) $effectiveId)->keyBy('sales_order_line_id');
-        if ($returnLines->isEmpty()) {
+        if ($returnLines->isEmpty() && $sourced->isEmpty()) {
             return 0;
         }
+        $already = (clone $notes)->pluck('invoice_id')->map(fn ($id) => (int) $id)->all();
         $invoiceLines = InvoiceLine::query()->where('organization_id', $order->organization_id)->whereIn('sales_order_line_id', $returnLines->keys())
-            ->whereHas('invoice', fn ($query) => $query->where('sales_order_id', $order->id)->where('status', InvoiceStatus::Issued->value))
-            ->with('invoice')->get()->groupBy('invoice_id')->toBase()->except((clone $notes)->pluck('invoice_id')->all());
+            ->whereHas('invoice', fn ($query) => $query->where('sales_order_id', $order->id)->where('scope', Invoice::SCOPE_FULL)->where('status', InvoiceStatus::Issued->value))
+            ->with('invoice')->get()->groupBy('invoice_id')->toBase()->except($already)
+            ->map(fn ($group) => $group->map(fn (InvoiceLine $il) => [$il, $returnLines[$il->sales_order_line_id]]));
+        $sourcedLines = InvoiceLine::query()->where('organization_id', $order->organization_id)->whereIn('id', $sourced->pluck('invoice_line_id'))
+            ->whereHas('invoice', fn ($query) => $query->where('status', InvoiceStatus::Issued->value))->with('invoice')->get()->keyBy('id');
+        foreach ($sourced->groupBy(fn ($line) => (int) $sourcedLines->get($line->invoice_line_id)?->invoice_id) as $invoiceId => $group) {
+            if ($invoiceId === 0 || in_array((int) $invoiceId, $already, true)) {
+                continue;
+            }
+            $invoiceLines->put($invoiceId, $group->map(fn ($returnLine) => [$sourcedLines[$returnLine->invoice_line_id], $returnLine])->values());
+        }
 
         foreach ($invoiceLines as $group) {
-            $invoice = $group->first()->invoice;
+            $invoice = $group->first()[0]->invoice;
             // F-03: a credit note is dated today (business date); refuse a draft that could never be issued.
             $this->periods->assertOpen($order->organization, BusinessTime::today($order->organization), 'credit_note_date');
             $note = new CreditNote;
@@ -76,8 +89,7 @@ class CreditNoteDrafter
                 $note->{$field} = '0.0000';
             }
             $note->save();
-            foreach ($group->values() as $position => $invoiceLine) {
-                $source = $returnLines[$invoiceLine->sales_order_line_id];
+            foreach ($group->values() as $position => [$invoiceLine, $source]) {
                 $line = new CreditNoteLine;
                 $line->organization_id = $order->organization_id;
                 $line->credit_note_id = $note->id;

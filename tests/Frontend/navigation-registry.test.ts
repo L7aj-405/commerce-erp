@@ -122,7 +122,7 @@ const ARCHITECTURE: [string, string, [string, string[]][]][] = [
     ['settings', 'Paramètres', [
         ['Organisation', ['/document-profile', '/settings/stores', '/contacts/settings']],
         ['Documents', ['/document-profile/studio', '/document-stamp']],
-        ['Règles commerciales', ['/quotation-settings', '/return-policy', '/customer-credit-settings', '/settings/finance-experience']],
+        ['Règles commerciales', ['/quotation-settings', '/settings/commercial-policies', '/return-policy', '/customer-credit-settings', '/settings/finance-experience']],
         ['Intégrations', ['/email-settings', '/integrations/woocommerce', '/integrations/woocommerce/stock-tasks', '/settings/ai-mcp']],
     ]],
     ['administration', 'Administration', [
@@ -166,6 +166,8 @@ const SURFACED: Record<string, string[]> = {
     '/promotions': ['promotions.view'],
     // UX-R12: the Finance feature-level screen, readable with the settings permissions (saving needs settings.update).
     '/settings/finance-experience': ['settings.view', 'settings.update'],
+    // CP-01: the commercial policy center, readable with the settings permissions (saving needs settings.billing.manage).
+    '/settings/commercial-policies': ['settings.view', 'settings.update'],
     // GF-04/05: the expenses & disbursements register (same permission as the month-end situation).
     '/finance/depenses': ['finance.monthly_situation.view'],
     // GF-06: the treasury workspace is offered to every level (any of the two permissions, as the controller allows).

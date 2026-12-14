@@ -20,6 +20,7 @@ class UpdateDeliveryNoteDraftRequest extends FormRequest
             'recipient_phone' => ['nullable', 'string', 'max:64'],
             'delivery_address' => ['nullable', 'string', 'max:5000'],
             'notes' => ['nullable', 'string', 'max:5000'],
+            'lines' => ['sometimes', 'array', 'max:500'], 'lines.*' => ['nullable'],
         ];
     }
 }

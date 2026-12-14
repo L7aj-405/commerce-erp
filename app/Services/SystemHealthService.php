@@ -152,9 +152,39 @@ final class SystemHealthService
             DB::select('SELECT 1');
             $latency = round((hrtime(true) - $start) / 1_000_000, 1);
 
-            return $this->check('operational', 'Connexion disponible.', ['driver' => DB::getDriverName(), 'latency_ms' => $latency]);
+            $data = ['driver' => DB::getDriverName(), 'latency_ms' => $latency];
+            // MA-00: migrations are not run on deploy by default (RUN_MIGRATIONS=false). A release whose migrations were
+            // not applied fails at runtime on the new tables (Export Studio, 2026-12): surface it here.
+            $pending = $this->pendingMigrations();
+            if ($pending === null) {
+                return $this->check('operational', 'Connexion disponible.', $data + ['pending_migrations' => null]);
+            }
+            if ($pending !== []) {
+                return $this->check('critical', count($pending).' migration(s) non appliquée(s) : exécutez « php artisan migrate --force » après la sauvegarde.', $data + [
+                    'pending_migrations' => count($pending), 'pending_examples' => array_slice($pending, 0, 5),
+                ]);
+            }
+
+            return $this->check('operational', 'Connexion disponible.', $data + ['pending_migrations' => 0]);
         } catch (Throwable) {
             return $this->check('critical', 'La base de données ne répond pas.', ['driver' => config('database.default'), 'latency_ms' => null]);
+        }
+    }
+
+    /** Names of the migration files not recorded as run; null when it cannot be determined. @return list<string>|null */
+    private function pendingMigrations(): ?array
+    {
+        try {
+            $migrator = app('migrator');
+            if (! $migrator->repositoryExists()) {
+                return null;
+            }
+            $files = array_keys($migrator->getMigrationFiles(array_merge([database_path('migrations')], $migrator->paths())));
+            $ran = $migrator->getRepository()->getRan();
+
+            return array_values(array_diff($files, $ran));
+        } catch (Throwable) {
+            return null;
         }
     }
 

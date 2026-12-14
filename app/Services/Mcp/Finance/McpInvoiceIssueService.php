@@ -124,8 +124,9 @@ final class McpInvoiceIssueService
     /** The canonical two steps: reuse an existing draft, otherwise create it; then issue. */
     private function run(SalesOrder $order): Invoice
     {
+        // CP-04: only the order's FULL draft; a partial / consolidated draft is issued from its own invoice page.
         $draft = Invoice::query()->where('organization_id', $order->organization_id)->where('sales_order_id', $order->getKey())
-            ->where('status', InvoiceStatus::Draft->value)->latest('id')->first()
+            ->where('scope', Invoice::SCOPE_FULL)->where('status', InvoiceStatus::Draft->value)->latest('id')->first()
             ?? $this->createDraft->execute($this->context->user(), $order);
 
         return $this->issue->execute($this->context->user(), $draft);
@@ -166,7 +167,7 @@ final class McpInvoiceIssueService
     private function latestIssued(SalesOrder $order): ?Invoice
     {
         return Invoice::query()->where('organization_id', $order->organization_id)->where('sales_order_id', $order->getKey())
-            ->where('status', InvoiceStatus::Issued->value)->latest('version')->latest('id')->with(['store:id,name', 'salesOrder'])->first();
+            ->where('scope', Invoice::SCOPE_FULL)->where('status', InvoiceStatus::Issued->value)->latest('version')->latest('id')->with(['store:id,name', 'salesOrder'])->first();
     }
 
     /** Order header/lines, payment state and the order's invoices: what eligibility depends on. */

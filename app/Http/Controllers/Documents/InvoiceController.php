@@ -22,8 +22,10 @@ use App\Services\DocumentSellerProfile;
 use App\Services\DocumentStampRenderer;
 use App\Services\DocumentValueFormatter;
 use App\Services\Finance\FinanceReceivablesService;
+use App\Services\Finance\InvoiceSettlementLedger;
 use App\Services\OrganizationOutboundMailService;
 use App\Services\Payments\IssuedInvoicePaymentReview;
+use App\Services\Policies\CommercialPolicyResolver;
 use App\Services\Sales\AnonymousInvoiceIdentityRule;
 use App\Services\Sales\CustomerAssignmentSummary;
 use App\Services\SalesOrderPaymentCalculator;
@@ -31,6 +33,7 @@ use App\Services\WhatsAppContactLinkResolver;
 use App\Support\Decimal;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
@@ -178,7 +181,8 @@ class InvoiceController extends Controller
             : null;
         $history = $this->correctionHistory($invoice);
         $currentVersion = collect($history)->firstWhere('is_current', true);
-        $orderExpandedAfterInvoice = $invoice->status === InvoiceStatus::Issued
+        // A partial / consolidated invoice never represents the whole order: the "order changed after this invoice" notice is for full invoices.
+        $orderExpandedAfterInvoice = $invoice->status === InvoiceStatus::Issued && ! $invoice->isSourced()
             && ! app(InvoiceCoverage::class)->representsCurrentOrder($invoice, $invoice->salesOrder->loadMissing('lines'));
         $creditNotes = CreditNote::query()->where('organization_id', $invoice->organization_id)
             ->where('sales_order_id', $invoice->sales_order_id)->where('status', 'issued')->orderBy('issued_at')
@@ -196,6 +200,42 @@ class InvoiceController extends Controller
         // FC033-D02: money paying a complement this invoice does not cover is not owed back to the customer.
         $refundObligation = Decimal::subtract(Decimal::subtract($paymentSummary['net'], $netAfterPending),
             $isIssued && ! $invoice->isTest() ? app(FinanceReceivablesService::class)->absorbedByUncoveredPart($invoice->salesOrder) : '0.0000');
+        $sourced = null;
+        if ($invoice->isSourced()) {
+            // CP-04/05: a partial / consolidated invoice is reduced by ITS credit notes and paid by the settlements attributed to IT.
+            $creditNotes = CreditNote::query()->where('organization_id', $invoice->organization_id)->where('invoice_id', $invoice->getKey())->where('status', 'issued')
+                ->orderBy('issued_at')->get(['id', 'invoice_id', 'credit_note_number', 'credit_note_date', 'status', 'total_incl_tax']);
+            $position = app(InvoiceSettlementLedger::class)->invoicePosition($invoice);
+            $credited = $position['credited'];
+            $netAfterCredits = Decimal::subtract($invoice->total_incl_tax, $credited);
+            $pendingCredit = '0.0000';
+            $receivable = $position['outstanding'];
+            $refundObligation = '0.0000';
+            // The financial position block shows THIS invoice's settlement, not the primary order's collections.
+            $paymentSummary = [...$paymentSummary, 'paid' => $position['settled'], 'collected' => $position['settled'], 'refunded' => '0.0000',
+                'net' => $position['settled'], 'remaining' => $position['outstanding']];
+            $sourced = [
+                'scope' => $invoice->scope,
+                'position' => $position,
+                'orders' => DB::table('invoice_line_sources as s')->join('sales_orders as so', 'so.id', '=', 's.sales_order_id')
+                    ->leftJoin('delivery_note_lines as dl', 'dl.id', '=', 's.delivery_note_line_id')->leftJoin('delivery_notes as dn', 'dn.id', '=', 'dl.delivery_note_id')
+                    ->where('s.organization_id', $invoice->organization_id)->where('s.invoice_id', $invoice->getKey())
+                    ->groupBy('so.id', 'so.order_number')->select('so.id', 'so.order_number')
+                    ->selectRaw('SUM(s.quantity) as quantity, SUM(s.total_incl_tax) as amount')
+                    ->selectRaw('GROUP_CONCAT(DISTINCT dn.delivery_note_number) as delivery_notes')->get(),
+                'settlements' => DB::table('invoice_settlements as st')->join('payments as p', 'p.id', '=', 'st.payment_id')
+                    ->where('st.organization_id', $invoice->organization_id)->where('st.invoice_id', $invoice->getKey())->orderBy('st.id')
+                    ->get(['st.id', 'p.payment_number', 'p.status as payment_status', 'st.amount', 'st.effective_date', 'st.kind', 'st.reason']),
+                'payments' => $invoice->customer_id === null || $invoice->status !== InvoiceStatus::Issued ? [] : Payment::query()
+                    ->where('organization_id', $invoice->organization_id)->where('status', 'posted')
+                    // Customer advances, and payments already allocated to one of the orders this invoice bills.
+                    ->where(fn ($q) => $q->where('customer_id', $invoice->customer_id)->orWhereIn('id', DB::table('payment_allocations')
+                        ->where('organization_id', $invoice->organization_id)->whereIn('sales_order_id', DB::table('invoice_line_sources')
+                        ->where('organization_id', $invoice->organization_id)->where('invoice_id', $invoice->getKey())->select('sales_order_id'))->select('payment_id')))
+                    ->where('currency_code', $invoice->currency_code)->latest('payment_date')->limit(50)->get(['id', 'payment_number', 'payment_date', 'amount', 'method']),
+                'canSettle' => $invoice->status === InvoiceStatus::Issued && $request->user()->hasPermission($invoice->organization_id, 'finance.customers.settlements.manage'),
+            ];
+        }
         if (Decimal::compare($receivable, '0.0000') < 0) {
             $receivable = '0.0000';
         }
@@ -226,6 +266,7 @@ class InvoiceController extends Controller
             'previewUrl' => route('invoices.print', $invoice),
             'accentColor' => $seller['accent_color'] ?? DocumentSellerProfile::DEFAULT_ACCENT_COLOR,
             'relatedOrderPaymentSummary' => $paymentSummary,
+            'sourced' => $sourced,
             'isTest' => $invoice->isTest(),
             'sharing' => $isIssued && ! $invoice->isTest() ? [
                 'pdfUrl' => $sharePdfUrl,
@@ -245,6 +286,9 @@ class InvoiceController extends Controller
             'creditSummary' => ['credited' => $credited, 'pending' => $pendingCredit, 'net' => $netAfterCredits, 'receivable' => $receivable, 'refund_obligation' => $refundObligation, 'state' => Decimal::compare($credited, '0') === 0 ? 'none' : (Decimal::compare($credited, $invoice->total_incl_tax) >= 0 ? 'full' : 'partial')],
             // FC033-D01: the same server rule IssueInvoiceAction enforces, so the button states why it would be refused.
             'issueBlockedReason' => $invoice->status === InvoiceStatus::Draft ? app(InvoiceEligibility::class)->refusalReason($invoice->salesOrder) : null,
+            // CP-02: payment requirement and timing from the commercial policy resolver - the page never re-derives them.
+            'issuePolicyBlock' => $invoice->status === InvoiceStatus::Draft && $invoice->sandbox_id === null && $invoice->salesOrder
+                ? app(CommercialPolicyResolver::class)->invoiceRefusal($invoice->salesOrder, issuing: true) : null,
             'mailConfigured' => $mail->isConfigured($invoice->organization),
             'stamp' => [
                 'applied' => $stampRenderable,

@@ -6,6 +6,8 @@ import CustomerIdentificationNotice from '@/components/customers/CustomerIdentif
 import type { CustomerAssignment } from '@/components/customers/assignment';
 import { Button, ButtonLink } from '@/components/ui/Button';
 import SendDocumentEmailModal from '@/components/documents/SendDocumentEmailModal';
+import SourcedInvoiceSettlement from '@/components/documents/SourcedInvoiceSettlement';
+import type { SourcedInvoiceInfo } from '@/components/documents/SourcedInvoiceSettlement';
 import StampDocumentAction from '@/components/documents/StampDocumentAction';
 import ActivityTimeline from '@/components/timeline/ActivityTimeline';
 import { useI18n } from '@/i18n';
@@ -129,7 +131,9 @@ type Props = {
     currentVersion: HistoryEntry | null;
     orderExpandedAfterInvoice: boolean;
     relatedOrderPaymentSummary: { paid: string; collected: string; refunded: string; net: string; remaining: string; status: string };
+    sourced?: SourcedInvoiceInfo | null;
     issueBlockedReason: string | null;
+    issuePolicyBlock: string | null;
     creditNotes: { id: number; credit_note_number: string; credit_note_date: string; total_incl_tax: string }[];
     creditSummary: { credited: string; pending: string; net: string; receivable: string; refund_obligation: string; state: 'none' | 'partial' | 'full' };
     sharing: Sharing | null;
@@ -164,7 +168,9 @@ export default function InvoiceShow({
     currentVersion,
     orderExpandedAfterInvoice,
     relatedOrderPaymentSummary,
+    sourced = null,
     issueBlockedReason,
+    issuePolicyBlock,
     creditNotes,
     creditSummary,
     sharing,
@@ -195,7 +201,8 @@ export default function InvoiceShow({
     });
     const issueForm = useForm({});
     const cancellation = useForm({ reason: '' });
-    const issueBlockedByPayment = isDraft && Number(relatedOrderPaymentSummary.remaining) > 0.00005;
+    // CP-02: the server decides (customer policy, deposit, timing); never a client-side "remaining > 0" rule.
+    const issueBlockedByPayment = isDraft && Boolean(issuePolicyBlock);
     // A locked field stays editable while it still holds text, so an older draft can be cleared.
     const locked = (field: 'customer_name' | 'customer_company' | 'customer_tax_identifier' | 'customer_email' | 'customer_phone' | 'billing_address') =>
         identityLocked && !invoice[field];
@@ -439,6 +446,7 @@ export default function InvoiceShow({
                             </p>
                         )}
                     </section>
+                    {sourced && <SourcedInvoiceSettlement invoiceId={invoice.id} currency={currency} info={sourced} />}
 
                     <section className="surface-card p-4 text-sm">
                         <p className="font-medium text-ink">{t('invoices.financialPosition')} <span className="ms-1 rounded-full bg-raised px-2 py-0.5 text-[11px] font-normal text-ink-muted">{t('ux21.doc.operational')}</span></p>
@@ -541,7 +549,7 @@ export default function InvoiceShow({
                                                     <p className="font-medium">
                                                         {t('invoices.fullPaymentRequired')}
                                                     </p>
-                                                    <p className="mt-1 font-normal">{t('invoices.fullPaymentReason')}</p>
+                                                    <p className="mt-1 font-normal">{issuePolicyBlock}</p>
                                                     <p className="mt-1">
                                                         {t('invoices.paid')} : {formatMoney(relatedOrderPaymentSummary.net, currency)} · {t('invoices.remaining')} :{' '}
                                                         {formatMoney(relatedOrderPaymentSummary.remaining, currency)}

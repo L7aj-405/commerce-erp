@@ -1,5 +1,6 @@
 import { useFinanceFeature } from '@/hooks/useFinanceFeature';
 import { AdvanceAllocator, OpeningBalanceForm, SettlementForm, TermsForm } from '@/components/finance/CustomerAccountForms';
+import type { CommercialConditions } from '@/components/finance/CustomerAccountForms';
 import type { FinAccount, OpenOrder } from '@/components/finance/CustomerAccountForms';
 import { InstallmentsTable, PromisesPanel, ScheduleEditor } from '@/components/finance/CustomerCollectionPlan';
 import type { PlanInstallment, Promise_ } from '@/components/finance/CustomerCollectionPlan';
@@ -55,6 +56,7 @@ type Props = {
     statement?: Statement; period?: { from: string; to: string };
     terms?: Record<string, string | number | boolean | null> | null;
     invoicingPolicy?: { effective: string; default: string };
+    commercialConditions?: CommercialConditions;
     openings?: { id: number; effective_date: string; amount: string; currency_code: string; reference: string; reason: string; status: string }[];
     exceptions?: { id: number; authorized_amount: string; reason: string; consumed_at: string | null; expires_on: string | null }[];
     enforcement?: string;
@@ -135,7 +137,7 @@ export default function FinanceClientsAccountShow(props: Props) {
             {section === 'statement' && <StatementTab customerId={customer.id} statement={props.statement ?? null} period={props.period} canExport={can.export} />}
             {section === 'terms' && (
                 <div className="space-y-4">
-                    {shows('fin.customers.terms') && (can.terms ? <TermsForm customerId={customer.id} terms={props.terms ?? null} invoicingPolicy={props.invoicingPolicy} /> : <Alert tone="info">{t('fc2.readOnly')}</Alert>)}
+                    {shows('fin.customers.terms') && (can.terms ? <TermsForm customerId={customer.id} terms={props.terms ?? null} invoicingPolicy={props.invoicingPolicy} conditions={props.commercialConditions} /> : <Alert tone="info">{t('fc2.readOnly')}</Alert>)}
                     <p className="text-[13px] text-ink-muted">{t('fc2.terms.enforcement')} : <strong>{props.enforcement ?? 'off'}</strong></p>
                     {can.openingBalance && <OpeningBalanceForm customerId={customer.id} currency={cur} />}
                     <Openings customerId={customer.id} rows={props.openings ?? []} canManage={can.openingBalance} />

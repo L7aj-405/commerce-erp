@@ -71,10 +71,12 @@ class FinanceReconciliationService
             ->whereNotExists(fn ($sub) => $sub->select(DB::raw(1))->from('invoices')
                 ->whereColumn('invoices.sales_order_id', 'sales_orders.id')
                 ->where('invoices.organization_id', $organization->getKey())
-                ->whereNull('invoices.sandbox_id')
+                ->whereNull('invoices.sandbox_id')->where('invoices.scope', Invoice::SCOPE_FULL)
                 ->whereIn('invoices.status', [InvoiceStatus::Issued->value, InvoiceStatus::Superseded->value]));
+        // CP-05: an order billed by partial invoices is unbilled only for what those invoices do not claim.
         $unbilled = Decimal::normalize((string) DB::query()->fromSub($unbilledQuery->toBase(), 'u')
-            ->selectRaw('COALESCE(SUM(outstanding_raw), 0) as total')->value('total'));
+            ->leftJoinSub($this->receivables->sourcedDueByOrderQuery($organization, $asOf), 'sd', 'sd.sales_order_id', '=', 'u.id')
+            ->selectRaw('COALESCE(SUM(u.outstanding_raw - COALESCE(sd.due_amount, 0)), 0) as total')->value('total'));
 
         // FC033-D02: what an issued invoice does not cover (POS complement, revision not yet re-invoiced) is unbilled too.
         $unbilled = Decimal::add($unbilled, $this->receivables->uncoveredUnbilledAsOf($organization, $asOf, null));
@@ -180,7 +182,12 @@ class FinanceReconciliationService
             .' A PASS covers only the checked accounts.';
     }
 
-    /** R-3: monthly collected (report) = Σ posted allocations of the month - refunds of the month. */
+    /**
+     * R-3: monthly collected (report) = Σ posted allocations of the month + unallocated customer advances of the month
+     * - refunds of the month. A customer advance is a posted payment carrying customer_id whose amount is not (yet) fully
+     * allocated (ManageCustomerAdvanceAction): it is cash received, so the report counts it; R-5 checks it is never
+     * over-allocated and that only a customer payment may stay unallocated.
+     */
     public function r3MonthlyCollections(Organization $organization, array $months): array
     {
         $id = $organization->getKey();
@@ -197,14 +204,22 @@ class FinanceReconciliationService
                 ->where('organization_id', $id)->where('status', 'posted')
                 ->whereDate('refund_date', '>=', $period->start->toDateString())->whereDate('refund_date', '<=', $period->end->toDateString())
                 ->selectRaw('COALESCE(ROUND(SUM(amount), 4), 0) as s')->value('s'));
-            $expected = Decimal::subtract($allocated, $refunded);
+            $allocatedPerPayment = DB::table('payment_allocations')->where('organization_id', $id)
+                ->groupBy('payment_id')->select('payment_id')->selectRaw('SUM(amount) as allocated');
+            $unallocatedAdvances = Decimal::normalize((string) DB::table('payments as p')
+                ->leftJoinSub($allocatedPerPayment, 'a', 'a.payment_id', '=', 'p.id')
+                ->where('p.organization_id', $id)->where('p.status', 'posted')->whereNotNull('p.customer_id')
+                ->whereDate('p.payment_date', '>=', $period->start->toDateString())->whereDate('p.payment_date', '<=', $period->end->toDateString())
+                ->whereRaw('ROUND(p.amount - COALESCE(a.allocated, 0), 4) > 0')
+                ->selectRaw('COALESCE(ROUND(SUM(p.amount - COALESCE(a.allocated, 0)), 4), 0) as s')->value('s'));
+            $expected = Decimal::subtract(Decimal::add($allocated, $unallocatedAdvances), $refunded);
             if (Decimal::compare($expected, $reported) !== 0) {
                 $variance = Decimal::subtract($reported, $expected);
                 $violations[] = ['month' => $month, 'expected' => $expected, 'reported' => $reported, 'variance' => $variance, 'classification' => $this->classify($variance)];
             }
         }
 
-        return $this->violationResult('R-3', 'Monthly net collected = Σ allocations - refunds', $violations, 50, 'Months checked: '.count($months));
+        return $this->violationResult('R-3', 'Monthly net collected = Σ allocations + customer advances - refunds', $violations, 50, 'Months checked: '.count($months));
     }
 
     /** R-4: monthly net invoiced (report) = Σ issued invoices - Σ issued credit notes. */
@@ -229,7 +244,10 @@ class FinanceReconciliationService
         return $this->violationResult('R-4', 'Monthly net invoiced = invoices - credit notes', $violations, 50, 'Months checked: '.count($months));
     }
 
-    /** R-5: no order collected-refunded < 0; each posted payment equals the sum of its allocations. */
+    /**
+     * R-5: no order collected-refunded < 0; no posted payment is allocated beyond its amount; a payment may stay partly
+     * unallocated only as a customer advance (customer_id set) - any other unallocated money has no destination.
+     */
     public function r5CollectionsAndAllocations(Organization $organization, int $sample): array
     {
         $id = $organization->getKey();
@@ -253,7 +271,8 @@ class FinanceReconciliationService
         $unbalanced = DB::table('payments as p')
             ->leftJoinSub($allocated, 'a', 'a.payment_id', '=', 'p.id')
             ->where('p.organization_id', $id)->where('p.status', 'posted')
-            ->whereRaw('ROUND(p.amount - COALESCE(a.allocated, 0), 4) <> 0')
+            ->where(fn ($q) => $q->whereRaw('ROUND(p.amount - COALESCE(a.allocated, 0), 4) < 0')
+                ->orWhere(fn ($q) => $q->whereNull('p.customer_id')->whereRaw('ROUND(p.amount - COALESCE(a.allocated, 0), 4) <> 0')))
             ->select(['p.id as payment_id', 'p.payment_number'])
             ->selectRaw('ROUND(p.amount, 4) as amount')->selectRaw('ROUND(COALESCE(a.allocated, 0), 4) as allocated');
 
@@ -267,7 +286,7 @@ class FinanceReconciliationService
         }
 
         return [
-            'code' => 'R-5', 'title' => 'Orders: collected - refunded >= 0; payments = Σ allocations',
+            'code' => 'R-5', 'title' => 'Orders: collected - refunded >= 0; payments = Σ allocations (+ customer advances)',
             'status' => $count === 0 ? 'pass' : 'fail', 'expected' => null, 'actual' => null, 'variance' => null,
             'violations' => $count, 'samples' => array_slice($samples, 0, $sample), 'note' => null, 'classification' => null,
         ];

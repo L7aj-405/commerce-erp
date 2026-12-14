@@ -35,6 +35,7 @@ use App\Http\Controllers\Documents\DocumentStampController;
 use App\Http\Controllers\Documents\DocumentTemplateStudioController;
 use App\Http\Controllers\Documents\InvoiceController;
 use App\Http\Controllers\Documents\InvoiceCorrectionLineController;
+use App\Http\Controllers\Documents\SourcedInvoiceController;
 use App\Http\Controllers\Exports\ExportStudioController;
 use App\Http\Controllers\Finance\CommissionDashboardController;
 use App\Http\Controllers\Finance\CommissionLedgerController;
@@ -112,6 +113,7 @@ use App\Http\Controllers\Sales\SalesOrderLifecycleController;
 use App\Http\Controllers\Sales\SalesOrderLineController;
 use App\Http\Controllers\Settings\ActiveSessionController;
 use App\Http\Controllers\Settings\ActivityAuditController;
+use App\Http\Controllers\Settings\CommercialPolicyController;
 use App\Http\Controllers\Settings\FinanceExperienceController;
 use App\Http\Controllers\Settings\InventoryIntegrityController;
 use App\Http\Controllers\Settings\McpConnectionController;
@@ -327,6 +329,11 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
     Route::get('/email-settings', [OrganizationMailSettingController::class, 'edit'])->name('email-settings.edit');
     Route::put('/email-settings', [OrganizationMailSettingController::class, 'update'])
         ->middleware('throttle:6,1')->name('email-settings.update');
+    // CP-01 « Paramètres commerciaux »: the central commercial policy page (credit and return editors stay linked from it).
+    Route::get('/settings/commercial-policies', [CommercialPolicyController::class, 'show'])->name('settings.commercial-policies.show');
+    Route::put('/settings/commercial-policies/invoicing', [CommercialPolicyController::class, 'updateInvoicing'])->middleware('throttle:20,1')->name('settings.commercial-policies.invoicing');
+    Route::put('/settings/commercial-policies/terms', [CommercialPolicyController::class, 'updateTerms'])->middleware('throttle:20,1')->name('settings.commercial-policies.terms');
+    Route::put('/settings/commercial-policies/section/{section}', [CommercialPolicyController::class, 'updateSection'])->whereIn('section', ['delivery', 'invoicing_modes'])->middleware('throttle:20,1')->name('settings.commercial-policies.section');
     Route::get('/return-policy', [ReturnPolicyController::class, 'edit'])->name('return-policy.edit');
     Route::put('/return-policy', [ReturnPolicyController::class, 'update'])->name('return-policy.update');
     Route::get('/organization-backups', [OrganizationBackupController::class, 'index'])->name('organization-backups.index');
@@ -668,6 +675,10 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
     Route::post('/invoices/{invoice}/issue', [InvoiceController::class, 'issue'])->name('invoices.issue');
     Route::post('/invoices/{invoice}/cancel', [InvoiceController::class, 'cancel'])->name('invoices.cancel');
     Route::post('/invoices/{invoice}/corrections', [InvoiceController::class, 'correct'])->name('invoices.corrections.store');
+    // CP-04/05: consolidated invoices of one customer and invoice-level settlement of partial / consolidated invoices.
+    Route::get('/customers/{customer}/consolidated-invoice', [SourcedInvoiceController::class, 'createConsolidated'])->name('invoices.consolidated.create');
+    Route::post('/customers/{customer}/consolidated-invoice', [SourcedInvoiceController::class, 'storeConsolidated'])->middleware('throttle:30,1')->name('invoices.consolidated.store');
+    Route::post('/invoices/{invoice}/settlements', [SourcedInvoiceController::class, 'assignSettlement'])->middleware('throttle:30,1')->name('invoices.settlements.store');
     Route::get('/credit-notes/{creditNote}', [CreditNoteController::class, 'show'])->name('credit-notes.show');
     Route::get('/credit-notes/{creditNote}/print', [CreditNoteController::class, 'print'])->name('credit-notes.print');
     Route::get('/credit-notes/{creditNote}/pdf', [CreditNoteController::class, 'pdf'])->name('credit-notes.pdf');
@@ -728,6 +739,7 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::post('/returns/{customerReturn}/cancel', [CustomerReturnController::class, 'cancel'])->name('returns.cancel');
         Route::post('/returns/{customerReturn}/refunds', [CustomerReturnController::class, 'refund'])->name('returns.refunds.store');
         Route::post('/returns/{customerReturn}/financials', [CustomerReturnController::class, 'processFinancials'])->name('returns.financials.store');
+        Route::post('/returns/{customerReturn}/lines/{line}/inspect', [CustomerReturnController::class, 'inspect'])->whereNumber('line')->middleware('throttle:30,1')->name('returns.lines.inspect');
         Route::get('/customers', [CustomerController::class, 'index'])->name('customers.index');
         Route::get('/customers/create', [CustomerController::class, 'create'])->name('customers.create');
         Route::post('/customers', [CustomerController::class, 'store'])->name('customers.store');
@@ -794,6 +806,7 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::post('/orders/{order}/returns', [CustomerReturnController::class, 'store'])->name('orders.returns.store');
         Route::post('/orders/{order}/payments', [PaymentController::class, 'store'])->name('orders.payments.store');
         Route::post('/orders/{order}/invoices', [InvoiceController::class, 'store'])->name('orders.invoices.store');
+        Route::post('/orders/{order}/partial-invoices', [SourcedInvoiceController::class, 'storeForOrder'])->middleware('throttle:30,1')->name('orders.partial-invoices.store');
         Route::post('/orders/{order}/delivery-notes', [DeliveryNoteController::class, 'store'])->name('orders.delivery-notes.store');
         // Raise a supplier special-order for one under-covered catalogue line.
         Route::post('/orders/{order}/procurements', [ProcurementController::class, 'store'])->name('orders.procurements.store');

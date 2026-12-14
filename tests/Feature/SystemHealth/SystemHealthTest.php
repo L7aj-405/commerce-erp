@@ -59,6 +59,21 @@ class SystemHealthTest extends PlatformTestCase
             ->assertJsonMissingPath('checks.smtp.data.smtp_password');
     }
 
+    public function test_database_health_reports_migrations_that_were_not_applied(): void
+    {
+        [$owner] = $this->ownerAndOrganization();
+        $this->actingAs($owner)->getJson(route('system-health.index'))->assertOk()
+            ->assertJsonPath('checks.database.data.pending_migrations', 0);
+
+        DB::table('migrations')->where('migration', '2026_12_12_000001_create_export_templates_tables')->delete();
+        Cache::flush();
+
+        $this->actingAs($owner)->getJson(route('system-health.index'))->assertOk()
+            ->assertJsonPath('checks.database.status', 'critical')
+            ->assertJsonPath('checks.database.data.pending_migrations', 1)
+            ->assertJsonPath('checks.database.data.pending_examples.0', '2026_12_12_000001_create_export_templates_tables');
+    }
+
     public function test_security_health_reports_configuration_presence_without_secret_values(): void
     {
         [$owner] = $this->ownerAndOrganization();

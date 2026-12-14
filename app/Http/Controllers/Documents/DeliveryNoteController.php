@@ -13,6 +13,8 @@ use App\Http\Requests\Documents\UpdateDeliveryNoteDraftRequest;
 use App\Models\DeliveryNote;
 use App\Models\SalesOrder;
 use App\Services\ActiveTenantContext;
+use App\Services\Documents\DeliveryQuantityLedger;
+use App\Services\Policies\CommercialPolicyResolver;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -68,6 +70,9 @@ class DeliveryNoteController extends Controller
                 'configureMail' => $request->user()->hasPermission($deliveryNote->organization_id, 'settings.update'),
             ],
             'mailConfigured' => $deliveryNote->organization->mailSetting()->first()?->isUsable() ?? false,
+            // CP-03: ordered / prepared / shipped / delivered / documented / remaining per order line, and the policy.
+            'quantities' => app(DeliveryQuantityLedger::class)->rows($deliveryNote->salesOrder()->with('lines')->firstOrFail()),
+            'partialPolicy' => app(CommercialPolicyResolver::class)->partialDeliveryNotesForOrder($deliveryNote->salesOrder()->firstOrFail()),
         ]);
     }
 

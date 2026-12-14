@@ -24,7 +24,7 @@
 
         return $carry + min(3, $wrappedUnits);
     }, 0);
-    $notesUnits = ! empty($document['notes']) ? 2 : 0;
+    $notesUnits = (! empty($document['notes']) ? 2 : 0) + (! empty($document['sources']) ? 1 : 0);
     $usedUnits = max(1, $visualRowUnits + $notesUnits);
     // Keep a real reserve for the closing block (totals + amount in words).
     // Decorative rows must never consume that reserve and push a short
@@ -366,6 +366,10 @@
 
 @if (! empty($document['netted_returns']))
     <div class="notes">{{ __('documents.netted_returns', ['order' => $document['order_number'], 'returns' => implode(', ', $document['netted_returns'])], locale: $locale) }}</div>
+@endif
+
+@if (! empty($document['sources']))
+    <div class="notes">{{ ($document['scope'] ?? null) === 'consolidated' ? 'Facture groupée' : 'Facture partielle' }} — commandes : {{ implode(' ; ', $document['sources']) }}</div>
 @endif
 
 @if ($document['notes'])

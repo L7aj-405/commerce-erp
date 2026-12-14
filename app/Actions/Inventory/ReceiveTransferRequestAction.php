@@ -9,6 +9,7 @@ use App\Models\TransferRequest;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Inventory\TransferReceiptEarmarker;
+use App\Services\Inventory\TransferTransitHold;
 use App\Support\InventoryQuantity;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -37,6 +38,7 @@ class ReceiveTransferRequestAction
         private readonly CreateStockTransferAction $stockTransfers,
         private readonly TransferReceiptEarmarker $earmarks,
         private readonly AuditLogger $audit,
+        private readonly TransferTransitHold $transit,
     ) {}
 
     public function execute(User $actor, TransferRequest $request): TransferRequest
@@ -67,6 +69,9 @@ class ReceiveTransferRequestAction
 
             // --- 1. free the Order's SOURCE hold for the moved quantity ---
             $plan = $this->earmarks->plan($actor, $request, $order);
+
+            // --- 1b. release the in-transit hold of the free units (taken at shipping) ---
+            $this->transit->release($actor, $request);
 
             // --- 2. quantity-conserving physical ledger transfer ---
             $variants = $request->lines->pluck('productVariant', 'product_variant_id');

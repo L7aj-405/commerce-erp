@@ -33,9 +33,12 @@ use App\Models\SalesOrderInventoryAllocation;
 use App\Models\Supplier;
 use App\Models\Warehouse;
 use App\Services\ActiveTenantContext;
+use App\Services\Documents\DeliveryQuantityLedger;
 use App\Services\Documents\InvoiceCoverage;
+use App\Services\Documents\InvoicedQuantityLedger;
 use App\Services\Documents\InvoiceEligibility;
 use App\Services\Fulfillment\FulfillmentQuery;
+use App\Services\Policies\CommercialPolicyResolver;
 use App\Services\Pos\PosDraftLifecycle;
 use App\Services\Pos\PosOrderCompletionEligibility;
 use App\Services\PosStockAllocator;
@@ -55,6 +58,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -227,7 +231,14 @@ class SalesOrderController extends Controller
             'invoice_date',
             'status',
             'total_incl_tax',
+            'scope',
         ]);
+        // CP-04: partial / consolidated invoices whose PRIMARY order is another one still bill this order.
+        $sourcedElsewhere = Invoice::query()->where('organization_id', $order->organization_id)->where('scope', '!=', Invoice::SCOPE_FULL)
+            ->where('sales_order_id', '!=', $order->getKey())
+            ->whereIn('id', DB::table('invoice_line_sources')->where('organization_id', $order->organization_id)->where('sales_order_id', $order->getKey())->select('invoice_id'))
+            ->latest('id')->get(['id', 'sales_order_revision_id', 'sales_order_addendum_id', 'invoice_number', 'version', 'invoice_date', 'status', 'total_incl_tax', 'scope']);
+        $invoices = $invoices->concat($sourcedElsewhere)->values();
         $currentRevision = $order->currentRevision;
         $activeCorrection = $order->hasActiveCorrection() ? [
             'id' => $currentRevision->id,
@@ -237,7 +248,7 @@ class SalesOrderController extends Controller
         $pendingReplacementInvoice = $currentRevision?->status === 'completed'
             && ! $invoices->contains(fn (Invoice $invoice) => $invoice->sales_order_revision_id === $currentRevision->id
                 && $invoice->status !== InvoiceStatus::Cancelled);
-        $latestIssuedInvoice = $order->invoices()
+        $latestIssuedInvoice = $order->invoices()->where('scope', Invoice::SCOPE_FULL)
             ->where('status', InvoiceStatus::Issued->value)
             ->latest('version')
             ->with('lines:id,invoice_id,sales_order_line_id,quantity')
@@ -346,7 +357,14 @@ class SalesOrderController extends Controller
                 : [],
             'documents' => [
                 'invoices' => $invoices,
-                'deliveryNotes' => $order->deliveryNotes()->latest('id')->get(['id', 'delivery_note_number', 'delivery_date', 'status']),
+                'deliveryNotes' => $order->deliveryNotes()->latest('id')->get(['id', 'delivery_note_number', 'delivery_date', 'status', 'scope']),
+                // CP-03: per-line documented / remaining quantities and whether partial notes are allowed.
+                'deliveryQuantities' => app(DeliveryQuantityLedger::class)->rows($order),
+                'partialDeliveryNotes' => app(CommercialPolicyResolver::class)->partialDeliveryNotesForOrder($order)['allowed'],
+                // CP-04: delivered / invoiced / available per line, policy, and issued notes still to invoice.
+                'invoiceQuantities' => array_values(app(InvoicedQuantityLedger::class)->rows($order)),
+                'invoicingModes' => app(CommercialPolicyResolver::class)->invoicingModes($order->organization, $order->customer),
+                'hasFullInvoice' => app(InvoicedQuantityLedger::class)->hasActiveFullInvoice($order),
             ],
             'activeCorrection' => $activeCorrection,
             'pendingReplacementInvoice' => $pendingReplacementInvoice,

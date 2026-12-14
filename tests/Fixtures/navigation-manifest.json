@@ -718,6 +718,18 @@
   },
   {
     "kind": "page",
+    "href": "/settings/commercial-policies",
+    "anyOf": [
+      "settings.view",
+      "settings.update"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
     "href": "/return-policy",
     "anyOf": [
       "settings.view",

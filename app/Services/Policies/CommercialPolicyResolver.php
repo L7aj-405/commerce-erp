@@ -1,0 +1,291 @@
+<?php
+
+namespace App\Services\Policies;
+
+use App\Enums\CustomerInvoicingPolicy;
+use App\Enums\CustomerType;
+use App\Enums\InvoiceTiming;
+use App\Models\Customer;
+use App\Models\Organization;
+use App\Models\SalesOrder;
+use App\Services\Finance\CustomerCreditGuard;
+use App\Services\Fulfillment\FulfillmentEngine;
+use App\Services\SalesOrderPaymentCalculator;
+use App\Support\Decimal;
+use App\Support\InventoryQuantity;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * CP-01: the ONE entry point for commercial policies. Every effective value carries its source.
+ *
+ * Precedence (ordinary commercial conditions): customer override (customer_financial_terms, non-null)
+ *   > organization default for the customer category (organizations.settings.commercial_policies)
+ *   > platform default (= the behaviour before CP-01, so nothing changes until an administrator decides).
+ * A null override means "inherit", never false or zero.
+ *
+ * Domain resolvers stay authoritative for their own family and are only aggregated here: payment-term days
+ * (PolicyResolver), credit enforcement (CustomerCreditGuard), return windows (ReturnPolicyService, organization > store).
+ * Legal rules, permissions, closed periods and inventory invariants are never configurable here.
+ *
+ * Deliberately NOT read: organizations.invoice_issuance and organizations.credit_limit_enforcement (Step 11 skeleton
+ * columns, superseded - see docs/qualification/commercial-policies/POLICY_MATRIX.md).
+ */
+final class CommercialPolicyResolver
+{
+    public const SETTINGS_KEY = 'commercial_policies';
+
+    /** Corrected wording (an issued invoice does not mean a fully paid sale; that depends on the customer's policy). */
+    public const FULL_PAYMENT_REQUIRED_MESSAGE = "La facture ne peut être émise qu'après le règlement intégral de la commande : c'est la condition de facturation de ce client (une facture émise est un document comptable définitif). Enregistrez d'abord le paiement du solde restant sur la commande (bouton « Enregistrer un paiement »), puis émettez la facture. Pour facturer avant paiement, modifiez la condition du client ou la règle de l'organisation.";
+
+    public const SOURCE_CUSTOMER = 'customer';
+
+    public const SOURCE_CATEGORY = 'organization_category';
+
+    public const SOURCE_ORGANIZATION = 'organization';
+
+    public const SOURCE_PLATFORM = 'platform';
+
+    /** Platform default deposit when the requirement is "after deposit" and nobody set a percentage. */
+    public const DEFAULT_DEPOSIT_PERCENT = '30.00';
+
+    public function __construct(
+        private readonly PolicyResolver $policies,
+        private readonly SalesOrderPaymentCalculator $payments,
+        private readonly FulfillmentEngine $fulfillment,
+    ) {}
+
+    /** @return array{individual: ?string, company: ?string, deposit_percent: ?string, timing: ?string} the stored organization defaults (null = platform default) */
+    public function storedDefaults(Organization $organization): array
+    {
+        $stored = (array) data_get($organization->settings, self::SETTINGS_KEY.'.invoicing', []);
+
+        return [
+            'individual' => CustomerInvoicingPolicy::tryFrom((string) ($stored['payment_requirement']['individual'] ?? ''))?->value,
+            'company' => CustomerInvoicingPolicy::tryFrom((string) ($stored['payment_requirement']['company'] ?? ''))?->value,
+            'deposit_percent' => self::percent($stored['deposit_percent'] ?? null),
+            'timing' => InvoiceTiming::tryFrom((string) ($stored['timing'] ?? ''))?->value,
+        ];
+    }
+
+    /**
+     * Effective invoicing conditions of a customer (null = anonymous / walk-in customer, resolved as an individual).
+     *
+     * @return array{requirement: CustomerInvoicingPolicy, requirement_source: string, deposit_percent: ?string, deposit_source: ?string, timing: InvoiceTiming, timing_source: string}
+     */
+    public function invoicing(Organization $organization, ?Customer $customer): array
+    {
+        $defaults = $this->storedDefaults($organization);
+        $category = $customer?->type === CustomerType::Company ? 'company' : 'individual';
+        $terms = $customer === null ? null : DB::table('customer_financial_terms')
+            ->where('organization_id', $organization->getKey())->where('customer_id', $customer->getKey())
+            ->first(['invoicing_policy', 'min_deposit_percent', 'invoice_timing']);
+
+        if ($customerValue = CustomerInvoicingPolicy::tryFrom((string) ($terms->invoicing_policy ?? ''))) {
+            [$requirement, $requirementSource] = [$customerValue, self::SOURCE_CUSTOMER];
+        } elseif ($defaults[$category] !== null) {
+            [$requirement, $requirementSource] = [CustomerInvoicingPolicy::from($defaults[$category]), self::SOURCE_CATEGORY];
+        } else {
+            [$requirement, $requirementSource] = [CustomerInvoicingPolicy::defaultFor($customer?->type), self::SOURCE_PLATFORM];
+        }
+
+        [$deposit, $depositSource] = [null, null];
+        if ($requirement === CustomerInvoicingPolicy::AfterDeposit) {
+            $customerDeposit = self::percent($terms->min_deposit_percent ?? null);
+            [$deposit, $depositSource] = match (true) {
+                $customerDeposit !== null => [$customerDeposit, self::SOURCE_CUSTOMER],
+                $defaults['deposit_percent'] !== null => [$defaults['deposit_percent'], self::SOURCE_ORGANIZATION],
+                default => [self::DEFAULT_DEPOSIT_PERCENT, self::SOURCE_PLATFORM],
+            };
+        }
+
+        if ($customerTiming = InvoiceTiming::tryFrom((string) ($terms->invoice_timing ?? ''))) {
+            [$timing, $timingSource] = [$customerTiming, self::SOURCE_CUSTOMER];
+        } elseif ($defaults['timing'] !== null) {
+            [$timing, $timingSource] = [InvoiceTiming::from($defaults['timing']), self::SOURCE_ORGANIZATION];
+        } else {
+            [$timing, $timingSource] = [InvoiceTiming::default(), self::SOURCE_PLATFORM];
+        }
+
+        return [
+            'requirement' => $requirement, 'requirement_source' => $requirementSource,
+            'deposit_percent' => $deposit, 'deposit_source' => $depositSource,
+            'timing' => $timing, 'timing_source' => $timingSource,
+        ];
+    }
+
+    /** @return array{requirement: CustomerInvoicingPolicy, requirement_source: string, deposit_percent: ?string, deposit_source: ?string, timing: InvoiceTiming, timing_source: string} */
+    public function invoicingForOrder(SalesOrder $order): array
+    {
+        $customer = $order->customer_id === null ? null
+            : ($order->relationLoaded('customer') ? $order->customer : $order->customer()->first());
+
+        return $this->invoicing($order->organization, $customer);
+    }
+
+    /**
+     * CP-03: may this customer receive partial / multiple delivery notes? customer override > organization > platform
+     * default (false = one full delivery note per order, the historical behaviour).
+     *
+     * @return array{allowed: bool, source: string}
+     */
+    public function partialDeliveryNotes(Organization $organization, ?Customer $customer): array
+    {
+        $terms = $customer === null ? null : DB::table('customer_financial_terms')
+            ->where('organization_id', $organization->getKey())->where('customer_id', $customer->getKey())->value('partial_delivery_notes');
+        if ($terms !== null) {
+            return ['allowed' => (bool) $terms, 'source' => self::SOURCE_CUSTOMER];
+        }
+        $stored = data_get($organization->settings, self::SETTINGS_KEY.'.delivery.partial_delivery_notes');
+        if (is_bool($stored)) {
+            return ['allowed' => $stored, 'source' => self::SOURCE_ORGANIZATION];
+        }
+
+        return ['allowed' => false, 'source' => self::SOURCE_PLATFORM];
+    }
+
+    /**
+     * CP-04: partial invoices (selected delivered quantities / delivery notes) and consolidated invoices (several notes or
+     * orders of one customer). customer override (covers both) > organization > platform default (false: one full
+     * invoice family per order, the historical behaviour).
+     *
+     * @return array{partial: bool, consolidated: bool, source: string}
+     */
+    public function invoicingModes(Organization $organization, ?Customer $customer): array
+    {
+        $override = $customer === null ? null : DB::table('customer_financial_terms')
+            ->where('organization_id', $organization->getKey())->where('customer_id', $customer->getKey())->value('partial_invoicing');
+        $stored = (array) data_get($organization->settings, self::SETTINGS_KEY.'.invoicing_modes', []);
+        if ($override !== null) {
+            return ['partial' => (bool) $override, 'consolidated' => (bool) $override && (bool) ($stored['consolidated_invoices'] ?? true), 'source' => self::SOURCE_CUSTOMER];
+        }
+        if (array_key_exists('partial_invoices', $stored)) {
+            return ['partial' => (bool) $stored['partial_invoices'], 'consolidated' => (bool) $stored['partial_invoices'] && (bool) ($stored['consolidated_invoices'] ?? false), 'source' => self::SOURCE_ORGANIZATION];
+        }
+
+        return ['partial' => false, 'consolidated' => false, 'source' => self::SOURCE_PLATFORM];
+    }
+
+    /** @return array{allowed: bool, source: string} */
+    public function partialDeliveryNotesForOrder(SalesOrder $order): array
+    {
+        $customer = $order->customer_id === null ? null : ($order->relationLoaded('customer') ? $order->customer : $order->customer()->first());
+
+        return $this->partialDeliveryNotes($order->organization, $customer);
+    }
+
+    /**
+     * Why the order cannot be invoiced yet, or null. Timing applies when drafting AND issuing; the payment requirement
+     * applies when issuing (drafting an unpaid invoice was always allowed and stays so). Only POSTED payment allocations
+     * count as received (SalesOrderPaymentCalculator): pending cheques, effets, promises and expected collections never do.
+     * Call inside the invoicing transaction, after the order lock.
+     */
+    public function invoiceRefusal(SalesOrder $order, bool $issuing): ?string
+    {
+        $policy = $this->invoicingForOrder($order);
+
+        if ($policy['timing'] !== InvoiceTiming::OnConfirmation) {
+            $catalog = array_filter($this->fulfillment->lineState($order), fn (array $line) => $line['catalog']);
+            $delivered = array_reduce($catalog, fn (string $sum, array $line) => InventoryQuantity::add($sum, $line['delivered']), InventoryQuantity::ZERO);
+            if ($policy['timing'] === InvoiceTiming::AfterDelivery && $catalog !== [] && InventoryQuantity::compare($delivered, InventoryQuantity::ZERO) <= 0) {
+                return 'Facturation après livraison effective ('.self::sourceLabel($policy['timing_source']).') : aucune quantité de cette commande n’a encore été livrée. Confirmez la livraison, puis facturez.';
+            }
+            if ($policy['timing'] === InvoiceTiming::AfterCompleteDelivery) {
+                foreach ($catalog as $line) {
+                    if (InventoryQuantity::compare($line['delivered'], $line['quantity']) < 0) {
+                        return 'Facturation après livraison complète ('.self::sourceLabel($policy['timing_source']).') : la commande n’est pas entièrement livrée. Confirmez la livraison de toutes les lignes, puis facturez.';
+                    }
+                }
+            }
+        }
+
+        if (! $issuing || $policy['requirement'] === CustomerInvoicingPolicy::BeforePaymentAllowed) {
+            return null;
+        }
+        $remaining = $this->payments->remainingAmount($order);
+        if (Decimal::compare($remaining, '0') <= 0) {
+            return null;
+        }
+        if ($policy['requirement'] === CustomerInvoicingPolicy::AfterFullPayment) {
+            return self::FULL_PAYMENT_REQUIRED_MESSAGE;
+        }
+
+        $retention = $this->payments->retention($order);
+        $required = Decimal::divide(Decimal::multiply($retention['commercial_total'], (string) $policy['deposit_percent']), '100');
+        if (Decimal::compare($retention['paid'], $required) >= 0) {
+            return null;
+        }
+
+        return 'Un acompte minimum de '.$policy['deposit_percent'].' % ('.self::money($required).' '.$order->currency_code.') doit être encaissé avant l’émission ('
+            .self::sourceLabel($policy['deposit_source'] ?? self::SOURCE_PLATFORM).'). Encaissé à ce jour : '.self::money($retention['paid']).' '.$order->currency_code
+            .'. Les chèques et effets en portefeuille ne comptent qu’une fois compensés.';
+    }
+
+    /**
+     * Everything the settings center shows: effective organization defaults with their source.
+     *
+     * @return array<string, mixed>
+     */
+    public function describe(Organization $organization): array
+    {
+        $stored = $this->storedDefaults($organization);
+        $requirement = fn (string $category, CustomerType $type) => [
+            'value' => $stored[$category] ?? CustomerInvoicingPolicy::defaultFor($type)->value,
+            'source' => $stored[$category] !== null ? self::SOURCE_ORGANIZATION : self::SOURCE_PLATFORM,
+            'inherited_value' => CustomerInvoicingPolicy::defaultFor($type)->value,
+        ];
+
+        return [
+            'invoicing' => [
+                'individual' => $requirement('individual', CustomerType::Individual),
+                'company' => $requirement('company', CustomerType::Company),
+                'deposit_percent' => ['value' => $stored['deposit_percent'] ?? self::DEFAULT_DEPOSIT_PERCENT, 'source' => $stored['deposit_percent'] !== null ? self::SOURCE_ORGANIZATION : self::SOURCE_PLATFORM, 'inherited_value' => self::DEFAULT_DEPOSIT_PERCENT],
+                'timing' => ['value' => $stored['timing'] ?? InvoiceTiming::default()->value, 'source' => $stored['timing'] !== null ? self::SOURCE_ORGANIZATION : self::SOURCE_PLATFORM, 'inherited_value' => InvoiceTiming::default()->value],
+            ],
+            'payment_terms' => [
+                'sales_order_days' => ['value' => $this->policies->salesOrderPaymentTermDays($organization), 'source' => $organization->getAttribute('sales_order_payment_term_days') === null ? self::SOURCE_PLATFORM : self::SOURCE_ORGANIZATION],
+                'invoice_days' => ['value' => $this->policies->invoicePaymentTermDays($organization), 'source' => $organization->getAttribute('invoice_payment_term_days') === null ? self::SOURCE_PLATFORM : self::SOURCE_ORGANIZATION],
+            ],
+            'credit' => ['enforcement' => CustomerCreditGuard::enforcement($organization), 'deduct_advances' => CustomerCreditGuard::deductsAdvances($organization)],
+            // CP-03..CP-06: organization-level effective values (customers may override partial delivery / partial invoicing).
+            'delivery' => ['partial_delivery_notes' => ['value' => ($d = $this->partialDeliveryNotes($organization, null))['allowed'], 'source' => $d['source'], 'inherited_value' => false]],
+            'invoicing_modes' => (function () use ($organization) {
+                $m = $this->invoicingModes($organization, null);
+
+                return ['partial_invoices' => ['value' => $m['partial'], 'source' => $m['source'], 'inherited_value' => false],
+                    'consolidated_invoices' => ['value' => $m['consolidated'], 'source' => $m['source'], 'inherited_value' => false]];
+            })(),
+        ];
+    }
+
+    public static function sourceLabel(string $source): string
+    {
+        return match ($source) {
+            self::SOURCE_CUSTOMER => 'condition particulière du client',
+            self::SOURCE_CATEGORY => 'règle de l’organisation pour cette catégorie de client',
+            self::SOURCE_ORGANIZATION => 'règle de l’organisation',
+            default => 'règle par défaut',
+        };
+    }
+
+    /** Display amount with 2 decimals (string arithmetic, no float). */
+    private static function money(string $amount): string
+    {
+        $rounded = Decimal::round($amount, 2);
+
+        return substr($rounded, 0, strpos($rounded, '.') + 3);
+    }
+
+    /** A percentage in ]0, 100] with two decimals, or null. */
+    public static function percent(mixed $value): ?string
+    {
+        if ($value === null || $value === '' || ! is_numeric($value)) {
+            return null;
+        }
+        $normalized = Decimal::round((string) $value, 2);
+        if (Decimal::compare($normalized, '0') <= 0 || Decimal::compare($normalized, '100') > 0) {
+            return null;
+        }
+
+        return substr($normalized, 0, strpos($normalized, '.') + 3); // display scale: 2 decimals
+    }
+}

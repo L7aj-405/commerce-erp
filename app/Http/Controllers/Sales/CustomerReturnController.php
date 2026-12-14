@@ -18,12 +18,16 @@ use App\Policies\CustomerReturnPolicy;
 use App\Services\ActiveTenantContext;
 use App\Services\ReturnPolicyService;
 use App\Services\Returns\ReturnableQuantities;
+use App\Services\Returns\ReturnConditionStock;
 use App\Services\Returns\ReturnDestinations;
+use App\Services\Returns\ReturnInvoiceAttribution;
 use App\Services\SalesOrderPaymentCalculator;
 use App\Support\Decimal;
+use App\Support\InventoryQuantity;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -103,6 +107,9 @@ class CustomerReturnController extends Controller
             ? $destinations->options($order, $origins[(int) $line->id]) : ['default' => null, 'allowed' => []]]);
         $warehouses = $destinations->authorized($order, array_values(array_unique(array_merge(...array_values($origins ?: [[]])))));
         $retention = $calculator->retention($order);
+        // CP-06: on an order billed by partial / consolidated invoices, each line may be credited on a chosen invoice.
+        $attribution = app(ReturnInvoiceAttribution::class);
+        $sourced = $attribution->applies($order);
 
         return Inertia::render('Sales/Returns/Create', [
             'order' => [...$order->only(['id', 'order_number', 'customer_name', 'fulfilled_at', 'currency_code']), 'invoices' => $order->invoices()->whereIn('status', ['issued', 'superseded'])->get(['id', 'invoice_number', 'status'])],
@@ -115,7 +122,9 @@ class CustomerReturnController extends Controller
                 'is_bonus' => (bool) $line->is_bonus,
                 'delivered' => $availability['lines'][$line->id]['delivered'], 'already_returned' => $availability['lines'][$line->id]['claimed'], 'returnable' => $availability['lines'][$line->id]['returnable'],
                 'stock' => $line->product_variant_id !== null, 'default_warehouse_id' => $options[$line->id]['default'], 'warehouse_ids' => $options[$line->id]['allowed'],
-                'requires_destination' => $line->product_variant_id !== null && $options[$line->id]['default'] === null])->values(),
+                'requires_destination' => $line->product_variant_id !== null && $options[$line->id]['default'] === null,
+                'invoice_candidates' => $sourced ? $attribution->candidates($order, $line)->filter(fn (array $c) => InventoryQuantity::compare($c['creditable'], '0') > 0)
+                    ->map(fn (array $c) => ['invoice_id' => $c['invoice_id'], 'invoice_number' => $c['invoice_number'], 'creditable' => $c['creditable']])->values() : []])->values(),
             'warehouses' => $warehouses->map(fn ($warehouse) => $warehouse->only(['id', 'name', 'code']))->values(),
             // Inputs of the on-screen ESTIMATE only; the server recomputes every amount.
             'financial' => $retention,
@@ -132,6 +141,7 @@ class CustomerReturnController extends Controller
             'override_policy' => ['sometimes', 'boolean'], 'override_reason' => ['nullable', 'string', 'max:2000'], 'lines' => ['required', 'array', 'min:1'],
             'lines.*.sales_order_line_id' => ['required', 'integer'], 'lines.*.quantity' => ['required', 'numeric', 'gt:0'],
             'lines.*.warehouse_id' => ['nullable', 'integer'],
+            'lines.*.invoice_id' => ['nullable', 'integer'], 'lines.*.disposition' => ['nullable', 'in:resalable,damaged,quarantine,no_return'],
         ], ['lines.required' => __('returns.select_lines'), 'lines.min' => __('returns.select_lines')]);
         $return = $action->execute($request->user(), $order, $data['lines'], (string) ($data['reason'] ?? ''), $data['disposition'], $data['client_operation_id'], (bool) ($data['override_policy'] ?? false), $data['override_reason'] ?? null);
 
@@ -208,6 +218,19 @@ class CustomerReturnController extends Controller
             'creditSummary' => $visible ? ['issued' => $credited] : null,
             'refundSummary' => $visible ? ['refunded' => $refunded, 'remaining' => $remainingRefund, 'eligible' => $eligibleRefund] : null,
             'payments' => $visible ? $payments : [],
+            // CP-06: units held in quarantine / damaged stock per line, and who may inspect them.
+            'conditions' => $customerReturn->lines->mapWithKeys(fn ($line) => [$line->id => [
+                'disposition' => $line->disposition, 'held' => app(ReturnConditionStock::class)->held($line),
+                'condition' => DB::table('inventory_condition_movements')->where('organization_id', $line->organization_id)
+                    ->where('customer_return_line_id', $line->id)->where('kind', 'received')->value('condition'),
+                'released' => ltrim(InventoryQuantity::normalize((string) DB::table('inventory_condition_movements')->where('organization_id', $line->organization_id)
+                    ->where('customer_return_line_id', $line->id)->where('kind', 'released')->sum('quantity')), '-'), // signed ledger rows: shown as quantities
+                'written_off' => ltrim(InventoryQuantity::normalize((string) DB::table('inventory_condition_movements')->where('organization_id', $line->organization_id)
+                    ->where('customer_return_line_id', $line->id)->where('kind', 'written_off')->sum('quantity')), '-'), // signed ledger rows: shown as quantities
+                'invoice_number' => $line->invoice_line_id ? DB::table('invoice_lines as il')->join('invoices as i', 'i.id', '=', 'il.invoice_id')
+                    ->where('il.organization_id', $line->organization_id)->where('il.id', $line->invoice_line_id)->value('i.invoice_number') : null,
+            ]]),
+            'canInspect' => $request->user()->hasPermission($customerReturn->organization_id, 'inventory.adjust'),
             'can' => ['receive' => $request->user()->can('receive', $customerReturn), 'cancel' => $request->user()->can('cancel', $customerReturn),
                 'refund' => $visible && ! $awaiting && $request->user()->can('refund', $customerReturn),
                 'processFinancials' => $awaiting && $request->user()->can('processFinancials', $customerReturn),
@@ -230,6 +253,17 @@ class CustomerReturnController extends Controller
         $action->execute($request->user(), $customerReturn);
 
         return back()->with('success', 'Traitement financier du retour enregistré.');
+    }
+
+    /** CP-06: inspection of quarantine / damaged units: release to sellable stock and/or write off (inventory.adjust). */
+    public function inspect(Request $request, CustomerReturn $customerReturn, int $line): RedirectResponse
+    {
+        $this->authorize('view', $customerReturn);
+        $data = $request->validate(['release' => ['required', 'numeric', 'min:0'], 'reason' => ['required', 'string', 'min:3', 'max:500']]);
+        $returnLine = $customerReturn->lines()->whereKey($line)->firstOrFail();
+        app(ReturnConditionStock::class)->inspect($request->user(), $returnLine, (string) $data['release'], $data['reason']);
+
+        return back()->with('success', 'Inspection enregistrée.');
     }
 
     public function cancel(Request $request, CustomerReturn $customerReturn, CancelCustomerReturnAction $action): RedirectResponse
