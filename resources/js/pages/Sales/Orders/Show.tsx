@@ -280,6 +280,8 @@ type Props = {
     activeCorrection: ActiveCorrection | null;
     pendingReplacementInvoice: boolean;
     invoiceBlockedReason: string | null;
+    // UAT-FIX-01: effective invoicing condition and the server's issuance verdict (CommercialPolicyResolver).
+    invoicePolicy: { requirement: string; requirement_source: string; deposit_percent: string | null; timing: string; issue_refusal: string | null } | null;
     invoiceStaleAfterCompletion: boolean;
     addenda: Addendum[];
     customerReturns: any[];
@@ -532,7 +534,7 @@ function RecapPanel({ order, recap, payment, hasDiscount, hasShipping, net }: { 
     );
 }
 
-export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, lineReturns, financialRecap, order, customerAssignment, paymentSummary, payments, refunds, financialAccounts, documents, awaitingReplenishment, fulfillmentRouting, procurement, procurementPlan, fulfillment, transferRequests, revisions, activeCorrection, pendingReplacementInvoice, invoiceBlockedReason, invoiceStaleAfterCompletion, addenda, customerReturns, customerExchanges, returnPolicy, returnState, commercialSummary, marginSummary, salespersons, completionEligibility, posDraft, can }: Props) {
+export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, lineReturns, financialRecap, order, customerAssignment, paymentSummary, payments, refunds, financialAccounts, documents, awaitingReplenishment, fulfillmentRouting, procurement, procurementPlan, fulfillment, transferRequests, revisions, activeCorrection, pendingReplacementInvoice, invoiceBlockedReason, invoicePolicy, invoiceStaleAfterCompletion, addenda, customerReturns, customerExchanges, returnPolicy, returnState, commercialSummary, marginSummary, salespersons, completionEligibility, posDraft, can }: Props) {
     const { t } = useI18n();
     const { tenant } = usePage<SharedPageProps>().props;
     const canOpenReturns = tenant.permissions.includes('sales_returns.view');
@@ -1279,6 +1281,22 @@ export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, line
                 {wantsInvoice && invoiceBlockedReason && (
                     <div className="mt-3">
                         <Alert tone="warning">{invoiceBlockedReason}</Alert>
+                    </div>
+                )}
+                {wantsInvoice && !invoiceBlockedReason && invoicePolicy && (
+                    <div className="mt-3" data-testid="order-invoice-policy">
+                        {invoicePolicy.issue_refusal ? (
+                            <Alert tone="info">
+                                <span className="font-semibold">{t('orders.show.invoicePolicy.blocked')}</span> {invoicePolicy.issue_refusal}
+                            </Alert>
+                        ) : (
+                            <p className="text-sm text-ink-muted">
+                                {t('orders.show.invoicePolicy.ready').replace(
+                                    '{condition}',
+                                    `${t(`fc2.terms.invoicing.${invoicePolicy.requirement}` as TranslationKey)}${invoicePolicy.deposit_percent ? ` (${invoicePolicy.deposit_percent} %)` : ''}`,
+                                )}
+                            </p>
+                        )}
                     </div>
                 )}
                 {documents.invoices.length === 0 && !pendingReplacementInvoice && (

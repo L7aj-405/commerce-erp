@@ -106,7 +106,8 @@ class InvoiceController extends Controller
         $invoice->load([
             'store:id,name,code',
 
-            'salesOrder:id,organization_id,store_id,order_number,payment_status,total_incl_tax',
+            // UAT-FIX-01 T05-T07: customer_id / status / currency_code are what the commercial policy resolves from.
+            'salesOrder:id,organization_id,store_id,customer_id,status,currency_code,order_number,payment_status,total_incl_tax',
 
             'lines',
 

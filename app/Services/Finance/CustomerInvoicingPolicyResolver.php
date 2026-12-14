@@ -32,13 +32,17 @@ class CustomerInvoicingPolicyResolver
         return $this->policies->invoicingForOrder($order)['requirement'];
     }
 
-    /** True when an invoice may be issued although $remaining is still due on the order (full-payment rule only). */
+    /**
+     * True when an invoice may be issued although $remaining is still due on the order. UAT-FIX-01: delegates to the ONE
+     * commercial rule (before payment, minimum deposit, timing); it used to accept only "before payment allowed", which
+     * silently turned a deposit policy into a full-payment requirement.
+     */
     public function allowsIssuance(SalesOrder $order, string $remaining): bool
     {
         if (Decimal::compare($remaining, '0.0000') <= 0) {
             return true;
         }
 
-        return $this->forOrder($order) === CustomerInvoicingPolicy::BeforePaymentAllowed;
+        return $this->policies->invoiceRefusal($order, issuing: true) === null;
     }
 }

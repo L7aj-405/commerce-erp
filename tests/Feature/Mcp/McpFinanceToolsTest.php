@@ -443,6 +443,26 @@ class McpFinanceToolsTest extends QuotationTestCase
         $this->assertSame('confirmed', $order->fresh()->status->value);
     }
 
+    /** UAT-FIX-01 T06/T07: the MCP preview reports the customer's deposit policy, never a hard-coded "fully paid" rule. */
+    public function test_preview_follows_the_customer_deposit_policy(): void
+    {
+        \Illuminate\Support\Facades\DB::table('customer_financial_terms')->updateOrInsert(
+            ['organization_id' => $this->organization->id, 'customer_id' => $this->customer->id],
+            ['invoicing_policy' => 'after_deposit', 'min_deposit_percent' => '30.00', 'created_at' => now(), 'updated_at' => now()],
+        );
+        $order = $this->confirmedOrder();
+        $this->connect($this->owner);
+        $this->record($order, '2000', 'dep-1');
+
+        $blocked = $this->tool('previewInvoiceIssue', ['sales_order_id' => $order->id])['data'];
+        $this->assertFalse($blocked['valid']);
+        $this->assertSame('invoicing_policy_not_met', $blocked['issues'][0]['code']);
+        $this->assertSame(['after_deposit', '30.00'], [$blocked['issues'][0]['details']['requirement'], $blocked['issues'][0]['details']['deposit_percent']]);
+
+        $this->record($order, '1000', 'dep-2');
+        $this->assertTrue($this->tool('previewInvoiceIssue', ['sales_order_id' => $order->id])['data']['valid'], '3 000 of 10 000 reaches the 30 % deposit');
+    }
+
     public function test_registry_lists_finance_tools_by_scope_and_permission(): void
     {
         $names = $this->listTools($this->owner, ['invoices.view', 'payments.view']);

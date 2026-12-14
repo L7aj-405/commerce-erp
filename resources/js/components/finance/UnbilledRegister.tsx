@@ -205,9 +205,10 @@ export default function UnbilledRegister({ path, period, monthText, filters, dat
     /** What to do next, without opening the order. A refusal comes from the invoicing policy itself. */
     const nextStep = (order: OrderRow) => {
         if (blockers[String(order.id)]) return <span className="block max-w-60 text-[12px] text-warning">{blockers[String(order.id)]}</span>;
+        // UAT-FIX-01: an outstanding balance alone never means "collect first" - the customer's policy (deposit, before payment)
+        // decides, and its refusal already arrives in `blockers` from the server.
         const key = order.draft_invoice_id ? 'ux08.unb.next.draft'
-            : order.payment_status !== 'paid' && order.category === 'to_collect' ? 'ux08.unb.next.collect'
-                : order.category === 'to_finalize' ? 'ux08.unb.next.finalize' : order.actions.can_invoice ? 'ux08.unb.next.invoice' : 'ux08.unb.next.noRight';
+            : order.category === 'to_finalize' ? 'ux08.unb.next.finalize' : order.actions.can_invoice ? 'ux08.unb.next.invoice' : 'ux08.unb.next.noRight';
         return <span className="block text-[12px] font-medium text-ink">{t(key)}</span>;
     };
     const pager = empty ? undefined : <TablePager links={orders.links} from={orders.from} to={orders.to} total={orders.total} />;

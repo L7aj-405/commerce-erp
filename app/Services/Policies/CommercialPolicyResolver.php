@@ -116,6 +116,7 @@ final class CommercialPolicyResolver
     /** @return array{requirement: CustomerInvoicingPolicy, requirement_source: string, deposit_percent: ?string, deposit_source: ?string, timing: InvoiceTiming, timing_source: string} */
     public function invoicingForOrder(SalesOrder $order): array
     {
+        $order = $this->canonical($order);
         $customer = $order->customer_id === null ? null
             : ($order->relationLoaded('customer') ? $order->customer : $order->customer()->first());
 
@@ -181,6 +182,7 @@ final class CommercialPolicyResolver
      */
     public function invoiceRefusal(SalesOrder $order, bool $issuing): ?string
     {
+        $order = $this->canonical($order);
         $policy = $this->invoicingForOrder($order);
 
         if ($policy['timing'] !== InvoiceTiming::OnConfirmation) {
@@ -255,6 +257,23 @@ final class CommercialPolicyResolver
                     'consolidated_invoices' => ['value' => $m['consolidated'], 'source' => $m['source'], 'inherited_value' => false]];
             })(),
         ];
+    }
+
+    /**
+     * UAT-FIX-01 T05-T07: a Sales Order eager-loaded with a column list (e.g. `salesOrder:id,order_number`) has no customer_id
+     * attribute, which would silently resolve the anonymous-customer rule and ignore the customer's override. Policies always
+     * read the complete row; a complete model (e.g. the locked order inside the invoicing transaction) is used as is.
+     */
+    private function canonical(SalesOrder $order): SalesOrder
+    {
+        $attributes = $order->getAttributes();
+        foreach (['organization_id', 'customer_id', 'status', 'currency_code', 'total_incl_tax'] as $column) {
+            if (! array_key_exists($column, $attributes)) {
+                return SalesOrder::query()->whereKey($order->getKey())->firstOrFail();
+            }
+        }
+
+        return $order;
     }
 
     public static function sourceLabel(string $source): string

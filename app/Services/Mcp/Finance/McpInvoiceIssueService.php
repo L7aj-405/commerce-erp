@@ -4,6 +4,7 @@ namespace App\Services\Mcp\Finance;
 
 use App\Actions\Documents\CreateFullInvoiceFromSalesOrderAction;
 use App\Actions\Documents\IssueInvoiceAction;
+use App\Enums\CustomerInvoicingPolicy;
 use App\Enums\InvoiceStatus;
 use App\Enums\SalesOrderStatus;
 use App\Models\Invoice;
@@ -12,6 +13,7 @@ use App\Services\Mcp\McpDryRun;
 use App\Services\Mcp\McpExecutionContext;
 use App\Services\Mcp\Parties\McpPartyPreviews;
 use App\Services\Mcp\Sales\SalesOrderReadService;
+use App\Services\Policies\CommercialPolicyResolver;
 use App\Support\Decimal;
 use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
@@ -41,6 +43,7 @@ final class McpInvoiceIssueService
         private readonly IssueInvoiceAction $issue,
         private readonly McpPartyPreviews $previews,
         private readonly McpDryRun $dryRun,
+        private readonly CommercialPolicyResolver $policies,
     ) {}
 
     /** @return array<string, mixed> */
@@ -148,12 +151,37 @@ final class McpInvoiceIssueService
                 'details' => ['invoice_id' => $existing->getKey(), 'invoice_number' => $existing->invoice_number]],
             in_array($message, [__('invoices.return_awaiting_credit'), __('invoices.nothing_to_invoice'), __('invoices.draft_outdated_by_return')], true) => ['path' => 'sales_order', 'code' => 'sales_order_has_returned_items', 'message' => $message,
                 'details' => ['sales_order_id' => $order->getKey()]],
-            Decimal::compare($payment['outstanding_amount'], '0') > 0 => ['path' => 'sales_order', 'code' => 'sales_order_not_fully_paid',
-                'message' => 'La commande n’est pas entièrement réglée.',
-                'details' => ['sales_order_id' => $order->getKey(), 'total' => $payment['total'], 'paid' => $payment['paid_amount'], 'outstanding' => $payment['outstanding_amount']]],
+            // UAT-FIX-01: the commercial policy refused (full payment, minimum deposit or timing) - reported as what it is, from
+            // the same resolver the issue action enforces; "not fully paid" only when that is actually the customer's rule.
+            $this->isPolicyRefusal($order, $message) => $this->policyIssue($order, $payment, $message),
             str_starts_with($field, 'seller') => ['path' => 'seller_profile', 'code' => 'seller_profile_incomplete', 'message' => $message],
             default => ['path' => 'invoice', 'code' => 'invoice_rejected', 'message' => $message],
         }];
+    }
+
+    private function isPolicyRefusal(SalesOrder $order, string $message): bool
+    {
+        $refusal = $this->policies->invoiceRefusal($order, issuing: true);
+
+        return $refusal !== null && mb_substr($refusal, 0, 300) === $message;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payment
+     * @return array<string, mixed>
+     */
+    private function policyIssue(SalesOrder $order, array $payment, string $message): array
+    {
+        $policy = $this->policies->invoicingForOrder($order);
+        $amounts = ['sales_order_id' => $order->getKey(), 'total' => $payment['total'], 'paid' => $payment['paid_amount'], 'outstanding' => $payment['outstanding_amount']];
+        if ($policy['requirement'] === CustomerInvoicingPolicy::AfterFullPayment && Decimal::compare($payment['outstanding_amount'], '0') > 0) {
+            return ['path' => 'sales_order', 'code' => 'sales_order_not_fully_paid', 'message' => 'La commande n’est pas entièrement réglée.', 'details' => $amounts];
+        }
+
+        return ['path' => 'sales_order', 'code' => 'invoicing_policy_not_met', 'message' => $message, 'details' => $amounts + [
+            'requirement' => $policy['requirement']->value, 'requirement_source' => $policy['requirement_source'],
+            'deposit_percent' => $policy['deposit_percent'], 'timing' => $policy['timing']->value,
+        ]];
     }
 
     /** What the issued invoice would contain (number/ids differ per run). @return array<string, mixed> */
