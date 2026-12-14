@@ -201,6 +201,16 @@ class InvoiceController extends Controller
         // FC033-D02: money paying a complement this invoice does not cover is not owed back to the customer.
         $refundObligation = Decimal::subtract(Decimal::subtract($paymentSummary['net'], $netAfterPending),
             $isIssued && ! $invoice->isTest() ? app(FinanceReceivablesService::class)->absorbedByUncoveredPart($invoice->salesOrder) : '0.0000');
+        $policyRefusals = [];
+        $sourceOrderCount = 1;
+        if ($invoice->status === InvoiceStatus::Draft && $invoice->sandbox_id === null && $invoice->salesOrder) {
+            $policyOrders = $invoice->isSourced()
+                ? SalesOrder::query()->where('organization_id', $invoice->organization_id)->whereIn('id', DB::table('invoice_line_sources')
+                    ->where('organization_id', $invoice->organization_id)->where('invoice_id', $invoice->getKey())->distinct()->pluck('sales_order_id'))->orderBy('id')->get()
+                : collect([$invoice->salesOrder]);
+            $sourceOrderCount = $policyOrders->count();
+            $policyRefusals = app(CommercialPolicyResolver::class)->invoiceRefusalsForOrders($policyOrders, issuing: true);
+        }
         $sourced = null;
         if ($invoice->isSourced()) {
             // CP-04/05: a partial / consolidated invoice is reduced by ITS credit notes and paid by the settlements attributed to IT.
@@ -288,9 +298,12 @@ class InvoiceController extends Controller
             // FC033-D01: the same server rule IssueInvoiceAction enforces, so the button states why it would be refused.
             'issueBlockedReason' => $invoice->status === InvoiceStatus::Draft ? app(InvoiceEligibility::class)->refusalReason($invoice->salesOrder) : null,
             // CP-02: payment requirement and timing from the commercial policy resolver - the page never re-derives them.
-            'issuePolicyRefusal' => $refusal = $invoice->status === InvoiceStatus::Draft && $invoice->sandbox_id === null && $invoice->salesOrder
-                ? app(CommercialPolicyResolver::class)->invoiceRefusalDetail($invoice->salesOrder, issuing: true) : null,
-            'issuePolicyBlock' => $refusal === null ? null : CommercialPolicyResolver::refusalMessage($refusal),
+            // UAT-FIX-01: a partial / consolidated draft is judged on EVERY source order, as IssueInvoiceAction does; each
+            // failing order is named. The first refusal keeps the existing single-refusal props (button, translated text).
+            'issuePolicyRefusals' => $policyRefusals,
+            'issuePolicyRefusal' => $policyRefusals[0]['refusal'] ?? null,
+            'issuePolicyBlock' => $policyRefusals === [] ? null : implode(' ', array_map(
+                fn (array $r) => $sourceOrderCount > 1 ? "Commande {$r['order_number']} : {$r['message']}" : $r['message'], $policyRefusals)),
             'mailConfigured' => $mail->isConfigured($invoice->organization),
             'stamp' => [
                 'applied' => $stampRenderable,

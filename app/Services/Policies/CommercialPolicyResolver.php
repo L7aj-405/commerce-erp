@@ -189,6 +189,26 @@ final class CommercialPolicyResolver
     }
 
     /**
+     * UAT-FIX-01: a partial or consolidated invoice is issued only when EVERY source order meets its own effective policy
+     * (IssueInvoiceAction::issueSourced checks each one). Screens list each failing order, never the primary order alone.
+     *
+     * @param  iterable<SalesOrder>  $orders
+     * @return list<array{order_id: int, order_number: ?string, refusal: array<string, string>, message: string}>
+     */
+    public function invoiceRefusalsForOrders(iterable $orders, bool $issuing): array
+    {
+        $refusals = [];
+        foreach ($orders as $order) {
+            if (($refusal = $this->invoiceRefusalDetail($order, $issuing)) !== null) {
+                $refusals[] = ['order_id' => (int) $order->getKey(), 'order_number' => $order->order_number, 'refusal' => $refusal,
+                    'message' => self::refusalMessage($refusal)];
+            }
+        }
+
+        return $refusals;
+    }
+
+    /**
      * UAT-FIX-01 T35: the same refusal as data (code + parameters) so every screen can word it in the user's language;
      * invoiceRefusal() keeps the French sentence for actions, audit and MCP.
      *

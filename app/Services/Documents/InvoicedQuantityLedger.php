@@ -3,6 +3,7 @@
 namespace App\Services\Documents;
 
 use App\Enums\InvoiceStatus;
+use App\Models\DeliveryNote;
 use App\Models\Invoice;
 use App\Models\SalesOrder;
 use App\Services\Fulfillment\FulfillmentEngine;
@@ -57,6 +58,63 @@ class InvoicedQuantityLedger
             ->when($excludeInvoiceId, fn ($q, $id) => $q->where('i.id', '!=', $id))
             ->groupBy('s.delivery_note_line_id')->selectRaw('s.delivery_note_line_id, SUM(s.quantity) as qty')
             ->pluck('qty', 's.delivery_note_line_id')->map(fn ($v) => InventoryQuantity::normalize((string) $v))->all();
+    }
+
+    /**
+     * UAT-FIX-01: what each delivery note can still put on an invoice. A note line keeps its own remainder (documented minus
+     * invoiced through it), bounded by its order line's availability (delivered - returned - net invoiced by ANY sourced
+     * invoice, including one made by quantities without a note). With $shared, the given notes draw on the same order-line
+     * availability in delivery order: exactly what CreateSourcedInvoiceAction invoices when they are selected together.
+     * Without it, each note is evaluated alone (what a screen can offer note by note). An order with a full invoice
+     * has nothing left for sourced invoicing.
+     *
+     * @param  list<int>  $deliveryNoteIds
+     * @return array<int, array{delivered: string, invoiced: string, unavailable: string, remaining: string, lines: array<int, array{sales_order_id: int, sales_order_line_id: int, documented: string, remaining: string}>}>
+     */
+    public function deliveryNoteInvoiceable(int $organizationId, array $deliveryNoteIds, bool $shared = true): array
+    {
+        $notes = DeliveryNote::query()->where('organization_id', $organizationId)->whereIn('id', $deliveryNoteIds)
+            ->with('lines')->orderBy('delivery_date')->orderBy('id')->get();
+        $invoiced = $this->invoicedByDeliveryNoteLine($organizationId, $notes->flatMap->lines->pluck('id')->all());
+        $budget = [];
+        foreach (SalesOrder::query()->where('organization_id', $organizationId)->whereIn('id', $notes->pluck('sales_order_id')->unique())->with('lines')->get() as $order) {
+            $full = $this->hasActiveFullInvoice($order);
+            foreach ($this->rows($order) as $lineId => $row) {
+                $budget[$lineId] = $full ? InventoryQuantity::ZERO : $row['available'];
+            }
+        }
+        $result = [];
+        foreach ($notes as $note) {
+            $available = $budget;
+            $totals = ['delivered' => '0', 'invoiced' => '0', 'remaining' => '0'];
+            $lines = [];
+            foreach ($note->lines as $line) {
+                $orderLineId = (int) $line->sales_order_line_id;
+                $documented = InventoryQuantity::normalize((string) $line->quantity);
+                $through = $invoiced[$line->getKey()] ?? InventoryQuantity::ZERO;
+                $left = InventoryQuantity::subtract($documented, $through);
+                $cap = $available[$orderLineId] ?? InventoryQuantity::ZERO;
+                $remaining = InventoryQuantity::compare($left, '0') <= 0 ? InventoryQuantity::ZERO
+                    : (InventoryQuantity::compare($left, $cap) > 0 ? $cap : $left);
+                $available[$orderLineId] = InventoryQuantity::subtract($cap, $remaining);
+                $lines[(int) $line->getKey()] = ['sales_order_id' => (int) $note->sales_order_id, 'sales_order_line_id' => $orderLineId,
+                    'documented' => $documented, 'remaining' => InventoryQuantity::normalize($remaining)];
+                $totals = ['delivered' => InventoryQuantity::add($totals['delivered'], $documented), 'invoiced' => InventoryQuantity::add($totals['invoiced'], $through),
+                    'remaining' => InventoryQuantity::add($totals['remaining'], $remaining)];
+            }
+            if ($shared) {
+                $budget = $available;
+            }
+            $unavailable = InventoryQuantity::subtract(InventoryQuantity::subtract($totals['delivered'], $totals['invoiced']), $totals['remaining']);
+            $result[(int) $note->getKey()] = [
+                'delivered' => InventoryQuantity::normalize($totals['delivered']), 'invoiced' => InventoryQuantity::normalize($totals['invoiced']),
+                // Delivered on this note but no longer invoiceable through it: invoiced on the order by quantity, or returned.
+                'unavailable' => InventoryQuantity::compare($unavailable, '0') > 0 ? InventoryQuantity::normalize($unavailable) : InventoryQuantity::ZERO,
+                'remaining' => InventoryQuantity::normalize($totals['remaining']), 'lines' => $lines,
+            ];
+        }
+
+        return $result;
     }
 
     /** @return array<int, string> quantity credited on sourced invoices per order line (issued credit notes) */

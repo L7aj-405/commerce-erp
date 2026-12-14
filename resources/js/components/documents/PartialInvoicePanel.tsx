@@ -21,19 +21,22 @@ type Props = {
     rows: InvoiceQuantityRow[];
     modes: { partial: boolean; consolidated: boolean; source: string };
     deliveryNotes: { id: number; delivery_note_number: string | null; status: string }[];
+    /** UAT-FIX-01: per issued note, delivered / invoiced through it / still invoiceable (server ledger, bounded by the order line). */
+    noteInvoicing?: Record<number, { delivered: string; invoiced: string; remaining: string }>;
     canCreate: boolean;
 };
 
 const qty = (value: string) => String(Number(value));
 
 /** CP-04: invoice what was delivered and not yet invoiced, by quantity or from issued delivery notes (server-side ledger). */
-export default function PartialInvoicePanel({ orderId, customerId, rows, modes, deliveryNotes, canCreate }: Props) {
+export default function PartialInvoicePanel({ orderId, customerId, rows, modes, deliveryNotes, noteInvoicing, canCreate }: Props) {
     const { t } = useI18n();
     const errors = usePage<{ errors?: Record<string, string> }>().props.errors ?? {};
     const [mode, setMode] = useState<'quantities' | 'delivery_notes'>('quantities');
     const [values, setValues] = useState<Record<number, string>>(() => Object.fromEntries(rows.map((r) => [r.sales_order_line_id, Number(r.available) > 0 ? qty(r.available) : '0'])));
     const [notes, setNotes] = useState<number[]>([]);
-    const issued = deliveryNotes.filter((n) => n.status === 'issued');
+    // Only notes with something still invoiceable through them; a fully invoiced note is not offered.
+    const issued = deliveryNotes.filter((n) => n.status === 'issued' && (!noteInvoicing || Number(noteInvoicing[n.id]?.remaining ?? 0) > 0));
     const nothing = rows.every((r) => Number(r.available) <= 0);
     const submit = (e: FormEvent) => {
         e.preventDefault();
@@ -90,6 +93,11 @@ export default function PartialInvoicePanel({ orderId, customerId, rows, modes, 
                                 <label key={n.id} className="flex items-center gap-2">
                                     <input type="checkbox" checked={notes.includes(n.id)} onChange={(e) => setNotes(e.target.checked ? [...notes, n.id] : notes.filter((id) => id !== n.id))} />
                                     {n.delivery_note_number}
+                                    {noteInvoicing?.[n.id] && (
+                                        <span className="text-[12px] text-ink-muted">
+                                            {t('cp4.notes.figures').replace('{delivered}', qty(noteInvoicing[n.id].delivered)).replace('{invoiced}', qty(noteInvoicing[n.id].invoiced)).replace('{remaining}', qty(noteInvoicing[n.id].remaining))}
+                                        </span>
+                                    )}
                                 </label>
                             ))}
                         </div>

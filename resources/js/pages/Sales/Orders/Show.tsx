@@ -270,6 +270,7 @@ type Props = {
         invoiceQuantities?: InvoiceQuantityRow[];
         invoicingModes?: { partial: boolean; consolidated: boolean; source: string };
         hasFullInvoice?: boolean;
+        deliveryNoteInvoicing?: Record<number, { delivered: string; invoiced: string; remaining: string }>;
     };
     awaitingReplenishment: boolean;
     /** POS orders only: delivery method, fulfillment origin and customer reservations per warehouse. */
@@ -1317,7 +1318,7 @@ export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, line
                     <div className="mt-4" id="partial-invoicing">
                         {documents.invoiceQuantities && documents.invoiceQuantities.some((row) => Number(row.available) > 0) ? (
                             <PartialInvoicePanel orderId={order.id} customerId={order.customer_id ?? null} rows={documents.invoiceQuantities} modes={documents.invoicingModes}
-                                deliveryNotes={documents.deliveryNotes} canCreate={order.status === 'confirmed' && Boolean(can.createInvoice)} />
+                                deliveryNotes={documents.deliveryNotes} noteInvoicing={documents.deliveryNoteInvoicing} canCreate={order.status === 'confirmed' && Boolean(can.createInvoice)} />
                         ) : documentableStatus && can.createInvoice && (
                             <div className="flex flex-wrap items-center justify-between gap-3 rounded-field border border-line p-4">
                                 <p className="text-sm text-ink-muted">{documents.invoiceQuantities?.some((row) => Number(row.delivered) > 0) ? t('cp4.nothing') : t('cp4.notDeliveredYet')}</p>

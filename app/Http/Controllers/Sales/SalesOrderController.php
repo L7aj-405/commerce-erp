@@ -365,6 +365,9 @@ class SalesOrderController extends Controller
                 'invoiceQuantities' => array_values(app(InvoicedQuantityLedger::class)->rows($order)),
                 'invoicingModes' => app(CommercialPolicyResolver::class)->invoicingModes($order->organization, $order->customer),
                 'hasFullInvoice' => app(InvoicedQuantityLedger::class)->hasActiveFullInvoice($order),
+                // UAT-FIX-01: per issued note, delivered / invoiced through it / still invoiceable (bounded by the order line).
+                'deliveryNoteInvoicing' => app(InvoicedQuantityLedger::class)->deliveryNoteInvoiceable((int) $order->organization_id,
+                    $order->deliveryNotes()->where('status', 'issued')->whereNull('sandbox_id')->pluck('id')->map(fn ($id) => (int) $id)->all(), shared: false),
             ],
             'activeCorrection' => $activeCorrection,
             'pendingReplacementInvoice' => $pendingReplacementInvoice,
