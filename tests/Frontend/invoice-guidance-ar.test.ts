@@ -65,6 +65,19 @@ test('the finance and invoicing confirmations have an Arabic toast', () => {
     assert.equal(localizeFlash(inAr, 'Message inconnu.'), 'Message inconnu.');
 });
 
+test('the quarantine inspection confirmation is translated with its remaining quantity (UAT-01 T24)', () => {
+    const plain = localizeFlash(inAr, 'Inspection enregistrée.');
+    assert.match(plain, arabic);
+    assert.doesNotMatch(plain, latinWords);
+    const held = localizeFlash(inAr, 'Inspection enregistrée. 2.0000 unité(s) restent en quarantaine.');
+    assert.match(held, arabic);
+    assert.match(held, /2\.0000/);
+    assert.doesNotMatch(held, latinWords);
+    assert.doesNotMatch(held, /\{quantity\}/);
+    const inFr = (key: string) => fr[key] ?? key;
+    assert.equal(localizeFlash(inFr, 'Inspection enregistrée. 1.5000 unité(s) restent en quarantaine.'), 'Inspection enregistrée. 1.5000 unité(s) restent en quarantaine.', 'French is unchanged');
+});
+
 test('the Arabic guidance added for these workflows has no French left in it', () => {
     const keys = Object.keys(fr).filter((key) => /^(invoicePolicy\.refusal\.|flash\.|cp4\.|cp6\.|returns\.(debtReduction|orderOutstanding)|orders\.show\.invoicePolicy\.)/.test(key));
     assert.ok(keys.length > 60);

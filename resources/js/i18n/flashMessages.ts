@@ -31,6 +31,7 @@ const FLASH_KEYS: Record<string, TranslationKey> = {
     "Facture envoyée par e-mail.": 'flash.factureEnvoyeeParEMail',
     "Facture groupée créée en brouillon.": 'flash.factureGroupeeCreeeEnBrouillon',
     "Facture partielle créée en brouillon.": 'flash.facturePartielleCreeeEnBrouillon',
+    "Inspection enregistrée.": 'flash.inspectionEnregistree',
     "Instrument annulé.": 'flash.instrumentAnnule',
     "Instrument compensé et décaissement comptabilisé.": 'flash.instrumentCompenseEtDecaissementComptabilise',
     "Instrument de règlement programmé. Aucun décaissement n’a encore été comptabilisé.": 'flash.instrumentDeReglementProgrammeAucunDecaissement',
@@ -66,8 +67,18 @@ const FLASH_KEYS: Record<string, TranslationKey> = {
     "Une copie brouillon a été créée.": 'flash.uneCopieBrouillonAEteCreee',
 };
 
+/** Confirmations carrying a figure (CustomerReturnController::inspect): the quantity is kept, the sentence is translated. */
+const FLASH_PATTERNS: { pattern: RegExp; key: TranslationKey }[] = [
+    { pattern: /^Inspection enregistrée\. (\d+(?:\.\d+)?) unité\(s\) restent en quarantaine\.$/, key: 'flash.inspectionEnregistreeQuarantaine' },
+];
+
 export function localizeFlash(t: (key: TranslationKey) => string, message: string): string {
     const key = FLASH_KEYS[message];
+    if (key) return t(key);
+    for (const { pattern, key: patternKey } of FLASH_PATTERNS) {
+        const match = pattern.exec(message);
+        if (match) return t(patternKey).split('{quantity}').join(match[1]);
+    }
 
-    return key ? t(key) : message;
+    return message;
 }
