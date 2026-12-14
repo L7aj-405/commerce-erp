@@ -135,4 +135,24 @@ class UatInvoicePolicyEligibilityTest extends CommercialFlowTestCase
             ->where("invoiceBlockers.{$below->id}", fn ($reason) => str_contains((string) $reason, '30.00 %'))
             ->missing("invoiceBlockers.{$reached->id}"));
     }
+
+    /** UAT-FIX-01 T35: every screen gets the refusal as data (worded per language in the UI); the French sentence is unchanged. */
+    public function test_t35_policy_refusals_reach_the_screens_as_translatable_data(): void
+    {
+        $this->organizationDeposit();
+        $order = $this->order('10', $this->individual);
+        $this->pay($this->individual, $order, '2000');
+        $expected = ['code' => 'after_deposit', 'source' => 'organization', 'percent' => '30.00', 'required' => '3000.00', 'paid' => '2000.00', 'currency' => 'MAD'];
+        $sentence = 'Un acompte minimum de 30.00 % (3000.00 MAD) doit être encaissé avant l’émission (règle de l’organisation). '
+            .'Encaissé à ce jour : 2000.00 MAD. Les chèques et effets en portefeuille ne comptent qu’une fois compensés.';
+
+        $this->get("/sales/orders/{$order->id}")->assertInertia(fn ($page) => $page
+            ->where('invoicePolicy.issue_refusal_detail', $expected)->where('invoicePolicy.issue_refusal', $sentence));
+        $this->get('/finance/facturation?section=unbilled&u_category=all&period=all')->assertInertia(fn ($page) => $page
+            ->where("invoicePolicyBlockers.{$order->id}", $expected)->where("invoiceBlockers.{$order->id}", $sentence));
+        $this->post("/sales/orders/{$order->id}/invoices")->assertSessionHasNoErrors();
+        $invoice = Invoice::query()->where('sales_order_id', $order->id)->sole();
+        $this->get("/invoices/{$invoice->id}")->assertInertia(fn ($page) => $page
+            ->where('issuePolicyRefusal', $expected)->where('issuePolicyBlock', $sentence));
+    }
 }

@@ -376,9 +376,11 @@ class SalesOrderController extends Controller
                 $resolver = app(CommercialPolicyResolver::class);
                 $policy = $resolver->invoicingForOrder($order);
 
+                $refusal = $resolver->invoiceRefusalDetail($order, issuing: true);
+
                 return ['requirement' => $policy['requirement']->value, 'requirement_source' => $policy['requirement_source'],
                     'deposit_percent' => $policy['deposit_percent'], 'timing' => $policy['timing']->value,
-                    'issue_refusal' => $resolver->invoiceRefusal($order, issuing: true)];
+                    'issue_refusal' => $refusal === null ? null : CommercialPolicyResolver::refusalMessage($refusal), 'issue_refusal_detail' => $refusal];
             })() : null,
             'invoiceStaleAfterCompletion' => $invoiceStaleAfterCompletion,
             'customerReturns' => $returns,

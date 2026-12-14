@@ -1,3 +1,4 @@
+import { localizeFlash } from '@/i18n/flashMessages';
 import { HiddenViewNotice } from '@/components/finance/HiddenViewNotice';
 import { BrandLockup, PRODUCT_NAME } from '@/components/ui/brand';
 import NotificationBell from '@/components/notifications/NotificationBell';
@@ -149,8 +150,9 @@ export default function ApplicationShell({
     const toast = useToast();
     useEffect(() => {
         if (flash?.success) {
-            toast.success(flash.success);
+            toast.success(localizeFlash(t, flash.success));
         }
+        // `t` is deliberately not a dependency: a language switch must not replay the last toast.
     }, [flash?.success, toast]);
 
     const can = (permission?: string | string[]) => tenantHasPermission(tenant, permission);

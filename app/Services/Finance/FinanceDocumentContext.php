@@ -80,21 +80,37 @@ class FinanceDocumentContext
      */
     public function invoiceBlockers(Organization $organization, array $orderIds): array
     {
+        return $this->invoiceBlockerDetails($organization, $orderIds)['reasons'];
+    }
+
+    /**
+     * The same blockers, plus the commercial-policy ones as data (UAT-FIX-01 T35) so the register words them in the
+     * user's language; return / exchange reasons stay text.
+     *
+     * @param  list<int>  $orderIds  one displayed page (bounded)
+     * @return array{reasons: array<int, string>, policy: array<int, array<string, string>>}
+     */
+    public function invoiceBlockerDetails(Organization $organization, array $orderIds): array
+    {
         if ($orderIds === []) {
-            return [];
+            return ['reasons' => [], 'policy' => []];
         }
         $candidates = DB::table('customer_returns')->where('organization_id', $organization->getKey())->whereIn('sales_order_id', $orderIds)->select('sales_order_id')
             ->union(DB::table('customer_exchanges')->where('organization_id', $organization->getKey())->whereIn('sales_order_id', $orderIds)->select('sales_order_id'))
             ->pluck('sales_order_id')->map(fn ($id) => (int) $id)->flip();
         $out = [];
+        $policy = [];
         foreach (SalesOrder::query()->where('organization_id', $organization->getKey())->whereIn('id', $orderIds)->with('customer')->get() as $order) {
             $reason = $candidates->has((int) $order->getKey()) ? $this->eligibility->refusalReason($order) : null;
-            $reason ??= $order->sandbox_id === null ? $this->policies->invoiceRefusal($order, issuing: true) : null;
+            if ($reason === null && $order->sandbox_id === null && ($refusal = $this->policies->invoiceRefusalDetail($order, issuing: true)) !== null) {
+                $reason = CommercialPolicyResolver::refusalMessage($refusal);
+                $policy[(int) $order->getKey()] = $refusal;
+            }
             if ($reason !== null) {
                 $out[(int) $order->getKey()] = $reason;
             }
         }
 
-        return $out;
+        return ['reasons' => $out, 'policy' => $policy];
     }
 }

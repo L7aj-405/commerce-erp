@@ -1,3 +1,5 @@
+import { invoicePolicyRefusalText } from '@/utils/invoicePolicyRefusal';
+import type { InvoicePolicyRefusal } from '@/utils/invoicePolicyRefusal';
 import { accountsFor, choiceProblems, withMethod } from '@/components/payments/paymentChoice';
 import CustomerIdentificationNotice from '@/components/customers/CustomerIdentificationNotice';
 import type { CustomerAssignment } from '@/components/customers/assignment';
@@ -281,7 +283,7 @@ type Props = {
     pendingReplacementInvoice: boolean;
     invoiceBlockedReason: string | null;
     // UAT-FIX-01: effective invoicing condition and the server's issuance verdict (CommercialPolicyResolver).
-    invoicePolicy: { requirement: string; requirement_source: string; deposit_percent: string | null; timing: string; issue_refusal: string | null } | null;
+    invoicePolicy: { requirement: string; requirement_source: string; deposit_percent: string | null; timing: string; issue_refusal: string | null; issue_refusal_detail?: InvoicePolicyRefusal | null } | null;
     invoiceStaleAfterCompletion: boolean;
     addenda: Addendum[];
     customerReturns: any[];
@@ -1287,7 +1289,7 @@ export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, line
                     <div className="mt-3" data-testid="order-invoice-policy">
                         {invoicePolicy.issue_refusal ? (
                             <Alert tone="info">
-                                <span className="font-semibold">{t('orders.show.invoicePolicy.blocked')}</span> {invoicePolicy.issue_refusal}
+                                <span className="font-semibold">{t('orders.show.invoicePolicy.blocked')}</span> {invoicePolicyRefusalText(t, invoicePolicy.issue_refusal_detail, invoicePolicy.issue_refusal)}
                             </Alert>
                         ) : (
                             <p className="text-sm text-ink-muted">

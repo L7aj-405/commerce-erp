@@ -1,3 +1,5 @@
+import { invoicePolicyRefusalText } from '@/utils/invoicePolicyRefusal';
+import type { InvoicePolicyRefusal } from '@/utils/invoicePolicyRefusal';
 import DatePicker from '@/components/ui/DatePicker';
 import { Dialog } from '@/components/ui/Dialog';
 import DocBadge from '@/components/ui/DocBadge';
@@ -134,6 +136,7 @@ type Props = {
     sourced?: SourcedInvoiceInfo | null;
     issueBlockedReason: string | null;
     issuePolicyBlock: string | null;
+    issuePolicyRefusal?: InvoicePolicyRefusal | null;
     creditNotes: { id: number; credit_note_number: string; credit_note_date: string; total_incl_tax: string }[];
     creditSummary: { credited: string; pending: string; net: string; receivable: string; refund_obligation: string; state: 'none' | 'partial' | 'full' };
     sharing: Sharing | null;
@@ -171,6 +174,7 @@ export default function InvoiceShow({
     sourced = null,
     issueBlockedReason,
     issuePolicyBlock,
+    issuePolicyRefusal,
     creditNotes,
     creditSummary,
     sharing,
@@ -549,7 +553,7 @@ export default function InvoiceShow({
                                                     <p className="font-medium">
                                                         {t('invoices.fullPaymentRequired')}
                                                     </p>
-                                                    <p className="mt-1 font-normal">{issuePolicyBlock}</p>
+                                                    <p className="mt-1 font-normal">{invoicePolicyRefusalText(t, issuePolicyRefusal, issuePolicyBlock)}</p>
                                                     <p className="mt-1">
                                                         {t('invoices.paid')} : {formatMoney(relatedOrderPaymentSummary.net, currency)} · {t('invoices.remaining')} :{' '}
                                                         {formatMoney(relatedOrderPaymentSummary.remaining, currency)}

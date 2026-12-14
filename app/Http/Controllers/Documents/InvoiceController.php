@@ -288,8 +288,9 @@ class InvoiceController extends Controller
             // FC033-D01: the same server rule IssueInvoiceAction enforces, so the button states why it would be refused.
             'issueBlockedReason' => $invoice->status === InvoiceStatus::Draft ? app(InvoiceEligibility::class)->refusalReason($invoice->salesOrder) : null,
             // CP-02: payment requirement and timing from the commercial policy resolver - the page never re-derives them.
-            'issuePolicyBlock' => $invoice->status === InvoiceStatus::Draft && $invoice->sandbox_id === null && $invoice->salesOrder
-                ? app(CommercialPolicyResolver::class)->invoiceRefusal($invoice->salesOrder, issuing: true) : null,
+            'issuePolicyRefusal' => $refusal = $invoice->status === InvoiceStatus::Draft && $invoice->sandbox_id === null && $invoice->salesOrder
+                ? app(CommercialPolicyResolver::class)->invoiceRefusalDetail($invoice->salesOrder, issuing: true) : null,
+            'issuePolicyBlock' => $refusal === null ? null : CommercialPolicyResolver::refusalMessage($refusal),
             'mailConfigured' => $mail->isConfigured($invoice->organization),
             'stamp' => [
                 'applied' => $stampRenderable,

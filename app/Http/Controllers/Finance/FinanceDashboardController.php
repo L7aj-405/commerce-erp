@@ -142,7 +142,7 @@ class FinanceDashboardController extends Controller
             $creditNotes->through(fn (array $row) => $row + $facts[$row['sales_order_id']]);
         }
         $queue = $section === 'unbilled' ? $unbilled->build($request->user(), $context, $organization, $unbilledFilters) : null;
-        $blockers = $queue === null ? [] : $documents->invoiceBlockers($organization, collect($queue['orders']->items())->pluck('id')->all());
+        $blockers = $queue === null ? ['reasons' => [], 'policy' => []] : $documents->invoiceBlockerDetails($organization, collect($queue['orders']->items())->pluck('id')->all());
 
         return Inertia::render('Finance/Facturation', [
             'organization' => $organization->only(['id', 'name']),
@@ -157,7 +157,8 @@ class FinanceDashboardController extends Controller
             'pdfLayout' => InvoiceRegisterColumns::layout(),
             'creditNotes' => $creditNotes,
             'unbilled' => $queue,
-            'invoiceBlockers' => (object) $blockers,
+            'invoiceBlockers' => (object) $blockers['reasons'],
+            'invoicePolicyBlockers' => (object) $blockers['policy'],
             // Position of today: received returns awaiting their credit note (never part of the month's invoicing).
             'pendingCredit' => $documents->pendingCreditByCurrency($organization, $today, $store),
             'unbilledFilters' => $unbilledFilters->toQuery(),

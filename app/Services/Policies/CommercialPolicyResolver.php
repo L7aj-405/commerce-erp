@@ -182,6 +182,19 @@ final class CommercialPolicyResolver
      */
     public function invoiceRefusal(SalesOrder $order, bool $issuing): ?string
     {
+        $refusal = $this->invoiceRefusalDetail($order, $issuing);
+
+        return $refusal === null ? null : self::refusalMessage($refusal);
+    }
+
+    /**
+     * UAT-FIX-01 T35: the same refusal as data (code + parameters) so every screen can word it in the user's language;
+     * invoiceRefusal() keeps the French sentence for actions, audit and MCP.
+     *
+     * @return array{code: string, source: string, percent?: string, required?: string, paid?: string, currency?: string}|null
+     */
+    public function invoiceRefusalDetail(SalesOrder $order, bool $issuing): ?array
+    {
         $order = $this->canonical($order);
         $policy = $this->invoicingForOrder($order);
 
@@ -189,12 +202,12 @@ final class CommercialPolicyResolver
             $catalog = array_filter($this->fulfillment->lineState($order), fn (array $line) => $line['catalog']);
             $delivered = array_reduce($catalog, fn (string $sum, array $line) => InventoryQuantity::add($sum, $line['delivered']), InventoryQuantity::ZERO);
             if ($policy['timing'] === InvoiceTiming::AfterDelivery && $catalog !== [] && InventoryQuantity::compare($delivered, InventoryQuantity::ZERO) <= 0) {
-                return 'Facturation après livraison effective ('.self::sourceLabel($policy['timing_source']).') : aucune quantité de cette commande n’a encore été livrée. Confirmez la livraison, puis facturez.';
+                return ['code' => 'after_delivery', 'source' => $policy['timing_source']];
             }
             if ($policy['timing'] === InvoiceTiming::AfterCompleteDelivery) {
                 foreach ($catalog as $line) {
                     if (InventoryQuantity::compare($line['delivered'], $line['quantity']) < 0) {
-                        return 'Facturation après livraison complète ('.self::sourceLabel($policy['timing_source']).') : la commande n’est pas entièrement livrée. Confirmez la livraison de toutes les lignes, puis facturez.';
+                        return ['code' => 'after_complete_delivery', 'source' => $policy['timing_source']];
                     }
                 }
             }
@@ -208,7 +221,7 @@ final class CommercialPolicyResolver
             return null;
         }
         if ($policy['requirement'] === CustomerInvoicingPolicy::AfterFullPayment) {
-            return self::FULL_PAYMENT_REQUIRED_MESSAGE;
+            return ['code' => 'after_full_payment', 'source' => $policy['requirement_source']];
         }
 
         $retention = $this->payments->retention($order);
@@ -217,9 +230,21 @@ final class CommercialPolicyResolver
             return null;
         }
 
-        return 'Un acompte minimum de '.$policy['deposit_percent'].' % ('.self::money($required).' '.$order->currency_code.') doit être encaissé avant l’émission ('
-            .self::sourceLabel($policy['deposit_source'] ?? self::SOURCE_PLATFORM).'). Encaissé à ce jour : '.self::money($retention['paid']).' '.$order->currency_code
-            .'. Les chèques et effets en portefeuille ne comptent qu’une fois compensés.';
+        return ['code' => 'after_deposit', 'source' => $policy['deposit_source'] ?? self::SOURCE_PLATFORM, 'percent' => (string) $policy['deposit_percent'],
+            'required' => self::money($required), 'paid' => self::money($retention['paid']), 'currency' => (string) $order->currency_code];
+    }
+
+    /** @param array{code: string, source: string, percent?: string, required?: string, paid?: string, currency?: string} $refusal */
+    public static function refusalMessage(array $refusal): string
+    {
+        return match ($refusal['code']) {
+            'after_delivery' => 'Facturation après livraison effective ('.self::sourceLabel($refusal['source']).') : aucune quantité de cette commande n’a encore été livrée. Confirmez la livraison, puis facturez.',
+            'after_complete_delivery' => 'Facturation après livraison complète ('.self::sourceLabel($refusal['source']).') : la commande n’est pas entièrement livrée. Confirmez la livraison de toutes les lignes, puis facturez.',
+            'after_full_payment' => self::FULL_PAYMENT_REQUIRED_MESSAGE,
+            default => 'Un acompte minimum de '.$refusal['percent'].' % ('.$refusal['required'].' '.$refusal['currency'].') doit être encaissé avant l’émission ('
+                .self::sourceLabel($refusal['source']).'). Encaissé à ce jour : '.$refusal['paid'].' '.$refusal['currency']
+                .'. Les chèques et effets en portefeuille ne comptent qu’une fois compensés.',
+        };
     }
 
     /**
