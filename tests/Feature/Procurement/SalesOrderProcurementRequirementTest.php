@@ -3,6 +3,7 @@
 namespace Tests\Feature\Procurement;
 
 use App\Actions\Procurement\CancelPurchaseOrderAction;
+use App\Actions\Procurement\CreateProcurementAction;
 use App\Actions\Procurement\CreatePurchaseOrderFromProcurementRequirementsAction;
 use App\Actions\Quotations\CancelQuotationSupplierRequestAction;
 use App\Actions\Quotations\ConvertQuotationToSalesOrderAction;
@@ -268,7 +269,7 @@ class SalesOrderProcurementRequirementTest extends QuotationTestCase
         // Requirement raised from the order itself (no quotation): "à commander" → purchase order → receipt → confirmation.
         $order = $this->createDraftOrder($this->owner, $this->organization, $this->store, null);
         $line = $this->addCatalogLine($this->owner, $order, $this->xlr, $this->warehouse, ['quantity' => '2']);
-        $requirement = app(\App\Actions\Procurement\CreateProcurementAction::class)->execute($this->owner, $order->fresh(), $line->fresh(), $this->mifa, ['quantity' => '2']);
+        $requirement = app(CreateProcurementAction::class)->execute($this->owner, $order->fresh(), $line->fresh(), $this->mifa, ['quantity' => '2']);
         $this->assertConfirmationBlocked($order);
 
         $purchaseOrder = $this->createPurchaseOrder($this->owner, [$requirement->id]);
@@ -532,7 +533,7 @@ class SalesOrderProcurementRequirementTest extends QuotationTestCase
 
         // The buyer finds a supplier: the line becomes procurement_required.
         $line = $order->lines()->where('product_variant_id', $this->xlr->id)->sole();
-        app(\App\Actions\Procurement\CreateProcurementAction::class)->execute($this->owner, $order->fresh(), $line, $this->other, ['quantity' => '2']);
+        app(CreateProcurementAction::class)->execute($this->owner, $order->fresh(), $line, $this->other, ['quantity' => '2']);
         $this->travel(1)->hours();
         $this->scan();
 

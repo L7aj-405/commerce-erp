@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers\Sales;
 
-use App\Enums\SalesOrderStatus;
 use App\Actions\Returns\CancelCustomerReturnAction;
 use App\Actions\Returns\CreateCustomerReturnAction;
 use App\Actions\Returns\ProcessCustomerReturnFinancialsAction;
@@ -10,6 +9,7 @@ use App\Actions\Returns\ReceiveCustomerReturnAction;
 use App\Actions\Returns\RefundCustomerReturnAction;
 use App\Enums\InvoiceStatus;
 use App\Enums\PaymentMethod;
+use App\Enums\SalesOrderStatus;
 use App\Http\Controllers\Controller;
 use App\Models\CustomerReturn;
 use App\Models\Payment;

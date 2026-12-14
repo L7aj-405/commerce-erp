@@ -7,6 +7,7 @@ use App\Enums\PaymentMethod;
 use App\Enums\PaymentStatus;
 use App\Services\Mcp\McpExecutionContext;
 use Mcp\Schema\ToolAnnotations;
+use Mcp\Server\Builder;
 
 /**
  * MCP-W7 registration: invoices and payments. A tool is listed only when the
@@ -22,7 +23,7 @@ final class FinanceToolRegistrar
         private readonly FinanceTools $tools,
     ) {}
 
-    /** @param \Mcp\Server\Builder $builder @param array<string, mixed> $outputSchema */
+    /** @param Builder $builder @param array<string, mixed> $outputSchema */
     public function register($builder, ToolAnnotations $readOnly, array $outputSchema): void
     {
         $id = ['type' => 'integer', 'minimum' => 1];

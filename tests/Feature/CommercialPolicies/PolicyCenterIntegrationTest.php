@@ -8,6 +8,7 @@ use App\Models\Invoice;
 use App\Models\User;
 use App\Services\Finance\InvoiceSettlementLedger;
 use App\Services\Policies\CommercialPolicyResolver;
+use App\Services\Returns\ReturnConditionStock;
 use App\Support\InventoryQuantity;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -155,7 +156,7 @@ class PolicyCenterIntegrationTest extends CommercialFlowTestCase
         // UAT-FIX-01 T24: restocking 2 of 3 keeps the third in quarantine (it used to be written off silently).
         $inspect(['release' => '2'])->assertSessionHasNoErrors();
         $this->assertSame(InventoryQuantity::add($before, '2'), $this->onHand(), '2 released to sellable stock');
-        $this->assertSame('1.0000', app(\App\Services\Returns\ReturnConditionStock::class)->held($line), '1 still in quarantine, never written off implicitly');
+        $this->assertSame('1.0000', app(ReturnConditionStock::class)->held($line), '1 still in quarantine, never written off implicitly');
         $inspect(['release' => '2'])->assertSessionHasNoErrors();
         $this->assertSame(InventoryQuantity::add($before, '2'), $this->onHand(), 'a replay (same operation key) changes nothing');
     }

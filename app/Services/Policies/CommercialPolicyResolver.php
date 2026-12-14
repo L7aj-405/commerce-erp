@@ -8,6 +8,7 @@ use App\Enums\InvoiceTiming;
 use App\Models\Customer;
 use App\Models\Organization;
 use App\Models\SalesOrder;
+use App\Services\ActiveTenantContext;
 use App\Services\Finance\CustomerCreditGuard;
 use App\Services\Fulfillment\FulfillmentEngine;
 use App\Services\SalesOrderPaymentCalculator;
@@ -287,14 +288,17 @@ final class CommercialPolicyResolver
     /**
      * UAT-FIX-01 T05-T07: a Sales Order eager-loaded with a column list (e.g. `salesOrder:id,order_number`) has no customer_id
      * attribute, which would silently resolve the anonymous-customer rule and ignore the customer's override. Policies always
-     * read the complete row; a complete model (e.g. the locked order inside the invoicing transaction) is used as is.
+     * read the complete row; a complete model (e.g. the locked order inside the invoicing transaction) is used as is. The
+     * reload stays inside the order's own organization (the active tenant when even organization_id was not selected).
      */
     private function canonical(SalesOrder $order): SalesOrder
     {
         $attributes = $order->getAttributes();
         foreach (['organization_id', 'customer_id', 'status', 'currency_code', 'total_incl_tax'] as $column) {
             if (! array_key_exists($column, $attributes)) {
-                return SalesOrder::query()->whereKey($order->getKey())->firstOrFail();
+                $organizationId = $attributes['organization_id'] ?? app(ActiveTenantContext::class)->organizationOrFail()->getKey();
+
+                return SalesOrder::query()->where('organization_id', $organizationId)->whereKey($order->getKey())->firstOrFail();
             }
         }
 

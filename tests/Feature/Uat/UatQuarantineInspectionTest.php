@@ -7,6 +7,7 @@ use App\Actions\Returns\ReceiveCustomerReturnAction;
 use App\Models\AuditLog;
 use App\Models\CustomerReturn;
 use App\Models\User;
+use App\Services\Inventory\Integrity\InventoryIntegrityScanner;
 use App\Services\Returns\ReturnConditionStock;
 use App\Support\InventoryQuantity;
 use Illuminate\Support\Facades\DB;
@@ -112,7 +113,7 @@ class UatQuarantineInspectionTest extends CommercialFlowTestCase
     /** UAT-FIX-01 T25: held units have no reception movement by design; partial releases move exactly what the ledger says. */
     public function test_integrity_scan_reports_no_false_return_anomaly_for_quarantine(): void
     {
-        $returnAnomalies = fn () => app(\App\Services\Inventory\Integrity\InventoryIntegrityScanner::class)->scan($this->organization->id)
+        $returnAnomalies = fn () => app(InventoryIntegrityScanner::class)->scan($this->organization->id)
             ->where('type', 'return_without_movement')->where('return_id', $this->return->id)->values()->all();
 
         $this->assertSame([], $returnAnomalies(), 'quarantined at reception');

@@ -3,6 +3,7 @@
 namespace Tests\Feature\Uat;
 
 use App\Models\Invoice;
+use App\Services\Contacts\PartyIdentitySynchronizer;
 use Tests\Support\CommercialFlowTestCase;
 
 /**
@@ -51,7 +52,7 @@ class UatInvoicingAccessTest extends CommercialFlowTestCase
     public function test_customer_screens_offer_the_consolidated_invoice_only_when_allowed(): void
     {
         $this->actingAs($this->owner);
-        app(\App\Services\Contacts\PartyIdentitySynchronizer::class)->syncFromLegacy($this->customer);
+        app(PartyIdentitySynchronizer::class)->syncFromLegacy($this->customer);
         $this->customer->refresh();
         $this->assertNotNull($this->customer->party_id);
         $this->get("/finance/clients/comptes/{$this->customer->id}")->assertOk()->assertInertia(fn ($page) => $page->where('can.consolidatedInvoice', false));

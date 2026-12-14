@@ -24,6 +24,7 @@ use App\Services\Mcp\McpProductionNotice;
 use App\Services\Mcp\Sales\SalesAssistantTools;
 use App\Services\Mcp\Sales\SalesOrderTools;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
 use Tests\Support\QuotationTestCase;
 
 /** MCP-W7: invoices and payments — canonical actions, scope ∩ ERP permission ∩ store. */
@@ -446,7 +447,7 @@ class McpFinanceToolsTest extends QuotationTestCase
     /** UAT-FIX-01 T06/T07: the MCP preview reports the customer's deposit policy, never a hard-coded "fully paid" rule. */
     public function test_preview_follows_the_customer_deposit_policy(): void
     {
-        \Illuminate\Support\Facades\DB::table('customer_financial_terms')->updateOrInsert(
+        DB::table('customer_financial_terms')->updateOrInsert(
             ['organization_id' => $this->organization->id, 'customer_id' => $this->customer->id],
             ['invoicing_policy' => 'after_deposit', 'min_deposit_percent' => '30.00', 'created_at' => now(), 'updated_at' => now()],
         );
