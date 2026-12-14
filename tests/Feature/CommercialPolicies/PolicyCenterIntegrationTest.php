@@ -150,11 +150,14 @@ class PolicyCenterIntegrationTest extends CommercialFlowTestCase
 
         $this->get("/sales/returns/{$return->id}")->assertOk()->assertInertia(fn ($page) => $page
             ->where("conditions.{$line->id}.held", '3.0000')->where("conditions.{$line->id}.condition", 'quarantine')->where('canInspect', true));
-        $this->post("/sales/returns/{$return->id}/lines/{$line->id}/inspect", ['release' => '5', 'reason' => 'Contrôle qualité'])->assertSessionHasErrors();
-        $this->post("/sales/returns/{$return->id}/lines/{$line->id}/inspect", ['release' => '2', 'reason' => 'Contrôle qualité'])->assertSessionHasNoErrors();
-        $this->assertSame(InventoryQuantity::add($before, '2'), $this->onHand(), '2 released to sellable stock, 1 written off');
-        $this->post("/sales/returns/{$return->id}/lines/{$line->id}/inspect", ['release' => '0', 'reason' => 'Rejeu'])->assertSessionHasNoErrors();
-        $this->assertSame(InventoryQuantity::add($before, '2'), $this->onHand(), 'a replay changes nothing');
+        $inspect = fn (array $data) => $this->post("/sales/returns/{$return->id}/lines/{$line->id}/inspect", $data + ['write_off' => '0', 'reason' => 'Contrôle qualité', 'operation_key' => 'op-1']);
+        $inspect(['release' => '5'])->assertSessionHasErrors();
+        // UAT-FIX-01 T24: restocking 2 of 3 keeps the third in quarantine (it used to be written off silently).
+        $inspect(['release' => '2'])->assertSessionHasNoErrors();
+        $this->assertSame(InventoryQuantity::add($before, '2'), $this->onHand(), '2 released to sellable stock');
+        $this->assertSame('1.0000', app(\App\Services\Returns\ReturnConditionStock::class)->held($line), '1 still in quarantine, never written off implicitly');
+        $inspect(['release' => '2'])->assertSessionHasNoErrors();
+        $this->assertSame(InventoryQuantity::add($before, '2'), $this->onHand(), 'a replay (same operation key) changes nothing');
     }
 
     public function test_source_report_is_read_only_and_flags_an_unsourced_invoice_line(): void

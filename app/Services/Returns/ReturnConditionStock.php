@@ -13,6 +13,7 @@ use App\Services\AuditLogger;
 use App\Services\InventoryBalanceLocker;
 use App\Support\Decimal;
 use App\Support\InventoryQuantity;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -24,12 +25,16 @@ use Illuminate\Validation\ValidationException;
  *   damaged     held outside sellable stock until written off (never released)
  *   no_return   nothing physical comes back (credit / refund only)
  *
- * Holding never touches sellable balances. Each return line is received, released and written off at most once (unique
- * index), so a replayed request can never move stock twice.
+ * Holding never touches sellable balances. A line is received once; each inspection carries its own operation key (unique
+ * per line × kind × key), so a replayed inspection can never move stock twice. UAT-FIX-01 T24: every inspected quantity is
+ * decided explicitly (released, written off, or still held); nothing is ever written off implicitly.
  */
 class ReturnConditionStock
 {
     public const DISPOSITIONS = ['resalable', 'damaged', 'quarantine', 'no_return'];
+
+    /** operation_key of the reception row (one per line). */
+    private const RECEPTION_KEY = 'reception';
 
     public function __construct(private readonly InventoryBalanceLocker $balances, private readonly AuditLogger $audit) {}
 
@@ -45,7 +50,7 @@ class ReturnConditionStock
         if (DB::table('inventory_condition_movements')->where('organization_id', $line->organization_id)->where('customer_return_line_id', $line->getKey())->where('kind', 'received')->exists()) {
             return;
         }
-        $this->insert($line, $warehouse->getKey(), $condition, 'received', InventoryQuantity::normalize((string) $line->quantity), null, $return->reason, $actor);
+        $this->insert($line, $warehouse->getKey(), $condition, 'received', InventoryQuantity::normalize((string) $line->quantity), null, $return->reason, $actor, self::RECEPTION_KEY);
     }
 
     /** @return string quantity still held for a return line */
@@ -56,32 +61,58 @@ class ReturnConditionStock
     }
 
     /**
-     * Inspection outcome of one held line, decided once for all its units: `release` units go back to sellable stock
-     * (quarantine only), the rest is written off. Authorized by inventory.adjust.
+     * Inspection of the units held for one return line (UAT-FIX-01 T24). Each quantity is decided explicitly:
+     *   $release   units go back into sellable stock through an inventory movement (quarantine only);
+     *   $writeOff  units are recorded as a LOSS: requires $confirmLoss, inventory.adjust and a reason; audited as a loss;
+     *   the rest STAYS held (quarantine / damaged) until a later inspection decides it.
+     * $operationKey identifies this inspection: a replay with the same key changes nothing.
+     *
+     * @return array{released: string, written_off: string, held: string}
      */
-    public function inspect(User $actor, CustomerReturnLine $line, string $release, string $reason): void
+    public function inspect(User $actor, CustomerReturnLine $line, string $release, string $writeOff, string $reason, string $operationKey, bool $confirmLoss = false): array
     {
         abort_unless($actor->active_organization_id === $line->organization_id && $actor->hasPermission($line->organization_id, 'inventory.adjust'), 403);
-        if (trim($reason) === '') {
+        $reason = trim($reason);
+        if ($reason === '') {
             throw ValidationException::withMessages(['reason' => 'Le motif d’inspection est obligatoire.']);
         }
-        DB::transaction(function () use ($actor, $line, $release, $reason) {
+        $operationKey = trim($operationKey);
+        if ($operationKey === '' || mb_strlen($operationKey) > 64 || in_array($operationKey, ['legacy', self::RECEPTION_KEY], true)) {
+            throw ValidationException::withMessages(['operation_key' => 'Identifiant d’inspection invalide.']);
+        }
+        foreach (['release' => $release, 'write_off' => $writeOff] as $field => $quantity) {
+            if (! is_numeric($quantity) || InventoryQuantity::compare(InventoryQuantity::normalize($quantity), '0') < 0) {
+                throw ValidationException::withMessages([$field => 'La quantité doit être un nombre positif ou nul.']);
+            }
+        }
+        $release = InventoryQuantity::normalize($release);
+        $writeOff = InventoryQuantity::normalize($writeOff);
+        $decided = InventoryQuantity::add($release, $writeOff);
+        if (InventoryQuantity::compare($decided, '0') <= 0) {
+            throw ValidationException::withMessages(['release' => 'Indiquez la quantité à remettre en stock et/ou à passer en perte ; le reste reste en quarantaine.']);
+        }
+
+        return DB::transaction(function () use ($actor, $line, $release, $writeOff, $decided, $reason, $operationKey, $confirmLoss) {
             $line = CustomerReturnLine::query()->where('organization_id', $line->organization_id)->whereKey($line->getKey())->lockForUpdate()->with(['customerReturn', 'productVariant'])->firstOrFail();
             $received = DB::table('inventory_condition_movements')->where('organization_id', $line->organization_id)->where('customer_return_line_id', $line->getKey())
                 ->where('kind', 'received')->lockForUpdate()->first();
             if ($received === null) {
                 throw ValidationException::withMessages(['line' => 'Cette ligne n’est pas en quarantaine ni en stock endommagé.']);
             }
-            $held = $this->held($line);
-            if (InventoryQuantity::compare($held, '0') <= 0) {
-                return; // already inspected: a replay changes nothing
+            $replayed = DB::table('inventory_condition_movements')->where('organization_id', $line->organization_id)->where('customer_return_line_id', $line->getKey())
+                ->where('operation_key', $operationKey)->exists();
+            if ($replayed) {
+                return ['released' => '0.0000', 'written_off' => '0.0000', 'held' => $this->held($line)]; // a replay changes nothing
             }
-            $release = InventoryQuantity::normalize($release);
-            if (InventoryQuantity::compare($release, '0') < 0 || InventoryQuantity::compare($release, $held) > 0) {
-                throw ValidationException::withMessages(['release' => "La quantité remise en stock doit être comprise entre 0 et {$held}."]);
+            $held = $this->held($line);
+            if (InventoryQuantity::compare($decided, $held) > 0) {
+                throw ValidationException::withMessages(['release' => "Les quantités remises en stock et passées en perte ne peuvent dépasser les {$held} unité(s) encore en quarantaine."]);
             }
             if ($received->condition === 'damaged' && InventoryQuantity::compare($release, '0') > 0) {
-                throw ValidationException::withMessages(['release' => 'Un article endommagé ne revient jamais en stock vendable : passez-le en perte.']);
+                throw ValidationException::withMessages(['release' => 'Un article endommagé ne revient jamais en stock vendable : passez-le en perte ou laissez-le en stock endommagé.']);
+            }
+            if (InventoryQuantity::compare($writeOff, '0') > 0 && ! $confirmLoss) {
+                throw ValidationException::withMessages(['confirm_write_off' => "Confirmez la perte de {$writeOff} unité(s) : elle sort définitivement du stock et est tracée."]);
             }
             $warehouse = Warehouse::query()->where('organization_id', $line->organization_id)->whereKey($received->warehouse_id)->firstOrFail();
             if (InventoryQuantity::compare($release, '0') > 0) {
@@ -102,22 +133,44 @@ class ReturnConditionStock
                 $movement->reference_type = CustomerReturn::class;
                 $movement->reference_id = $line->customer_return_id;
                 $movement->reference = $line->customerReturn->return_number;
-                $movement->reason = trim($reason);
-                $movement->metadata = ['customer_return_line_id' => $line->getKey(), 'disposition' => 'quarantine_release'];
+                $movement->reason = $reason;
+                $movement->metadata = ['customer_return_line_id' => $line->getKey(), 'disposition' => 'quarantine_release', 'operation_key' => $operationKey];
                 $movement->performed_by_user_id = $actor->getKey();
                 $movement->save();
                 $balance->on_hand = $after;
                 $balance->save();
-                $this->insert($line, $warehouse->getKey(), $received->condition, 'released', Decimal::subtract('0', $release), $movement->getKey(), trim($reason), $actor);
+                $this->insert($line, $warehouse->getKey(), $received->condition, 'released', Decimal::subtract('0', $release), $movement->getKey(), $reason, $actor, $operationKey);
             }
-            $writeOff = InventoryQuantity::subtract($held, $release);
             if (InventoryQuantity::compare($writeOff, '0') > 0) {
-                $this->insert($line, $warehouse->getKey(), $received->condition, 'written_off', Decimal::subtract('0', $writeOff), null, trim($reason), $actor);
+                $this->insert($line, $warehouse->getKey(), $received->condition, 'written_off', Decimal::subtract('0', $writeOff), null, $reason, $actor, $operationKey);
+                // The loss has its own audit trail (who, how many, why), distinct from the inspection.
+                $this->audit->record('customer_return.condition_written_off', $actor, $line->customerReturn->organization, $line->customerReturn->store, $line->customerReturn, newValues: [
+                    'customer_return_line_id' => $line->getKey(), 'product_variant_id' => $line->product_variant_id, 'warehouse_id' => $warehouse->getKey(),
+                    'condition' => $received->condition, 'quantity' => $writeOff, 'reason' => $reason, 'operation_key' => $operationKey,
+                ]);
             }
+            $remaining = InventoryQuantity::subtract($held, $decided);
             $this->audit->record('customer_return.condition_inspected', $actor, $line->customerReturn->organization, $line->customerReturn->store, $line->customerReturn, newValues: [
-                'customer_return_line_id' => $line->getKey(), 'condition' => $received->condition, 'released' => $release, 'written_off' => $writeOff, 'reason' => trim($reason),
+                'customer_return_line_id' => $line->getKey(), 'condition' => $received->condition, 'released' => $release, 'written_off' => $writeOff,
+                'still_held' => $remaining, 'reason' => $reason, 'operation_key' => $operationKey,
             ]);
+
+            return ['released' => $release, 'written_off' => $writeOff, 'held' => $remaining];
         }, 3);
+    }
+
+    /**
+     * Loss / release history of one return line, newest first (who, when, how many, why).
+     *
+     * @return list<array{kind: string, quantity: string, reason: ?string, by: ?string, at: ?string}>
+     */
+    public function history(CustomerReturnLine $line): array
+    {
+        return DB::table('inventory_condition_movements as m')->leftJoin('users as u', 'u.id', '=', 'm.performed_by_user_id')
+            ->where('m.organization_id', $line->organization_id)->where('m.customer_return_line_id', $line->getKey())->whereIn('m.kind', ['released', 'written_off'])
+            ->orderByDesc('m.id')->limit(50)->get(['m.kind', 'm.quantity', 'm.reason', 'u.name as by', 'm.created_at as at'])
+            ->map(fn ($row) => ['kind' => $row->kind, 'quantity' => ltrim(InventoryQuantity::normalize((string) $row->quantity), '-'), 'reason' => $row->reason,
+                'by' => $row->by, 'at' => $row->at === null ? null : Carbon::parse($row->at)->toIso8601String()])->all();
     }
 
     /** @return array<string, string> condition => held quantity for one warehouse and variant */
@@ -128,11 +181,11 @@ class ReturnConditionStock
             ->map(fn ($v) => InventoryQuantity::normalize((string) $v))->all();
     }
 
-    private function insert(CustomerReturnLine $line, int $warehouseId, string $condition, string $kind, string $quantity, ?int $movementId, ?string $reason, User $actor): void
+    private function insert(CustomerReturnLine $line, int $warehouseId, string $condition, string $kind, string $quantity, ?int $movementId, ?string $reason, User $actor, string $operationKey): void
     {
         DB::table('inventory_condition_movements')->insert([
             'organization_id' => $line->organization_id, 'warehouse_id' => $warehouseId, 'product_variant_id' => $line->product_variant_id,
-            'customer_return_line_id' => $line->getKey(), 'condition' => $condition, 'kind' => $kind, 'quantity' => $quantity,
+            'customer_return_line_id' => $line->getKey(), 'condition' => $condition, 'kind' => $kind, 'operation_key' => $operationKey, 'quantity' => $quantity,
             'inventory_movement_id' => $movementId, 'reason' => $reason, 'performed_by_user_id' => $actor->getKey(), 'created_at' => now(), 'updated_at' => now(),
         ]);
     }

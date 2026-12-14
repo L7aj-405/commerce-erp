@@ -31,32 +31,61 @@ type Props = {
     refundSummary: { refunded: string; remaining: string; eligible: string; debt_reduction: string; order_outstanding: string } | null;
     payments: PaymentOption[];
     can: { receive: boolean; cancel: boolean; refund: boolean; processFinancials: boolean; viewOrder: boolean };
-    conditions?: Record<number, { disposition: string | null; held: string; condition: string | null; invoice_number: string | null; released?: string; written_off?: string }>;
+    conditions?: Record<number, { disposition: string | null; held: string; condition: string | null; invoice_number: string | null; released?: string; written_off?: string; history?: { kind: string; quantity: string; reason: string | null; by: string | null; at: string | null }[] }>;
     canInspect?: boolean;
 };
 
-/** CP-06: inspection of held units (quarantine: release and/or write off; damaged: write off only). */
+/**
+ * CP-06 / UAT-FIX-01 T24: inspection of held units. Each quantity is decided explicitly (restock, write off); the rest stays
+ * held for a later inspection. A loss needs an explicit confirmation; the server enforces the same rules and audits it.
+ */
 function InspectForm({ returnId, lineId, held, condition }: { returnId: number; lineId: number; held: string; condition: string | null }) {
     const { t } = useI18n();
-    const form = useForm({ release: condition === "damaged" ? "0" : held, reason: "" });
+    const damaged = condition === "damaged";
+    const form = useForm({ release: "0", write_off: "0", reason: "", confirm_write_off: false, operation_key: newOperationId() });
+    const decided = (Number(form.data.release) || 0) + (Number(form.data.write_off) || 0);
+    const remaining = Math.max(0, Number(held) - decided);
+    const losing = (Number(form.data.write_off) || 0) > 0;
+    const error = form.errors.release ?? form.errors.write_off ?? form.errors.confirm_write_off ?? form.errors.reason ?? form.errors.operation_key;
     return (
         <form
             className="mt-2 flex flex-wrap items-end gap-2"
-            onSubmit={(e) => { e.preventDefault(); form.post(`/sales/returns/${returnId}/lines/${lineId}/inspect`, { preserveScroll: true }); }}
+            onSubmit={(e) => {
+                e.preventDefault();
+                form.post(`/sales/returns/${returnId}/lines/${lineId}/inspect`, {
+                    preserveScroll: true,
+                    onSuccess: () => form.setData({ release: "0", write_off: "0", reason: "", confirm_write_off: false, operation_key: newOperationId() }),
+                });
+            }}
             aria-label={t("cp6.inspect.title")}
         >
-            {condition !== "damaged" && (
+            {!damaged && (
                 <label className="text-[13px]">
                     {t("cp6.inspect.release")}
                     <input className="control-input ms-2 h-9 w-24" inputMode="decimal" dir="ltr" value={form.data.release} onChange={(e) => form.setData("release", e.target.value)} />
                 </label>
             )}
             <label className="text-[13px]">
+                {t("cp6.inspect.writeOffQuantity")}
+                <input className="control-input ms-2 h-9 w-24" inputMode="decimal" dir="ltr" value={form.data.write_off} onChange={(e) => form.setData("write_off", e.target.value)} />
+            </label>
+            <label className="text-[13px]">
                 {t("cp6.inspect.reason")}
                 <input className="control-input ms-2 h-9 w-56" value={form.data.reason} onChange={(e) => form.setData("reason", e.target.value)} required />
             </label>
-            <Button type="submit" size="sm" variant="outline" disabled={form.processing}>{condition === "damaged" ? t("cp6.inspect.writeOff") : t("cp6.inspect.submit")}</Button>
-            {(form.errors.release || form.errors.reason) && <p role="alert" className="w-full text-[13px] text-danger">{form.errors.release ?? form.errors.reason}</p>}
+            <p className="w-full text-[12px] text-ink-muted" aria-live="polite">
+                {t(damaged ? "cp6.inspect.remainsDamaged" : "cp6.inspect.remainsQuarantined").replace("{n}", formatQuantity(String(remaining)))}
+            </p>
+            {losing && (
+                <label className="flex w-full items-start gap-2 text-[13px] text-warning">
+                    <input type="checkbox" className="mt-0.5" checked={form.data.confirm_write_off} onChange={(e) => form.setData("confirm_write_off", e.target.checked)} />
+                    <span>{t("cp6.inspect.confirmLoss").replace("{n}", formatQuantity(form.data.write_off))}</span>
+                </label>
+            )}
+            <Button type="submit" size="sm" variant="outline" disabled={form.processing || decided <= 0 || decided > Number(held) || (losing && !form.data.confirm_write_off)}>
+                {t("cp6.inspect.submit")}
+            </Button>
+            {error && <p role="alert" className="w-full text-[13px] text-danger">{error}</p>}
         </form>
     );
 }
@@ -214,6 +243,18 @@ export default function ReturnShow({
                                     {Number(conditions[line.id]?.written_off) > 0 && <span> · {t("cp6.writtenOff")} : {formatQuantity(conditions[line.id]!.written_off!)}</span>}
                                     {canInspect && Number(conditions[line.id]?.held) > 0 && (
                                         <InspectForm returnId={item.id} lineId={line.id} held={conditions[line.id]!.held} condition={conditions[line.id]!.condition} />
+                                    )}
+                                    {(conditions[line.id]?.history?.length ?? 0) > 0 && (
+                                        <ul className="mt-2 space-y-0.5 text-[12px] text-ink-muted" aria-label={t("cp6.history")}>
+                                            {conditions[line.id]!.history!.map((entry, index) => (
+                                                <li key={index} className={entry.kind === "written_off" ? "text-warning" : undefined}>
+                                                    {t(entry.kind === "written_off" ? "cp6.writtenOff" : "cp6.released")} : {formatQuantity(entry.quantity)}
+                                                    {entry.reason ? ` — ${entry.reason}` : ""}
+                                                    {entry.by ? ` · ${entry.by}` : ""}
+                                                    {entry.at ? ` · ${formatDate(entry.at)}` : ""}
+                                                </li>
+                                            ))}
+                                        </ul>
                                     )}
                                 </div>
                             )}

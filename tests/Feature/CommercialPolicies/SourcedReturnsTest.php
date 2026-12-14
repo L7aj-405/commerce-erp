@@ -101,13 +101,14 @@ class SourcedReturnsTest extends CommercialFlowTestCase
         $this->assertSame(['credit notes' => 3, 'credited' => '5000.0000'], ['credit notes' => CreditNote::query()->where('status', 'issued')->count(),
             'credited' => Decimal::normalize((string) CreditNote::query()->where('status', 'issued')->sum('total_incl_tax'))]);
 
+        // UAT-FIX-01 T24: each quantity is explicit; the loss is confirmed; a replay (same operation key) changes nothing.
         $line = $quarantine->lines->sole();
-        $conditions->inspect($this->owner, $line, '2', 'Contrôle qualité : 2 conformes, 1 rayé');
-        $conditions->inspect($this->owner, $line, '2', 'rejeu');
+        $conditions->inspect($this->owner, $line, '2', '1', 'Contrôle qualité : 2 conformes, 1 rayé', 'insp-1', confirmLoss: true);
+        $conditions->inspect($this->owner, $line, '2', '1', 'rejeu', 'insp-1', confirmLoss: true);
         $this->assertSame(InventoryQuantity::add($before, '2'), $this->onHand(), 'released once');
         $this->assertSame('0.0000', $conditions->held($line));
-        $this->assertRefused(fn () => $conditions->inspect($this->owner, $damaged->lines->sole(), '1', 'tentative'));
-        $conditions->inspect($this->owner, $damaged->lines->sole(), '0', 'Perte');
+        $this->assertRefused(fn () => $conditions->inspect($this->owner, $damaged->lines->sole(), '1', '0', 'tentative', 'insp-2'));
+        $conditions->inspect($this->owner, $damaged->lines->sole(), '0', '1', 'Perte', 'insp-3', confirmLoss: true);
         $this->assertSame(['damaged' => '0.0000', 'quarantine' => '0.0000'], $this->sorted($conditions->balances($this->organization->id, $this->warehouse->id, $this->variant->id)));
         $this->assertSame(0, DB::table('inventory_condition_movements')->where('customer_return_line_id', $noReturn->lines->sole()->id)->count());
     }

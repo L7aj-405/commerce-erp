@@ -241,6 +241,8 @@ class CustomerReturnController extends Controller
                     ->where('customer_return_line_id', $line->id)->where('kind', 'released')->sum('quantity')), '-'), // signed ledger rows: shown as quantities
                 'written_off' => ltrim(InventoryQuantity::normalize((string) DB::table('inventory_condition_movements')->where('organization_id', $line->organization_id)
                     ->where('customer_return_line_id', $line->id)->where('kind', 'written_off')->sum('quantity')), '-'), // signed ledger rows: shown as quantities
+                // UAT-FIX-01 T24: every release / loss with who, when, how many and why.
+                'history' => app(ReturnConditionStock::class)->history($line),
                 'invoice_number' => $line->invoice_line_id ? DB::table('invoice_lines as il')->join('invoices as i', 'i.id', '=', 'il.invoice_id')
                     ->where('il.organization_id', $line->organization_id)->where('il.id', $line->invoice_line_id)->value('i.invoice_number') : null,
             ]]),
@@ -273,11 +275,19 @@ class CustomerReturnController extends Controller
     public function inspect(Request $request, CustomerReturn $customerReturn, int $line): RedirectResponse
     {
         $this->authorize('view', $customerReturn);
-        $data = $request->validate(['release' => ['required', 'numeric', 'min:0'], 'reason' => ['required', 'string', 'min:3', 'max:500']]);
+        // UAT-FIX-01 T24: explicit quantities; whatever is neither released nor written off stays in quarantine.
+        $data = $request->validate([
+            'release' => ['required', 'numeric', 'min:0'], 'write_off' => ['required', 'numeric', 'min:0'],
+            'reason' => ['required', 'string', 'min:3', 'max:500'], 'operation_key' => ['required', 'string', 'max:64'],
+            'confirm_write_off' => ['nullable', 'boolean'],
+        ]);
         $returnLine = $customerReturn->lines()->whereKey($line)->firstOrFail();
-        app(ReturnConditionStock::class)->inspect($request->user(), $returnLine, (string) $data['release'], $data['reason']);
+        $outcome = app(ReturnConditionStock::class)->inspect($request->user(), $returnLine, (string) $data['release'], (string) $data['write_off'],
+            $data['reason'], $data['operation_key'], (bool) ($data['confirm_write_off'] ?? false));
 
-        return back()->with('success', 'Inspection enregistrée.');
+        return back()->with('success', InventoryQuantity::compare($outcome['held'], '0') > 0
+            ? 'Inspection enregistrée. '.InventoryQuantity::normalize($outcome['held']).' unité(s) restent en quarantaine.'
+            : 'Inspection enregistrée.');
     }
 
     public function cancel(Request $request, CustomerReturn $customerReturn, CancelCustomerReturnAction $action): RedirectResponse
