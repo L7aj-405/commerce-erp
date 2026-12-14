@@ -541,6 +541,31 @@ class SalesOrderProcurementRequirementTest extends QuotationTestCase
         $this->assertNotNull(AttentionItem::query()->where('sales_order_id', $order->id)->where('type', 'sales_order_procurement_required')->sole()->active_key);
     }
 
+    /** UAT-FIX-01 T14: a supplier answer still awaited on a line stock now fully covers is no warning (zero units). */
+    public function test_uat_t14_no_unresolved_warning_for_a_zero_uncovered_quantity(): void
+    {
+        [$order, $requirement] = $this->draftOrderWithRequirement();
+        $requirement->status = SupplierProcurementStatus::PendingSupplier;
+        $requirement->save();
+
+        // Still a real shortage: the awaited supplier answer is reported.
+        $this->assertSame(SalesOrderProcurementPlanner::UNRESOLVED, $this->planLine($this->plan($order), $this->xlr)['state']);
+
+        // Stock now covers the whole line: nothing is uncovered, so nothing is unresolved, required or flagged.
+        $this->openStock($this->owner, $this->organization, $this->warehouse, $this->xlr, '5.0000');
+        $plan = $this->plan($order);
+        $xlr = $this->planLine($plan, $this->xlr);
+        $this->assertSame(SalesOrderProcurementPlanner::COVERED, $xlr['state']);
+        $this->assertSame('0.0000', $xlr['uncovered_quantity']);
+        $this->assertNull($xlr['unresolved_reason']);
+        $this->assertSame(0, $plan['summary']['unresolved_count']);
+        $this->assertSame('covered', $plan['summary']['state']);
+        $this->assertTrue($plan['summary']['confirmation_ready']);
+
+        $this->scan();
+        $this->assertSame(0, AttentionItem::query()->where('sales_order_id', $order->id)->where('type', 'sales_order_procurement_unresolved')->whereNotNull('active_key')->count());
+    }
+
     // ── helpers ──────────────────────────────────────────────────────────
 
     /** @return array{Quotation, QuotationLine} */
