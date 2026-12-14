@@ -18,6 +18,7 @@ use App\Models\PartyRelationship;
 use App\Models\PaymentTerm;
 use App\Models\Supplier;
 use App\Models\User;
+use App\Services\Policies\CommercialPolicyResolver;
 use App\Services\ActiveTenantContext;
 use App\Services\Contacts\ContactRoleRegistry;
 use App\Services\Contacts\PartyDirectory;
@@ -404,6 +405,11 @@ class PartyController extends Controller
             'links' => ['sheet' => "/sales/customers/{$customer->getKey()}"]];
         if ($user->hasPermission($organization, 'finance.view')) {
             $tab['links']['financial_account'] = "/finance/clients/comptes/{$customer->getKey()}";
+        }
+        // UAT-FIX-01 T16: the CP-04 consolidated invoice, offered under the same permission and policy as its page.
+        if ($user->hasPermission($organization, 'invoices.create')
+            && app(CommercialPolicyResolver::class)->invoicingModes($organization, $customer)['consolidated']) {
+            $tab['links']['consolidated_invoice'] = "/customers/{$customer->getKey()}/consolidated-invoice";
         }
         if ($user->hasPermission($organization, 'finance.customers.terms.manage') || $user->hasPermission($organization, 'finance.view')) {
             $terms = DB::table('customer_financial_terms')->where('organization_id', $organization->getKey())->where('customer_id', $customer->getKey())->first();

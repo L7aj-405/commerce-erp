@@ -10,7 +10,7 @@ import { formatDate, formatDateTime } from '@/utils/format';
 import { deliveryNoteStatusTone } from '@/utils/labels';
 import DeliveryQuantities from '@/components/documents/DeliveryQuantities';
 import type { DeliveryQuantityRow } from '@/components/documents/DeliveryQuantities';
-import { Head, Link, useForm } from '@inertiajs/react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import type { FormEvent, ReactNode } from 'react';
 import { useState } from 'react';
 
@@ -39,6 +39,8 @@ type Props = {
     mailConfigured: boolean;
     quantities: DeliveryQuantityRow[];
     partialPolicy: { allowed: boolean; source: string };
+    // UAT-FIX-01 T15/T16: entry points to the CP-04 partial / consolidated invoicing of this note (server-decided).
+    invoicing: { partial: boolean; consolidated: boolean; open: boolean; can_create: boolean; order_id: number; customer_id: number | null };
 };
 
 const docLink =
@@ -53,7 +55,7 @@ function Detail({ term, children }: { term: string; children: ReactNode }) {
     );
 }
 
-export default function DeliveryNoteShow({ deliveryNote: note, can, mailConfigured, quantities, partialPolicy }: Props) {
+export default function DeliveryNoteShow({ deliveryNote: note, can, mailConfigured, quantities, partialPolicy, invoicing }: Props) {
     const { t } = useI18n();
     const statusLabel: Record<string, string> = { draft: t('deliveryNotes.draft'), issued: t('deliveryNotes.issued'), cancelled: t('deliveryNotes.cancelled') };
     const form = useForm({
@@ -126,6 +128,20 @@ export default function DeliveryNoteShow({ deliveryNote: note, can, mailConfigur
                             </Button>
                         )}
                         {isDraft && can.issue && <Button onClick={() => setConfirmIssue(true)}>{t('deliveryNotes.issue')}</Button>}
+                        {invoicing.open && invoicing.can_create && invoicing.partial && (
+                            <Button
+                                type="button"
+                                variant="secondary"
+                                onClick={() => router.post(`/sales/orders/${invoicing.order_id}/partial-invoices`, { mode: 'delivery_notes', delivery_note_ids: [note.id] })}
+                            >
+                                {t('cp4.invoiceThisNote')}
+                            </Button>
+                        )}
+                        {invoicing.open && invoicing.can_create && invoicing.consolidated && invoicing.customer_id && (
+                            <Link href={`/customers/${invoicing.customer_id}/consolidated-invoice`} className={docLink}>
+                                {t('cp4.consolidate')}
+                            </Link>
+                        )}
                     </div>
                 </div>
             </div>

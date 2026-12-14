@@ -1309,6 +1309,23 @@ export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, line
                         )}
                     </div>
                 )}
+                {/* UAT-FIX-01 T15/T16: partial and consolidated invoicing live with the invoices (CP-04 backend), not only under
+                    delivery notes, which are hidden when the order has none. */}
+                {documents.invoicingModes?.partial && !documents.hasFullInvoice && (
+                    <div className="mt-4" id="partial-invoicing">
+                        {documents.invoiceQuantities && documents.invoiceQuantities.some((row) => Number(row.available) > 0) ? (
+                            <PartialInvoicePanel orderId={order.id} customerId={order.customer_id ?? null} rows={documents.invoiceQuantities} modes={documents.invoicingModes}
+                                deliveryNotes={documents.deliveryNotes} canCreate={order.status === 'confirmed' && Boolean(can.createInvoice)} />
+                        ) : documentableStatus && can.createInvoice && (
+                            <div className="flex flex-wrap items-center justify-between gap-3 rounded-field border border-line p-4">
+                                <p className="text-sm text-ink-muted">{documents.invoiceQuantities?.some((row) => Number(row.delivered) > 0) ? t('cp4.nothing') : t('cp4.notDeliveredYet')}</p>
+                                {documents.invoicingModes.consolidated && order.customer_id && (
+                                    <Link href={`/customers/${order.customer_id}/consolidated-invoice`} className="text-sm font-medium underline">{t('cp4.consolidate')}</Link>
+                                )}
+                            </div>
+                        )}
+                    </div>
+                )}
                 {documents.invoices.length > 0 && (
                     <ul className="mt-4 divide-y divide-line border-t border-line text-sm">
                         {documents.invoices.map((invoice) => {
@@ -1581,12 +1598,6 @@ export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, line
                     </ul>
                     {documents.partialDeliveryNotes && documents.deliveryQuantities && documents.deliveryQuantities.length > 0 && (
                         <div className="mt-4"><DeliveryQuantities rows={documents.deliveryQuantities} /></div>
-                    )}
-                    {documents.invoicingModes?.partial && !documents.hasFullInvoice && documents.invoiceQuantities && documents.invoiceQuantities.length > 0 && (
-                        <div className="mt-4">
-                            <PartialInvoicePanel orderId={order.id} customerId={order.customer_id ?? null} rows={documents.invoiceQuantities} modes={documents.invoicingModes}
-                                deliveryNotes={documents.deliveryNotes} canCreate={order.status === 'confirmed'} />
-                        </div>
                     )}
                 </section>
             )}

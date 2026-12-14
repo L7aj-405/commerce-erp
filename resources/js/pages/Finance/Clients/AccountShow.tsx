@@ -47,7 +47,7 @@ type Statement = {
 type Props = {
     customer: { id: number; display_name: string; company_name: string | null; email: string | null; phone: string | null; status: string; type: string };
     position: Position;
-    can: { commercialProfile: boolean; openingBalance: boolean; terms: boolean; settlements: boolean; creditOverride: boolean; export: boolean; schedules?: boolean };
+    can: { commercialProfile: boolean; openingBalance: boolean; terms: boolean; settlements: boolean; creditOverride: boolean; export: boolean; schedules?: boolean; consolidatedInvoice?: boolean };
     forecast?: { by_currency: Record<string, Record<string, string>>; installments: PlanInstallment[]; instruments: { id: number; type: string; number: string; amount: string; currency_code: string; expected_date: string | null; maturity_date: string | null; state: string }[] };
     promises?: Promise_[];
     invoices?: InvoiceRow[]; invoicesCount?: number;
@@ -99,6 +99,7 @@ export default function FinanceClientsAccountShow(props: Props) {
     const links = (
         <>
             {can.commercialProfile && <ButtonLink href={`/sales/customers/${customer.id}`} variant="outline" size="sm">{t('fc.acct.commercialProfile')}</ButtonLink>}
+            {can.consolidatedInvoice && <ButtonLink href={`/customers/${customer.id}/consolidated-invoice`} variant="outline" size="sm">{t('cp4.consolidate')}</ButtonLink>}
             <ButtonLink href={`/finance/clients/avances?customer_id=${customer.id}`} variant="outline" size="sm">{t('p3.acct.advances')}</ButtonLink>
             <ButtonLink href="/finance/clients/credit" variant="outline" size="sm">{t('p3.acct.risk')}</ButtonLink>
         </>
