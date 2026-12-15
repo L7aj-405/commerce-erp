@@ -60,15 +60,24 @@ class SourcedInvoiceController extends Controller
             ->where('dn.organization_id', $organization->getKey())->where('so.customer_id', $customer->getKey())->whereNull('dn.sandbox_id')
             ->where('dn.status', DeliveryNoteStatus::Issued->value)->orderBy('dn.delivery_date')->orderBy('dn.id')
             ->get(['dn.id', 'dn.delivery_note_number', 'dn.delivery_date', 'so.id as order_id', 'so.order_number', 'so.currency_code', 'so.store_id']);
-        $ledger = app(InvoicedQuantityLedger::class);
-        $lineIds = DB::table('delivery_note_lines')->where('organization_id', $organization->getKey())->whereIn('delivery_note_id', $notes->pluck('id'))->get(['id', 'delivery_note_id', 'quantity']);
-        $invoiced = $ledger->invoicedByDeliveryNoteLine((int) $organization->getKey(), $lineIds->pluck('id')->all());
-        $open = $lineIds->groupBy('delivery_note_id')->map(fn ($lines) => $lines->contains(fn ($l) => InventoryQuantity::compare((string) $l->quantity, $invoiced[$l->id] ?? '0') > 0));
+        // UAT-FIX-01: a note is offered while something is still invoiceable through it, bounded by its order line (an
+        // order invoiced by quantity, a return or a full invoice takes it away), with the figures the server will use.
+        $invoiceable = app(InvoicedQuantityLedger::class)->deliveryNoteInvoiceable((int) $organization->getKey(), $notes->pluck('id')->all(), shared: false);
+        $open = $notes->filter(fn ($n) => InventoryQuantity::compare($invoiceable[$n->id]['remaining'] ?? '0', '0') > 0)->values();
+        // Each order's own invoicing condition at issuance (deposit, payment, delivery): the consolidated invoice is issued
+        // only when every one of its orders meets it.
+        $refusals = collect($policies->invoiceRefusalsForOrders(SalesOrder::query()->where('organization_id', $organization->getKey())
+            ->whereIn('id', $open->pluck('order_id')->unique())->orderBy('id')->get(), issuing: true))->keyBy('order_id');
 
         return Inertia::render('Documents/ConsolidatedInvoice', [
             'customer' => $customer->only(['id', 'display_name']),
             'modes' => $policies->invoicingModes($organization, $customer),
-            'notes' => $notes->filter(fn ($n) => $open[$n->id] ?? false)->values(),
+            'notes' => $open->map(fn ($n) => [...(array) $n,
+                'delivered' => $invoiceable[$n->id]['delivered'], 'invoiced' => $invoiceable[$n->id]['invoiced'],
+                'unavailable' => $invoiceable[$n->id]['unavailable'], 'remaining' => $invoiceable[$n->id]['remaining'],
+                'policy_refusal' => $refusals->get($n->order_id)['refusal'] ?? null,
+                'policy_message' => $refusals->get($n->order_id)['message'] ?? null,
+            ])->values(),
         ]);
     }
 

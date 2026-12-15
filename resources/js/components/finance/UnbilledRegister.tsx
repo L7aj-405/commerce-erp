@@ -1,3 +1,5 @@
+import { invoicePolicyRefusalText } from '@/utils/invoicePolicyRefusal';
+import type { InvoicePolicyRefusal } from '@/utils/invoicePolicyRefusal';
 import UnbilledRegisterToolbar from '@/components/finance/UnbilledRegisterToolbar';
 import { Button } from '@/components/ui/Button';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
@@ -54,13 +56,13 @@ export type UnbilledData = {
     asOf: string;
 };
 
-type Props = { path: string; period: string; monthText: string; filters: UnbilledFilters; data: UnbilledData; blockers: Record<string, string> };
+type Props = { path: string; period: string; monthText: string; filters: UnbilledFilters; data: UnbilledData; blockers: Record<string, string>; policyBlockers?: Record<string, InvoicePolicyRefusal> };
 
 const DELIVERY_TONE: Record<string, StatusVariant> = { delivered: 'success', direct: 'success', partial: 'warning', in_transit: 'info', not_delivered: 'neutral', unknown: 'neutral' };
 const PAYMENT_TONE: Record<string, StatusVariant> = { paid: 'success', partial: 'warning', unpaid: 'danger', fully_returned: 'neutral', zero_value: 'neutral' };
 
 /** The register of confirmed sales without an issued invoice (FC-03.2). Every figure and category comes from the server. */
-export default function UnbilledRegister({ path, period, monthText, filters, data, blockers }: Props) {
+export default function UnbilledRegister({ path, period, monthText, filters, data, blockers, policyBlockers = {} }: Props) {
     const { t } = useI18n();
     const confirm = useConfirm();
     const [open, setOpen] = useState<number[]>([]);
@@ -204,10 +206,11 @@ export default function UnbilledRegister({ path, period, monthText, filters, dat
     };
     /** What to do next, without opening the order. A refusal comes from the invoicing policy itself. */
     const nextStep = (order: OrderRow) => {
-        if (blockers[String(order.id)]) return <span className="block max-w-60 text-[12px] text-warning">{blockers[String(order.id)]}</span>;
+        if (blockers[String(order.id)]) return <span className="block max-w-60 text-[12px] text-warning">{invoicePolicyRefusalText(t, policyBlockers[String(order.id)], blockers[String(order.id)])}</span>;
+        // UAT-FIX-01: an outstanding balance alone never means "collect first" - the customer's policy (deposit, before payment)
+        // decides, and its refusal already arrives in `blockers` from the server.
         const key = order.draft_invoice_id ? 'ux08.unb.next.draft'
-            : order.payment_status !== 'paid' && order.category === 'to_collect' ? 'ux08.unb.next.collect'
-                : order.category === 'to_finalize' ? 'ux08.unb.next.finalize' : order.actions.can_invoice ? 'ux08.unb.next.invoice' : 'ux08.unb.next.noRight';
+            : order.category === 'to_finalize' ? 'ux08.unb.next.finalize' : order.actions.can_invoice ? 'ux08.unb.next.invoice' : 'ux08.unb.next.noRight';
         return <span className="block text-[12px] font-medium text-ink">{t(key)}</span>;
     };
     const pager = empty ? undefined : <TablePager links={orders.links} from={orders.from} to={orders.to} total={orders.total} />;

@@ -9,6 +9,7 @@ use App\Actions\Returns\ReceiveCustomerReturnAction;
 use App\Actions\Returns\RefundCustomerReturnAction;
 use App\Enums\InvoiceStatus;
 use App\Enums\PaymentMethod;
+use App\Enums\SalesOrderStatus;
 use App\Http\Controllers\Controller;
 use App\Models\CustomerReturn;
 use App\Models\Payment;
@@ -168,12 +169,22 @@ class CustomerReturnController extends Controller
             ->groupBy('payment_id')
             ->pluck('refunded_amount', 'payment_id');
         // What can actually be paid back now (RefundCustomerReturnAction enforces the same bound under lock).
-        $owed = app(SalesOrderPaymentCalculator::class)->owedBackAmount($customerReturn->salesOrder);
+        $calculator = app(SalesOrderPaymentCalculator::class);
+        $owed = $calculator->owedBackAmount($customerReturn->salesOrder);
         $awaiting = $customerReturn->status === 'received'
             && app(ProcessCustomerReturnFinancialsAction::class)->awaitsCreditNote($customerReturn->salesOrder, $customerReturn);
         $creditIssued = $customerReturn->creditNotes->contains(fn ($note) => $note->status === 'issued');
-        $eligibleRefund = $customerReturn->status !== 'received' || $awaiting ? '0.0000'
+        // UAT-FIX-01 T22: a return gives money back only for what was paid ABOVE the order's value after returns. The rest
+        // of the returned value reduces what the customer still owes (debt reduction, documented by the credit note), it
+        // is never "to refund". 10 000 order, 3 000 paid, 2 000 returned: obligation 0, debt reduction 2 000, 5 000 due.
+        $obligation = $customerReturn->status !== 'received' ? '0.0000'
             : (Decimal::compare($owed, $remainingRefund) < 0 ? $owed : $remainingRefund);
+        $eligibleRefund = $awaiting ? '0.0000' : $obligation;
+        $debtReduction = $customerReturn->status !== 'received' ? '0.0000'
+            : Decimal::subtract($remainingRefund, $obligation);
+        $retention = $calculator->retention($customerReturn->salesOrder);
+        $orderOutstanding = Decimal::subtract($retention['commercial_total'], $retention['paid']);
+        $orderOutstanding = $customerReturn->salesOrder->status === SalesOrderStatus::Cancelled || Decimal::compare($orderOutstanding, '0') < 0 ? '0.0000' : $orderOutstanding;
         $payments = $customerReturn->salesOrder->paymentAllocations()
             ->where('organization_id', $customerReturn->organization_id)
             ->whereHas('payment', fn ($query) => $query
@@ -216,7 +227,10 @@ class CustomerReturnController extends Controller
             'stage' => $stage,
             'creditIssued' => $creditIssued,
             'creditSummary' => $visible ? ['issued' => $credited] : null,
-            'refundSummary' => $visible ? ['refunded' => $refunded, 'remaining' => $remainingRefund, 'eligible' => $eligibleRefund] : null,
+            // `remaining` = refund obligation still to pay (never the raw returned value); `debt_reduction` = returned value that
+            // lowered the balance instead; `order_outstanding` = what the customer still owes on the order.
+            'refundSummary' => $visible ? ['refunded' => $refunded, 'remaining' => $obligation, 'eligible' => $eligibleRefund,
+                'debt_reduction' => $debtReduction, 'order_outstanding' => $orderOutstanding] : null,
             'payments' => $visible ? $payments : [],
             // CP-06: units held in quarantine / damaged stock per line, and who may inspect them.
             'conditions' => $customerReturn->lines->mapWithKeys(fn ($line) => [$line->id => [
@@ -227,6 +241,8 @@ class CustomerReturnController extends Controller
                     ->where('customer_return_line_id', $line->id)->where('kind', 'released')->sum('quantity')), '-'), // signed ledger rows: shown as quantities
                 'written_off' => ltrim(InventoryQuantity::normalize((string) DB::table('inventory_condition_movements')->where('organization_id', $line->organization_id)
                     ->where('customer_return_line_id', $line->id)->where('kind', 'written_off')->sum('quantity')), '-'), // signed ledger rows: shown as quantities
+                // UAT-FIX-01 T24: every release / loss with who, when, how many and why.
+                'history' => app(ReturnConditionStock::class)->history($line),
                 'invoice_number' => $line->invoice_line_id ? DB::table('invoice_lines as il')->join('invoices as i', 'i.id', '=', 'il.invoice_id')
                     ->where('il.organization_id', $line->organization_id)->where('il.id', $line->invoice_line_id)->value('i.invoice_number') : null,
             ]]),
@@ -259,11 +275,19 @@ class CustomerReturnController extends Controller
     public function inspect(Request $request, CustomerReturn $customerReturn, int $line): RedirectResponse
     {
         $this->authorize('view', $customerReturn);
-        $data = $request->validate(['release' => ['required', 'numeric', 'min:0'], 'reason' => ['required', 'string', 'min:3', 'max:500']]);
+        // UAT-FIX-01 T24: explicit quantities; whatever is neither released nor written off stays in quarantine.
+        $data = $request->validate([
+            'release' => ['required', 'numeric', 'min:0'], 'write_off' => ['required', 'numeric', 'min:0'],
+            'reason' => ['required', 'string', 'min:3', 'max:500'], 'operation_key' => ['required', 'string', 'max:64'],
+            'confirm_write_off' => ['nullable', 'boolean'],
+        ]);
         $returnLine = $customerReturn->lines()->whereKey($line)->firstOrFail();
-        app(ReturnConditionStock::class)->inspect($request->user(), $returnLine, (string) $data['release'], $data['reason']);
+        $outcome = app(ReturnConditionStock::class)->inspect($request->user(), $returnLine, (string) $data['release'], (string) $data['write_off'],
+            $data['reason'], $data['operation_key'], (bool) ($data['confirm_write_off'] ?? false));
 
-        return back()->with('success', 'Inspection enregistrée.');
+        return back()->with('success', InventoryQuantity::compare($outcome['held'], '0') > 0
+            ? 'Inspection enregistrée. '.InventoryQuantity::normalize($outcome['held']).' unité(s) restent en quarantaine.'
+            : 'Inspection enregistrée.');
     }
 
     public function cancel(Request $request, CustomerReturn $customerReturn, CancelCustomerReturnAction $action): RedirectResponse

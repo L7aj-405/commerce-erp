@@ -217,9 +217,14 @@ class CreateSourcedInvoiceAction
                 if ($note->status !== DeliveryNoteStatus::Issued || $note->sandbox_id !== null) {
                     throw ValidationException::withMessages(['delivery_note_ids' => 'Seuls les bons de livraison émis peuvent être facturés.']);
                 }
-                $already = $this->ledger->invoicedByDeliveryNoteLine($organizationId, $note->lines->pluck('id')->all());
+            }
+            // UAT-FIX-01: a partly invoiced note brings what is still invoiceable through it, bounded by its order line
+            // (quantities already invoiced on the order without a note, returns); the notes share that availability. The
+            // locked re-check in execute() still refuses anything a concurrent invoice took in the meantime.
+            $invoiceable = $this->ledger->deliveryNoteInvoiceable($organizationId, $notes->pluck('id')->all());
+            foreach ($notes as $note) {
                 foreach ($note->lines as $line) {
-                    $left = InventoryQuantity::subtract((string) $line->quantity, $already[$line->getKey()] ?? '0');
+                    $left = $invoiceable[$note->getKey()]['lines'][$line->getKey()]['remaining'] ?? InventoryQuantity::ZERO;
                     if (InventoryQuantity::compare($left, '0') <= 0) {
                         continue;
                     }
@@ -272,7 +277,7 @@ class CreateSourcedInvoiceAction
                 throw ValidationException::withMessages(['order' => __('invoices.exchange_in_progress')]);
             }
             if (($refusal = $this->policies->invoiceRefusal($order, issuing: false)) !== null) {
-                throw ValidationException::withMessages(['order' => $refusal]);
+                throw ValidationException::withMessages(['order' => $orders->count() > 1 ? "Commande {$order->order_number} : {$refusal}" : $refusal]);
             }
         }
         if ($orders->count() > 1 && $primary->customer_id === null) {

@@ -11,10 +11,13 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Documents\CreateDeliveryNoteRequest;
 use App\Http\Requests\Documents\UpdateDeliveryNoteDraftRequest;
 use App\Models\DeliveryNote;
+use App\Models\Invoice;
 use App\Models\SalesOrder;
 use App\Services\ActiveTenantContext;
 use App\Services\Documents\DeliveryQuantityLedger;
+use App\Services\Documents\InvoicedQuantityLedger;
 use App\Services\Policies\CommercialPolicyResolver;
+use App\Support\InventoryQuantity;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -73,7 +76,31 @@ class DeliveryNoteController extends Controller
             // CP-03: ordered / prepared / shipped / delivered / documented / remaining per order line, and the policy.
             'quantities' => app(DeliveryQuantityLedger::class)->rows($deliveryNote->salesOrder()->with('lines')->firstOrFail()),
             'partialPolicy' => app(CommercialPolicyResolver::class)->partialDeliveryNotesForOrder($deliveryNote->salesOrder()->firstOrFail()),
+            'invoicing' => $this->invoicing($request, $deliveryNote),
         ]);
+    }
+
+    /**
+     * UAT-FIX-01 T15/T16: entry points to the CP-04 partial / consolidated invoicing of this note (the existing routes and
+     * actions decide; this only says whether to offer them): the customer's effective modes, whether the issued note still
+     * has uninvoiced quantities, and whether the viewer may invoice the order.
+     *
+     * @return array{partial: bool, consolidated: bool, open: bool, delivered: ?string, invoiced: ?string, remaining: ?string, can_create: bool, order_id: int, customer_id: ?int}
+     */
+    private function invoicing(Request $request, DeliveryNote $deliveryNote): array
+    {
+        $order = $deliveryNote->salesOrder()->with('customer')->firstOrFail();
+        $modes = app(CommercialPolicyResolver::class)->invoicingModes($deliveryNote->organization, $order->customer);
+        $ledger = app(InvoicedQuantityLedger::class);
+        // UAT-FIX-01: open while something is still invoiceable through this note, bounded by its order line.
+        $figures = $ledger->deliveryNoteInvoiceable((int) $deliveryNote->organization_id, [(int) $deliveryNote->getKey()])[$deliveryNote->getKey()] ?? null;
+        $open = $deliveryNote->status === DeliveryNoteStatus::Issued && $deliveryNote->sandbox_id === null && $figures !== null
+            && InventoryQuantity::compare($figures['remaining'], '0') > 0;
+
+        return ['partial' => $modes['partial'], 'consolidated' => $modes['consolidated'], 'open' => $open,
+            'delivered' => $figures['delivered'] ?? null, 'invoiced' => $figures['invoiced'] ?? null, 'remaining' => $figures['remaining'] ?? null,
+            'can_create' => $request->user()->can('create', [Invoice::class, $order]), 'order_id' => (int) $order->getKey(),
+            'customer_id' => $order->customer_id === null ? null : (int) $order->customer_id];
     }
 
     public function update(UpdateDeliveryNoteDraftRequest $request, DeliveryNote $deliveryNote, UpdateDeliveryNoteDraftAction $action): RedirectResponse

@@ -1,3 +1,5 @@
+import { invoicePolicyRefusalText } from '@/utils/invoicePolicyRefusal';
+import type { InvoicePolicyRefusal } from '@/utils/invoicePolicyRefusal';
 import { accountsFor, choiceProblems, withMethod } from '@/components/payments/paymentChoice';
 import CustomerIdentificationNotice from '@/components/customers/CustomerIdentificationNotice';
 import type { CustomerAssignment } from '@/components/customers/assignment';
@@ -268,6 +270,7 @@ type Props = {
         invoiceQuantities?: InvoiceQuantityRow[];
         invoicingModes?: { partial: boolean; consolidated: boolean; source: string };
         hasFullInvoice?: boolean;
+        deliveryNoteInvoicing?: Record<number, { delivered: string; invoiced: string; remaining: string }>;
     };
     awaitingReplenishment: boolean;
     /** POS orders only: delivery method, fulfillment origin and customer reservations per warehouse. */
@@ -280,6 +283,8 @@ type Props = {
     activeCorrection: ActiveCorrection | null;
     pendingReplacementInvoice: boolean;
     invoiceBlockedReason: string | null;
+    // UAT-FIX-01: effective invoicing condition and the server's issuance verdict (CommercialPolicyResolver).
+    invoicePolicy: { requirement: string; requirement_source: string; deposit_percent: string | null; timing: string; issue_refusal: string | null; issue_refusal_detail?: InvoicePolicyRefusal | null } | null;
     invoiceStaleAfterCompletion: boolean;
     addenda: Addendum[];
     customerReturns: any[];
@@ -532,7 +537,7 @@ function RecapPanel({ order, recap, payment, hasDiscount, hasShipping, net }: { 
     );
 }
 
-export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, lineReturns, financialRecap, order, customerAssignment, paymentSummary, payments, refunds, financialAccounts, documents, awaitingReplenishment, fulfillmentRouting, procurement, procurementPlan, fulfillment, transferRequests, revisions, activeCorrection, pendingReplacementInvoice, invoiceBlockedReason, invoiceStaleAfterCompletion, addenda, customerReturns, customerExchanges, returnPolicy, returnState, commercialSummary, marginSummary, salespersons, completionEligibility, posDraft, can }: Props) {
+export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, lineReturns, financialRecap, order, customerAssignment, paymentSummary, payments, refunds, financialAccounts, documents, awaitingReplenishment, fulfillmentRouting, procurement, procurementPlan, fulfillment, transferRequests, revisions, activeCorrection, pendingReplacementInvoice, invoiceBlockedReason, invoicePolicy, invoiceStaleAfterCompletion, addenda, customerReturns, customerExchanges, returnPolicy, returnState, commercialSummary, marginSummary, salespersons, completionEligibility, posDraft, can }: Props) {
     const { t } = useI18n();
     const { tenant } = usePage<SharedPageProps>().props;
     const canOpenReturns = tenant.permissions.includes('sales_returns.view');
@@ -1281,6 +1286,22 @@ export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, line
                         <Alert tone="warning">{invoiceBlockedReason}</Alert>
                     </div>
                 )}
+                {wantsInvoice && !invoiceBlockedReason && invoicePolicy && (
+                    <div className="mt-3" data-testid="order-invoice-policy">
+                        {invoicePolicy.issue_refusal ? (
+                            <Alert tone="info">
+                                <span className="font-semibold">{t('orders.show.invoicePolicy.blocked')}</span> {invoicePolicyRefusalText(t, invoicePolicy.issue_refusal_detail, invoicePolicy.issue_refusal)}
+                            </Alert>
+                        ) : (
+                            <p className="text-sm text-ink-muted">
+                                {t('orders.show.invoicePolicy.ready').replace(
+                                    '{condition}',
+                                    `${t(`fc2.terms.invoicing.${invoicePolicy.requirement}` as TranslationKey)}${invoicePolicy.deposit_percent ? ` (${invoicePolicy.deposit_percent} %)` : ''}`,
+                                )}
+                            </p>
+                        )}
+                    </div>
+                )}
                 {documents.invoices.length === 0 && !pendingReplacementInvoice && (
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                         <p className="text-sm text-ink-muted">{t('orders.show.noInvoice')}</p>
@@ -1288,6 +1309,23 @@ export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, line
                             <Button loading={createInvoice.processing} loadingText={t('common.creating')} onClick={() => createInvoice.post(`/sales/orders/${order.id}/invoices`)}>
                                 {t('orders.show.createAnInvoice')}
                             </Button>
+                        )}
+                    </div>
+                )}
+                {/* UAT-FIX-01 T15/T16: partial and consolidated invoicing live with the invoices (CP-04 backend), not only under
+                    delivery notes, which are hidden when the order has none. */}
+                {documents.invoicingModes?.partial && !documents.hasFullInvoice && (
+                    <div className="mt-4" id="partial-invoicing">
+                        {documents.invoiceQuantities && documents.invoiceQuantities.some((row) => Number(row.available) > 0) ? (
+                            <PartialInvoicePanel orderId={order.id} customerId={order.customer_id ?? null} rows={documents.invoiceQuantities} modes={documents.invoicingModes}
+                                deliveryNotes={documents.deliveryNotes} noteInvoicing={documents.deliveryNoteInvoicing} canCreate={order.status === 'confirmed' && Boolean(can.createInvoice)} />
+                        ) : documentableStatus && can.createInvoice && (
+                            <div className="flex flex-wrap items-center justify-between gap-3 rounded-field border border-line p-4">
+                                <p className="text-sm text-ink-muted">{documents.invoiceQuantities?.some((row) => Number(row.delivered) > 0) ? t('cp4.nothing') : t('cp4.notDeliveredYet')}</p>
+                                {documents.invoicingModes.consolidated && order.customer_id && (
+                                    <Link href={`/customers/${order.customer_id}/consolidated-invoice`} className="text-sm font-medium underline">{t('cp4.consolidate')}</Link>
+                                )}
+                            </div>
                         )}
                     </div>
                 )}
@@ -1563,12 +1601,6 @@ export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, line
                     </ul>
                     {documents.partialDeliveryNotes && documents.deliveryQuantities && documents.deliveryQuantities.length > 0 && (
                         <div className="mt-4"><DeliveryQuantities rows={documents.deliveryQuantities} /></div>
-                    )}
-                    {documents.invoicingModes?.partial && !documents.hasFullInvoice && documents.invoiceQuantities && documents.invoiceQuantities.length > 0 && (
-                        <div className="mt-4">
-                            <PartialInvoicePanel orderId={order.id} customerId={order.customer_id ?? null} rows={documents.invoiceQuantities} modes={documents.invoicingModes}
-                                deliveryNotes={documents.deliveryNotes} canCreate={order.status === 'confirmed'} />
-                        </div>
                     )}
                 </section>
             )}

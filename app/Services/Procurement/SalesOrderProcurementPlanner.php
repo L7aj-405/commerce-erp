@@ -331,6 +331,9 @@ final class SalesOrderProcurementPlanner
         if (Decimal::compare($uncovered, '0') < 0) {
             $uncovered = '0.0000';
         }
+        // UAT-FIX-01 T14: a supplier answer still awaited matters only while some quantity is actually uncovered; once
+        // stock (or confirmed requirements) cover the line, it must not raise an "unresolved" warning for zero units.
+        $pendingSupplier = $pendingSupplier && Decimal::compare($uncovered, '0') > 0;
         $remaining = Decimal::subtract($procured, $ordered);
 
         // A still-uncovered shortage on a line nobody has raised a requirement

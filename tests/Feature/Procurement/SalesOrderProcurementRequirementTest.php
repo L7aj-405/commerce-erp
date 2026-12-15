@@ -3,6 +3,7 @@
 namespace Tests\Feature\Procurement;
 
 use App\Actions\Procurement\CancelPurchaseOrderAction;
+use App\Actions\Procurement\CreateProcurementAction;
 use App\Actions\Procurement\CreatePurchaseOrderFromProcurementRequirementsAction;
 use App\Actions\Quotations\CancelQuotationSupplierRequestAction;
 use App\Actions\Quotations\ConvertQuotationToSalesOrderAction;
@@ -268,7 +269,7 @@ class SalesOrderProcurementRequirementTest extends QuotationTestCase
         // Requirement raised from the order itself (no quotation): "à commander" → purchase order → receipt → confirmation.
         $order = $this->createDraftOrder($this->owner, $this->organization, $this->store, null);
         $line = $this->addCatalogLine($this->owner, $order, $this->xlr, $this->warehouse, ['quantity' => '2']);
-        $requirement = app(\App\Actions\Procurement\CreateProcurementAction::class)->execute($this->owner, $order->fresh(), $line->fresh(), $this->mifa, ['quantity' => '2']);
+        $requirement = app(CreateProcurementAction::class)->execute($this->owner, $order->fresh(), $line->fresh(), $this->mifa, ['quantity' => '2']);
         $this->assertConfirmationBlocked($order);
 
         $purchaseOrder = $this->createPurchaseOrder($this->owner, [$requirement->id]);
@@ -532,13 +533,41 @@ class SalesOrderProcurementRequirementTest extends QuotationTestCase
 
         // The buyer finds a supplier: the line becomes procurement_required.
         $line = $order->lines()->where('product_variant_id', $this->xlr->id)->sole();
-        app(\App\Actions\Procurement\CreateProcurementAction::class)->execute($this->owner, $order->fresh(), $line, $this->other, ['quantity' => '2']);
+        app(CreateProcurementAction::class)->execute($this->owner, $order->fresh(), $line, $this->other, ['quantity' => '2']);
         $this->travel(1)->hours();
         $this->scan();
 
         $this->assertNull($item->fresh()->active_key);
         $this->assertSame('resolved', $item->fresh()->status->value);
         $this->assertNotNull(AttentionItem::query()->where('sales_order_id', $order->id)->where('type', 'sales_order_procurement_required')->sole()->active_key);
+    }
+
+    /** UAT-FIX-01 T14: a supplier answer still awaited on a line stock now fully covers is no warning (zero units). */
+    public function test_uat_t14_no_unresolved_warning_for_a_zero_uncovered_quantity(): void
+    {
+        [$order, $requirement] = $this->draftOrderWithRequirement();
+        $requirement->status = SupplierProcurementStatus::PendingSupplier;
+        $requirement->save();
+
+        // Still a real shortage: the awaited supplier answer is reported, with the quantity actually missing (never "0 ×").
+        $unresolved = $this->planLine($this->plan($order), $this->xlr);
+        $this->assertSame(SalesOrderProcurementPlanner::UNRESOLVED, $unresolved['state']);
+        $this->assertSame('0.0000', $unresolved['procurement_quantity'], 'nothing is supplier-confirmed yet');
+        $this->assertSame('2.0000', $unresolved['uncovered_quantity'], 'the card shows the 2 missing units');
+
+        // Stock now covers the whole line: nothing is uncovered, so nothing is unresolved, required or flagged.
+        $this->openStock($this->owner, $this->organization, $this->warehouse, $this->xlr, '5.0000');
+        $plan = $this->plan($order);
+        $xlr = $this->planLine($plan, $this->xlr);
+        $this->assertSame(SalesOrderProcurementPlanner::COVERED, $xlr['state']);
+        $this->assertSame('0.0000', $xlr['uncovered_quantity']);
+        $this->assertNull($xlr['unresolved_reason']);
+        $this->assertSame(0, $plan['summary']['unresolved_count']);
+        $this->assertSame('covered', $plan['summary']['state']);
+        $this->assertTrue($plan['summary']['confirmation_ready']);
+
+        $this->scan();
+        $this->assertSame(0, AttentionItem::query()->where('sales_order_id', $order->id)->where('type', 'sales_order_procurement_unresolved')->whereNotNull('active_key')->count());
     }
 
     // ── helpers ──────────────────────────────────────────────────────────

@@ -8,6 +8,7 @@ use App\Enums\InvoiceTiming;
 use App\Models\Customer;
 use App\Models\Organization;
 use App\Models\SalesOrder;
+use App\Services\ActiveTenantContext;
 use App\Services\Finance\CustomerCreditGuard;
 use App\Services\Fulfillment\FulfillmentEngine;
 use App\Services\SalesOrderPaymentCalculator;
@@ -116,6 +117,7 @@ final class CommercialPolicyResolver
     /** @return array{requirement: CustomerInvoicingPolicy, requirement_source: string, deposit_percent: ?string, deposit_source: ?string, timing: InvoiceTiming, timing_source: string} */
     public function invoicingForOrder(SalesOrder $order): array
     {
+        $order = $this->canonical($order);
         $customer = $order->customer_id === null ? null
             : ($order->relationLoaded('customer') ? $order->customer : $order->customer()->first());
 
@@ -181,18 +183,52 @@ final class CommercialPolicyResolver
      */
     public function invoiceRefusal(SalesOrder $order, bool $issuing): ?string
     {
+        $refusal = $this->invoiceRefusalDetail($order, $issuing);
+
+        return $refusal === null ? null : self::refusalMessage($refusal);
+    }
+
+    /**
+     * UAT-FIX-01: a partial or consolidated invoice is issued only when EVERY source order meets its own effective policy
+     * (IssueInvoiceAction::issueSourced checks each one). Screens list each failing order, never the primary order alone.
+     *
+     * @param  iterable<SalesOrder>  $orders
+     * @return list<array{order_id: int, order_number: ?string, refusal: array<string, string>, message: string}>
+     */
+    public function invoiceRefusalsForOrders(iterable $orders, bool $issuing): array
+    {
+        $refusals = [];
+        foreach ($orders as $order) {
+            if (($refusal = $this->invoiceRefusalDetail($order, $issuing)) !== null) {
+                $refusals[] = ['order_id' => (int) $order->getKey(), 'order_number' => $order->order_number, 'refusal' => $refusal,
+                    'message' => self::refusalMessage($refusal)];
+            }
+        }
+
+        return $refusals;
+    }
+
+    /**
+     * UAT-FIX-01 T35: the same refusal as data (code + parameters) so every screen can word it in the user's language;
+     * invoiceRefusal() keeps the French sentence for actions, audit and MCP.
+     *
+     * @return array{code: string, source: string, percent?: string, required?: string, paid?: string, currency?: string}|null
+     */
+    public function invoiceRefusalDetail(SalesOrder $order, bool $issuing): ?array
+    {
+        $order = $this->canonical($order);
         $policy = $this->invoicingForOrder($order);
 
         if ($policy['timing'] !== InvoiceTiming::OnConfirmation) {
             $catalog = array_filter($this->fulfillment->lineState($order), fn (array $line) => $line['catalog']);
             $delivered = array_reduce($catalog, fn (string $sum, array $line) => InventoryQuantity::add($sum, $line['delivered']), InventoryQuantity::ZERO);
             if ($policy['timing'] === InvoiceTiming::AfterDelivery && $catalog !== [] && InventoryQuantity::compare($delivered, InventoryQuantity::ZERO) <= 0) {
-                return 'Facturation après livraison effective ('.self::sourceLabel($policy['timing_source']).') : aucune quantité de cette commande n’a encore été livrée. Confirmez la livraison, puis facturez.';
+                return ['code' => 'after_delivery', 'source' => $policy['timing_source']];
             }
             if ($policy['timing'] === InvoiceTiming::AfterCompleteDelivery) {
                 foreach ($catalog as $line) {
                     if (InventoryQuantity::compare($line['delivered'], $line['quantity']) < 0) {
-                        return 'Facturation après livraison complète ('.self::sourceLabel($policy['timing_source']).') : la commande n’est pas entièrement livrée. Confirmez la livraison de toutes les lignes, puis facturez.';
+                        return ['code' => 'after_complete_delivery', 'source' => $policy['timing_source']];
                     }
                 }
             }
@@ -206,7 +242,7 @@ final class CommercialPolicyResolver
             return null;
         }
         if ($policy['requirement'] === CustomerInvoicingPolicy::AfterFullPayment) {
-            return self::FULL_PAYMENT_REQUIRED_MESSAGE;
+            return ['code' => 'after_full_payment', 'source' => $policy['requirement_source']];
         }
 
         $retention = $this->payments->retention($order);
@@ -215,9 +251,21 @@ final class CommercialPolicyResolver
             return null;
         }
 
-        return 'Un acompte minimum de '.$policy['deposit_percent'].' % ('.self::money($required).' '.$order->currency_code.') doit être encaissé avant l’émission ('
-            .self::sourceLabel($policy['deposit_source'] ?? self::SOURCE_PLATFORM).'). Encaissé à ce jour : '.self::money($retention['paid']).' '.$order->currency_code
-            .'. Les chèques et effets en portefeuille ne comptent qu’une fois compensés.';
+        return ['code' => 'after_deposit', 'source' => $policy['deposit_source'] ?? self::SOURCE_PLATFORM, 'percent' => (string) $policy['deposit_percent'],
+            'required' => self::money($required), 'paid' => self::money($retention['paid']), 'currency' => (string) $order->currency_code];
+    }
+
+    /** @param array{code: string, source: string, percent?: string, required?: string, paid?: string, currency?: string} $refusal */
+    public static function refusalMessage(array $refusal): string
+    {
+        return match ($refusal['code']) {
+            'after_delivery' => 'Facturation après livraison effective ('.self::sourceLabel($refusal['source']).') : aucune quantité de cette commande n’a encore été livrée. Confirmez la livraison, puis facturez.',
+            'after_complete_delivery' => 'Facturation après livraison complète ('.self::sourceLabel($refusal['source']).') : la commande n’est pas entièrement livrée. Confirmez la livraison de toutes les lignes, puis facturez.',
+            'after_full_payment' => self::FULL_PAYMENT_REQUIRED_MESSAGE,
+            default => 'Un acompte minimum de '.$refusal['percent'].' % ('.$refusal['required'].' '.$refusal['currency'].') doit être encaissé avant l’émission ('
+                .self::sourceLabel($refusal['source']).'). Encaissé à ce jour : '.$refusal['paid'].' '.$refusal['currency']
+                .'. Les chèques et effets en portefeuille ne comptent qu’une fois compensés.',
+        };
     }
 
     /**
@@ -255,6 +303,26 @@ final class CommercialPolicyResolver
                     'consolidated_invoices' => ['value' => $m['consolidated'], 'source' => $m['source'], 'inherited_value' => false]];
             })(),
         ];
+    }
+
+    /**
+     * UAT-FIX-01 T05-T07: a Sales Order eager-loaded with a column list (e.g. `salesOrder:id,order_number`) has no customer_id
+     * attribute, which would silently resolve the anonymous-customer rule and ignore the customer's override. Policies always
+     * read the complete row; a complete model (e.g. the locked order inside the invoicing transaction) is used as is. The
+     * reload stays inside the order's own organization (the active tenant when even organization_id was not selected).
+     */
+    private function canonical(SalesOrder $order): SalesOrder
+    {
+        $attributes = $order->getAttributes();
+        foreach (['organization_id', 'customer_id', 'status', 'currency_code', 'total_incl_tax'] as $column) {
+            if (! array_key_exists($column, $attributes)) {
+                $organizationId = $attributes['organization_id'] ?? app(ActiveTenantContext::class)->organizationOrFail()->getKey();
+
+                return SalesOrder::query()->where('organization_id', $organizationId)->whereKey($order->getKey())->firstOrFail();
+            }
+        }
+
+        return $order;
     }
 
     public static function sourceLabel(string $source): string

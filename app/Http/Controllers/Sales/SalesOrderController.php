@@ -365,11 +365,26 @@ class SalesOrderController extends Controller
                 'invoiceQuantities' => array_values(app(InvoicedQuantityLedger::class)->rows($order)),
                 'invoicingModes' => app(CommercialPolicyResolver::class)->invoicingModes($order->organization, $order->customer),
                 'hasFullInvoice' => app(InvoicedQuantityLedger::class)->hasActiveFullInvoice($order),
+                // UAT-FIX-01: per issued note, delivered / invoiced through it / still invoiceable (bounded by the order line).
+                'deliveryNoteInvoicing' => app(InvoicedQuantityLedger::class)->deliveryNoteInvoiceable((int) $order->organization_id,
+                    $order->deliveryNotes()->where('status', 'issued')->whereNull('sandbox_id')->pluck('id')->map(fn ($id) => (int) $id)->all(), shared: false),
             ],
             'activeCorrection' => $activeCorrection,
             'pendingReplacementInvoice' => $pendingReplacementInvoice,
             // FC033-D01: why a full invoice cannot be created for this order (same rule as the invoicing actions).
             'invoiceBlockedReason' => app(InvoiceEligibility::class)->refusalReason($order),
+            // UAT-FIX-01 T05-T07: the customer's effective invoicing condition and whether ISSUING would be accepted now, from the
+            // resolver IssueInvoiceAction enforces (drafting is never payment-gated). The page never derives it from the balance.
+            'invoicePolicy' => $order->status === SalesOrderStatus::Confirmed && $order->sandbox_id === null ? (function () use ($order) {
+                $resolver = app(CommercialPolicyResolver::class);
+                $policy = $resolver->invoicingForOrder($order);
+
+                $refusal = $resolver->invoiceRefusalDetail($order, issuing: true);
+
+                return ['requirement' => $policy['requirement']->value, 'requirement_source' => $policy['requirement_source'],
+                    'deposit_percent' => $policy['deposit_percent'], 'timing' => $policy['timing']->value,
+                    'issue_refusal' => $refusal === null ? null : CommercialPolicyResolver::refusalMessage($refusal), 'issue_refusal_detail' => $refusal];
+            })() : null,
             'invoiceStaleAfterCompletion' => $invoiceStaleAfterCompletion,
             'customerReturns' => $returns,
             'returnState' => $returnState,

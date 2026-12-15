@@ -192,7 +192,7 @@ class InventoryIntegrityScanner
             ->join('customer_return_lines as rl', fn ($join) => $join->on('rl.customer_return_id', '=', 'c.id')->on('rl.organization_id', '=', 'c.organization_id'))
             ->whereNull('c.sandbox_id')->where('c.status', 'received')->where('c.disposition', 'restock')->whereNotNull('rl.product_variant_id')
             ->orderBy('rl.id')
-            ->get(['rl.id', 'c.id as return_id', 'c.return_number', DB::raw('COALESCE(rl.warehouse_id, c.warehouse_id) as warehouse_id'), 'rl.product_variant_id', 'rl.quantity']);
+            ->get(['rl.id', 'c.id as return_id', 'c.return_number', DB::raw('COALESCE(rl.warehouse_id, c.warehouse_id) as warehouse_id'), 'rl.product_variant_id', 'rl.quantity', 'rl.disposition']);
         if ($lines->isEmpty()) {
             return collect();
         }
@@ -204,11 +204,27 @@ class InventoryIntegrityScanner
                 ->get(['reference_id', 'quantity', 'metadata']));
         }
         $byLine = $moved->groupBy(fn (object $movement) => (int) (json_decode((string) $movement->metadata, true)['customer_return_line_id'] ?? 0));
+        // UAT-FIX-01 T25: what each line SHOULD have moved depends on its own disposition (CP-06). Quarantine / damaged /
+        // no-return lines are held outside sellable stock (no reception movement); a quarantine release moves exactly what
+        // the condition ledger records as released, possibly over several inspections.
+        $released = collect();
+        foreach ($lines->pluck('id')->chunk(500) as $lineIds) {
+            $released = $released->union(DB::table('inventory_condition_movements')->where('organization_id', $this->organizationId)
+                ->whereIn('customer_return_line_id', $lineIds->values()->all())->where('kind', 'released')
+                ->groupBy('customer_return_line_id')->selectRaw('customer_return_line_id, SUM(quantity) as qty')->pluck('qty', 'customer_return_line_id'));
+        }
 
-        return $lines->filter(function (object $line) use ($byLine) {
+        return $lines->filter(function (object $line) use ($byLine, $released) {
             $movements = $byLine->get((int) $line->id, collect());
+            [$releases, $receptions] = $movements->partition(fn (object $m) => (json_decode((string) $m->metadata, true)['disposition'] ?? null) === 'quarantine_release');
+            $sum = fn (Collection $rows) => $rows->reduce(fn (string $total, object $m) => InventoryQuantity::add($total, (string) $m->quantity), '0');
 
-            return $movements->count() !== 1 || InventoryQuantity::compare((string) $movements->first()->quantity, (string) $line->quantity) !== 0;
+            return match ($line->disposition ?? 'resalable') {
+                'resalable' => $releases->isNotEmpty() || $receptions->count() !== 1 || InventoryQuantity::compare((string) $receptions->first()->quantity, (string) $line->quantity) !== 0,
+                'quarantine' => $receptions->isNotEmpty()
+                    || InventoryQuantity::compare($sum($releases), ltrim(InventoryQuantity::normalize((string) ($released[(int) $line->id] ?? '0')), '-')) !== 0,
+                default => $movements->isNotEmpty(), // damaged / no_return: never re-enters sellable stock
+            };
         })->map(fn (object $line) => $this->anomaly(AnomalyType::ReturnWithoutMovement, "return_without_movement:{$line->id}", $line->warehouse_id, $line->product_variant_id, $line->quantity, [
             'return_id' => (int) $line->return_id,
             'details' => ['return_number' => $line->return_number, 'movements' => $byLine->get((int) $line->id, collect())->count()],

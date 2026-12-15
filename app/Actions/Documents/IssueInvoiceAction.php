@@ -244,7 +244,8 @@ class IssueInvoiceAction
             }
             $this->lockPaymentState($order);
             if (($refusal = $this->commercialPolicies->invoiceRefusal($order, issuing: true)) !== null) {
-                throw ValidationException::withMessages(['invoice' => $refusal]);
+                // UAT-FIX-01: on a consolidated invoice, say which source order does not meet its own policy.
+                throw ValidationException::withMessages(['invoice' => $orders->count() > 1 ? "Commande {$order->order_number} : {$refusal}" : $refusal]);
             }
         }
         $this->periods->assertOpen($invoice->organization_id, [$invoice->invoice_date], 'invoice_date');

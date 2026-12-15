@@ -1,3 +1,5 @@
+import { invoicePolicyRefusalText } from '@/utils/invoicePolicyRefusal';
+import type { InvoicePolicyRefusal } from '@/utils/invoicePolicyRefusal';
 import DatePicker from '@/components/ui/DatePicker';
 import { Dialog } from '@/components/ui/Dialog';
 import DocBadge from '@/components/ui/DocBadge';
@@ -134,6 +136,9 @@ type Props = {
     sourced?: SourcedInvoiceInfo | null;
     issueBlockedReason: string | null;
     issuePolicyBlock: string | null;
+    issuePolicyRefusal?: InvoicePolicyRefusal | null;
+    /** UAT-FIX-01: every source order that does not meet its own invoicing condition (a consolidated draft names each). */
+    issuePolicyRefusals?: { order_id: number; order_number: string | null; refusal: InvoicePolicyRefusal; message: string }[];
     creditNotes: { id: number; credit_note_number: string; credit_note_date: string; total_incl_tax: string }[];
     creditSummary: { credited: string; pending: string; net: string; receivable: string; refund_obligation: string; state: 'none' | 'partial' | 'full' };
     sharing: Sharing | null;
@@ -171,6 +176,8 @@ export default function InvoiceShow({
     sourced = null,
     issueBlockedReason,
     issuePolicyBlock,
+    issuePolicyRefusal,
+    issuePolicyRefusals = [],
     creditNotes,
     creditSummary,
     sharing,
@@ -203,6 +210,8 @@ export default function InvoiceShow({
     const cancellation = useForm({ reason: '' });
     // CP-02: the server decides (customer policy, deposit, timing); never a client-side "remaining > 0" rule.
     const issueBlockedByPayment = isDraft && Boolean(issuePolicyBlock);
+    // UAT-FIX-01: a consolidated draft is blocked by ANY of its orders; each failing order is named with its own condition.
+    const multiOrderPolicy = (sourced?.orders?.length ?? 0) > 1 && issuePolicyRefusals.length > 0;
     // A locked field stays editable while it still holds text, so an older draft can be cleared.
     const locked = (field: 'customer_name' | 'customer_company' | 'customer_tax_identifier' | 'customer_email' | 'customer_phone' | 'billing_address') =>
         identityLocked && !invoice[field];
@@ -549,11 +558,23 @@ export default function InvoiceShow({
                                                     <p className="font-medium">
                                                         {t('invoices.fullPaymentRequired')}
                                                     </p>
-                                                    <p className="mt-1 font-normal">{issuePolicyBlock}</p>
-                                                    <p className="mt-1">
-                                                        {t('invoices.paid')} : {formatMoney(relatedOrderPaymentSummary.net, currency)} · {t('invoices.remaining')} :{' '}
-                                                        {formatMoney(relatedOrderPaymentSummary.remaining, currency)}
-                                                    </p>
+                                                    {multiOrderPolicy ? (
+                                                        <ul className="mt-1 list-disc space-y-1 ps-4 font-normal" aria-label={t('invoices.policyBlockedOrders')}>
+                                                            {issuePolicyRefusals.map((r) => (
+                                                                <li key={r.order_id}>
+                                                                    <span className="font-medium">{r.order_number}</span> : {invoicePolicyRefusalText(t, r.refusal, r.message)}
+                                                                </li>
+                                                            ))}
+                                                        </ul>
+                                                    ) : (
+                                                        <>
+                                                            <p className="mt-1 font-normal">{invoicePolicyRefusalText(t, issuePolicyRefusal, issuePolicyBlock)}</p>
+                                                            <p className="mt-1">
+                                                                {t('invoices.paid')} : {formatMoney(relatedOrderPaymentSummary.net, currency)} · {t('invoices.remaining')} :{' '}
+                                                                {formatMoney(relatedOrderPaymentSummary.remaining, currency)}
+                                                            </p>
+                                                        </>
+                                                    )}
                                                     {can.viewOrder && can.recordPayment && (
                                                         <Link href={keep(`/sales/orders/${invoice.sales_order.id}`)} className="mt-2 inline-block font-medium underline">
                                                             {t('invoices.recordPaymentCta')}

@@ -121,6 +121,9 @@ class CustomerAccountsController extends Controller
                 'settlements' => $user->hasPermission($organization, 'finance.customers.settlements.manage') && $user->hasPermission($organization, 'payments.create'),
                 'creditOverride' => $user->hasPermission($organization, 'finance.customers.credit_override'),
                 'export' => $user->hasPermission($organization, 'finance.export'),
+                // UAT-FIX-01 T16: entry point to the CP-04 consolidated invoice (same permission and policy as its page).
+                'consolidatedInvoice' => $user->hasPermission($organization, 'invoices.create')
+                    && app(CommercialPolicyResolver::class)->invoicingModes($organization, $customer)['consolidated'],
             ],
         ];
 

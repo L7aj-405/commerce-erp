@@ -11,6 +11,8 @@ type PlanLine = {
     article: string;
     state: 'covered_by_stock' | 'procurement_required' | 'procurement_ordered' | 'procurement_partially_received' | 'procurement_received' | 'unresolved' | 'not_applicable';
     procurement_quantity: string;
+    /** Quantity neither in stock nor covered by a confirmed supplier requirement (what an unresolved line is missing). */
+    uncovered_quantity?: string;
     ordered_quantity: string;
     procurement_ordered: string;
     procurement_received: string;
@@ -115,7 +117,8 @@ export default function ProcurementReadinessCard({ orderId, plan }: { orderId: n
                             <span className="min-w-0 font-medium text-ink">
                                 {line.state === 'procurement_required'
                                     ? fill(k('toOrder'), { quantity: formatQuantity(line.remaining_to_order), article: line.article })
-                                    : `${formatQuantity(line.procurement_quantity)} × ${line.article}`}
+                                    : // UAT-FIX-01 T14: an unresolved line states what is actually missing, never "0 ×" while a supplier answer is awaited.
+                                      `${formatQuantity(line.state === 'unresolved' && line.uncovered_quantity ? line.uncovered_quantity : line.procurement_quantity)} × ${line.article}`}
                             </span>
                             <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${STATE_CLASS[line.state] ?? ''}`}>{k(`state.${line.state}`)}</span>
                         </div>
