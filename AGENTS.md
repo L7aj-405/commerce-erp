@@ -52,3 +52,11 @@ See `CLAUDE.md` → "Permanent development workflow". In short: branch from the 
 deploy without explicit user authorization; React + Inertia only (no Livewire/Volt/Blade frontend); agents write and review
 regression tests and prepare exact commands and manual UAT scenarios, but the USER executes all automated suites, MySQL
 concurrency suites and browser UAT; never claim a test passed without user-supplied results.
+
+## Local workspace policy (mandatory)
+
+See `CLAUDE.md` → "Local workspace policy". In short: one canonical repository (`commerce-erp`), branches instead of repository
+copies, worktrees only when genuinely necessary with a documented purpose and cleanup condition, remove them after preserving
+commits and unique files, no duplicated `vendor`/`node_modules`, keep the existing `commerce_erp` database and users for manual
+testing when the schema allows (back up before migrating), start with `composer run dev`, inspect branches and worktrees before
+starting a task; Lead Agent delegation and review continue and the user executes all tests.

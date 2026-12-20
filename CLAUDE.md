@@ -49,7 +49,7 @@ Do NOT attempt to restyle the whole application in one untested change.
 
 ## Environment and Git
 - Develop locally. Inspect repository, worktrees and Git status first; continue existing work for the task, otherwise branch from
-  the latest `origin/staging` (use a separate worktree when the main checkout holds unrelated uncommitted work).
+  the latest `origin/staging`. Follow "Local workspace policy" below before creating any worktree.
 - Never push, open a PR, merge or deploy without the user's explicit authorization for that action.
 - Frontend is React + Inertia only: no Livewire, Volt or Blade-based frontend features.
 
@@ -75,3 +75,19 @@ Keep tenant/organization isolation, permissions, financial and inventory integri
 architecture guards, audit history, French + Arabic (RTL) localization and migration compatibility. Fix root causes, not displays;
 never disable tests, weaken validation, add architecture exceptions or rewrite historical financial records to make a scenario pass.
 A BLOCKED UAT scenario is not a confirmed defect: classify it (code fix, coverage, QA data, manual validation, environment).
+
+## Local workspace policy (permanent, LOCAL-01)
+1. One canonical local ERP repository: `C:\Users\toshiba\Project dev\Work Laravel\claude\commerce-erp`.
+2. Feature work uses Git branches in that repository, never complete repository copies.
+3. Extra worktrees only when genuinely needed for parallel development or isolation.
+4. Every temporary worktree gets a documented purpose and cleanup condition (record them in the task handover).
+5. When a task is complete: preserve commits and unique files (branches, compact archives under `..\backups\`), then remove the
+   worktree with `git worktree remove` (detach `vendor`/`node_modules` junctions first; never force-remove unpreserved changes).
+6. Do not duplicate `vendor` and `node_modules` unnecessarily (a junctioned `vendor` runs the other checkout's code: avoid it).
+7. Never leave temporary repositories or worktrees indefinitely.
+8. Manual testing uses the existing local database (`commerce_erp`) and its existing users whenever the schema is compatible:
+   check pending migrations and back up the database before applying them; no extra permanent databases or user accounts.
+9. The standard startup command stays `composer run dev` (app on http://localhost:8000); no unnecessary custom ports.
+10. Before starting a task, inspect existing branches (`git branch -a`) and worktrees (`git worktree list`) to avoid duplicates.
+11. Continue the Lead Agent / subagent delegation / supervisor review strategy above.
+12. Automated and manual test execution remains the user's responsibility.
