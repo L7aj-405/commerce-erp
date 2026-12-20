@@ -45,3 +45,10 @@ Non-negotiable rules:
 10. **No premature distributed architecture** — no microservices, sharding,
     multi-primary, Kubernetes, Redis Cluster, event sourcing or message buses
     without a measured requirement.
+
+## Development workflow and testing responsibility (mandatory)
+
+See `CLAUDE.md` → "Permanent development workflow". In short: branch from the latest `origin/staging`; no push, PR, merge or
+deploy without explicit user authorization; React + Inertia only (no Livewire/Volt/Blade frontend); agents write and review
+regression tests and prepare exact commands and manual UAT scenarios, but the USER executes all automated suites, MySQL
+concurrency suites and browser UAT; never claim a test passed without user-supplied results.
