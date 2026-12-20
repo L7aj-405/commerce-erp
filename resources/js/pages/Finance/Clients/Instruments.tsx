@@ -1,4 +1,5 @@
 import { ParentTabs, UNAVAILABLE, useQueryParams, useSection } from '@/components/finance/FinanceClientsKit';
+import { Alert } from '@/components/ui/Alert';
 import { Button, ButtonLink } from '@/components/ui/Button';
 import EmptyState from '@/components/ui/EmptyState';
 import { BanknoteIcon, ClockAlertIcon, ShieldCheckIcon, TriangleAlertIcon, UndoIcon, WalletIcon } from '@/components/ui/icons';
@@ -7,6 +8,7 @@ import { SelectField, TextAreaField, TextField } from '@/components/ui/form';
 import PageHeader from '@/components/ui/PageHeader';
 import { TablePager, TableShell } from '@/components/ui/TableShell';
 import { useI18n } from '@/i18n';
+import { localizeFlash } from '@/i18n/flashMessages';
 import type { TranslationKey } from '@/i18n/translations';
 import ApplicationShell from '@/layouts/ApplicationShell';
 import { formatBusinessDate, formatMoney } from '@/utils/format';
@@ -93,10 +95,20 @@ export default function FinanceClientsInstruments({ organization, instruments, f
         setBusy(true);
         router.post('/finance/clients/instruments', { ...form, idempotency_key: key }, { preserveScroll: true, onSuccess: () => { setKey(newOperationId()); setShowForm(false); setForm({ ...form, instrument_number: '', amount: '', customer_reference: '', notes: '' }); }, onFinish: () => setBusy(false) });
     };
+    // UAT-FIX-02 FIX-03: a refused transition (e.g. clearance on an account that does not accept the instrument's method, another
+    // store, a date out of range) used to come back as session errors this page never displayed: the click looked ignored.
+    const [moving, setMoving] = useState<number | null>(null);
+    const [moveError, setMoveError] = useState<{ number: string; target: string; messages: string[] } | null>(null);
     const move = (i: Instrument, to: string) => {
         const note = to === 'rejected' || to === 'cancelled' ? window.prompt(t('fc4.inst.reasonPrompt')) : null;
         if ((to === 'rejected' || to === 'cancelled') && !note) return;
-        router.post(`/finance/clients/instruments/${i.id}/etat`, { to, date: today, note }, { preserveScroll: true });
+        setMoveError(null);
+        setMoving(i.id);
+        router.post(`/finance/clients/instruments/${i.id}/etat`, { to, date: today, note }, {
+            preserveScroll: true,
+            onError: (errs) => setMoveError({ number: i.instrument_number, target: to, messages: Object.values(errs).filter(Boolean).map((m) => localizeFlash(t, String(m))) }),
+            onFinish: () => setMoving(null),
+        });
     };
 
     return (
@@ -122,6 +134,11 @@ export default function FinanceClientsInstruments({ organization, instruments, f
                     </div>
                     <div className="mt-3 flex gap-2"><Button type="submit" loading={busy}>{t('fc4.inst.submit')}</Button><Button type="button" variant="secondary" onClick={() => setShowForm(false)}>{t('common.cancel')}</Button></div>
                 </form>
+            )}
+            {moveError && (
+                <Alert tone="danger" className="mb-4" title={t('fc4.inst.moveFailed').replace('{number}', moveError.number).replace('{state}', state(moveError.target))} onDismiss={() => setMoveError(null)}>
+                    <ul className="list-disc ps-5">{moveError.messages.map((m) => <li key={m}>{m}</li>)}</ul>
+                </Alert>
             )}
             <LifecycleStrip lifecycle={lifecycle} active={section === 'rejected' ? (stateParam === 'cancelled' ? 'cancelled' : 'rejected') : section}
                 query={new URLSearchParams(Object.entries(q).filter(([, v]) => v !== '') as [string, string][]).toString()} />
@@ -155,7 +172,7 @@ export default function FinanceClientsInstruments({ organization, instruments, f
                                             <td className="px-3 py-2"><DocBadge tone={TONE[i.state] ?? 'neutral'}>{state(i.state)}</DocBadge>
                                                 <History events={history} />
                                             </td>
-                                            <td className="px-3 py-2 text-end">{can.manage && (NEXT[i.state] ?? []).map((to) => <Button key={to} size="sm" variant="outline" className="ms-1" onClick={() => move(i, to)}>{state(to)}</Button>)}</td>
+                                            <td className="px-3 py-2 text-end">{can.manage && (NEXT[i.state] ?? []).map((to) => <Button key={to} size="sm" variant="outline" className="ms-1" disabled={moving !== null} loading={moving === i.id} onClick={() => move(i, to)}>{state(to)}</Button>)}</td>
                                         </tr>
                                     );
                                 })}
@@ -182,7 +199,7 @@ export default function FinanceClientsInstruments({ organization, instruments, f
                                 </p>
                                 <History events={events.filter((e) => e.instrument_id === i.id)} />
                                 {can.manage && (NEXT[i.state] ?? []).length > 0 && (
-                                    <div className="mt-2 flex flex-wrap gap-2">{(NEXT[i.state] ?? []).map((to) => <Button key={to} size="sm" variant="outline" onClick={() => move(i, to)}>{state(to)}</Button>)}</div>
+                                    <div className="mt-2 flex flex-wrap gap-2">{(NEXT[i.state] ?? []).map((to) => <Button key={to} size="sm" variant="outline" disabled={moving !== null} loading={moving === i.id} onClick={() => move(i, to)}>{state(to)}</Button>)}</div>
                                 )}
                             </article>
                         ))}

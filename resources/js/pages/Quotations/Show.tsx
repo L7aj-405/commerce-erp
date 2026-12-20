@@ -1399,7 +1399,7 @@ function ShareCard({
                     {isTest && (
                         <p className="flex flex-wrap items-center gap-2 text-xs text-ink-muted">
                             <SandboxBadge kind="email" />
-                            Envoi simulé : le message n’est pas envoyé.
+                            {t("documentEmail.simulatedInline")}
                         </p>
                     )}
                     {!canEmail && (
