@@ -5,6 +5,7 @@ namespace Tests\Feature\Uat;
 use App\Actions\Documents\IssueInvoiceAction;
 use App\Enums\InvoiceStatus;
 use App\Models\Invoice;
+use App\Models\SalesOrder;
 use App\Services\Documents\InvoicedQuantityLedger;
 use App\Support\InventoryQuantity;
 use Illuminate\Validation\ValidationException;
@@ -85,7 +86,7 @@ class UatSourcedDraftOverlapTest extends CommercialFlowTestCase
         return $invoice->fresh('sources')->sources->reduce(fn (string $sum, $s) => InventoryQuantity::add($sum, (string) $s->quantity), '0');
     }
 
-    private function available(\App\Models\SalesOrder $order): string
+    private function available(SalesOrder $order): string
     {
         return app(InvoicedQuantityLedger::class)->rows($order->fresh())[$order->lines()->first()->id]['available'];
     }
