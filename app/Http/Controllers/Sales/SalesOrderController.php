@@ -372,7 +372,11 @@ class SalesOrderController extends Controller
             'activeCorrection' => $activeCorrection,
             'pendingReplacementInvoice' => $pendingReplacementInvoice,
             // FC033-D01: why a full invoice cannot be created for this order (same rule as the invoicing actions).
-            'invoiceBlockedReason' => app(InvoiceEligibility::class)->refusalReason($order),
+            // UAT-FIX-02 T09: plus the invoice-timing policy CreateFullInvoiceFromSalesOrderAction enforces (e.g. after complete
+            // delivery); without it the button was offered and the refusal came back as an error the page never showed.
+            'invoiceBlockedReason' => app(InvoiceEligibility::class)->refusalReason($order)
+                ?? ($order->status === SalesOrderStatus::Confirmed && $order->sandbox_id === null
+                    ? app(CommercialPolicyResolver::class)->invoiceRefusal($order, issuing: false) : null),
             // UAT-FIX-01 T05-T07: the customer's effective invoicing condition and whether ISSUING would be accepted now, from the
             // resolver IssueInvoiceAction enforces (drafting is never payment-gated). The page never derives it from the balance.
             'invoicePolicy' => $order->status === SalesOrderStatus::Confirmed && $order->sandbox_id === null ? (function () use ($order) {

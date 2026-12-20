@@ -4,6 +4,7 @@ import { Button, ButtonLink } from '@/components/ui/Button';
 import DocBadge from '@/components/ui/DocBadge';
 import EmptyState from '@/components/ui/EmptyState';
 import PageHeader from '@/components/ui/PageHeader';
+import { useToast } from '@/components/ui/toast';
 import { rowLink, TablePager, TableShell } from '@/components/ui/TableShell';
 import { useQueryFilters } from '@/hooks/useQueryFilters';
 import { useI18n } from '@/i18n';
@@ -99,9 +100,15 @@ export default function OrderIndex({ orders, filters, summary }: Props) {
     const tileActive = (tile: (typeof tiles)[number]) =>
         f.activeCount === Object.keys(tile.filters).length && Object.entries(tile.filters).every(([key, value]) => filters[key as keyof Filters] === value);
 
+    const toast = useToast();
     const createInvoice = (order: Order) => {
         setInvoicing(order.id);
-        router.post(`/sales/orders/${order.id}/invoices`, {}, { preserveScroll: true, onFinish: () => setInvoicing(null) });
+        router.post(`/sales/orders/${order.id}/invoices`, {}, {
+            preserveScroll: true,
+            // UAT-FIX-02 T09: a refused creation is reported instead of silently returning to the list.
+            onError: (errors) => { const message = String(errors.order ?? Object.values(errors)[0] ?? ''); if (message) toast.error(message); },
+            onFinish: () => setInvoicing(null),
+        });
     };
 
     const statusBadges = (order: Order) => (
