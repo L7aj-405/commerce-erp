@@ -7,6 +7,7 @@ import DatePicker from '@/components/ui/DatePicker';
 import { Dialog } from '@/components/ui/Dialog';
 import ReturnAvailabilityNotice from '@/components/sales/ReturnAvailabilityNotice';
 import { Alert } from '@/components/ui/Alert';
+import { useToast } from '@/components/ui/toast';
 import { returnPolicyKey, type ReturnState } from '@/utils/returns';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
 import DocBadge from '@/components/ui/DocBadge';
@@ -550,6 +551,15 @@ export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, line
     const confirmDialog = useConfirm();
     const cancellation = useForm({ reason: '' });
     const createInvoice = useForm({});
+    // UAT-FIX-02 T09: a refused invoice creation (key "order") is always shown, never a silent return to the order.
+    const toast = useToast();
+    const postCreateInvoice = () =>
+        createInvoice.post(`/sales/orders/${order.id}/invoices`, {
+            onError: (errors) => {
+                const message = String(errors.order ?? Object.values(errors)[0] ?? '');
+                if (message) toast.error(message);
+            },
+        });
     const correctionForm = useForm({ reason: '' });
     const [showCorrection, setShowCorrection] = useState(false);
     const [showSalespersonCorrection, setShowSalespersonCorrection] = useState(false);
@@ -789,7 +799,7 @@ export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, line
                             variant={variantFor('createInvoice')}
                             loading={createInvoice.processing}
                             loadingText={t('common.creating')}
-                            onClick={() => createInvoice.post(`/sales/orders/${order.id}/invoices`)}
+                            onClick={postCreateInvoice}
                         >
                             {pendingReplacementInvoice ? t('orders.show.generateNewInvoice') : t('orders.show.createInvoice')}
                         </Button>
@@ -1274,7 +1284,7 @@ export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, line
                             <Button
                                 loading={createInvoice.processing}
                                 loadingText={t('common.creating')}
-                                onClick={() => createInvoice.post(`/sales/orders/${order.id}/invoices`)}
+                                onClick={postCreateInvoice}
                             >
                                 {t('orders.show.generateNewVersion')}
                             </Button>
@@ -1284,6 +1294,11 @@ export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, line
                 {wantsInvoice && invoiceBlockedReason && (
                     <div className="mt-3">
                         <Alert tone="warning">{invoiceBlockedReason}</Alert>
+                    </div>
+                )}
+                {!invoiceBlockedReason && createInvoice.hasErrors && (
+                    <div className="mt-3">
+                        <Alert tone="danger">{String((createInvoice.errors as Record<string, string>).order ?? Object.values(createInvoice.errors)[0] ?? '')}</Alert>
                     </div>
                 )}
                 {wantsInvoice && !invoiceBlockedReason && invoicePolicy && (
@@ -1306,7 +1321,7 @@ export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, line
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                         <p className="text-sm text-ink-muted">{t('orders.show.noInvoice')}</p>
                         {documentableStatus && can.createInvoice && !invoiceBlockedReason && (
-                            <Button loading={createInvoice.processing} loadingText={t('common.creating')} onClick={() => createInvoice.post(`/sales/orders/${order.id}/invoices`)}>
+                            <Button loading={createInvoice.processing} loadingText={t('common.creating')} onClick={postCreateInvoice}>
                                 {t('orders.show.createAnInvoice')}
                             </Button>
                         )}

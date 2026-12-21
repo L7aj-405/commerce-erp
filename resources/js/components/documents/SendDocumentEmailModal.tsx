@@ -126,7 +126,7 @@ export default function SendDocumentEmailModal({
 
                 {simulated && (
                     <SandboxNotice kind="email" className="mt-3 mb-0 text-xs">
-                        Envoi simulé : aucun e-mail réel ne sera expédié.
+                        {t('documentEmail.simulatedModal')}
                     </SandboxNotice>
                 )}
 

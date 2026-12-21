@@ -363,7 +363,7 @@ export default function InvoiceShow({
                             </thead>
                             <tbody>
                                 <tr className="font-medium text-ink [&>td]:border [&>td]:border-line [&>td]:px-2 [&>td]:py-1.5">
-                                    <td>{invoice.invoice_number ?? 'Brouillon'}</td>
+                                    <td>{invoice.invoice_number ?? t('invoices.draft')}</td>
                                     <td>{invoice.representative_name || '—'}</td>
                                     <td>{invoice.payment_method_summary || '—'}</td>
                                     <td>{formatDate(invoice.invoice_date)}</td>
@@ -461,9 +461,9 @@ export default function InvoiceShow({
                         <p className="font-medium text-ink">{t('invoices.financialPosition')} <span className="ms-1 rounded-full bg-raised px-2 py-0.5 text-[11px] font-normal text-ink-muted">{t('ux21.doc.operational')}</span></p>
                         <dl className="mt-2 grid gap-1 text-ink-muted sm:grid-cols-2">
                             <SummaryRow term={t('invoices.issuedCredits')} value={deduct(creditSummary.credited)} />
-                            <SummaryRow term="Facturation nette" value={formatMoney(creditSummary.net, currency)} />
-                            <SummaryRow term="Encaissements" value={formatMoney(relatedOrderPaymentSummary.collected, currency)} />
-                            <SummaryRow term="Remboursements" value={deduct(relatedOrderPaymentSummary.refunded)} />
+                            <SummaryRow term={t('finance.netBilling')} value={formatMoney(creditSummary.net, currency)} />
+                            <SummaryRow term={t('finance.collections.title')} value={formatMoney(relatedOrderPaymentSummary.collected, currency)} />
+                            <SummaryRow term={t('finance.refunds')} value={deduct(relatedOrderPaymentSummary.refunded)} />
                             <SummaryRow term={t('invoices.netCollected')} value={formatMoney(relatedOrderPaymentSummary.net, currency)} />
                             <SummaryRow term={t('invoices.remainingReceivable')} value={formatMoney(creditSummary.receivable, currency)} />
                             {invoice.due_date && <SummaryRow term={t('invoices.dueDate')} value={formatDate(invoice.due_date)} />}
@@ -643,11 +643,11 @@ export default function InvoiceShow({
                                             <span className="text-ink-muted">{t('invoices.version')} {entry.version}{entry.is_current ? ` · ${t('invoices.currentInvoice')}` : ''}</span>
                                             {entry.id === invoice.id ? (
                                                 <span className="font-medium text-ink">
-                                                    {entry.invoice_number ?? 'Brouillon'}
+                                                    {entry.invoice_number ?? t('invoices.draft')}
                                                 </span>
                                             ) : (
                                                 <Link href={keep(`/invoices/${entry.id}`)} className="font-medium text-ink underline">
-                                                    {entry.invoice_number ?? 'Brouillon'}
+                                                    {entry.invoice_number ?? t('invoices.draft')}
                                                 </Link>
                                             )}
                                         </div>
