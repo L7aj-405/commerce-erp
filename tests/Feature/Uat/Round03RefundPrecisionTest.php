@@ -99,9 +99,16 @@ class Round03RefundPrecisionTest extends PosTestCase
 
     public function test_rounded_obligation_is_allowed_when_the_collection_already_absorbed_the_half_centime(): void
     {
-        // RET-00021 shape when the order total itself carries the half centime: 456.7850 sold, 456.79 collected.
-        [$owner, $order, $payment] = $this->invoicedOrder('1.0000', '456.7900');
+        // The checkout never collects more than is due (no artificial customer credit): 456.79 cannot be taken on a 456.7850 sale.
+        $this->assertCheckoutRefusesOverpayment();
+
+        // The legitimate RET-00021 shape: 913.57 collected, a first return refunded at 456.78 (its half centime kept as a rounding
+        // difference), then the last return of 456.7850 whose rounded obligation 456.79 is exactly what the collection still covers.
+        [$owner, $order, $payment] = $this->invoicedOrder();
+        $first = $this->receivedReturn($owner, $order, '1.0000');
+        $this->refund($owner, $first, $payment, '456.7800');
         $return = $this->receivedReturn($owner, $order, '1.0000');
+        $this->assertSame('456.7850', (string) $return->total_incl_tax);
         $this->assertSame('456.7900', app(ReturnRefundBoundary::class)->owedCap($order->fresh()));
         $this->assertRefused(fn () => $this->refund($owner, $return, $payment, '456.8000'), 'amount', 'one centime above the rounded obligation');
 
@@ -126,7 +133,7 @@ class Round03RefundPrecisionTest extends PosTestCase
 
     public function test_the_original_payment_allocation_bounds_the_refund(): void
     {
-        [$owner, $order] = $this->invoicedOrder('2.0000', null, split: true);
+        [$owner, $order] = $this->invoicedOrder('2.0000', split: true);
         $return = $this->receivedReturn($owner, $order, '1.0000');
         $card = Payment::query()->where('organization_id', $order->organization_id)->where('method', 'card')->sole();
         $cash = Payment::query()->where('organization_id', $order->organization_id)->where('method', 'cash')->sole();
@@ -223,7 +230,7 @@ class Round03RefundPrecisionTest extends PosTestCase
     }
 
     /** @return array{User, SalesOrder, Payment} */
-    private function invoicedOrder(string $quantity = '2.0000', ?string $paid = null, bool $split = false): array
+    private function invoicedOrder(string $quantity = '2.0000', bool $split = false): array
     {
         $owner = User::factory()->create();
         $organization = $this->createOrganization($owner);
@@ -242,17 +249,33 @@ class Round03RefundPrecisionTest extends PosTestCase
             $cash = $this->createPosAccount($organization, 'cash', 'R03-CASH');
             $card = $this->createPosAccount($organization, 'card_clearing', 'R03-CARD');
             $payload['payments'] = [$this->posPayment($cash, '813.5700'), $this->posPayment($card, '100.0000', ['method' => 'card', 'cash_received' => null])];
-        } elseif ($paid !== null) {
-            $payload['payments'][0]['amount'] = $paid;
-            $payload['payments'][0]['cash_received'] = $paid;
         }
-        $this->actingAs($owner)->post(route('pos.sales.store'), $payload)->assertRedirect();
+        // A refused checkout redirects back too: fail on its errors here, never later on a missing order.
+        $this->actingAs($owner)->post(route('pos.sales.store'), $payload)->assertRedirect()->assertSessionHasNoErrors();
         $order = SalesOrder::query()->where('organization_id', $organization->id)->sole();
         $this->assertSame($quantity === '1.0000' ? '456.7850' : '913.5700', (string) $order->total_incl_tax, 'fixture: no tax, exact price');
         app(IssueInvoiceAction::class)->execute($owner, app(CreateFullInvoiceFromSalesOrderAction::class)->execute($owner, $order));
         $payment = Payment::query()->whereHas('allocations', fn ($query) => $query->where('sales_order_id', $order->id))->orderBy('id')->firstOrFail();
 
         return [$owner, $order->fresh(), $payment];
+    }
+
+    /** Collecting 456.79 on a 456.7850 sale is refused and creates nothing (the payment would exceed the amount due). */
+    private function assertCheckoutRefusesOverpayment(): void
+    {
+        $owner = User::factory()->create();
+        $organization = $this->createOrganization($owner);
+        $store = $this->createStore($organization, $owner);
+        $warehouse = $this->createWarehouse($organization);
+        $variant = $this->createProduct($organization, 'Lampe Ziz', 'ZIZ-R03-OVER', ['default_sale_price' => '456.7850'])->variants->first();
+        $this->activate($owner, $organization, $store);
+        $this->openStock($owner, $organization, $warehouse, $variant, '1.0000');
+        $payload = $this->posPayload($warehouse, [$this->posCatalogLine($variant, ['quantity' => '1.0000'])]);
+        $payload['payments'][0]['amount'] = '456.7900';
+        $payload['payments'][0]['cash_received'] = '456.7900';
+
+        $this->actingAs($owner)->post(route('pos.sales.store'), $payload)->assertSessionHasErrors('payments');
+        $this->assertSame(0, SalesOrder::query()->where('organization_id', $organization->id)->where('status', 'confirmed')->count());
     }
 
     private function receivedReturn(User $owner, SalesOrder $order, string $quantity, string $disposition = 'restock'): CustomerReturn

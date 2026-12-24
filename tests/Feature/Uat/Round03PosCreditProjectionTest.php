@@ -129,7 +129,8 @@ class Round03PosCreditProjectionTest extends PosTestCase
     {
         $this->policy('block', '100.0000');
         $draft = $this->createPosDraft($this->owner, $this->org, $this->store, $this->warehouse, $this->customer->id);
-        $this->postJson("/pos/drafts/{$draft->id}/lines", $this->posCustomLine(['unit_price_excl_tax' => '500.0000']))->assertOk();
+        // The cart endpoint takes whole units only (regex ^[1-9]\d*$), unlike the 4-decimal checkout payload.
+        $this->postJson("/pos/drafts/{$draft->id}/lines", $this->posCustomLine(['unit_price_excl_tax' => '500.0000', 'quantity' => '1']))->assertOk();
         $draft->refresh();
         $this->assertSame('500.0000', (string) $draft->total_incl_tax, 'fixture: no tax');
         DB::table('customer_credit_exceptions')->insert(['organization_id' => $this->org->id, 'customer_id' => $this->customer->id,

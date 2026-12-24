@@ -862,7 +862,9 @@ class FinanceReceivablesService
         $netCollected = '(COALESCE(paid.paid_amount, 0))';
         $result = $this->obligationsQuery($organization, $asOf, $store)
             ->when($currency, fn ($query) => $query->where('invoices.currency_code', $currency))
-            ->selectRaw("COALESCE(SUM(CASE WHEN {$netCollected} > {$netBilled} THEN {$netCollected} - {$netBilled} ELSE 0 END), 0) as obligation")
+            // ROUND(…, 4) like every other obligation figure: SQLite subtracts DECIMALs as binary floats (913.57 - 456.785 came
+            // back as 456.78499999999997), which the exact 4-decimal Decimal API rightly refuses. Exact no-op on MySQL DECIMAL(19,4).
+            ->selectRaw("ROUND(COALESCE(SUM(CASE WHEN ROUND({$netCollected} - {$netBilled}, 4) > 0 THEN ROUND({$netCollected} - {$netBilled}, 4) ELSE 0 END), 0), 4) as obligation")
             ->value('obligation');
 
         return $this->nonNegative(Decimal::normalize((string) $result));

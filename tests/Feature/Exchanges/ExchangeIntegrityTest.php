@@ -508,7 +508,7 @@ class ExchangeIntegrityTest extends PosTestCase
         $variant = $this->createProduct($organization, 'Product A', 'EX5-A', ['default_sale_price' => '1000.0000'])->variants->first();
         $this->activate($owner, $organization, $store);
         $this->openStock($owner, $organization, $warehouse, $variant, $stock);
-        $this->actingAs($owner)->post(route('pos.sales.store'), $this->posPayload($warehouse, [$this->posCatalogLine($variant, ['quantity' => $quantity])]))->assertRedirect();
+        $this->actingAs($owner)->post(route('pos.sales.store'), $this->posPayload($warehouse, [$this->posCatalogLine($variant, ['quantity' => $quantity])]))->assertRedirect()->assertSessionHasNoErrors();
         $order = SalesOrder::query()->where('organization_id', $organization->id)->sole()->fresh(['lines']);
 
         return [$owner, $organization, $store, $warehouse, $variant, $order];
