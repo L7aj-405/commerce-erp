@@ -10,7 +10,6 @@ use App\Enums\SalesOrderLineType;
 use App\Enums\SalesOrderStatus;
 use App\Enums\SupplierAvailabilityStatus;
 use App\Enums\SupplierProcurementStatus;
-use App\Models\FulfillmentItem;
 use App\Models\InventoryReservation;
 use App\Models\PurchaseOrderLine;
 use App\Models\Quotation;
@@ -19,6 +18,7 @@ use App\Models\QuotationSupplierAvailabilityRequest;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderLine;
 use App\Models\SalesOrderProcurement;
+use App\Services\Fulfillment\SplitShipmentLedger;
 use App\Services\PosStockAllocator;
 use App\Support\Decimal;
 use Illuminate\Support\Collection;
@@ -72,7 +72,7 @@ final class SalesOrderProcurementPlanner
         QuotationSupplierAvailabilityStatus::ConfirmedManually,
     ];
 
-    public function __construct(private readonly PosStockAllocator $stock) {}
+    public function __construct(private readonly PosStockAllocator $stock, private readonly SplitShipmentLedger $splits) {}
 
     /**
      * @return array{summary: array<string, mixed>, lines: list<array<string, mixed>>}
@@ -182,18 +182,9 @@ final class SalesOrderProcurementPlanner
             ->where('status', InventoryReservationStatus::Active->value)->get(['reference_id', 'quantity'])
             ->groupBy('reference_id')->map(fn ($rows) => $rows->reduce(fn (string $sum, $r) => Decimal::add($sum, (string) $r->quantity), '0.0000'));
 
-        // UAT-FIX-02 T14: a PARTIAL dispatch consumes part of a line's reservation (FulfillmentEngine::consumeStock): the
-        // allocation shrinks by the shipped quantity, which moves to its own consumed reservation owned by the fulfillment
-        // item. Those units left internal stock for this order, so they stay covered; without them a fully stocked line
-        // looked short by exactly the dispatched quantity (and a quotation-derived requirement could even be raised for it).
-        // A full consumption keeps the allocation's quantity, so nothing is counted twice.
-        $itemLines = FulfillmentItem::query()->where('organization_id', $order->organization_id)
-            ->whereIn('sales_order_line_id', $lines->modelKeys())->pluck('sales_order_line_id', 'id');
-        $shippedFromSplit = $itemLines->isEmpty() ? collect() : InventoryReservation::query()->where('organization_id', $order->organization_id)
-            ->where('reference_type', FulfillmentItem::class)->whereIn('reference_id', $itemLines->keys()->all())
-            ->where('status', InventoryReservationStatus::Consumed->value)->get(['reference_id', 'quantity'])
-            ->groupBy(fn (InventoryReservation $r) => (int) $itemLines[$r->reference_id])
-            ->map(fn ($rows) => $rows->reduce(fn (string $sum, $r) => Decimal::add($sum, (string) $r->quantity), '0.0000'));
+        // UAT-FIX-02 T14: units shipped by a partial dispatch left the allocation (SplitShipmentLedger) but stay covered.
+        $shippedFromSplit = collect($this->splits->byLineAndWarehouse((int) $order->organization_id, $lines->modelKeys()))
+            ->map(fn (array $byWarehouse) => array_reduce($byWarehouse, fn (string $sum, string $quantity) => Decimal::add($sum, $quantity), '0.0000'));
 
         $sourceRequestIds = $procurements->pluck('source_supplier_request_id')->filter()->unique()->values()->all();
         $sourceRequests = $sourceRequestIds === [] ? collect() : QuotationSupplierAvailabilityRequest::query()
@@ -287,11 +278,14 @@ final class SalesOrderProcurementPlanner
         // the free stock currently available to it while still a draft (goods
         // reserved for this order are not free and are counted apart).
         $confirmed = $order->status === SalesOrderStatus::Confirmed;
-        $allocated = $line->allocations->reduce(fn (string $sum, $allocation) => Decimal::add($sum, (string) $allocation->quantity), '0.0000');
+        // UAT-FIX-03 FIX-04: only stock actually held (active) or already gone to this order (consumed) covers a line. A
+        // released or missing reservation holds nothing - the delivery card offers nothing to ship for it either.
+        $allocated = $line->allocations
+            ->filter(fn ($allocation) => in_array($allocation->inventoryReservation?->status, [InventoryReservationStatus::Active, InventoryReservationStatus::Consumed], true))
+            ->reduce(fn (string $sum, $allocation) => Decimal::add($sum, (string) $allocation->quantity), '0.0000');
         // Units shipped by a partial dispatch no longer sit in the allocation (see context()).
         $allocated = Decimal::add($allocated, $context['shipped_from_split']->get($line->getKey(), '0.0000'));
-        // Coverage counts every allocation (goods already shipped stay covered), but only an
-        // active reservation is stock held right now.
+        // Goods already shipped stay covered, but only an active reservation is stock held right now.
         $activelyHeld = $line->allocations
             ->filter(fn ($allocation) => $allocation->inventoryReservation?->status === InventoryReservationStatus::Active)
             ->reduce(fn (string $sum, $allocation) => Decimal::add($sum, (string) $allocation->quantity), '0.0000');

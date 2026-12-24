@@ -24,25 +24,29 @@ type Props = {
     /** UAT-FIX-01: per issued note, delivered / invoiced through it / still invoiceable (server ledger, bounded by the order line). */
     noteInvoicing?: Record<number, { delivered: string; invoiced: string; remaining: string }>;
     canCreate: boolean;
+    /** UAT-FIX-03 FIX-08: why the server would refuse a partial draft now (open exchange, invoicing timing). */
+    blockedReason?: string | null;
 };
 
 const qty = (value: string) => String(Number(value));
 
 /** CP-04: invoice what was delivered and not yet invoiced, by quantity or from issued delivery notes (server-side ledger). */
-export default function PartialInvoicePanel({ orderId, customerId, rows, modes, deliveryNotes, noteInvoicing, canCreate }: Props) {
+export default function PartialInvoicePanel({ orderId, customerId, rows, modes, deliveryNotes, noteInvoicing, canCreate, blockedReason }: Props) {
     const { t } = useI18n();
     const errors = usePage<{ errors?: Record<string, string> }>().props.errors ?? {};
     const [mode, setMode] = useState<'quantities' | 'delivery_notes'>('quantities');
     const [values, setValues] = useState<Record<number, string>>(() => Object.fromEntries(rows.map((r) => [r.sales_order_line_id, Number(r.available) > 0 ? qty(r.available) : '0'])));
     const [notes, setNotes] = useState<number[]>([]);
+    const [processing, setProcessing] = useState(false);
     // Only notes with something still invoiceable through them; a fully invoiced note is not offered.
     const issued = deliveryNotes.filter((n) => n.status === 'issued' && (!noteInvoicing || Number(noteInvoicing[n.id]?.remaining ?? 0) > 0));
     const nothing = rows.every((r) => Number(r.available) <= 0);
     const submit = (e: FormEvent) => {
         e.preventDefault();
+        if (processing || blockedReason) return;
         router.post(`/sales/orders/${orderId}/partial-invoices`, mode === 'quantities'
             ? { mode, lines: rows.map((r) => ({ sales_order_line_id: r.sales_order_line_id, quantity: values[r.sales_order_line_id] ?? '0' })) }
-            : { mode, delivery_note_ids: notes }, { preserveScroll: true });
+            : { mode, delivery_note_ids: notes }, { preserveScroll: true, onStart: () => setProcessing(true), onFinish: () => setProcessing(false) });
     };
     const headers = ['ordered', 'delivered', 'returned', 'invoiced', 'credited', 'available'] as const;
 
@@ -103,8 +107,9 @@ export default function PartialInvoicePanel({ orderId, customerId, rows, modes, 
                         </div>
                     )}
                     {(errors.lines || errors.order || errors.delivery_note_ids) && <p role="alert" className="text-[13px] text-danger">{errors.lines ?? errors.order ?? errors.delivery_note_ids}</p>}
+                    {blockedReason && <p role="note" className="text-[13px] text-warning">{blockedReason}</p>}
                     <div className="flex flex-wrap items-center gap-3">
-                        <Button type="submit" size="sm" disabled={nothing && mode === 'quantities'}>{t('cp4.submit')}</Button>
+                        <Button type="submit" size="sm" loading={processing} loadingText={t('common.creating')} disabled={Boolean(blockedReason) || (nothing && mode === 'quantities')}>{t('cp4.submit')}</Button>
                         {modes.consolidated && customerId && (
                             <a href={`/customers/${customerId}/consolidated-invoice`} className="text-sm underline">{t('cp4.consolidate')}</a>
                         )}

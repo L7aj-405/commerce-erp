@@ -221,6 +221,15 @@ export default function InvoiceShow({
         event.preventDefault();
         form.patch(`/invoices/${invoice.id}`, { preserveScroll: true });
     };
+    // UAT-FIX-03 FIX-08: a policy refusal returned by the issue POST is worded like the panel, not as the raw server sentence.
+    const issueErrorText = (error: string) => {
+        const refused = issuePolicyRefusals.find((r) => error.endsWith(r.message));
+        if (!refused) return error;
+        const text = invoicePolicyRefusalText(t, refused.refusal, refused.message);
+        return multiOrderPolicy ? `${refused.order_number} : ${text}` : text;
+    };
+    // Recording a payment only answers a payment condition, never a delivery one.
+    const paymentRefusal = issuePolicyRefusals.length === 0 || issuePolicyRefusals.some((r) => r.refusal.code === 'after_deposit' || r.refusal.code === 'after_full_payment');
     const [confirmIssue, setConfirmIssue] = useState(false);
     const issue = () => issueForm.post(`/invoices/${invoice.id}/issue`, { preserveScroll: true, onSuccess: () => setConfirmIssue(false) });
     const cancel = (event: FormEvent) => {
@@ -376,8 +385,8 @@ export default function InvoiceShow({
                                 <thead>
                                     <tr style={{ background: accentColor }} className="text-white [&>th]:px-2 [&>th]:py-2 [&>th]:font-normal">
                                         <th className="text-start">{t('invoices.reference')}</th><th className="text-start">{t('invoices.designation')}</th><th>{t('invoices.presentation')}</th><th className="text-end">{t('invoices.quantity')}</th>
-                                        <th className="text-right">PU HT</th>
-                                        <th className="text-right">PT HT</th>
+                                        <th className="text-end">{t('invoices.unitPriceExcl')}</th>
+                                        <th className="text-end">{t('invoices.lineTotalExcl')}</th>
                                         {hasDiscount && <th className="text-end">{t('invoices.discountExcl')}</th>}<th className="text-end">{t('invoices.totalIncl')}</th>
                                     </tr>
                                 </thead>
@@ -431,13 +440,13 @@ export default function InvoiceShow({
                             ) : (
                                 <SummaryRow term={t('invoices.totalExcl')} value={formatMoney(invoice.subtotal_excl_tax, currency)} />
                             )}
-                            <SummaryRow term="TVA" value={formatMoney(invoice.tax_total, currency)} />
+                            <SummaryRow term={t('invoices.vat')} value={formatMoney(invoice.tax_total, currency)} />
                             <div
                                 className="flex justify-between border-t-2 pt-1 text-base font-bold"
                                 style={{ borderColor: accentColor, color: accentColor }}
                             >
-                                <span>TOTAL TTC</span>
-                                <span className="tabular-nums">{formatMoney(invoice.total_incl_tax, currency)}</span>
+                                <span>{t('invoices.grandTotalIncl')}</span>
+                                <span className="tabular-nums" dir="ltr">{formatMoney(invoice.total_incl_tax, currency)}</span>
                             </div>
                         </div>
 
@@ -537,7 +546,7 @@ export default function InvoiceShow({
                                                             <dd className="metric-value font-semibold text-ink" dir="ltr">{formatMoney(invoice.total_incl_tax, currency)}</dd>
                                                         </div>
                                                     </dl>
-                                                    {Object.values(issueForm.errors as Record<string, string | undefined>).map((error) => error && <p key={error} className="text-sm text-danger">{error}</p>)}
+                                                    {Object.values(issueForm.errors as Record<string, string | undefined>).map((error) => error && <p key={error} role="alert" className="text-sm text-danger">{issueErrorText(error)}</p>)}
                                                     <div className="flex flex-wrap justify-end gap-2">
                                                         <Button type="button" variant="secondary" onClick={() => setConfirmIssue(false)} disabled={issueForm.processing}>
                                                             {t('common.back')}
@@ -575,7 +584,7 @@ export default function InvoiceShow({
                                                             </p>
                                                         </>
                                                     )}
-                                                    {can.viewOrder && can.recordPayment && (
+                                                    {paymentRefusal && can.viewOrder && can.recordPayment && (
                                                         <Link href={keep(`/sales/orders/${invoice.sales_order.id}`)} className="mt-2 inline-block font-medium underline">
                                                             {t('invoices.recordPaymentCta')}
                                                         </Link>
@@ -783,7 +792,7 @@ export default function InvoiceShow({
                                         className="control-input w-full"
                                     />
                                     <div className="flex gap-2">
-                                        <Button type="submit" variant="danger" loading={cancellation.processing} loadingText="Annulation…">
+                                        <Button type="submit" variant="danger" loading={cancellation.processing} loadingText={t('invoices.cancelling')}>
                                             {t('auth.confirm')}
                                         </Button>
                                         <button
@@ -812,7 +821,7 @@ function SummaryRow({ term, value }: { term: string; value: string }) {
     return (
         <div className="flex justify-between text-ink-muted">
             <span>{term}</span>
-            <span className="tabular-nums text-ink">{value}</span>
+            <span className="tabular-nums text-ink" dir="ltr">{value}</span>
         </div>
     );
 }
