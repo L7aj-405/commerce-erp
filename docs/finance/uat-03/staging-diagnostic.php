@@ -207,8 +207,22 @@ try {
         $owed = $calculator->owedBackAmount($so);
         $caps = array_filter(['return_balance' => $returnBalance, 'payment_balance' => $paymentBalance, 'owed_back' => $owed], fn ($v) => $v !== null);
         $max = array_reduce($caps, fn ($m, $v) => $m === null || Decimal::compare($v, $m) < 0 ? $v : $m);
+        // What the UAT-FIX-03 boundary would offer (computed inline: the staging build may predate ReturnRefundBoundary).
+        $scale = Money::scale($c);
+        $minor = Decimal::normalize($scale === 0 ? '1' : '0.'.str_repeat('0', $scale - 1).'1');
+        $halfDown = function (string $owedRaw) use ($scale, $minor): string {
+            if (Decimal::compare($owedRaw, '0') <= 0) {
+                return '0.0000';
+            }
+            $rounded = Decimal::normalize(Decimal::round($owedRaw, $scale));
+
+            return Decimal::compare(Decimal::subtract($rounded, $owedRaw), Decimal::divide($minor, '2', 4)) === 0 ? Decimal::subtract($rounded, $minor) : $rounded;
+        };
+        $refundableIfFixed = $halfDown((string) $max);
 
         return [
+            'uat03_boundary' => ['currency_scale' => $scale, 'raw_executable_maximum' => $max, 'refundable_if_fixed' => $refundableIfFixed,
+                'rounding_difference_if_fixed' => Decimal::subtract((string) $max, $refundableIfFixed)],
             'return' => $rows(DB::table('customer_returns')->where('organization_id', $orgId)->where('id', $return->id)),
             'return_lines' => $rows(DB::table('customer_return_lines')->where('customer_return_id', $return->id)->orderBy('id')),
             'order' => $rows(DB::table('sales_orders')->where('organization_id', $orgId)->where('id', $so->id)
