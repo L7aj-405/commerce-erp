@@ -144,6 +144,8 @@ class FinanceAccountantWorkbookExport
                     ['Créances début de période', $figure('creances_debut'), 'Solde des créances au dernier jour du mois précédent.'],
                     ['Créances fin de période', $figure('creances_fin'), 'Solde des créances au dernier jour du mois.'],
                     ['Obligations de remboursement fin de période', $figure('obligations_remboursement'), 'Sommes dues au client et non encore remboursées.'],
+                    ['  dont remboursable', $figure('obligations_remboursement_executables'), 'Montant payable dans les unités de la devise.'],
+                    ['  dont écarts d’arrondi', $figure('obligations_remboursement_arrondis'), 'Fractions inférieures à l’unité monétaire : non remboursables, conservées et non passées en perte.'],
                     ['Paiements non rattachés à une facture émise', $figures['reconciliation']['unapplied_payments'] ?? '0.0000', 'Avances / acomptes du mois sur commandes non facturées.'],
                     ['Instruments clients en attente (chèques, effets)', $pendingTotal, 'Non compensés : ce n’est pas de l’argent encaissé.'],
                 ],

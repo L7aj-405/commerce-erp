@@ -103,6 +103,19 @@ export function amountIn(value: MoneyValue, currency: string): string {
 }
 
 /**
+ * A rounding difference below the currency's minor unit (UAT-FIX-03), shown EXACTLY: formatMoney would round 0.0050 MAD to
+ * "0,01 DH" and state a centime nobody can pay. Keeps at least the currency's decimals and up to the 4 internal ones.
+ */
+export function formatRoundingDifference(value: string | number | null | undefined, currencyCode = 'MAD'): string {
+    const scale = currencyScale(currencyCode);
+    const exact = roundDecimalString(String(value ?? '0'), 4);
+    const decimals = Math.max(scale, (exact.split('.')[1] ?? '').replace(/0+$/, '').length);
+    const text = new Intl.NumberFormat(uiLocale(), { minimumFractionDigits: decimals, maximumFractionDigits: decimals }).format(Number(exact));
+
+    return `${text} ${currencyCode === 'MAD' ? 'DH' : currencyCode}`;
+}
+
+/**
  * Half-up (away from zero) rounding of a plain decimal string to `scale` digits, without floating point — the twin of
  * App\Support\Decimal::round. Anything that is not a plain decimal string is returned unchanged.
  */

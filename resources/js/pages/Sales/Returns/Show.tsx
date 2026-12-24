@@ -7,7 +7,7 @@ import { useState } from "react";
 import SalesLayout from "@/layouts/SalesLayout";
 import { useI18n } from "@/i18n";
 import type { TranslationKey } from "@/i18n/translations";
-import { currencyScale, formatDate, formatMoney, formatQuantity, roundDecimalString } from "@/utils/format";
+import { currencyScale, formatDate, formatMoney, formatQuantity, formatRoundingDifference, roundDecimalString } from "@/utils/format";
 import { Head, Link, useForm } from "@inertiajs/react";
 import { newOperationId } from '@/utils/uuid';
 import { parseInspection } from "@/utils/returns";
@@ -232,7 +232,7 @@ export default function ReturnShow({
                                     <Summary label={t("returns.orderOutstanding")} value={formatMoney(refundSummary.order_outstanding, item.currency_code)} />
                                     {refundSummary.rounding_difference && Number(refundSummary.rounding_difference) !== 0 && (
                                         <div>
-                                            <Summary label={t("returns.roundingDifference")} value={formatMoney(refundSummary.rounding_difference, item.currency_code)} />
+                                            <Summary label={t("returns.roundingDifference")} value={formatRoundingDifference(refundSummary.rounding_difference, item.currency_code)} />
                                             <p className="mt-1 text-xs text-ink-muted">{t("returns.roundingDifferenceHelp")}</p>
                                         </div>
                                     )}

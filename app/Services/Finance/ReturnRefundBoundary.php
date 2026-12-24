@@ -31,6 +31,11 @@ use Illuminate\Validation\ValidationException;
  *
  * Used by RefundCustomerReturnAction (validation, under the order lock) and CustomerReturnController (what the page
  * offers), so the page never proposes an amount the server refuses.
+ *
+ * UAT-FIX-03 closure — the same owed rule (refundable()) splits every reported refund obligation (FinanceReceivablesService
+ * refund obligation rows, the refunds dashboard, the monthly situation and its exports) into the amount that can actually be
+ * paid out and the sub-minor-unit rounding difference. The two parts always add up to the exact internal obligation: nothing
+ * is written off, posted or hidden.
  */
 final class ReturnRefundBoundary
 {
@@ -76,8 +81,42 @@ final class ReturnRefundBoundary
     }
 
     /**
-     * Currency cap of the money owed back on the order: the rounded net excess, lowered by one minor unit when paying it
-     * would leave a payable balance (Money::outstanding) on the order. 0 for a cancelled order with nothing retained.
+     * The part of an exact internal amount owed back that can be paid out in the currency without creating a payable balance:
+     * the amount rounded half-up to the minor unit, except on an exact half unit, which rounds DOWN (paying 0.01 for an owed
+     * 0.0050 would leave 0.0050 the customer owes, and Money::outstanding treats half a minor unit as payable). Never negative.
+     * Examples (MAD): 456.7850 -> 456.78, 456.7867 -> 456.79, 0.0050 -> 0.00, 0.0067 -> 0.01; (TND) 0.0005 -> 0.000.
+     */
+    public static function refundable(string $owed, ?string $currencyCode): string
+    {
+        if (Decimal::compare($owed, InventoryQuantity::ZERO) <= 0) {
+            return InventoryQuantity::ZERO;
+        }
+        $cap = self::money($owed, $currencyCode);
+        if (Decimal::compare(Decimal::subtract($cap, $owed), self::halfUnit($currencyCode)) === 0) {
+            $cap = Decimal::subtract($cap, self::minorUnit($currencyCode));
+        }
+
+        return self::floorZero($cap);
+    }
+
+    /**
+     * An exact obligation split into what is refundable now and the explicit rounding difference (owed - refundable, which
+     * may be slightly negative when the half-up rounding pays a few ten-thousandths more, e.g. 0.0067 owed -> 0.01 refundable,
+     * difference -0.0033, still below the payable threshold). refundable + rounding_difference = owed, always.
+     *
+     * @return array{owed: string, refundable: string, rounding_difference: string}
+     */
+    public static function split(string $owed, ?string $currencyCode): array
+    {
+        $owed = Decimal::normalize($owed);
+        $refundable = self::refundable($owed, $currencyCode);
+
+        return ['owed' => $owed, 'refundable' => $refundable, 'rounding_difference' => Decimal::subtract($owed, $refundable)];
+    }
+
+    /**
+     * Currency cap of the money owed back on the order: refundable() of the net excess, so a refund never leaves a payable
+     * balance on the order. A cancelled order owes back everything it retained, rounded half-up (no balance can reopen).
      */
     public function owedCap(SalesOrder $order): string
     {
@@ -87,13 +126,8 @@ final class ReturnRefundBoundary
         if (Decimal::compare($owed, InventoryQuantity::ZERO) <= 0) {
             return InventoryQuantity::ZERO;
         }
-        $cap = self::money($owed, $currency);
-        if ($order->status !== SalesOrderStatus::Cancelled
-            && Money::outstanding($retention['commercial_total'], Decimal::subtract($retention['paid'], $cap), $currency) !== InventoryQuantity::ZERO) {
-            $cap = Decimal::subtract($cap, self::minorUnit($currency));
-        }
 
-        return self::floorZero($cap);
+        return $order->status === SalesOrderStatus::Cancelled ? self::floorZero(self::money($owed, $currency)) : self::refundable($owed, $currency);
     }
 
     /**
@@ -116,6 +150,11 @@ final class ReturnRefundBoundary
     public static function min(string ...$amounts): string
     {
         return array_reduce($amounts, fn (?string $min, string $amount) => $min === null || Decimal::compare($amount, $min) < 0 ? $amount : $min);
+    }
+
+    private static function halfUnit(?string $currencyCode): string
+    {
+        return Decimal::normalize(Decimal::divide(self::minorUnit($currencyCode), '2', 4));
     }
 
     private static function floorZero(string $amount): string

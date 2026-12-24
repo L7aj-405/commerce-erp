@@ -15,7 +15,7 @@ type Balance = { receivable: string; unbilled: string; overdue: string; upcoming
 type WorkCustomer = { customer_id: number; customer: string; overdue: string; total: string };
 type Dashboard = {
     flows: { sales_ht: MoneyValue; sales_ttc_net: MoneyValue; billing_net_ttc: MoneyValue; collections_gross: MoneyValue; refunds: MoneyValue; collections_net: MoneyValue; receipts_by_currency: Record<string, { gross: string; refunds: string; net: string }> };
-    balances: { as_of: string; kind: FinancePosition['kind']; by_currency: Record<string, Balance>; refund_obligations: MoneyValue; refund_by_currency: Record<string, string>; multi_currency_customers: number; opening_by_currency: Record<string, string> };
+    balances: { as_of: string; kind: FinancePosition['kind']; by_currency: Record<string, Balance>; refund_obligations: MoneyValue; refund_by_currency: Record<string, string>; refundable_by_currency?: Record<string, string>; refund_rounding_by_currency?: Record<string, string>; multi_currency_customers: number; opening_by_currency: Record<string, string> };
     work: { overdue_customers: Record<string, { count: number; top: WorkCustomer[] }>; undated_customers: Record<string, number>; promises: { open: number; due: number; without_order: number } };
     expected_collections: { by_currency: Record<string, string>; window: string; reference_date: string };
     current_state: { as_of: string; advances: Record<string, string>; pending_instruments: Record<string, string>; credit_alerts: { over_limit: number; blocked: number; with_overdue: number } };
@@ -91,7 +91,8 @@ export default function FinanceClientsOverview({ organization, period, periodLab
     const accountHref = (id: number) => (can.accounts ? `/finance/clients/comptes/${id}?section=summary` : undefined);
     const money = (value: string, currency: string) => formatMoney(value, currency);
     const lines = (map: Record<string, string>): CurrencyAmount[] => Object.entries(map).filter(([, v]) => positive(v)).map(([currency, value]) => ({ currency, value }));
-    const refunds = lines(b.refund_by_currency);
+    // UAT-FIX-03: a to-do only lists what can actually be paid out; sub-minor-unit rounding differences stay on the obligations page.
+    const refunds = lines(b.refundable_by_currency ?? b.refund_by_currency);
     const advances = lines(cs.advances);
     const instruments = lines(cs.pending_instruments);
     const credit = shows('fin.risk.credit') ? cs.credit_alerts.over_limit + cs.credit_alerts.blocked : 0;

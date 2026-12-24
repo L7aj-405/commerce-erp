@@ -73,6 +73,10 @@ class FinanceMonthlyReportService
         $creancesFin = $this->receivables->totalAsOf($organization, $period->end, $store, currency: $currency);
         $obligationsDebut = $this->receivables->refundObligationAsOf($organization, $period->dayBeforeStart(), $store, $currency);
         $obligationsFin = $this->receivables->refundObligationAsOf($organization, $period->end, $store, $currency);
+        // UAT-FIX-03 closure: the closing obligation split into what can be paid out and the sub-minor-unit rounding difference
+        // (ReturnRefundBoundary::refundable(), the rule the refund enforces). The two always add up to the obligation above, which
+        // stays the figure of every identity.
+        $refundableFin = $this->receivables->refundObligationSplitByCurrencyAsOf($organization, $period->end, $store)[$currency]['refundable'] ?? '0.0000';
 
         // Reconciliation identity: début + facturation - encaissements should
         // equal fin, EXCEPT when a payment landed in this period against an
@@ -102,6 +106,8 @@ class FinanceMonthlyReportService
             'creances_fin' => $creancesFin,
             'obligations_remboursement_debut' => $obligationsDebut,
             'obligations_remboursement' => $obligationsFin,
+            'obligations_remboursement_executables' => $refundableFin,
+            'obligations_remboursement_arrondis' => Decimal::subtract($obligationsFin, $refundableFin),
             'position_nette_debut' => $positionDebut,
             'position_nette_fin' => $positionFin,
             'reconciliation' => [

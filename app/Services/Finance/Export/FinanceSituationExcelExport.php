@@ -99,6 +99,8 @@ class FinanceSituationExcelExport
             $writer->addRow(Row::fromValues(['Remboursements (refund_date)', $this->amount($figures['remboursements'])]));
             $writer->addRow(Row::fromValues(['Net encaissé', $this->amount($figures['net_encaisse'])]));
             $writer->addRow(Row::fromValues(['Obligations de remboursement', $this->amount($figures['obligations_remboursement'])]));
+            $writer->addRow(Row::fromValues(['  dont remboursable (unités monétaires)', $this->amount($figures['obligations_remboursement_executables'] ?? $figures['obligations_remboursement'])]));
+            $writer->addRow(Row::fromValues(['  dont écarts d’arrondi (non remboursables)', $this->amount($figures['obligations_remboursement_arrondis'] ?? '0.0000')]));
             $writer->addRow(Row::fromValues([]));
             $writer->addRow(Row::fromValues(['Réconciliation créances', ''], $this->headerStyle()));
             $writer->addRow(Row::fromValues(['Créances début de période', $this->amount($figures['creances_debut'])]));

@@ -29,6 +29,8 @@ use Illuminate\Support\Facades\DB;
  *  UX-R05 additions (all read from the same services, nothing recomputed):
  *   - balances.upcoming       : the aging `not_due` band (dated, not yet due) so overdue + upcoming + undated = the headline total
  *   - balances.refund_by_currency : refundObligationAsOf() split by currency (the scalar adds currencies; only valid for one currency)
+ *   - balances.refundable_by_currency / refund_rounding_by_currency : the same obligation split into what can be paid out now and
+ *     the sub-minor-unit rounding difference (ReturnRefundBoundary; refundable + rounding = refund_by_currency)
  *   - balances.multi_currency_customers : customers holding several currencies. They ARE in the totals: each currency is its own line, from the
  *     engine's per-currency figures (never summed across currencies); the page only tells the reader that these customers appear in more than one currency.
  *   - balances.opening_by_currency : remaining opening-balance debt (organization-wide: opening balances carry no store), shown beside the
@@ -111,6 +113,7 @@ final class CustomerFinanceDashboard
         }
         $refundByCurrency = $this->receivables->refundObligationByCurrencyAsOf($organization, $position->date, $store);
         $refundObligations = CurrencyTotals::present($refundByCurrency);
+        $refundSplit = $this->receivables->refundObligationSplitByCurrencyAsOf($organization, $position->date, $store);
         $multiCurrency = count(array_unique(array_column(array_filter($aging['rows'], fn (array $row) => $row['multi_currency'] ?? false), 'customer_id')));
         $expected = [];
         foreach ($forecast['by_currency'] as $currency => $buckets) {
@@ -151,6 +154,8 @@ final class CustomerFinanceDashboard
             ],
             'balances' => ['as_of' => $position->date->toDateString(), 'kind' => $position->kind, 'by_currency' => $balances, 'refund_obligations' => $refundObligations,
                 'refund_by_currency' => $refundByCurrency, 'multi_currency_customers' => $multiCurrency,
+                'refundable_by_currency' => array_map(fn (array $split) => $split['refundable'], $refundSplit),
+                'refund_rounding_by_currency' => array_map(fn (array $split) => $split['rounding_difference'], $refundSplit),
                 // Historical debt: part of a customer's « Total à encaisser » but NOT of invoices / orders, so it is never in the aging buckets; shown apart.
                 'opening_by_currency' => $this->positions->openingDebtByCurrency($organization, $position->date)],
             'work' => $this->work($organization, $store, $aging['rows'], $today),

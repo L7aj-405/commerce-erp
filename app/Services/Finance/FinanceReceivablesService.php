@@ -884,7 +884,33 @@ class FinanceReceivablesService
                 'invoice_id' => $row->id !== null ? (int) $row->id : null, 'invoice_number' => $row->invoice_number, 'sales_order_id' => (int) $row->sales_order_id, 'order_number' => $row->order_number,
                 'customer_id' => $row->customer_id !== null ? (int) $row->customer_id : null, 'customer' => trim((string) ($row->customer_company ?: $row->customer_name)) ?: '—',
                 'currency_code' => $row->currency_code, 'amount' => Decimal::normalize((string) $row->obligation), 'store_id' => (int) $row->store_id,
-            ]);
+            ] + array_diff_key(ReturnRefundBoundary::split((string) $row->obligation, $row->currency_code), ['owed' => true]));
+    }
+
+    /**
+     * UAT-FIX-03 closure — refundObligationByCurrencyAsOf() split, per source document, into what can actually be paid out
+     * (ReturnRefundBoundary::refundable(), the rule the refund itself enforces) and the explicit rounding difference below the
+     * currency's minor unit. Same rows as the breakdown; per currency owed = refundable + rounding_difference = the existing
+     * obligation figure, so every reconciliation identity is unchanged. Nothing is written off or posted.
+     *
+     * @return array<string, array{owed: string, refundable: string, rounding_difference: string, rounding_documents: int}>
+     */
+    public function refundObligationSplitByCurrencyAsOf(Organization $organization, Carbon $asOf, ?Store $store): array
+    {
+        $out = [];
+        $rows = DB::query()->fromSub($this->refundObligationRows($organization, $asOf, $store), 'split')
+            ->orderBy('currency_code')->orderBy('sales_order_id')->get(['currency_code', 'obligation']);
+        foreach ($rows as $row) {
+            $currency = (string) $row->currency_code;
+            $split = ReturnRefundBoundary::split((string) $row->obligation, $currency);
+            $out[$currency] ??= ['owed' => '0.0000', 'refundable' => '0.0000', 'rounding_difference' => '0.0000', 'rounding_documents' => 0];
+            foreach (['owed', 'refundable', 'rounding_difference'] as $key) {
+                $out[$currency][$key] = Decimal::add($out[$currency][$key], $split[$key]);
+            }
+            $out[$currency]['rounding_documents'] += Decimal::compare($split['rounding_difference'], '0') !== 0 ? 1 : 0;
+        }
+
+        return $out;
     }
 
     /**
