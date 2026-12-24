@@ -146,10 +146,10 @@ class FinanceClientsController extends Controller
         abort_unless(in_array($format, ['csv', 'xlsx'], true), 404);
         // Same effective date as the aging page: explicit `as_of`, otherwise the business today (never the month end).
         $report = $aging->build($organization, $store, FinancePositionDate::fromRequest($request, $organization)->date);
-        $audit->record('finance_clients.aging_exported', $request->user(), $organization, $store, null, newValues: ['format' => $format, 'as_of' => $report['as_of'], 'rows' => count($report['rows'])]);
+        $audit->record('finance_clients.aging_exported', $request->user(), $organization, $store, null, newValues: ['format' => $format, 'as_of' => $report['as_of'], 'rows' => count($report['rows']) + count($report['anonymous'])]);
         $headers = ['Client', 'Devise', 'Créance sur factures', 'Exposition non facturée', 'Total', 'Dont en retard', 'Non échu', '1-30 j', '31-60 j', '61-90 j', '> 90 j', 'Sans échéance'];
         $lines = (function () use ($report) {
-            foreach ($report['rows'] as $r) {
+            foreach ([...$report['rows'], ...$report['anonymous']] as $r) {
                 yield [$r['customer'], $r['currency_code'], $r['receivable'], $r['unbilled'], $r['total'], $r['overdue'], ...array_values($r['bands'] ?? array_fill(0, 6, null))];
             }
         })();

@@ -17,7 +17,10 @@ use Illuminate\Support\Facades\DB;
  *  - invoice receivables (issued invoices, due date = invoices.due_date), and
  *  - unbilled commercial exposure (confirmed orders without an issued invoice, due date = sales_orders.due_date).
  * Bands: not due, 1-30, 31-60, 61-90, over 90 days past due, and a SEPARATE "undated" band (no due date is ever invented).
- * Basis date = $asOf. Scope = the whole organization (or one store); only customers linked to a customer record are listed.
+ * Basis date = $asOf. Scope = the whole organization (or one store).
+ * `rows` / `totals` hold customers linked to a customer record ONLY. Orders and invoices without a customer are stated apart
+ * in `anonymous` / `anonymous_totals` (never hidden, never attributed to a customer), and `grand_totals` = totals +
+ * anonymous_totals is the whole debt.
  * Amounts are never added across currencies: totals are per currency.
  */
 final class CustomerAgingReport
@@ -26,13 +29,17 @@ final class CustomerAgingReport
 
     public const PER_PAGE = 50;
 
+    public const ANONYMOUS_LABEL = 'Commandes sans client';
+
     public function __construct(private readonly FinanceReceivablesService $receivables) {}
 
     /**
      * EVERY customer is evaluated (chunked by id, constant memory per chunk): totals and the row count never depend on the page shown.
      * `$page = null` returns every row (exports); otherwise only that page of rows is returned, with the grand totals of the whole report.
      *
-     * @return array{as_of:string, rows:list<array<string,mixed>>, totals:array<string,array<string,string>>, truncated:bool, total_rows:int, page:int, pages:int, per_page:int}
+     * The anonymous lines are not paginated: they are returned whole with every page.
+     *
+     * @return array{as_of:string, rows:list<array<string,mixed>>, totals:array<string,array<string,string>>, anonymous:list<array<string,mixed>>, anonymous_totals:array<string,array<string,string>>, grand_totals:array<string,array<string,string>>, truncated:bool, total_rows:int, page:int, pages:int, per_page:int}
      */
     public function build(Organization $organization, ?Store $store, Carbon $asOf, ?int $page = null, int $perPage = self::PER_PAGE): array
     {
@@ -49,8 +56,14 @@ final class CustomerAgingReport
         $perPage = max(1, $perPage);
         $pages = max(1, intdiv($count + $perPage - 1, $perPage));
         $page = $page === null ? null : min(max(1, $page), $pages);
+        [$anonymous, $anonymousTotals] = $this->anonymous($organization, $storeIds, $asOf);
+        $grandTotals = $totals;
+        foreach ($anonymousTotals as $currency => $sums) {
+            $this->addTo($grandTotals, $currency, $sums);
+        }
 
-        return ['as_of' => $asOf->toDateString(), 'rows' => $page === null ? $rows : array_slice($rows, ($page - 1) * $perPage, $perPage), 'totals' => $totals, 'truncated' => false,
+        return ['as_of' => $asOf->toDateString(), 'rows' => $page === null ? $rows : array_slice($rows, ($page - 1) * $perPage, $perPage), 'totals' => $totals,
+            'anonymous' => $anonymous, 'anonymous_totals' => $anonymousTotals, 'grand_totals' => $grandTotals, 'truncated' => false,
             'total_rows' => $count, 'page' => $page ?? 1, 'pages' => $page === null ? 1 : $pages, 'per_page' => $perPage];
     }
 
@@ -69,27 +82,83 @@ final class CustomerAgingReport
             $byCurrency = $p['by_currency'];
             ksort($byCurrency);
             foreach ($byCurrency as $currency => $c) {
-                $bands = [
-                    'not_due' => Decimal::add($c['not_due'], $c['unbilled_not_due']),
-                    '1_30' => Decimal::add($c['band_1_30'], $c['unbilled_band_1_30']),
-                    '31_60' => Decimal::add($c['band_31_60'], $c['unbilled_band_31_60']),
-                    '61_90' => Decimal::add($c['band_61_90'], $c['unbilled_band_61_90']),
-                    '90_plus' => Decimal::add($c['band_90_plus'], $c['unbilled_band_90_plus']),
-                    'undated' => Decimal::add($c['undated'], $c['unbilled_undated']),
-                ];
-                $total = Decimal::add($c['receivable'], $c['unbilled']);
-                if (Decimal::compare($total, '0') <= 0) {
+                $line = $this->line($c);
+                if ($line === null) {
                     continue;
                 }
                 $currency = (string) $currency;
-                $overdue = Decimal::add(Decimal::add(Decimal::add($bands['1_30'], $bands['31_60']), $bands['61_90']), $bands['90_plus']);
-                $rows[] = ['customer_id' => $customer->id, 'customer' => $customer->display_name, 'currency_code' => $currency, 'mixed_currency' => false, 'multi_currency' => $multi,
-                    'receivable' => $c['receivable'], 'unbilled' => $c['unbilled'], 'total' => $total, 'overdue' => $overdue, 'bands' => $bands];
-                $totals[$currency] ??= array_fill_keys(array_merge(['receivable', 'unbilled', 'total', 'overdue'], self::BANDS), '0.0000');
-                foreach (['receivable' => $c['receivable'], 'unbilled' => $c['unbilled'], 'total' => $total, 'overdue' => $overdue] + $bands as $key => $value) {
-                    $totals[$currency][$key] = Decimal::add($totals[$currency][$key], $value);
-                }
+                $rows[] = ['customer_id' => $customer->id, 'customer' => $customer->display_name, 'currency_code' => $currency, 'mixed_currency' => false, 'multi_currency' => $multi] + $line;
+                $this->addTo($totals, $currency, $this->figures($line));
             }
+        }
+    }
+
+    /**
+     * Debt of the orders / invoices without a customer, one line per currency.
+     *
+     * @param  list<int>  $storeIds
+     * @return array{0: list<array<string,mixed>>, 1: array<string,array<string,string>>}
+     */
+    private function anonymous(Organization $organization, array $storeIds, Carbon $asOf): array
+    {
+        $anonymousId = FinanceReceivablesService::ANONYMOUS_CUSTOMER;
+        $byCurrency = $this->receivables->customerPositionsAsOf($organization, [$anonymousId], $storeIds, $asOf, $asOf)[$anonymousId]['by_currency'] ?? [];
+        ksort($byCurrency);
+        $rows = [];
+        $totals = [];
+        foreach ($byCurrency as $currency => $c) {
+            $line = $this->line($c);
+            if ($line === null) {
+                continue;
+            }
+            $currency = (string) $currency;
+            $rows[] = ['customer_id' => null, 'customer' => self::ANONYMOUS_LABEL, 'currency_code' => $currency, 'mixed_currency' => false, 'multi_currency' => false, 'anonymous' => true] + $line;
+            $this->addTo($totals, $currency, $this->figures($line));
+        }
+
+        return [$rows, $totals];
+    }
+
+    /**
+     * The figures of one position in one currency (invoice + unbilled, per band); null when nothing is owed.
+     *
+     * @param  array<string,string>  $c
+     * @return array{receivable:string, unbilled:string, total:string, overdue:string, bands:array<string,string>}|null
+     */
+    private function line(array $c): ?array
+    {
+        $total = Decimal::add($c['receivable'], $c['unbilled']);
+        if (Decimal::compare($total, '0') <= 0) {
+            return null;
+        }
+        $bands = [
+            'not_due' => Decimal::add($c['not_due'], $c['unbilled_not_due']),
+            '1_30' => Decimal::add($c['band_1_30'], $c['unbilled_band_1_30']),
+            '31_60' => Decimal::add($c['band_31_60'], $c['unbilled_band_31_60']),
+            '61_90' => Decimal::add($c['band_61_90'], $c['unbilled_band_61_90']),
+            '90_plus' => Decimal::add($c['band_90_plus'], $c['unbilled_band_90_plus']),
+            'undated' => Decimal::add($c['undated'], $c['unbilled_undated']),
+        ];
+        $overdue = Decimal::add(Decimal::add(Decimal::add($bands['1_30'], $bands['31_60']), $bands['61_90']), $bands['90_plus']);
+
+        return ['receivable' => $c['receivable'], 'unbilled' => $c['unbilled'], 'total' => $total, 'overdue' => $overdue, 'bands' => $bands];
+    }
+
+    /** @return array<string,string> a line flattened to the keys of the totals */
+    private function figures(array $line): array
+    {
+        return array_diff_key($line, ['bands' => true]) + $line['bands'];
+    }
+
+    /**
+     * @param  array<string,array<string,string>>  $totals
+     * @param  array<string,string>  $figures
+     */
+    private function addTo(array &$totals, string $currency, array $figures): void
+    {
+        $totals[$currency] ??= array_fill_keys(array_merge(['receivable', 'unbilled', 'total', 'overdue'], self::BANDS), '0.0000');
+        foreach ($figures as $key => $value) {
+            $totals[$currency][$key] = Decimal::add($totals[$currency][$key], $value);
         }
     }
 }

@@ -21,7 +21,9 @@ use Illuminate\Support\Facades\DB;
  *   - collections_gross / refunds / collections_net : situation `encaissements` / `remboursements` / `net_encaisse`
  *  BALANCES (position on ONE day = FinancePositionDate: today by default, or an explicit cutoff; NEVER the end of the reporting month;
  *            per currency - never added across currencies)
- *   - receivable, overdue, unbilled, undated : CustomerAgingReport totals (same as "Balance âgée") evaluated at that date
+ *   - receivable, overdue, unbilled, undated : CustomerAgingReport grand totals (same as "Balance âgée") evaluated at that date,
+ *     orders without a customer included; `customer_total` + `anonymous_total` = total. `customer_overdue` / `customer_undated`
+ *     back the work list, which only ever concerns identified customers.
  *   - refund_obligations : FinanceReceivablesService::refundObligationAsOf at that date
  *   - (moved to `current_state`, dated to today) advances, pending_instruments : current unallocated customer advances / instruments not yet cleared
  *  UX-R05 additions (all read from the same services, nothing recomputed):
@@ -102,8 +104,10 @@ final class CustomerFinanceDashboard
         $forecast = $this->forecast->build($organization, $store, Carbon::parse($today));
 
         $balances = [];
-        foreach ($aging['totals'] as $currency => $t) {
-            $balances[$currency] = ['receivable' => $t['receivable'], 'unbilled' => $t['unbilled'], 'overdue' => $t['overdue'], 'upcoming' => $t['not_due'], 'undated' => $t['undated'], 'total' => $t['total']];
+        foreach ($aging['grand_totals'] as $currency => $t) {
+            $balances[$currency] = ['receivable' => $t['receivable'], 'unbilled' => $t['unbilled'], 'overdue' => $t['overdue'], 'upcoming' => $t['not_due'], 'undated' => $t['undated'], 'total' => $t['total'],
+                'customer_total' => $aging['totals'][$currency]['total'] ?? '0.0000', 'anonymous_total' => $aging['anonymous_totals'][$currency]['total'] ?? '0.0000',
+                'customer_overdue' => $aging['totals'][$currency]['overdue'] ?? '0.0000', 'customer_undated' => $aging['totals'][$currency]['undated'] ?? '0.0000'];
         }
         $refundByCurrency = $this->receivables->refundObligationByCurrencyAsOf($organization, $position->date, $store);
         $refundObligations = CurrencyTotals::present($refundByCurrency);

@@ -11,7 +11,7 @@ import { formatBusinessDate, formatMoney, isMoneyPositive, type MoneyValue } fro
 import { Deferred, Head, Link } from '@inertiajs/react';
 import type { ReactNode } from 'react';
 
-type Balance = { receivable: string; unbilled: string; overdue: string; upcoming: string; undated: string; total: string };
+type Balance = { receivable: string; unbilled: string; overdue: string; upcoming: string; undated: string; total: string; customer_total: string; anonymous_total: string; customer_overdue: string; customer_undated: string };
 type WorkCustomer = { customer_id: number; customer: string; overdue: string; total: string };
 type Dashboard = {
     flows: { sales_ht: MoneyValue; sales_ttc_net: MoneyValue; billing_net_ttc: MoneyValue; collections_gross: MoneyValue; refunds: MoneyValue; collections_net: MoneyValue; receipts_by_currency: Record<string, { gross: string; refunds: string; net: string }> };
@@ -124,6 +124,7 @@ export default function FinanceClientsOverview({ organization, period, periodLab
                                 <div className="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1">
                                     <p className="text-3xl font-semibold tracking-tight text-ink tabular-nums" dir="ltr">{money(c.total, currency)}</p>
                                     {positive(c.unbilled) && <p className="text-[13px] text-ink-muted">{fill(t('fin.home.ofWhichUnbilled'), { amount: money(c.unbilled, currency) })}</p>}
+                                    {positive(c.anonymous_total) && <p className="text-[13px] text-ink-muted">{t('uat3.aging.identified')} {money(c.customer_total, currency)} · {t('uat3.aging.anonymous')} {money(c.anonymous_total, currency)}</p>}
                                 </div>
                                 <SegmentedBar
                                     currency={currency}
@@ -165,7 +166,7 @@ export default function FinanceClientsOverview({ organization, period, periodLab
                                 key={`overdue-${currency}`}
                                 icon={<ClockAlertIcon />}
                                 title={fill(t('fin.home.todo.overdue'), { n: o.count })}
-                                value={<Amount value={b.by_currency[currency]?.overdue} currency={currency} strong tone="danger" />}
+                                value={<Amount value={b.by_currency[currency]?.customer_overdue} currency={currency} strong tone="danger" />}
                                 href={aging}
                             >
                                 <Disclosure summary={t('fin.home.todo.topCustomers')}>
@@ -184,7 +185,7 @@ export default function FinanceClientsOverview({ organization, period, periodLab
                             <TodoRow icon={<HistoryIcon />} title={fill(t('fin.home.todo.promises'), { n: w.promises.due })} detail={fill(t('fin.home.todo.promisesHint'), { open: w.promises.open }) + (w.promises.without_order > 0 ? ` · ${fill(t('fin.home.todo.promisesNoOrder'), { n: w.promises.without_order })}` : '')} href={can.receivables ? to('/finance/clients/creances', { section: shows('fin.collection.reminders') ? 'reminders' : 'receivables' }) : undefined} />
                         )}
                         {undatedRows.map(([currency, n]) => (
-                            <TodoRow key={`undated-${currency}`} icon={<CircleAlertIcon />} title={fill(t('fin.home.todo.undated'), { n })} value={<Amount value={b.by_currency[currency]?.undated} currency={currency} strong />} href={aging} />
+                            <TodoRow key={`undated-${currency}`} icon={<CircleAlertIcon />} title={fill(t('fin.home.todo.undated'), { n })} value={<Amount value={b.by_currency[currency]?.customer_undated} currency={currency} strong />} href={aging} />
                         ))}
                         <Deferred data="invoicing" fallback={<li className="py-3"><SkeletonText lines={1} /><span className="sr-only">{t('fin.home.todo.loading')}</span></li>}>
                             {invoicing && invoicing.counts.all > 0 ? (

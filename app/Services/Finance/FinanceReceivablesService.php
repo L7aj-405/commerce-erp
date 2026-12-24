@@ -36,6 +36,9 @@ class FinanceReceivablesService
     /** "No date bound" for customerPositionAsOf(): far enough to include any dated document, safe for +1 day maths. */
     private const OPEN_ENDED_AS_OF = '2999-12-31';
 
+    /** Pseudo customer id of the orders and invoices with NO customer (customer_id IS NULL); real ids start at 1. */
+    public const ANONYMOUS_CUSTOMER = 0;
+
     public function __construct(private readonly SalesOrderPaymentCalculator $payments, private readonly ObligationDueDates $dueDates) {}
 
     /*
@@ -323,7 +326,7 @@ class FinanceReceivablesService
     private function uninvoicedExcessRows(Organization $organization, Carbon $asOf, array $customerIds, array $storeIds): Collection
     {
         return $this->uninvoicedExcessQuery($organization, $asOf, null)
-            ->whereIn('excess.customer_id', $customerIds)->whereIn('excess.store_id', $storeIds)
+            ->tap(fn ($query) => $this->whereCustomers($query, 'excess.customer_id', $customerIds))->whereIn('excess.store_id', $storeIds)
             ->whereRaw('excess.excess_raw >= ('.Money::payableThresholdSql('excess.currency_code').')')
             ->groupBy('excess.customer_id', 'excess.currency_code')->select('excess.customer_id', 'excess.currency_code')
             ->selectRaw('ROUND(COALESCE(SUM(excess.excess_raw), 0), 4) as owed')->get();
@@ -359,7 +362,7 @@ class FinanceReceivablesService
     {
         $organizationId = (int) $organization->getKey();
         $exposure = $this->orderExposureQuery($organization, $asOf, null)
-            ->whereIn('sales_orders.customer_id', $customerIds)->whereIn('sales_orders.store_id', $storeIds)
+            ->tap(fn ($query) => $this->whereCustomers($query, 'sales_orders.customer_id', $customerIds))->whereIn('sales_orders.store_id', $storeIds)
             ->whereNotExists(fn ($bill) => $bill->selectRaw('1')->from('invoices as bill')
                 ->whereColumn('bill.sales_order_id', 'sales_orders.id')->where('bill.organization_id', $organizationId)->where('bill.scope', Invoice::SCOPE_FULL)
                 ->whereIn('bill.status', [InvoiceStatus::Issued->value, InvoiceStatus::Superseded->value]));
@@ -370,7 +373,7 @@ class FinanceReceivablesService
             ->select(['e.customer_id', 'e.currency_code', 'e.due_date'])->selectRaw("{$remainder} as outstanding_raw")->addSelect('e.id as sales_order_id')
             ->selectRaw('0 as billed_part');
         $complements = $this->uncoveredInvoicedQuery($organization, $asOf, null)
-            ->whereIn('coverage.customer_id', $customerIds)->whereIn('coverage.store_id', $storeIds)
+            ->tap(fn ($query) => $this->whereCustomers($query, 'coverage.customer_id', $customerIds))->whereIn('coverage.store_id', $storeIds)
             ->whereRaw('coverage.unbilled_raw >= ('.Money::payableThresholdSql('coverage.currency_code').')')
             ->select(['coverage.customer_id', 'coverage.currency_code', 'coverage.due_date'])->selectRaw('coverage.unbilled_raw as outstanding_raw')
             ->addSelect('coverage.sales_order_id')->selectRaw('1 as billed_part');
@@ -388,7 +391,7 @@ class FinanceReceivablesService
     private function absorbedRows(Organization $organization, Carbon $asOf, array $customerIds, array $storeIds): Collection
     {
         return $this->uncoveredInvoicedQuery($organization, $asOf, null)
-            ->whereIn('coverage.customer_id', $customerIds)->whereIn('coverage.store_id', $storeIds)
+            ->tap(fn ($query) => $this->whereCustomers($query, 'coverage.customer_id', $customerIds))->whereIn('coverage.store_id', $storeIds)
             ->whereRaw('coverage.absorbed_raw >= ('.Money::payableThresholdSql('coverage.currency_code').')')
             ->groupBy('coverage.customer_id', 'coverage.currency_code')->select('coverage.customer_id', 'coverage.currency_code')
             ->selectRaw('ROUND(COALESCE(SUM(coverage.absorbed_raw), 0), 4) as absorbed')->get();
@@ -580,6 +583,7 @@ class FinanceReceivablesService
      * with NO due date - never silently dated), not_due, bands 1-30 / 31-60 / 61-90 / 90+ (days past due as of $today),
      * overcollected (refund obligation) and unbilled (confirmed orders without an issued/superseded invoice).
      * `$asOf = null` means every document whatever its date (current position); `$today` is the overdue basis date.
+     * ANONYMOUS_CUSTOMER in `$customerIds` also selects the documents without a customer, returned under that key.
      *
      * @param  list<int>  $customerIds
      * @param  list<int>  $storeIds
@@ -616,7 +620,7 @@ class FinanceReceivablesService
         $sum = fn (string $condition) => "ROUND(COALESCE(SUM(CASE WHEN {$condition} THEN {$due} ELSE 0 END), 0), 4)";
 
         $invoiceRows = $this->obligationsQuery($organization, $asOf, null)
-            ->whereIn('invoices.customer_id', $customerIds)->whereIn('invoices.store_id', $storeIds)
+            ->tap(fn ($query) => $this->whereCustomers($query, 'invoices.customer_id', $customerIds))->whereIn('invoices.store_id', $storeIds)
             ->groupBy('invoices.customer_id', 'invoices.currency_code')
             ->select('invoices.customer_id', 'invoices.currency_code')
             ->selectRaw('ROUND(COALESCE(SUM(invoices.total_incl_tax), 0), 4) as invoiced_gross')
@@ -694,6 +698,23 @@ class FinanceReceivablesService
     }
 
     /**
+     * The customer filter of the bulk position queries. Real ids are a plain whereIn; ANONYMOUS_CUSTOMER adds `column IS NULL`.
+     *
+     * @param  Builder<SalesOrder>|\Illuminate\Database\Query\Builder  $query
+     * @param  list<int>  $customerIds
+     */
+    private function whereCustomers($query, string $column, array $customerIds): void
+    {
+        $ids = array_values(array_filter($customerIds, fn (int $id) => $id !== self::ANONYMOUS_CUSTOMER));
+        if (count($ids) === count($customerIds)) {
+            $query->whereIn($column, $ids);
+
+            return;
+        }
+        $query->where(fn ($customers) => $customers->whereIn($column, $ids)->orWhereNull($column));
+    }
+
+    /**
      * R06: moves the open amounts that belong to a later-dated complement from the order / invoice due-date bucket to
      * the bucket of the complement's own due date. Totals are unchanged.
      *
@@ -707,14 +728,14 @@ class FinanceReceivablesService
         $orderIds = DB::table('sales_order_addenda as a')
             ->join('sales_orders as s', fn ($join) => $join->on('s.id', '=', 'a.sales_order_id')->on('s.organization_id', '=', 'a.organization_id'))
             ->where('a.organization_id', $organizationId)->whereNotNull('a.due_date')->whereNull('s.sandbox_id')
-            ->whereIn('s.customer_id', $customerIds)->whereIn('s.store_id', $storeIds)->distinct()->pluck('s.id')->map(fn ($id) => (int) $id)->all();
+            ->tap(fn ($query) => $this->whereCustomers($query, 's.customer_id', $customerIds))->whereIn('s.store_id', $storeIds)->distinct()->pluck('s.id')->map(fn ($id) => (int) $id)->all();
         if ($orderIds === []) {
             return;
         }
         $parts = $this->dueDates->parts($organizationId, $orderIds);
         $netBilled = $this->netBilledSql(true);
         $invoiced = $this->obligationsQuery($organization, $asOf, null)
-            ->whereIn('invoices.sales_order_id', $orderIds)->whereIn('invoices.customer_id', $customerIds)->whereIn('invoices.store_id', $storeIds)
+            ->whereIn('invoices.sales_order_id', $orderIds)->tap(fn ($query) => $this->whereCustomers($query, 'invoices.customer_id', $customerIds))->whereIn('invoices.store_id', $storeIds)
             ->whereRaw("ROUND({$netBilled} - COALESCE(paid.paid_amount, 0), 4) >= (".Money::payableThresholdSql('invoices.currency_code').')')
             ->select(['invoices.customer_id', 'invoices.currency_code', 'invoices.sales_order_id', 'invoices.due_date'])
             ->selectRaw("ROUND({$netBilled} - COALESCE(paid.paid_amount, 0), 4) as open_amount")->get();
