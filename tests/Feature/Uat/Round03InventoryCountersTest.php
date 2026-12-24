@@ -73,6 +73,7 @@ class Round03InventoryCountersTest extends CommercialFlowTestCase
 
     public function test_a_received_return_changes_neither_delivery_nor_coverage_counters(): void
     {
+        $this->enableReturns();
         $order = $this->order('10');
         $this->ship($order, '10');
         $return = app(CreateCustomerReturnAction::class)->execute($this->owner, $order->fresh(),
@@ -119,5 +120,18 @@ class Round03InventoryCountersTest extends CommercialFlowTestCase
             ->where('documents.deliveryQuantities.0.shipped', $shipped)
             ->where('documents.deliveryQuantities.0.delivered', $delivered)
             ->where('procurementPlan.lines.0.total_covered_quantity', '10.0000'));
+    }
+
+    /**
+     * Returns are disabled by default (ReturnPolicyService); enable them for this organization through the settings workflow,
+     * exactly as an administrator does, rather than writing the setting directly.
+     */
+    private function enableReturns(): void
+    {
+        $this->actingAs($this->owner)->put(route('return-policy.update'), [
+            'scope' => 'organization', 'inherit' => false, 'enabled' => true, 'window_value' => 30, 'window_unit' => 'days',
+            'allow_partial' => true, 'allow_full' => true, 'manager_override_allowed' => false, 'require_reason' => true, 'default_disposition' => 'restock',
+        ])->assertRedirect()->assertSessionHasNoErrors();
+        $this->organization->refresh();
     }
 }
