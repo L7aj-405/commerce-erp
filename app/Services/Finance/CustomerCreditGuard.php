@@ -137,6 +137,7 @@ class CustomerCreditGuard
                     logger()->notice('customer_credit.blocked', ['organization_id' => $order->organization_id, 'customer_id' => $order->customer_id, 'order_id' => $order->getKey(), 'reason' => 'currency_not_comparable']);
                     throw ValidationException::withMessages(['order' => 'Le plafond de crédit ne peut pas être évalué : le client a des engagements dans plusieurs devises.']);
                 }
+                $this->warn('Attention : le plafond de crédit de ce client n’a pas pu être évalué (engagements dans plusieurs devises).');
 
                 return;
             }
@@ -177,7 +178,15 @@ class CustomerCreditGuard
                 ? 'Ce client est bloqué financièrement : la commande ne peut pas être confirmée sans exception de crédit autorisée.'
                 : 'Le plafond de crédit du client serait dépassé : la commande ne peut pas être confirmée sans exception de crédit autorisée.']);
         }
-        session()->flash('credit_warning', 'Attention : le plafond de crédit de ce client est dépassé.');
+        $this->warn($blockedStatus
+            ? 'Attention : ce client est bloqué financièrement.'
+            : 'Attention : le plafond de crédit de ce client est dépassé.');
+    }
+
+    /** Shown to the operator only once the commitment is really committed (a rolled back sale leaves no warning behind). */
+    private function warn(string $message): void
+    {
+        DB::afterCommit(fn () => session()->flash('credit_warning', $message));
     }
 
     /** Current exposure (organization-wide, every store): receivable + unbilled + max(opening, 0). */
@@ -215,18 +224,24 @@ class CustomerCreditGuard
         $comparable = ! $mixed && count($currencies) <= 1 && ($currency === null || $currencies === [] || $currencies[0] === $currency);
         $exposure = Decimal::add(Decimal::add((string) ($position['receivable'] ?? '0'), (string) ($position['unbilled'] ?? '0')), $opening);
         if ($comparable && self::deductsAdvances($organization)) {
-            $payments = DB::table('payments as p')->where('p.organization_id', $organization->getKey())->where('p.customer_id', $customerId)->where('p.status', 'posted')
-                ->when($currency, fn ($q) => $q->where('p.currency_code', $currency));
-            $received = Decimal::normalize((string) (clone $payments)->sum('p.amount'));
-            $allocated = Decimal::normalize((string) (clone $payments)->join('payment_allocations as a', 'a.payment_id', '=', 'p.id')->sum('a.amount'));
-            $allocated = Decimal::add($allocated, Decimal::normalize((string) (clone $payments)->join('customer_opening_balance_settlements as s', 's.payment_id', '=', 'p.id')
-                ->whereNull('s.released_date')->sum('s.amount')));
-            $advances = Decimal::subtract($received, $allocated);
-            // Verified money only: a pending cheque/effect has no posted payment yet, so it can never be deducted here.
-            $exposure = Decimal::subtract($exposure, Decimal::compare($advances, '0') > 0 ? $advances : '0.0000');
+            $exposure = Decimal::subtract($exposure, $this->availableAdvances($organization, $customerId, $currency));
         }
 
         return ['exposure' => $exposure, 'comparable' => $comparable, 'currencies' => $currencies];
+    }
+
+    /** Posted customer money not allocated yet. Verified money only: a pending cheque/effect has no posted payment, so it never counts. */
+    private function availableAdvances(Organization $organization, int $customerId, ?string $currency): string
+    {
+        $payments = DB::table('payments as p')->where('p.organization_id', $organization->getKey())->where('p.customer_id', $customerId)->where('p.status', 'posted')
+            ->when($currency, fn ($q) => $q->where('p.currency_code', $currency));
+        $received = Decimal::normalize((string) (clone $payments)->sum('p.amount'));
+        $allocated = Decimal::normalize((string) (clone $payments)->join('payment_allocations as a', 'a.payment_id', '=', 'p.id')->sum('a.amount'));
+        $allocated = Decimal::add($allocated, Decimal::normalize((string) (clone $payments)->join('customer_opening_balance_settlements as s', 's.payment_id', '=', 'p.id')
+            ->whereNull('s.released_date')->sum('s.amount')));
+        $advances = Decimal::subtract($received, $allocated);
+
+        return Decimal::compare($advances, '0') > 0 ? $advances : '0.0000';
     }
 
     /**
@@ -252,9 +267,14 @@ class CustomerCreditGuard
             $mixed = (bool) ($p['mixed_currency'] ?? false);
             $receivable = $mixed ? '0.0000' : (string) ($p['receivable'] ?? '0.0000');
             $unbilled = $mixed ? '0.0000' : (string) ($p['unbilled'] ?? '0.0000');
+            $exposure = Decimal::add(Decimal::add($receivable, $unbilled), $positiveOpening);
+            // Same advance policy as the check itself, so monitoring never reports an overrun the check would not see.
+            if (! $mixed && self::deductsAdvances($organization)) {
+                $exposure = Decimal::subtract($exposure, $this->availableAdvances($organization, $id, $p['currency_code'] ?? null));
+            }
             $out[$id] = ['currency_code' => $p['currency_code'] ?? null, 'receivable' => $receivable, 'unbilled' => $unbilled,
                 'overdue' => $mixed ? '0.0000' : Decimal::add((string) ($p['overdue'] ?? '0'), (string) ($p['unbilled_overdue'] ?? '0')), 'opening' => $opening,
-                'exposure' => Decimal::add(Decimal::add($receivable, $unbilled), $positiveOpening), 'mixed_currency' => $mixed];
+                'exposure' => $exposure, 'mixed_currency' => $mixed];
         }
 
         return $out;

@@ -83,6 +83,7 @@ class HandleInertiaRequests extends Middleware
                 : ['unread_count' => 0, 'recent' => [], 'poll_seconds' => 20, 'preferences' => ['sound_enabled' => false, 'sound_volume' => 0.5, 'disabled_categories' => []]],
             'flash' => [
                 'success' => fn () => $request->session()->get('success'),
+                'creditWarning' => fn () => $request->session()->get('credit_warning'),
                 'warehouseCreatedId' => fn () => $request->session()->get('warehouse_created_id'),
                 'invitationUrl' => fn () => $request->session()->get('invitationUrl'),
                 'fulfillmentFollowUpProposal' => fn () => $request->session()->get('fulfillment_follow_up_proposal'),

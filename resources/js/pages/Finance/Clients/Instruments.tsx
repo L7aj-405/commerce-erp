@@ -31,7 +31,8 @@ type Props = {
     lifecycle: { state: string; currency_code: string; total: string; count: number }[];
     events: { instrument_id: number; from_state: string | null; to_state: string; event_date: string; note: string | null }[];
     customers: { id: number; display_name: string }[];
-    accounts: { id: number; name: string; currency_code: string }[];
+    accounts: { id: number; name: string; currency_code: string; accepted_methods: string[] | null }[];
+    instrumentMethods: Record<string, string>;
     can: { manage: boolean; export?: boolean };
 };
 
@@ -71,7 +72,7 @@ function LifecycleStrip({ lifecycle, active, query }: { lifecycle: Props['lifecy
 }
 
 /** FC-07 — incoming customer cheques and effects. Receiving or holding one moves no money; only clearance posts the (single) payment. */
-export default function FinanceClientsInstruments({ organization, instruments, filters, lifecycle, events, customers, accounts, can }: Props) {
+export default function FinanceClientsInstruments({ organization, instruments, filters, lifecycle, events, customers, accounts, instrumentMethods, can }: Props) {
     const { t } = useI18n();
     const today = useBusinessToday();
     const section = useSection(SECTIONS, 'portfolio');
@@ -81,6 +82,7 @@ export default function FinanceClientsInstruments({ organization, instruments, f
     const [form, setForm] = useState({ customer_id: '', type: 'cheque', instrument_number: '', issuing_bank: '', customer_reference: '', amount: '', received_date: today, expected_collection_date: '', maturity_date: '', financial_account_id: '', notes: '' });
     const [busy, setBusy] = useState(false);
     const [showForm, setShowForm] = useState(false);
+    const compatibleAccounts = accounts.filter((a) => (a.accepted_methods ?? []).includes(instrumentMethods[form.type] ?? ''));
     // Server-side: the register, its totals, its pagination and its export all use the same filtered dataset.
     const rows = instruments.data;
     const exportQuery = new URLSearchParams({ section, ...(filters.search ? { search: filters.search } : {}), ...(filters.from ? { from: filters.from } : {}), ...(filters.to ? { to: filters.to } : {}) }).toString();
@@ -121,17 +123,18 @@ export default function FinanceClientsInstruments({ organization, instruments, f
                     <h3 className="mb-3 text-base font-semibold text-ink">{t('fc4.inst.new')}</h3>
                     <div className="grid gap-3 md:grid-cols-4">
                         <SelectField label={t('common.customer')} value={form.customer_id} onChange={(e) => setForm({ ...form, customer_id: e.target.value })} error={errors.customer_id} required><option value="">—</option>{customers.map((c) => <option key={c.id} value={c.id}>{c.display_name}</option>)}</SelectField>
-                        <SelectField label={t('fc2.col.type')} value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}><option value="cheque">{t('fc2.inst.cheque')}</option><option value="effet">{t('fc2.inst.effet')}</option></SelectField>
+                        <SelectField label={t('fc2.col.type')} value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value, financial_account_id: '' })}><option value="cheque">{t('fc2.inst.cheque')}</option><option value="effet">{t('fc2.inst.effet')}</option></SelectField>
                         <TextField label={t('fc4.inst.number')} value={form.instrument_number} onChange={(e) => setForm({ ...form, instrument_number: e.target.value })} error={errors.instrument_number} required />
                         <TextField label={t('fc4.inst.bank')} value={form.issuing_bank} onChange={(e) => setForm({ ...form, issuing_bank: e.target.value })} />
                         <TextField label={t('common.amount')} inputMode="decimal" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} error={errors.amount} required />
                         <TextField type="date" label={t('fc4.inst.received')} value={form.received_date} onChange={(e) => setForm({ ...form, received_date: e.target.value })} error={errors.received_date} required />
                         <TextField type="date" label={t('fc3.inst.expected')} value={form.expected_collection_date} onChange={(e) => setForm({ ...form, expected_collection_date: e.target.value })} />
                         <TextField type="date" label={t('fc4.inst.maturity')} value={form.maturity_date} onChange={(e) => setForm({ ...form, maturity_date: e.target.value })} />
-                        <SelectField label={t('fc2.settle.account')} value={form.financial_account_id} onChange={(e) => setForm({ ...form, financial_account_id: e.target.value })} error={errors.financial_account_id} required><option value="">—</option>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.currency_code})</option>)}</SelectField>
+                        <SelectField label={t('fc2.settle.account')} value={form.financial_account_id} onChange={(e) => setForm({ ...form, financial_account_id: e.target.value })} error={errors.financial_account_id ? localizeFlash(t, errors.financial_account_id) : undefined} required><option value="">—</option>{compatibleAccounts.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.currency_code})</option>)}</SelectField>
                         <TextField label={t('fc4.inst.customerRef')} value={form.customer_reference} onChange={(e) => setForm({ ...form, customer_reference: e.target.value })} />
                         <TextAreaField label={t('fc2.settle.notes')} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} rows={1} className="md:col-span-2" />
                     </div>
+                    {compatibleAccounts.length === 0 && <Alert tone="warning" className="mt-3">{t(form.type === 'effet' ? 'uat3.inst.noAccountEffet' : 'uat3.inst.noAccountCheque')}</Alert>}
                     <div className="mt-3 flex gap-2"><Button type="submit" loading={busy}>{t('fc4.inst.submit')}</Button><Button type="button" variant="secondary" onClick={() => setShowForm(false)}>{t('common.cancel')}</Button></div>
                 </form>
             )}

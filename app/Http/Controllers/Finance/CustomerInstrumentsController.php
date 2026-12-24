@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Finance;
 use App\Actions\Finance\Customers\ManageCustomerInstrumentAction;
 use App\Http\Controllers\Controller;
 use App\Models\Customer;
+use App\Models\FinancialAccount;
 use App\Services\ActiveTenantContext;
 use App\Services\AuditLogger;
 use App\Services\Finance\Export\TabularExport;
@@ -46,7 +47,9 @@ class CustomerInstrumentsController extends Controller
             'organization' => $organization->only(['id', 'name']), 'instruments' => $page, 'filters' => array_filter($filters), 'totals' => $totals, 'lifecycle' => $lifecycle,
             'events' => DB::table('customer_instrument_events')->where('organization_id', $organization->getKey())->whereIn('instrument_id', $page->pluck('id'))->orderBy('id')->get(['instrument_id', 'from_state', 'to_state', 'event_date', 'note']),
             'customers' => $canManage ? Customer::query()->where('organization_id', $organization->getKey())->orderBy('display_name')->limit(1000)->get(['id', 'display_name']) : [],
-            'accounts' => $canManage ? DB::table('financial_accounts')->where('organization_id', $organization->getKey())->where('status', 'active')->orderBy('name')->get(['id', 'name', 'currency_code']) : [],
+            'accounts' => $canManage ? FinancialAccount::query()->where('organization_id', $organization->getKey())->where('status', 'active')->orderBy('name')->get(['id', 'name', 'currency_code', 'accepted_methods']) : [],
+            // The server's own compatibility rule, so the form only offers accounts that clearance will accept.
+            'instrumentMethods' => ['cheque' => ManageCustomerInstrumentAction::settlementMethod('cheque')->value, 'effet' => ManageCustomerInstrumentAction::settlementMethod('effet')->value],
             'can' => ['manage' => $canManage, 'export' => $request->user()->hasPermission($organization, 'finance.export')],
             'group' => $filters['group'],
         ]);
