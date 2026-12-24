@@ -106,6 +106,17 @@ export type ReviewData = {
     print: boolean;
 };
 
+/** UAT-FIX-03: the credit decision the checkout will take (CustomerCreditGuard::preview), shown before confirming. */
+export type CreditPreview = {
+    status: 'none' | 'warn' | 'block';
+    reason: 'limit_exceeded' | 'customer_blocked' | 'currency_not_comparable' | null;
+    message: string | null;
+    projected_increase: string;
+    exposure_after: string | null;
+    credit_limit: string | null;
+    currency: string;
+};
+
 export const blankCustomerForm = (): CustomerForm => ({
     display_name: '',
     company_name: '',

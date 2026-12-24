@@ -483,6 +483,8 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::delete('/drafts/{order}', [PosController::class, 'destroyDraft'])->name('drafts.destroy');
         Route::post('/drafts/{order}/abandon', [PosController::class, 'abandonDraft'])->name('drafts.abandon');
         Route::post('/sales', [PosController::class, 'complete'])->name('sales.store');
+        // UAT-FIX-03: read-only credit decision shown in the review step before the irreversible checkout.
+        Route::post('/drafts/{order}/credit-preview', [PosController::class, 'creditPreview'])->middleware('throttle:60,1')->name('drafts.credit-preview');
         // F2 — supplier sourcing of cart shortages ("Articles à sourcer") and
         // hand-over of a fully sourced cart as a Sales Order Draft.
         Route::get('/drafts/{order}/lines/{line}/supplier-options', [PosController::class, 'supplierOptions'])->name('drafts.sourcing.supplier-options');
