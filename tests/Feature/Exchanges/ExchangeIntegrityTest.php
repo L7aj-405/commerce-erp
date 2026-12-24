@@ -276,7 +276,9 @@ class ExchangeIntegrityTest extends PosTestCase
         $this->assertSame('-456.7850', $exchange->difference_amount);
         $payment = Payment::query()->whereHas('allocations', fn ($q) => $q->where('sales_order_id', $order->id))->sole();
         $requirement = app(ExchangeSettlement::class)->requirement($exchange);
-        $this->assertSame(['refund', '456.7800', '0.0050'], [$requirement['direction'], $requirement['amount'], $requirement['rounding_difference']]);
+        $this->assertSame([
+            'direction' => 'refund', 'amount' => '456.7800', 'balance_due' => '0.0000', 'owed_back' => '456.7850', 'rounding_difference' => '0.0050',
+        ], $requirement, 'executable refund + explicit residue = exact amount owed back');
 
         $action = app(SettleCustomerExchangeRefundAction::class);
         foreach (['456.7900' => 'above the executable target', '10.0050' => 'not executable in MAD'] as $amount => $why) {
