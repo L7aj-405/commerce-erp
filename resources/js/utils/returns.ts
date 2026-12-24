@@ -22,3 +22,30 @@ export function hasReturnSelection(
         (row) => Number(row.quantity) > 0 && Number(lines.find((line) => line.id === row.sales_order_line_id)?.returnable ?? 0) > 0,
     );
 }
+
+export type InspectionProblem = 'empty' | 'invalid' | 'exceeds' | null;
+
+/**
+ * UAT-FIX-03 FIX-09: the inspection decision as typed (comma or dot decimals, at most 4). Compared in ten-thousandths so
+ * 0.1 + 0.2 never "exceeds" 0.3. A screen guard only: ReturnConditionStock enforces the same bounds.
+ */
+export function parseInspection(held: string, release: string, writeOff: string) {
+    const units = (value: string): number | null => {
+        const text = value.trim().replace(',', '.');
+        if (text === '') return 0;
+        return /^(\d+(\.\d{0,4})?|\.\d{1,4})$/.test(text) ? Math.round(Number(text) * 10000) : null;
+    };
+    const available = Math.round(Number(held) * 10000);
+    const released = units(release);
+    const lost = units(writeOff);
+    const decided = (released ?? 0) + (lost ?? 0);
+    const problem: InspectionProblem =
+        released === null || lost === null ? 'invalid' : decided > available ? 'exceeds' : decided <= 0 ? 'empty' : null;
+
+    return {
+        release: String((released ?? 0) / 10000),
+        writeOff: String((lost ?? 0) / 10000),
+        remaining: String(Math.max(0, available - decided) / 10000),
+        problem,
+    };
+}

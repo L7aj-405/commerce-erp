@@ -17,6 +17,7 @@ use App\Models\PaymentAllocation;
 use App\Models\SalesOrder;
 use App\Policies\CustomerReturnPolicy;
 use App\Services\ActiveTenantContext;
+use App\Services\Finance\ReturnRefundBoundary;
 use App\Services\ReturnPolicyService;
 use App\Services\Returns\ReturnableQuantities;
 use App\Services\Returns\ReturnConditionStock;
@@ -25,6 +26,7 @@ use App\Services\Returns\ReturnInvoiceAttribution;
 use App\Services\SalesOrderPaymentCalculator;
 use App\Support\Decimal;
 use App\Support\InventoryQuantity;
+use App\Support\Money;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -154,11 +156,14 @@ class CustomerReturnController extends Controller
         $this->authorize('view', $customerReturn);
         $customerReturn->load(['salesOrder:id,organization_id,store_id,order_number,customer_name,total_incl_tax,currency_code,status', 'warehouse:id,name,code', 'lines.warehouse:id,name,code', 'creditNotes.invoice:id,invoice_number,version,total_incl_tax', 'refunds.payment:id,payment_number', 'createdBy:id,name', 'receivedBy:id,name']);
         $refunded = $customerReturn->refunds->where('status', 'posted')->reduce(fn ($sum, $refund) => Decimal::add($sum, $refund->amount), '0.0000');
-        $remainingRefund = Decimal::subtract($customerReturn->total_incl_tax, $refunded);
-        // A cancelled return owes nothing: no credit note was issued and no refund is possible, so the historical
-        // total stays on the return itself but no actionable balance is presented.
-        if (Decimal::compare($remainingRefund, '0.0000') < 0 || $customerReturn->status === 'cancelled') {
-            $remainingRefund = '0.0000';
+        $currency = (string) $customerReturn->salesOrder->currency_code;
+        $rawRemaining = Decimal::subtract($customerReturn->total_incl_tax, $refunded);
+        // UAT-FIX-03 FIX-02: what is left on the return at the currency precision (ReturnRefundBoundary, the rule the
+        // refund action applies). A cancelled return owes nothing: no credit note was issued and no refund is possible, so
+        // the historical total stays on the return itself but no actionable balance is presented.
+        $remainingRefund = $customerReturn->status === 'cancelled' ? '0.0000' : ReturnRefundBoundary::returnCap((string) $customerReturn->total_incl_tax, $refunded, $currency);
+        if (Decimal::compare($rawRemaining, '0.0000') < 0 || $customerReturn->status === 'cancelled') {
+            $rawRemaining = '0.0000';
         }
         $credited = $customerReturn->creditNotes->where('status', 'issued')->reduce(fn (string $sum, $note) => Decimal::add($sum, $note->total_incl_tax), '0.0000');
         $refundsByPayment = $customerReturn->salesOrder->paymentRefunds()
@@ -170,7 +175,9 @@ class CustomerReturnController extends Controller
             ->pluck('refunded_amount', 'payment_id');
         // What can actually be paid back now (RefundCustomerReturnAction enforces the same bound under lock).
         $calculator = app(SalesOrderPaymentCalculator::class);
-        $owed = $calculator->owedBackAmount($customerReturn->salesOrder);
+        $boundary = app(ReturnRefundBoundary::class);
+        $owed = $boundary->owedCap($customerReturn->salesOrder);
+        $rawOwed = $calculator->owedBackAmount($customerReturn->salesOrder);
         $awaiting = $customerReturn->status === 'received'
             && app(ProcessCustomerReturnFinancialsAction::class)->awaitsCreditNote($customerReturn->salesOrder, $customerReturn);
         $creditIssued = $customerReturn->creditNotes->contains(fn ($note) => $note->status === 'issued');
@@ -180,8 +187,13 @@ class CustomerReturnController extends Controller
         $obligation = $customerReturn->status !== 'received' ? '0.0000'
             : (Decimal::compare($owed, $remainingRefund) < 0 ? $owed : $remainingRefund);
         $eligibleRefund = $awaiting ? '0.0000' : $obligation;
+        // Returned value that lowered the customer's balance instead of being paid back (raw figures, rounded once): a
+        // currency rounding difference is never presented as a debt reduction.
         $debtReduction = $customerReturn->status !== 'received' ? '0.0000'
-            : Decimal::subtract($remainingRefund, $obligation);
+            : ReturnRefundBoundary::returnCap($rawRemaining, Decimal::compare($rawOwed, $rawRemaining) < 0 ? $rawOwed : $rawRemaining, $currency);
+        // Sub-unit difference that cannot be paid out without creating customer debt, stated explicitly (never posted).
+        $roundingDifference = $customerReturn->status === 'received' ? $boundary->roundingDifference($customerReturn->salesOrder) : '0.0000';
+        $roundingDifference = Money::isZero($roundingDifference, $currency) ? '0.0000' : $roundingDifference;
         $retention = $calculator->retention($customerReturn->salesOrder);
         $orderOutstanding = Decimal::subtract($retention['commercial_total'], $retention['paid']);
         $orderOutstanding = $customerReturn->salesOrder->status === SalesOrderStatus::Cancelled || Decimal::compare($orderOutstanding, '0') < 0 ? '0.0000' : $orderOutstanding;
@@ -194,9 +206,9 @@ class CustomerReturnController extends Controller
             ->with('payment:id,organization_id,store_id,payment_number,method,amount,financial_account_id', 'payment.financialAccount:id,name,code,type')
             ->orderBy(PaymentAllocation::environmentTable().'.id')
             ->get()
-            ->map(function ($allocation) use ($refundsByPayment, $eligibleRefund) {
+            ->map(function ($allocation) use ($refundsByPayment, $eligibleRefund, $currency) {
                 $payment = $allocation->payment;
-                $refundable = Decimal::subtract($allocation->amount, $refundsByPayment[$payment->id] ?? '0.0000');
+                $refundable = ReturnRefundBoundary::paymentCap((string) $allocation->amount, (string) ($refundsByPayment[$payment->id] ?? '0.0000'), $currency);
 
                 return [...$payment->only(['id', 'payment_number', 'method', 'amount']),
                     'allocated_amount' => $allocation->amount,
@@ -230,7 +242,7 @@ class CustomerReturnController extends Controller
             // `remaining` = refund obligation still to pay (never the raw returned value); `debt_reduction` = returned value that
             // lowered the balance instead; `order_outstanding` = what the customer still owes on the order.
             'refundSummary' => $visible ? ['refunded' => $refunded, 'remaining' => $obligation, 'eligible' => $eligibleRefund,
-                'debt_reduction' => $debtReduction, 'order_outstanding' => $orderOutstanding] : null,
+                'debt_reduction' => $debtReduction, 'order_outstanding' => $orderOutstanding, 'rounding_difference' => $roundingDifference] : null,
             'payments' => $visible ? $payments : [],
             // CP-06: units held in quarantine / damaged stock per line, and who may inspect them.
             'conditions' => $customerReturn->lines->mapWithKeys(fn ($line) => [$line->id => [
