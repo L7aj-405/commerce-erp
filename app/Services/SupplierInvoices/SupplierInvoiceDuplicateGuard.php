@@ -49,10 +49,10 @@ final class SupplierInvoiceDuplicateGuard
      * @param  list<array<string, mixed>>  $candidates
      * @return list<array{code: string, message: string, invoice_id: mixed}>
      */
-    public function warnings(string $number, CarbonInterface|string $invoiceDate, string $totalTtc, array $candidates, int $windowDays): array
+    public function warnings(string $number, CarbonInterface|string $invoiceDate, string $totalTtc, array $candidates, int $windowDays, ?string $currencyCode = null): array
     {
         return [
-            ...$this->sameTotalDifferentNumber($number, $invoiceDate, $totalTtc, $candidates, $windowDays),
+            ...$this->sameTotalDifferentNumber($number, $invoiceDate, $totalTtc, $candidates, $windowDays, $currencyCode),
             ...$this->sameNumberOtherYear($number, $invoiceDate, $candidates),
             ...$this->sameDigitsIgnoringLeadingZeros($number, $invoiceDate, $candidates),
         ];
@@ -64,13 +64,15 @@ final class SupplierInvoiceDuplicateGuard
      * @param  list<array<string, mixed>>  $candidates
      * @return list<array{code: string, message: string, invoice_id: mixed}>
      */
-    public function sameTotalDifferentNumber(string $number, CarbonInterface|string $invoiceDate, string $totalTtc, array $candidates, int $windowDays): array
+    public function sameTotalDifferentNumber(string $number, CarbonInterface|string $invoiceDate, string $totalTtc, array $candidates, int $windowDays, ?string $currencyCode = null): array
     {
         $normalized = $this->normalize($number);
         $date = $this->date($invoiceDate);
         $out = [];
         foreach ($candidates as $candidate) {
-            if ($this->normalize((string) $candidate['invoice_number']) === $normalized
+            // PUR-02 A-06: the same amount in another currency is not the same bill.
+            if (($currencyCode !== null && isset($candidate['currency_code']) && strtoupper((string) $candidate['currency_code']) !== strtoupper($currencyCode))
+                || $this->normalize((string) $candidate['invoice_number']) === $normalized
                 || Decimal::compare($candidate['total_ttc'], $totalTtc) !== 0
                 || $this->daysApart($date, $this->date($candidate['invoice_date'])) > $windowDays) {
                 continue;

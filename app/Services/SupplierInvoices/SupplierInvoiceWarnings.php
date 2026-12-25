@@ -25,7 +25,7 @@ final class SupplierInvoiceWarnings
      * @param  list<string>  $dueDates  Y-m-d due dates of the installments (may be empty)
      * @return list<array{code: string, message: string}>
      */
-    public function forValues(Organization $organization, int $supplierId, string $number, CarbonInterface|string $invoiceDate, string $totalTtc, array $dueDates = [], ?int $excludeInvoiceId = null): array
+    public function forValues(Organization $organization, int $supplierId, string $number, CarbonInterface|string $invoiceDate, string $totalTtc, array $dueDates = [], ?int $excludeInvoiceId = null, ?string $currencyCode = null): array
     {
         $candidates = SupplierInvoice::query()
             ->where('organization_id', $organization->getKey())
@@ -34,17 +34,18 @@ final class SupplierInvoiceWarnings
             ->when($excludeInvoiceId, fn ($query, $id) => $query->where('id', '!=', $id))
             ->orderByDesc('invoice_date')->orderByDesc('id')
             ->limit(self::CANDIDATE_LIMIT)
-            ->get(['id', 'invoice_number', 'invoice_date', 'total_ttc'])
+            ->get(['id', 'invoice_number', 'invoice_date', 'total_ttc', 'currency_code'])
             ->map(fn (SupplierInvoice $row) => [
                 'id' => $row->id,
                 'invoice_number' => $row->invoice_number,
                 'invoice_date' => $row->invoice_date->toDateString(),
                 'total_ttc' => (string) $row->total_ttc,
+                'currency_code' => $row->currency_code,
             ])->all();
 
         $warnings = array_map(
             fn (array $warning) => ['code' => $warning['code'], 'message' => $warning['message']],
-            $this->duplicates->warnings($number, $invoiceDate, $totalTtc, $candidates, $this->settings->duplicateWindowDays()),
+            $this->duplicates->warnings($number, $invoiceDate, $totalTtc, $candidates, $this->settings->duplicateWindowDays(), $currencyCode),
         );
 
         $limit = $this->settings->paymentTermWarningDays();
@@ -72,6 +73,7 @@ final class SupplierInvoiceWarnings
             (string) $invoice->total_ttc,
             $invoice->installments->map(fn ($installment) => $installment->due_date->toDateString())->all(),
             (int) $invoice->getKey(),
+            $invoice->currency_code,
         );
     }
 }
