@@ -1924,6 +1924,7 @@ export default function MonthlySituation(props: Props) {
                         <Field
                             label={t("finance.monthEnd.paymentDate")}
                             type="date"
+                            max={businessToday}
                             value={paymentForm.data.payment_date}
                             onChange={(v) =>
                                 paymentForm.setData("payment_date", v)
@@ -1943,7 +1944,9 @@ export default function MonthlySituation(props: Props) {
                                 ? t(`payment.amount.error.${paymentSummary.problem}`)
                                 : undefined) ||
                             paymentForm.errors.amount ||
-                            paymentForm.errors.allocations
+                            paymentForm.errors.allocations ||
+                            paymentForm.errors.supplier_id ||
+                            paymentForm.errors.store_id
                         }
                     />
                     {paymentSummary && paying && (

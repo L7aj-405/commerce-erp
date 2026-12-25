@@ -16,9 +16,11 @@ use App\Services\Finance\FinanceClosedPeriodGuard;
 use App\Services\Finance\FinanceInstrumentCommitmentService;
 use App\Services\Finance\FinanceNumberGenerator;
 use App\Services\Finance\FinanceObligationCalculator;
+use App\Support\BusinessTime;
 use App\Support\Decimal;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -51,6 +53,10 @@ class RecordFinanceOutgoingPaymentAction
                     return $existing;
                 }
 
+                // Money cannot have left on a date the organization has not reached yet (its business calendar).
+                if (Carbon::parse($data['payment_date'])->toDateString() > BusinessTime::today($organization)) {
+                    throw ValidationException::withMessages(['payment_date' => 'La date de paiement ne peut pas être dans le futur.']);
+                }
                 $this->periods->assertOpen($organization, Carbon::parse($data['payment_date']), 'payment_date');
                 $account = FinancialAccount::query()->where('organization_id', $organization->getKey())->whereKey($data['financial_account_id'])->lockForUpdate()->first();
                 if (! $account || $account->status->value !== 'active') {
@@ -85,6 +91,14 @@ class RecordFinanceOutgoingPaymentAction
                     throw ValidationException::withMessages(['allocations' => 'Une obligation sélectionnée est invalide pour cette organisation.']);
                 }
 
+                // Decided on the locked rows: the payment can never name another payee or store than its obligations.
+                $supplierId = $this->resolveFromObligations($obligations, 'supplier_id', $data['supplier_id'] ?? null,
+                    'Le fournisseur du paiement ne correspond pas à celui des obligations réglées.',
+                    'Un paiement ne peut pas régler des obligations de fournisseurs différents.');
+                $storeId = $this->resolveFromObligations($obligations, 'store_id', $data['store_id'] ?? null,
+                    'Le magasin du paiement ne correspond pas à celui des obligations réglées.',
+                    'Un paiement ne peut pas régler des obligations de magasins différents.');
+
                 foreach ($allocations as $allocation) {
                     /** @var FinanceObligation $obligation */
                     $obligation = $obligations->get($allocation['obligation_id']);
@@ -105,10 +119,10 @@ class RecordFinanceOutgoingPaymentAction
                 $paymentDate = Carbon::parse($data['payment_date']);
                 $payment = new FinanceOutgoingPayment;
                 $payment->organization_id = $organization->getKey();
-                $payment->store_id = $data['store_id'] ?? null;
+                $payment->store_id = $storeId;
                 $payment->payment_number = $this->numbers->nextOutgoingPayment($organization, (int) $paymentDate->format('Y'));
                 $payment->financial_account_id = $account->getKey();
-                $payment->supplier_id = $data['supplier_id'] ?? null;
+                $payment->supplier_id = $supplierId;
                 $payment->beneficiary_name = ($data['beneficiary_name'] ?? null) ?: null;
                 $payment->payment_method = $data['payment_method'];
                 $payment->amount = $amount;
@@ -174,14 +188,57 @@ class RecordFinanceOutgoingPaymentAction
         }
     }
 
+    /**
+     * The single supplier / store carried by the allocated obligations (those without one do not count). It is
+     * derived when the request names none; a different request value or two distinct values are refused.
+     *
+     * @param  Collection<int, FinanceObligation>  $obligations
+     */
+    private function resolveFromObligations(Collection $obligations, string $column, mixed $requested, string $mismatch, string $mixed): ?int
+    {
+        $found = $obligations->pluck($column)->filter()->map(fn ($id) => (int) $id)->unique()->values();
+        $requested = $requested !== null ? (int) $requested : null;
+        if ($found->count() > 1) {
+            throw ValidationException::withMessages([$column => $mixed]);
+        }
+        if ($found->isEmpty()) {
+            return $requested;
+        }
+        if ($requested !== null && $requested !== $found->first()) {
+            throw ValidationException::withMessages([$column => $mismatch]);
+        }
+
+        return $found->first();
+    }
+
+    /**
+     * A replay that names no supplier / store matches the value derived from the obligations at first posting.
+     */
+    private function replayMatches(FinanceOutgoingPayment $payment, string $column, mixed $requested): bool
+    {
+        $stored = $payment->getAttribute($column) !== null ? (int) $payment->getAttribute($column) : null;
+        if ($requested !== null) {
+            return $stored === (int) $requested;
+        }
+        if ($stored === null) {
+            return true;
+        }
+
+        return FinanceObligation::query()
+            ->where('organization_id', $payment->organization_id)
+            ->whereIn('id', $payment->allocations->pluck('obligation_id'))
+            ->where($column, $stored)
+            ->exists();
+    }
+
     /** @param array<string, mixed> $data */
     private function assertIdempotentMatch(FinanceOutgoingPayment $payment, array $data, string $amount): void
     {
         $requested = collect($data['allocations'])->mapWithKeys(fn (array $row) => [(int) $row['obligation_id'] => Decimal::normalize($row['amount'])])->sortKeys()->all();
         $stored = $payment->allocations->mapWithKeys(fn ($row) => [$row->obligation_id => Decimal::normalize($row->amount)])->sortKeys()->all();
         if ($payment->financial_account_id !== (int) $data['financial_account_id']
-            || $payment->store_id !== (($data['store_id'] ?? null) !== null ? (int) $data['store_id'] : null)
-            || $payment->supplier_id !== (($data['supplier_id'] ?? null) !== null ? (int) $data['supplier_id'] : null)
+            || ! $this->replayMatches($payment, 'store_id', $data['store_id'] ?? null)
+            || ! $this->replayMatches($payment, 'supplier_id', $data['supplier_id'] ?? null)
             || $payment->beneficiary_name !== (($data['beneficiary_name'] ?? null) ?: null)
             || $payment->payment_method->value !== $data['payment_method']
             || $payment->currency_code !== strtoupper($data['currency_code'])
