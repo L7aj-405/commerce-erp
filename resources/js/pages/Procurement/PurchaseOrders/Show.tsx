@@ -1,12 +1,15 @@
 import { Button } from '@/components/ui/Button';
 import DatePicker from '@/components/ui/DatePicker';
+import { Dialog } from '@/components/ui/Dialog';
+import { TextAreaField, TextField } from '@/components/ui/form';
 import SandboxProcurementBadge from '@/components/SandboxProcurementBadge';
 import PageHeader from '@/components/ui/PageHeader';
-import StatusBadge from '@/components/ui/StatusBadge';
+import StatusBadge, { Badge } from '@/components/ui/StatusBadge';
 import { useI18n } from '@/i18n';
 import type { TranslationKey } from '@/i18n/translations';
 import ProcurementLayout from '@/layouts/ProcurementLayout';
-import { formatDate, formatDateTime, formatMoney, formatQuantity } from '@/utils/format';
+import { formatDate, formatDateTime, formatQuantity, formatRoundingDifference } from '@/utils/format';
+import { editablePrice, isValidPriceInput, normalizePriceInput, priceSourceKey } from '@/utils/purchaseOrderPricing';
 import { Head, Link, useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import { newOperationId } from '@/utils/uuid';
@@ -27,7 +30,12 @@ type Line = {
     quantity: string;
     received_quantity: string;
     remaining_quantity: string;
+    closed_quantity: string;
+    close_reason: string | null;
+    closed_at: string | null;
     unit_price: string | null;
+    price_source: 'manual' | 'catalog' | null;
+    price_updated_at: string | null;
     sales_order: { id: number; order_number: string } | null;
     sales_order_line: { id: number; quantity: string } | null;
     requirement: { id: number; number: string; status: string; received_quantity: string } | null;
@@ -50,10 +58,11 @@ type PurchaseOrder = {
     cancelled_at: string | null;
     cancelled_by: string | null;
     cancellation_reason: string | null;
+    closed_short_at: string | null;
     lines: Line[];
 };
 type Warehouse = { id: number; name: string; code: string | null };
-type Props = { purchaseOrder: PurchaseOrder; warehouses: Warehouse[]; today: string; can: { cancel: boolean; receive: boolean } };
+type Props = { purchaseOrder: PurchaseOrder; warehouses: Warehouse[]; today: string; can: { cancel: boolean; receive: boolean; edit_prices: boolean; close_remainder: boolean } };
 
 const fill = (text: string, params: Record<string, string | number>) =>
     Object.entries(params).reduce((out, [key, value]) => out.split(`{${key}}`).join(String(value)), text);
@@ -101,6 +110,11 @@ export default function PurchaseOrderShow({ purchaseOrder: po, warehouses, today
                         {po.notes}
                     </p>
                 )}
+                {po.closed_short_at && (
+                    <p className="mt-4 rounded-field bg-warning-soft px-3 py-2 text-sm text-warning">
+                        {fill(t('purchaseOrders.closedShortOn'), { date: formatDateTime(po.closed_short_at) })}
+                    </p>
+                )}
                 {po.status === 'cancelled' && (
                     <p className="mt-4 rounded-field bg-danger-soft px-3 py-2 text-sm text-danger">
                         {t('purchaseOrders.cancelledOn')} {po.cancelled_at ? formatDateTime(po.cancelled_at) : '—'}
@@ -114,7 +128,7 @@ export default function PurchaseOrderShow({ purchaseOrder: po, warehouses, today
                 <h2 className="border-b border-line px-5 py-3 text-sm font-semibold text-ink">{t('purchaseOrders.lines')}</h2>
                 <ul className="divide-y divide-line">
                     {po.lines.map((line) => (
-                        <PurchaseOrderLineItem key={line.id} po={po} line={line} warehouses={warehouses} today={today} canReceive={can.receive} />
+                        <PurchaseOrderLineItem key={line.id} po={po} line={line} warehouses={warehouses} today={today} canReceive={can.receive} canEditPrices={can.edit_prices} canClose={can.close_remainder} />
                     ))}
                 </ul>
                 <p className="border-t border-line px-5 py-3 text-xs text-ink-faint">{t('purchaseOrders.receiveHint')}</p>
@@ -163,10 +177,24 @@ export default function PurchaseOrderShow({ purchaseOrder: po, warehouses, today
     );
 }
 
-function PurchaseOrderLineItem({ po, line, warehouses, today, canReceive }: { po: PurchaseOrder; line: Line; warehouses: Warehouse[]; today: string; canReceive: boolean }) {
+type LineItemProps = {
+    po: PurchaseOrder;
+    line: Line;
+    warehouses: Warehouse[];
+    today: string;
+    canReceive: boolean;
+    canEditPrices: boolean;
+    canClose: boolean;
+};
+
+function PurchaseOrderLineItem({ po, line, warehouses, today, canReceive, canEditPrices, canClose }: LineItemProps) {
     const { t } = useI18n();
     const [receiving, setReceiving] = useState(false);
+    const [editingPrice, setEditingPrice] = useState(false);
+    const [closing, setClosing] = useState(false);
     const open = Number(line.remaining_quantity) > 0;
+    const closed = Number(line.closed_quantity) > 0;
+    const sourceKey = priceSourceKey(line.unit_price, line.price_source);
 
     return (
         <li className="px-5 py-4 text-sm">
@@ -210,13 +238,38 @@ function PurchaseOrderLineItem({ po, line, warehouses, today, canReceive }: { po
                             })}
                         </p>
                     )}
-                    {line.unit_price !== null && (
-                        <p className="mt-0.5 text-xs text-ink-muted">
-                            {t('purchaseOrders.unitPrice')} {formatMoney(line.unit_price, po.currency_code)}
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+                        <span>
+                            {t('purchaseOrders.unitPrice')}{' '}
+                            <bdi className="font-medium tabular-nums text-ink">{line.unit_price === null ? '—' : formatRoundingDifference(line.unit_price, po.currency_code)}</bdi>
+                        </span>
+                        {sourceKey && (
+                            <Badge size="sm" variant={line.unit_price === null ? 'warning' : line.price_source === 'catalog' ? 'info' : 'neutral'}>
+                                {t(sourceKey)}
+                            </Badge>
+                        )}
+                        {canEditPrices && (
+                            <button
+                                type="button"
+                                onClick={() => setEditingPrice(true)}
+                                aria-label={fill(t('purchaseOrders.editPriceFor'), { article: line.article })}
+                                className="cursor-pointer rounded-field font-medium text-primary underline"
+                            >
+                                {t('purchaseOrders.editPrice')}
+                            </button>
+                        )}
+                    </div>
+                    {closed && (
+                        <p className="mt-1 text-xs text-ink-muted">
+                            {fill(t('purchaseOrders.closedDetail'), {
+                                quantity: formatQuantity(line.closed_quantity),
+                                date: line.closed_at ? formatDate(line.closed_at) : '—',
+                                reason: line.close_reason ?? '—',
+                            })}
                         </p>
                     )}
                 </div>
-                <dl className="grid grid-cols-3 gap-3 text-end tabular-nums">
+                <dl className={`grid gap-3 text-end tabular-nums ${closed ? 'grid-cols-4' : 'grid-cols-3'}`}>
                     <div>
                         <dt className="text-xs text-ink-faint">{t('purchaseOrders.ordered')}</dt>
                         <dd className="font-semibold text-ink">{formatQuantity(line.quantity)}</dd>
@@ -225,6 +278,12 @@ function PurchaseOrderLineItem({ po, line, warehouses, today, canReceive }: { po
                         <dt className="text-xs text-ink-faint">{t('purchaseOrders.received')}</dt>
                         <dd className="font-semibold text-ink">{formatQuantity(line.received_quantity)}</dd>
                     </div>
+                    {closed && (
+                        <div>
+                            <dt className="text-xs text-ink-faint">{t('purchaseOrders.closed')}</dt>
+                            <dd className="font-semibold text-ink-muted">{formatQuantity(line.closed_quantity)}</dd>
+                        </div>
+                    )}
                     <div>
                         <dt className="text-xs text-ink-faint">{t('purchaseOrders.remaining')}</dt>
                         <dd className={`font-semibold ${open ? 'text-warning' : 'text-success'}`}>{formatQuantity(line.remaining_quantity)}</dd>
@@ -259,7 +318,124 @@ function PurchaseOrderLineItem({ po, line, warehouses, today, canReceive }: { po
                     )}
                 </div>
             )}
+
+            {canClose && open && (
+                <div className="mt-3">
+                    <Button type="button" size="sm" variant="secondary" onClick={() => setClosing(true)}>
+                        {t('purchaseOrders.closeRemainder')}
+                    </Button>
+                </div>
+            )}
+
+            {editingPrice && <PriceDialog po={po} line={line} onClose={() => setEditingPrice(false)} />}
+            {closing && <CloseRemainderDialog po={po} line={line} onClose={() => setClosing(false)} />}
         </li>
+    );
+}
+
+function PriceDialog({ po, line, onClose }: { po: PurchaseOrder; line: Line; onClose: () => void }) {
+    const { t } = useI18n();
+    // The price shown when the dialog opened: a change made meanwhile is refused as stale.
+    const form = useForm({ unit_price: editablePrice(line.unit_price), expected_unit_price: line.unit_price });
+    const formId = `po-line-price-${line.id}`;
+
+    return (
+        <Dialog
+            open
+            onClose={onClose}
+            size="sm"
+            title={t('purchaseOrders.priceDialogTitle')}
+            description={line.article || undefined}
+            dismissible={!form.processing}
+            footer={
+                <div className="flex justify-end gap-2">
+                    <Button type="button" variant="secondary" onClick={onClose} disabled={form.processing}>
+                        {t('common.cancel')}
+                    </Button>
+                    <Button type="submit" form={formId} disabled={!isValidPriceInput(form.data.unit_price)} loading={form.processing}>
+                        {t('purchaseOrders.savePrice')}
+                    </Button>
+                </div>
+            }
+        >
+            <form
+                id={formId}
+                className="px-4 py-4 sm:px-6"
+                onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!isValidPriceInput(form.data.unit_price)) return;
+                    form.transform((data) => ({ ...data, unit_price: normalizePriceInput(data.unit_price) }));
+                    form.patch(`/procurement/purchase-orders/${po.id}/lines/${line.id}/price`, { preserveScroll: true, onSuccess: onClose });
+                }}
+            >
+                <TextField
+                    label={`${t('purchaseOrders.unitPrice')} (${po.currency_code})`}
+                    hint={t('purchaseOrders.priceHint')}
+                    inputMode="decimal"
+                    autoFocus
+                    required
+                    value={form.data.unit_price}
+                    onChange={(e) => form.setData('unit_price', e.target.value)}
+                    error={Object.values(form.errors)[0]}
+                />
+            </form>
+        </Dialog>
+    );
+}
+
+function CloseRemainderDialog({ po, line, onClose }: { po: PurchaseOrder; line: Line; onClose: () => void }) {
+    const { t } = useI18n();
+    const form = useForm({ reason: '' });
+    const errors = form.errors as Record<string, string>;
+    const formId = `po-line-close-${line.id}`;
+    const ready = form.data.reason.trim().length >= 3;
+
+    return (
+        <Dialog
+            open
+            onClose={onClose}
+            size="md"
+            title={t('purchaseOrders.closeRemainder')}
+            description={line.article || undefined}
+            dismissible={!form.processing}
+            footer={
+                <div className="flex justify-end gap-2">
+                    <Button type="button" variant="secondary" onClick={onClose} disabled={form.processing}>
+                        {t('common.cancel')}
+                    </Button>
+                    <Button type="submit" form={formId} variant="danger-solid" disabled={!ready} loading={form.processing}>
+                        {t('purchaseOrders.confirmClose')}
+                    </Button>
+                </div>
+            }
+        >
+            <form
+                id={formId}
+                className="space-y-3 px-4 py-4 sm:px-6"
+                onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!ready) return;
+                    form.post(`/procurement/purchase-orders/${po.id}/lines/${line.id}/close`, { preserveScroll: true, onSuccess: onClose });
+                }}
+            >
+                <p className="text-sm leading-6 text-ink-muted">{fill(t('purchaseOrders.closeHint'), { quantity: formatQuantity(line.remaining_quantity) })}</p>
+                <TextAreaField
+                    label={t('purchaseOrders.closeReason')}
+                    required
+                    minLength={3}
+                    maxLength={500}
+                    autoFocus
+                    value={form.data.reason}
+                    onChange={(e) => form.setData('reason', e.target.value)}
+                    error={errors.reason}
+                />
+                {errors.line && (
+                    <p role="alert" className="text-sm text-danger">
+                        {errors.line}
+                    </p>
+                )}
+            </form>
+        </Dialog>
     );
 }
 
