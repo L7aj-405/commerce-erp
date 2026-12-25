@@ -10,6 +10,7 @@ use App\Models\Supplier;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Finance\FinanceClosedPeriodGuard;
+use App\Services\Finance\FinanceInstrumentCommitmentService;
 use App\Services\Finance\FinanceNumberGenerator;
 use App\Services\Finance\FinanceObligationCalculator;
 use App\Support\Decimal;
@@ -24,6 +25,7 @@ class ManageFinanceObligationAction
         private readonly FinanceObligationCalculator $calculator,
         private readonly AuditLogger $audit,
         private readonly FinanceClosedPeriodGuard $periods,
+        private readonly FinanceInstrumentCommitmentService $commitments,
     ) {}
 
     /** @param array<string, mixed> $data */
@@ -56,6 +58,7 @@ class ManageFinanceObligationAction
         return DB::transaction(function () use ($actor, $obligation, $data) {
             $obligation = FinanceObligation::query()->where('organization_id', $obligation->organization_id)->whereKey($obligation->getKey())->lockForUpdate()->firstOrFail();
             $this->assertNotInvoiceLinked($obligation);
+            $this->assertNotPlanLinked($obligation);
             if ($obligation->cancelled_at) {
                 throw ValidationException::withMessages(['obligation' => 'Une obligation annulée ne peut plus être modifiée.']);
             }
@@ -67,6 +70,11 @@ class ManageFinanceObligationAction
             $paid = $this->calculator->paid($obligation, true);
             if (Decimal::compare($amount, $paid) < 0) {
                 throw ValidationException::withMessages(['planned_amount' => 'Le montant prévu ne peut pas être inférieur au montant déjà payé.']);
+            }
+            // Issued or presented cheques/traites already engage part of the amount (finance level 13: obligation first).
+            $engaged = Decimal::add($paid, $this->commitments->committed($obligation, null, true));
+            if (Decimal::compare($amount, $engaged) < 0) {
+                throw ValidationException::withMessages(['planned_amount' => 'Le montant prévu ne peut pas être inférieur au montant payé et engagé par les instruments en cours.']);
             }
             if (Decimal::compare($paid, '0.0000') > 0) {
                 $this->assertPaidStructureUnchanged($obligation, $data);
@@ -91,12 +99,16 @@ class ManageFinanceObligationAction
         return DB::transaction(function () use ($actor, $obligation, $reason) {
             $obligation = FinanceObligation::query()->where('organization_id', $obligation->organization_id)->whereKey($obligation->getKey())->lockForUpdate()->firstOrFail();
             $this->assertNotInvoiceLinked($obligation);
+            $this->assertNotPlanLinked($obligation);
             if ($obligation->cancelled_at) {
                 throw ValidationException::withMessages(['obligation' => 'Cette obligation est déjà annulée.']);
             }
             $this->periods->assertOpen($obligation->organization_id, $obligation->due_date, 'obligation');
             if (Decimal::compare($this->calculator->paid($obligation, true), '0.0000') > 0) {
                 throw ValidationException::withMessages(['obligation' => 'Inversez d’abord les paiements comptabilisés avant d’annuler cette obligation.']);
+            }
+            if (Decimal::compare($this->commitments->committed($obligation, null, true), '0.0000') > 0) {
+                throw ValidationException::withMessages(['obligation' => 'Annulez d’abord les chèques ou traites émis avant d’annuler cette obligation.']);
             }
 
             $obligation->cancelled_at = now();
@@ -116,6 +128,13 @@ class ManageFinanceObligationAction
     {
         if ($obligation->supplier_invoice_installment_id !== null) {
             throw ValidationException::withMessages(['obligation' => 'Cette obligation provient d’une facture fournisseur : modifiez ou annulez la facture.']);
+        }
+    }
+
+    private function assertNotPlanLinked(FinanceObligation $obligation): void
+    {
+        if ($obligation->supplier_installment_plan_id !== null) {
+            throw ValidationException::withMessages(['obligation' => 'Cette obligation fait partie d’un échéancier fournisseur : modifiez l’échéancier.']);
         }
     }
 

@@ -59,7 +59,7 @@ class ManageFinanceSupplierInstallmentPlanAction
                 ->where('a.organization_id', $plan->organization_id)->whereIn('a.obligation_id', $obligations->pluck('id'))->where('p.status', 'posted')->exists();
             $hasInstruments = DB::table('finance_payment_instruments')->where('organization_id', $plan->organization_id)->whereIn('obligation_id', $obligations->pluck('id'))->exists();
             if ($hasPaid || $hasInstruments) {
-                throw ValidationException::withMessages(['installments' => 'Un échéancier engagé ne peut plus être restructuré. Modifiez chaque obligation future selon les règles Finance ou annulez d’abord les instruments.']);
+                throw ValidationException::withMessages(['installments' => 'Un échéancier avec un paiement ou un instrument enregistré ne peut plus être restructuré.']);
             }
             // Every month an installment leaves (current obligations) or lands in (new rows) must be open.
             $this->periods->assertOpen($plan->organization_id, [
