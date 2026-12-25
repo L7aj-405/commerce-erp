@@ -18,6 +18,9 @@ use App\Models\PaymentRefund;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderAddendum;
 use App\Models\User;
+use App\Services\Finance\ReturnRefundBoundary;
+use App\Services\Returns\ExchangeSettlement;
+use App\Services\SalesOrderPaymentCalculator;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -263,6 +266,50 @@ class ExchangeIntegrityTest extends PosTestCase
         $this->assertSame('300.0000', Decimal4::sum(PaymentRefund::query()->pluck('amount')->all()));
     }
 
+    public function test_uat03_exchange_refund_settles_at_the_currency_precision_and_never_waits_for_a_sub_centime_residue(): void
+    {
+        // Replacement at 543.2150: the shop owes 456.7850, of which 456.78 can be paid out without reopening the order.
+        [$owner, , , $warehouse, , $order] = $this->sale();
+        $this->issue($owner, $order);
+        $new = $this->variant($owner, $warehouse, 'EX5-HALF', '543.2150', '2.0000');
+        $exchange = $this->receiveAndFulfill($owner, $this->createExchange($owner, $order, $new->id));
+        $this->assertSame('-456.7850', $exchange->difference_amount);
+        $payment = Payment::query()->whereHas('allocations', fn ($q) => $q->where('sales_order_id', $order->id))->sole();
+        $requirement = app(ExchangeSettlement::class)->requirement($exchange);
+        $this->assertSame([
+            'direction' => 'refund', 'amount' => '456.7800', 'balance_due' => '0.0000', 'owed_back' => '456.7850', 'rounding_difference' => '0.0050',
+        ], $requirement, 'executable refund + explicit residue = exact amount owed back');
+
+        $action = app(SettleCustomerExchangeRefundAction::class);
+        foreach (['456.7900' => 'above the executable target', '10.0050' => 'not executable in MAD'] as $amount => $why) {
+            try {
+                $action->execute($owner, $exchange->fresh(), $payment, $amount, 'Essai', (string) Str::uuid());
+                $this->fail($why);
+            } catch (ValidationException $e) {
+                $this->assertArrayHasKey('amount', $e->errors(), $why);
+            }
+        }
+        $this->assertSame(0, PaymentRefund::query()->count());
+
+        $done = $action->execute($owner, $exchange->fresh(), $payment, '456.7800', 'Solde', (string) Str::uuid());
+        $this->assertSame('completed', $done->status, 'the 0.0050 residue cannot be paid out: it no longer blocks the exchange');
+        $this->assertSame('0.0000', app(SalesOrderPaymentCalculator::class)->remainingAmount($order->fresh()), 'the order is not reopened');
+        $settled = AuditLog::query()->where('event', 'sales_exchange.settled')->latest('id')->firstOrFail();
+        $this->assertSame('0.0050', data_get($settled->new_values, 'rounding_difference'), 'recorded, not hidden');
+        $this->assertSame('0.0050', app(ReturnRefundBoundary::class)->roundingDifference($order->fresh()), 'still visible on the order');
+    }
+
+    public function test_uat03_exchange_page_states_the_executable_refund_and_the_rounding_difference(): void
+    {
+        [$owner, , , $warehouse, , $order] = $this->sale();
+        $this->issue($owner, $order);
+        $new = $this->variant($owner, $warehouse, 'EX5-PAGE', '543.2150', '2.0000');
+        $exchange = $this->receiveAndFulfill($owner, $this->createExchange($owner, $order, $new->id));
+
+        $this->actingAs($owner)->get("/sales/exchanges/{$exchange->id}")->assertOk()->assertInertia(fn ($page) => $page
+            ->where('settlementSummary.remaining', '456.7800')->where('settlementSummary.rounding_difference', '0.0050'));
+    }
+
     // ---------------------------------------------------------------- stock at fulfilment
 
     public function test_insufficient_replacement_stock_at_fulfilment_changes_nothing(): void
@@ -463,7 +510,7 @@ class ExchangeIntegrityTest extends PosTestCase
         $variant = $this->createProduct($organization, 'Product A', 'EX5-A', ['default_sale_price' => '1000.0000'])->variants->first();
         $this->activate($owner, $organization, $store);
         $this->openStock($owner, $organization, $warehouse, $variant, $stock);
-        $this->actingAs($owner)->post(route('pos.sales.store'), $this->posPayload($warehouse, [$this->posCatalogLine($variant, ['quantity' => $quantity])]))->assertRedirect();
+        $this->actingAs($owner)->post(route('pos.sales.store'), $this->posPayload($warehouse, [$this->posCatalogLine($variant, ['quantity' => $quantity])]))->assertRedirect()->assertSessionHasNoErrors();
         $order = SalesOrder::query()->where('organization_id', $organization->id)->sole()->fresh(['lines']);
 
         return [$owner, $organization, $store, $warehouse, $variant, $order];

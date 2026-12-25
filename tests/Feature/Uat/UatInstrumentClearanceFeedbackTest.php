@@ -43,8 +43,11 @@ class UatInstrumentClearanceFeedbackTest extends PaymentTestCase
 
     public function test_clearing_an_lcn_on_an_account_that_refuses_bank_transfer_is_reported_and_changes_nothing(): void
     {
-        $chequeOnly = $this->createFinancialAccount($this->org, ['type' => 'bank', 'accepted_methods' => ['cheque']]);
+        // Receipt now refuses an incompatible account (UAT-FIX-03 FIX-07), so the account stops accepting transfers afterwards.
+        $chequeOnly = $this->createFinancialAccount($this->org, ['type' => 'bank', 'accepted_methods' => ['bank_transfer', 'cheque']]);
         $id = $this->receiveLcn($chequeOnly);
+        $chequeOnly->accepted_methods = ['cheque'];
+        $chequeOnly->save();
         $this->etat($id, 'submitted')->assertSessionHasNoErrors();
 
         $this->etat($id, 'cleared')->assertRedirect('/finance/clients/instruments')

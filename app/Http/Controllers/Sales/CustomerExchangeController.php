@@ -229,7 +229,9 @@ class CustomerExchangeController extends Controller
             })->values(),
             'settlementSummary' => $visible ? ['target' => $target, 'settled' => $settledAmount, 'remaining' => $remaining,
                 'direction' => $direction > 0 ? 'payment' : ($direction < 0 ? 'refund' : 'zero'),
-                'balance_due' => $requirement['balance_due'], 'owed_back' => $requirement['owed_back']] : null,
+                'balance_due' => $requirement['balance_due'], 'owed_back' => $requirement['owed_back'],
+                // UAT-FIX-03: a residue below the minor unit is stated, never offered as a refund.
+                'rounding_difference' => $exchange->status === 'awaiting_settlement' ? $requirement['rounding_difference'] : '0.0000'] : null,
             'canClose' => $exchange->status === 'awaiting_settlement' && $requirement['direction'] === ExchangeSettlement::NONE
                 && request()->user()->can('process', $exchange),
             'payments' => $visible ? $payments : [],

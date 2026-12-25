@@ -16,6 +16,7 @@ use App\Models\SalesOrder;
 use App\Models\Store;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\Finance\CustomerCreditGuard;
 use App\Services\Pos\PosCartCommercialTerms;
 use App\Services\Pos\PosCartStockGuard;
 use App\Services\PosDraftCheckoutCalculator;
@@ -115,7 +116,8 @@ class CreatePosSaleAction
                 $draft->pos_checkout_hash = $checkoutHash;
                 $draft->save();
 
-                $confirmed = $this->confirmOrder->execute($actor, $draft->fresh());
+                // UAT-FIX-03: credit control judges what the customer still owes once this checkout's verified money is posted.
+                $confirmed = $this->confirmOrder->execute($actor, $draft->fresh(), CustomerCreditGuard::checkoutSettlement($payments));
                 $this->recordOrigin($actor, $confirmed, isset($data['fulfillment_origin']));
                 $requiresReplenishment = $this->requiresReplenishment($confirmed, (int) $draft->pos_warehouse_id);
                 // A confirmed order still waiting on supplier-procured goods is a
@@ -225,7 +227,7 @@ class CreatePosSaleAction
                     $this->saveLine->execute($actor, $order, $line);
                 }
 
-                $confirmed = $this->confirmOrder->execute($actor, $order);
+                $confirmed = $this->confirmOrder->execute($actor, $order, CustomerCreditGuard::checkoutSettlement($payments));
                 $this->recordOrigin($actor, $confirmed, isset($data['fulfillment_origin']));
                 $requiresReplenishment = $this->requiresReplenishment($confirmed, (int) $data['warehouse_id']);
                 $awaitingProcurement = $confirmed->awaitingSupplierProcurement();

@@ -155,6 +155,13 @@ export default function ApplicationShell({
         // `t` is deliberately not a dependency: a language switch must not replay the last toast.
     }, [flash?.success, toast]);
 
+    // Credit control in "warn" mode. Keyed on the flash object: two sales in a row can carry the same sentence.
+    useEffect(() => {
+        if (flash?.creditWarning) {
+            toast.warning(localizeFlash(t, flash.creditWarning), { duration: 8000 });
+        }
+    }, [flash, toast]);
+
     const can = (permission?: string | string[]) => tenantHasPermission(tenant, permission);
     const sandboxActive = Boolean(page.props.sandbox?.active);
     const supplierInvoicesEnabled = Boolean(page.props.features?.supplier_invoices);

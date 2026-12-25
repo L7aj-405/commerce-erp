@@ -50,6 +50,7 @@ export default function ReturnsIndex({ returns, searchUrl, filters, pendingFinan
     const { t } = useI18n();
     const { tenant } = usePage<SharedPageProps>().props;
     const canViewOrders = tenant.permissions.includes('sales_orders.view');
+    const canCreateReturns = tenant.permissions.includes('sales_returns.create');
     const [query, setQuery] = useState('');
     const debounced = useDebouncedValue(query.trim(), 250);
     const [rows, setRows] = useState<Result[]>([]);
@@ -137,7 +138,7 @@ export default function ReturnsIndex({ returns, searchUrl, filters, pendingFinan
                                         )}
                                     </div>
                                 </div>
-                                {row.return_state === 'available' && (
+                                {row.return_state === 'available' && canCreateReturns && (
                                     <ButtonLink href={`/sales/orders/${row.id}/returns/create`} size="sm" variant="secondary">
                                         {t('returns.create')}
                                     </ButtonLink>
@@ -233,7 +234,9 @@ export default function ReturnsIndex({ returns, searchUrl, filters, pendingFinan
                                             </div>
                                             <DocBadge tone={statusTone[row.status] ?? 'neutral'}>{statusLabel(row.status)}</DocBadge>
                                         </div>
-                                        <p className="metric-value mt-3 text-end text-base font-semibold text-ink">{formatMoney(row.total_incl_tax, row.currency_code)}</p>
+                                        <p className="metric-value mt-3 text-end text-base font-semibold text-ink" dir="ltr">
+                                            {row.total_incl_tax === undefined ? '—' : formatMoney(row.total_incl_tax, row.currency_code)}
+                                        </p>
                                         <ButtonLink href={`/sales/returns/${row.id}`} size="sm" variant="outline" className="mt-3 w-full">
                                             {t('common.open')}
                                             <span className="sr-only"> {row.return_number}</span>

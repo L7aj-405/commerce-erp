@@ -15,6 +15,7 @@ use App\Actions\Sales\UpdateSalesOrderAction;
 use App\Enums\CatalogStatus;
 use App\Enums\CustomerStatus;
 use App\Enums\CustomerType;
+use App\Enums\PaymentMethod;
 use App\Enums\PosFulfillmentOrigin;
 use App\Enums\SalesOrderDiscountType;
 use App\Enums\SalesOrderSource;
@@ -39,6 +40,7 @@ use App\Models\Warehouse;
 use App\Services\ActiveTenantContext;
 use App\Services\AuditLogger;
 use App\Services\CustomerManager;
+use App\Services\Finance\CustomerCreditGuard;
 use App\Services\Pos\PosCartSourcing;
 use App\Services\Pos\PosDraftLifecycle;
 use App\Services\Pos\PosDraftPriceRevalidator;
@@ -996,6 +998,26 @@ class PosController extends Controller
         abort_unless($variant->product->status === CatalogStatus::Active, 404);
 
         return $variant;
+    }
+
+    /**
+     * UAT-FIX-03 — the credit decision the checkout WILL take for these tenders (CustomerCreditGuard::preview()), shown in the
+     * review step before the irreversible confirmation. Read-only: nothing is locked, consumed, audited or flashed; the
+     * checkout re-evaluates under the customer lock and stays the authority.
+     */
+    public function creditPreview(Request $request, ActiveTenantContext $context, SalesOrder $order, CustomerCreditGuard $credit): JsonResponse
+    {
+        [$organization] = $this->operationalContext($request, $context);
+        abort_unless((int) $order->organization_id === (int) $organization->getKey(), 404);
+        $this->authorize('update', $order);
+        $this->ensurePosDraft($order);
+        $data = $request->validate([
+            'payments' => ['present', 'array', 'max:20'],
+            'payments.*.method' => ['required', Rule::enum(PaymentMethod::class)],
+            'payments.*.amount' => ['required', 'decimal:0,4', 'gte:0'],
+        ]);
+
+        return response()->json($credit->preview($order, CustomerCreditGuard::checkoutSettlement($data['payments'])));
     }
 
     private function ensurePosDraft(SalesOrder $order): void

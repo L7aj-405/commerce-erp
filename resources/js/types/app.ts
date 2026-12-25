@@ -8,7 +8,7 @@ export type SharedPageProps = {
     features: { public_registration: boolean; supplier_invoices?: boolean };
     /** UX-R13: what the organization displays in Finance (null outside an organization). */
     financeExperience?: import('@/utils/financeExperience').FinanceExperience;
-    flash?: { success?: string; invitationUrl?: string; fulfillmentFollowUpProposal?: unknown };
+    flash?: { success?: string; creditWarning?: string; invitationUrl?: string; fulfillmentFollowUpProposal?: unknown };
     [key: string]: unknown;
 };
 

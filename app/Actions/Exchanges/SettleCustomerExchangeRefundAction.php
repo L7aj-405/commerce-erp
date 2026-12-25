@@ -54,13 +54,16 @@ class SettleCustomerExchangeRefundAction
             $this->audit->record('sales_exchange.settlement_recorded', $actor, $exchange->organization, $exchange->store, $exchange, newValues: [
                 'direction' => 'customer_refund', 'payment_refund_id' => $refund->id, 'refunded' => $refunded,
             ]);
-            if ($this->settlement->requirement($exchange)['direction'] === ExchangeSettlement::NONE) {
+            $after = $this->settlement->requirement($exchange);
+            if ($after['direction'] === ExchangeSettlement::NONE) {
                 $exchange->settlement_status = 'settled';
                 $exchange->status = 'completed';
                 $exchange->completed_at = now();
                 $exchange->completed_by_user_id = $actor->id;
                 $exchange->save();
-                $this->audit->record('sales_exchange.settled', $actor, $exchange->organization, $exchange->store, $exchange, newValues: ['direction' => 'customer_refund']);
+                // UAT-FIX-03: a sub-minor-unit residue that cannot be paid out is recorded, not hidden (it stays on the order).
+                $this->audit->record('sales_exchange.settled', $actor, $exchange->organization, $exchange->store, $exchange, newValues: ['direction' => 'customer_refund',
+                    'rounding_difference' => $after['rounding_difference']]);
                 $this->audit->record('sales_exchange.completed', $actor, $exchange->organization, $exchange->store, $exchange, newValues: ['settlement' => 'customer_refund']);
             }
 

@@ -235,6 +235,8 @@ class FinanceDashboardController extends Controller
             // Outstanding refund obligations (as of the period end, same service as the dashboard figure); loaded only for that view.
             'obligations' => $obligations,
             'obligationsByCurrency' => $request->query('section') === 'refunds' ? $receivables->refundObligationByCurrencyAsOf($organization, $position->date, $store) : null,
+            // UAT-FIX-03 closure: the same obligation split into refundable now / rounding difference (ReturnRefundBoundary).
+            'obligationsSplit' => $request->query('section') === 'refunds' ? $receivables->refundObligationSplitByCurrencyAsOf($organization, $position->date, $store) : null,
             // Month flows per currency (receipts and executed refunds) with the previous month on the same store scope. Not affected by the register filters.
             'flows' => $report->receiptFlowsByCurrency($organization, $period, $store),
             'previousFlows' => $report->receiptFlowsByCurrency($organization, $previous, $store),

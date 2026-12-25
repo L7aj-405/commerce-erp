@@ -11,12 +11,16 @@ use App\Support\Decimal;
 use Illuminate\Support\Carbon;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Common\Entity\Style\Border;
+use OpenSpout\Common\Entity\Style\BorderName;
 use OpenSpout\Common\Entity\Style\BorderPart;
+use OpenSpout\Common\Entity\Style\BorderStyle;
+use OpenSpout\Common\Entity\Style\BorderWidth;
 use OpenSpout\Common\Entity\Style\CellAlignment;
 use OpenSpout\Common\Entity\Style\CellVerticalAlignment;
 use OpenSpout\Common\Entity\Style\Color;
 use OpenSpout\Common\Entity\Style\Style;
 use OpenSpout\Writer\XLSX\Entity\SheetView;
+use OpenSpout\Writer\XLSX\Options;
 use OpenSpout\Writer\XLSX\Writer;
 
 /**
@@ -60,11 +64,10 @@ use OpenSpout\Writer\XLSX\Writer;
  * beneath read as blank for that column. Qté/Référence/Désignation remain
  * fully filterable/sortable on every row since they are never merged.
  *
- * No logo: the installed openspout/openspout ~4.32 has no image-embedding
- * API at all (confirmed against its source — there is nothing resembling
- * addImage()/Image anywhere in the package). Rather than add a second
- * spreadsheet dependency just for a logo, the workbook leans on a strong
- * text header instead; the PDF export carries the actual logo branding.
+ * No logo: this workbook was designed on openspout/openspout 4.32, which had
+ * no image-embedding API, so it leans on a strong text header instead; the
+ * PDF export carries the actual logo branding. Unchanged since the 5.x
+ * upgrade (security fix), which made no layout change.
  *
  * Dates are written as plain formatted strings ("12/09/2026"), not native
  * Excel date cells: OpenSpout only assigns a display number format when the
@@ -105,6 +108,9 @@ class FinanceCaEncaisseExcelExport
     /** 1-indexed row the first data row (right after the header) lands on. */
     private const FIRST_DATA_ROW = 7;
 
+    /** @var array<string, Style> */
+    private array $sharedStyles = [];
+
     public function __construct(private readonly FinanceCaEncaisseService $caEncaisse) {}
 
     /** @return string raw XLSX file bytes */
@@ -120,16 +126,16 @@ class FinanceCaEncaisseExcelExport
             $sheet->setColumnWidth($width, $index + 1);
         }
 
-        $writer->addRow(Row::fromValues(['CA encaissé — '.$period->label()], $this->titleStyle()));
+        $writer->addRow(Row::fromValuesWithStyle(['CA encaissé — '.$period->label()], $this->titleStyle()));
         $writer->addRow(Row::fromValues(['Organisation', $organization->name]));
         $writer->addRow(Row::fromValues(['Boutique', $store?->name ?? 'Toutes les boutiques']));
         $writer->addRow(Row::fromValues(['Généré le', now()->format('d/m/Y H:i')]));
         $writer->addRow(Row::fromValues([]));
 
-        $writer->addRow(Row::fromValues(self::HEADER_LABELS, $this->headerStyle()));
+        $writer->addRow(Row::fromValuesWithStyle(self::HEADER_LABELS, $this->headerStyle()));
         // Freeze the 5 metadata rows + blank + the header itself (row 6), so
         // the header stays visible while scrolling a long month.
-        $sheet->setSheetView((new SheetView)->setFreezeRow(7));
+        $sheet->setSheetView(new SheetView(freezeRow: 7));
 
         $currentRow = self::FIRST_DATA_ROW;
         foreach ($this->groups($organization, $period, $store) as $group) {
@@ -172,14 +178,11 @@ class FinanceCaEncaisseExcelExport
                     self::DESIGNATION_COLUMN_INDEX => $this->itemTextStyle($isLast),
                     8 => $this->transactionLeftStyle($isLast),
                     9 => $this->paymentSublineStyle($isLast),
-                    self::PARTIAL_AMOUNT_COLUMN_INDEX => $this->partialAmountStyle($isLast),
-                    self::AMOUNT_COLUMN_INDEX => $this->transactionAmountStyle($isLast),
+                    self::PARTIAL_AMOUNT_COLUMN_INDEX => $this->partialAmountStyle($isLast, $group['currency_code']),
+                    self::AMOUNT_COLUMN_INDEX => $this->transactionAmountStyle($isLast, $group['currency_code']),
                     12 => $this->transactionCenterStyle($isLast),
                 ];
-                // UX-R11: a transaction belongs to one order, so its amounts carry that order's currency.
-                $styles[self::PARTIAL_AMOUNT_COLUMN_INDEX]->setFormat($this->moneyFormat($group['currency_code']));
-                $styles[self::AMOUNT_COLUMN_INDEX]->setFormat($this->moneyFormat($group['currency_code']));
-                $writer->addRow(Row::fromValuesWithStyles($values, null, $styles));
+                $writer->addRow(Row::fromValuesWithStyles($values, $styles));
                 $currentRow++;
             }
 
@@ -197,8 +200,10 @@ class FinanceCaEncaisseExcelExport
         foreach ($totals as $currency => $total) {
             $writer->addRow(Row::fromValuesWithStyles(
                 [count($totals) > 1 ? 'CA encaissé du mois ('.$currency.')' : 'CA encaissé du mois', '', '', '', '', '', '', '', '', '', '', $this->amount($total), ''],
-                $this->totalLabelStyle(),
-                [self::AMOUNT_COLUMN_INDEX => $this->totalAmountStyle()->setFormat($this->moneyFormat($currency))],
+                array_replace(
+                    array_fill(0, count(self::HEADER_LABELS), $this->totalLabelStyle()),
+                    [self::AMOUNT_COLUMN_INDEX => $this->totalAmountStyle($currency)],
+                ),
             ));
         }
 
@@ -210,26 +215,38 @@ class FinanceCaEncaisseExcelExport
         return $bytes === false ? '' : $bytes;
     }
 
+    /** A cell style renders on its own in OpenSpout 5, so it carries the workbook font unless it sets another. */
+    private function base(): Style
+    {
+        return new Style(fontSize: Options::DEFAULT_FONT_SIZE, fontName: Options::DEFAULT_FONT_NAME);
+    }
+
+    /** The writer registers one style per object, so identical looks must share one instance. */
+    private function shared(Style $style): Style
+    {
+        return $this->sharedStyles[serialize($style)] ??= $style;
+    }
+
     private function headerStyle(): Style
     {
-        return (new Style)
-            ->setFontBold()
-            ->setFontColor(Color::WHITE)
-            ->setBackgroundColor('2B3A30')
-            ->setCellAlignment(CellAlignment::LEFT);
+        return $this->shared($this->base()
+            ->withFontBold(true)
+            ->withFontColor(Color::WHITE)
+            ->withBackgroundColor('2B3A30')
+            ->withCellAlignment(CellAlignment::LEFT));
     }
 
     private function titleStyle(): Style
     {
-        return (new Style)->setFontBold()->setFontSize(13);
+        return $this->shared($this->base()->withFontBold(true)->withFontSize(13));
     }
 
-    /** Right-aligned, DH-formatted numeric style shared by data and total rows. */
-    private function amountStyle(): Style
+    /** Right-aligned numeric style in the transaction's currency (UX-R11), shared by data and total rows. */
+    private function amountStyle(string $currency): Style
     {
-        return (new Style)
-            ->setCellAlignment(CellAlignment::RIGHT)
-            ->setFormat($this->moneyFormat('MAD'));
+        return $this->base()
+            ->withCellAlignment(CellAlignment::RIGHT)
+            ->withFormat($this->moneyFormat($currency));
     }
 
     /** MAD keeps the historical « DH » suffix; any other currency is written with its ISO code. */
@@ -238,20 +255,25 @@ class FinanceCaEncaisseExcelExport
         return '#,##0.00" '.($currency === 'MAD' ? 'DH' : preg_replace('/[^A-Z]/', '', $currency)).'"';
     }
 
-    private function totalAmountStyle(): Style
+    private function totalAmountStyle(string $currency): Style
     {
-        return $this->amountStyle()
-            ->setFontBold()
-            ->setFontSize(11)
-            ->setBorder(new Border(new BorderPart(Border::TOP, Color::BLACK, Border::WIDTH_MEDIUM, Border::STYLE_SOLID)));
+        return $this->shared($this->amountStyle($currency)
+            ->withFontBold(true)
+            ->withFontSize(11)
+            ->withBorder($this->totalBorder()));
     }
 
     private function totalLabelStyle(): Style
     {
-        return (new Style)
-            ->setFontBold()
-            ->setFontSize(11)
-            ->setBorder(new Border(new BorderPart(Border::TOP, Color::BLACK, Border::WIDTH_MEDIUM, Border::STYLE_SOLID)));
+        return $this->shared($this->base()
+            ->withFontBold(true)
+            ->withFontSize(11)
+            ->withBorder($this->totalBorder()));
+    }
+
+    private function totalBorder(): Border
+    {
+        return new Border(new BorderPart(BorderName::TOP, Color::BLACK, BorderWidth::MEDIUM, BorderStyle::SOLID));
     }
 
     private function amount(?string $value): float
@@ -313,18 +335,18 @@ class FinanceCaEncaisseExcelExport
      */
     private function quantityStyle(bool $closing): Style
     {
-        return (new Style)
-            ->setCellAlignment(CellAlignment::RIGHT)
-            ->setFormat('0.####')
-            ->setBorder($closing ? $this->separatorBorder() : $this->lightBorder());
+        return $this->shared($this->base()
+            ->withCellAlignment(CellAlignment::RIGHT)
+            ->withFormat('0.####')
+            ->withBorder($closing ? $this->separatorBorder() : $this->lightBorder()));
     }
 
     /** Left-aligned ITEM-level style, shared by Référence and Désignation. */
     private function itemTextStyle(bool $closing): Style
     {
-        return (new Style)
-            ->setCellAlignment(CellAlignment::LEFT)
-            ->setBorder($closing ? $this->separatorBorder() : $this->lightBorder());
+        return $this->shared($this->base()
+            ->withCellAlignment(CellAlignment::LEFT)
+            ->withBorder($closing ? $this->separatorBorder() : $this->lightBorder()));
     }
 
     /**
@@ -340,57 +362,57 @@ class FinanceCaEncaisseExcelExport
      */
     private function transactionCenterStyle(bool $closing): Style
     {
-        $style = (new Style)
-            ->setCellAlignment(CellAlignment::CENTER)
-            ->setCellVerticalAlignment(CellVerticalAlignment::CENTER)
-            ->setShouldWrapText();
+        $style = $this->base()
+            ->withCellAlignment(CellAlignment::CENTER)
+            ->withCellVerticalAlignment(CellVerticalAlignment::CENTER)
+            ->withShouldWrapText(true);
 
-        return $closing ? $style->setBorder($this->separatorBorder()) : $style;
+        return $this->shared($closing ? $style->withBorder($this->separatorBorder()) : $style);
     }
 
     /** TRANSACTION-level style for a longer, left-aligned value (Client). */
     private function transactionLeftStyle(bool $closing): Style
     {
-        $style = (new Style)
-            ->setCellAlignment(CellAlignment::LEFT)
-            ->setCellVerticalAlignment(CellVerticalAlignment::CENTER)
-            ->setShouldWrapText();
+        $style = $this->base()
+            ->withCellAlignment(CellAlignment::LEFT)
+            ->withCellVerticalAlignment(CellVerticalAlignment::CENTER)
+            ->withShouldWrapText(true);
 
-        return $closing ? $style->setBorder($this->separatorBorder()) : $style;
+        return $this->shared($closing ? $style->withBorder($this->separatorBorder()) : $style);
     }
 
     /** TRANSACTION-level, DH-formatted numeric style for "Montant encaissé" once merged/centered vertically. */
-    private function transactionAmountStyle(bool $closing): Style
+    private function transactionAmountStyle(bool $closing, string $currency): Style
     {
-        $style = $this->amountStyle()->setCellVerticalAlignment(CellVerticalAlignment::CENTER);
+        $style = $this->amountStyle($currency)->withCellVerticalAlignment(CellVerticalAlignment::CENTER);
 
-        return $closing ? $style->setBorder($this->separatorBorder()) : $style;
+        return $this->shared($closing ? $style->withBorder($this->separatorBorder()) : $style);
     }
 
     /** Payment sub-lines keep a light separator between payments inside one invoice/order group. */
     private function paymentSublineStyle(bool $closing): Style
     {
-        return (new Style)
-            ->setCellAlignment(CellAlignment::CENTER)
-            ->setCellVerticalAlignment(CellVerticalAlignment::CENTER)
-            ->setShouldWrapText()
-            ->setBorder($closing ? $this->separatorBorder() : $this->lightBorder());
+        return $this->shared($this->base()
+            ->withCellAlignment(CellAlignment::CENTER)
+            ->withCellVerticalAlignment(CellVerticalAlignment::CENTER)
+            ->withShouldWrapText(true)
+            ->withBorder($closing ? $this->separatorBorder() : $this->lightBorder()));
     }
 
-    private function partialAmountStyle(bool $closing): Style
+    private function partialAmountStyle(bool $closing, string $currency): Style
     {
-        return $this->amountStyle()->setBorder($closing ? $this->separatorBorder() : $this->lightBorder());
+        return $this->shared($this->amountStyle($currency)->withBorder($closing ? $this->separatorBorder() : $this->lightBorder()));
     }
 
     /** The heavier rule that closes off one whole transaction from the next — spans every column on that row. */
     private function separatorBorder(): Border
     {
-        return new Border(new BorderPart(Border::BOTTOM, '2B3A30', Border::WIDTH_MEDIUM, Border::STYLE_SOLID));
+        return new Border(new BorderPart(BorderName::BOTTOM, '2B3A30', BorderWidth::MEDIUM, BorderStyle::SOLID));
     }
 
     /** The light rule between two sold lines within the SAME transaction. */
     private function lightBorder(): Border
     {
-        return new Border(new BorderPart(Border::BOTTOM, 'E5E9F0', Border::WIDTH_THIN, Border::STYLE_SOLID));
+        return new Border(new BorderPart(BorderName::BOTTOM, 'E5E9F0', BorderWidth::THIN, BorderStyle::SOLID));
     }
 }

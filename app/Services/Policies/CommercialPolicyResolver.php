@@ -14,6 +14,7 @@ use App\Services\Fulfillment\FulfillmentEngine;
 use App\Services\SalesOrderPaymentCalculator;
 use App\Support\Decimal;
 use App\Support\InventoryQuantity;
+use App\Support\Money;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -246,13 +247,17 @@ final class CommercialPolicyResolver
         }
 
         $retention = $this->payments->retention($order);
-        $required = Decimal::divide(Decimal::multiply($retention['commercial_total'], (string) $policy['deposit_percent']), '100');
-        if (Decimal::compare($retention['paid'], $required) >= 0) {
+        // UAT-FIX-03 FIX-01: the deposit is money, payable only in the currency's minor units. The threshold is the
+        // percentage of the commercial total rounded half-up ONCE to the currency precision — the very amount the
+        // refusal message shows — and compared at that precision. It used to be compared at the internal 4-decimal scale
+        // (30 % of 1 234.57 = 370.3710) while 370.37 was displayed, so collecting the displayed deposit was refused.
+        $required = self::depositThreshold($retention['commercial_total'], (string) $policy['deposit_percent'], (string) $order->currency_code);
+        if (Money::compare($retention['paid'], $required, (string) $order->currency_code) >= 0) {
             return null;
         }
 
         return ['code' => 'after_deposit', 'source' => $policy['deposit_source'] ?? self::SOURCE_PLATFORM, 'percent' => (string) $policy['deposit_percent'],
-            'required' => self::money($required), 'paid' => self::money($retention['paid']), 'currency' => (string) $order->currency_code];
+            'required' => self::money($required, $order->currency_code), 'paid' => self::money($retention['paid'], $order->currency_code), 'currency' => (string) $order->currency_code];
     }
 
     /** @param array{code: string, source: string, percent?: string, required?: string, paid?: string, currency?: string} $refusal */
@@ -335,12 +340,25 @@ final class CommercialPolicyResolver
         };
     }
 
-    /** Display amount with 2 decimals (string arithmetic, no float). */
-    private static function money(string $amount): string
+    /**
+     * UAT-FIX-03 FIX-01: minimum deposit = commercial total x percent / 100, rounded half-up once to the currency's minor
+     * units (Money::scale). Returned at the internal 4-decimal scale (e.g. 370.3700).
+     */
+    public static function depositThreshold(string $commercialTotal, string $percent, ?string $currencyCode): string
     {
-        $rounded = Decimal::round($amount, 2);
+        return Decimal::normalize(Decimal::divide(Decimal::multiply($commercialTotal, $percent), '100', Money::scale($currencyCode)));
+    }
 
-        return substr($rounded, 0, strpos($rounded, '.') + 3);
+    /**
+     * Display amount at the currency precision (string arithmetic, no float). UAT-FIX-03: the same precision as the enforced
+     * threshold, so a three-decimal currency never shows 370.37 while 370.371 is required.
+     */
+    private static function money(string $amount, ?string $currencyCode = null): string
+    {
+        $scale = Money::scale($currencyCode);
+        $rounded = Decimal::round($amount, $scale);
+
+        return $scale === 0 ? substr($rounded, 0, strpos($rounded, '.')) : substr($rounded, 0, strpos($rounded, '.') + 1 + $scale);
     }
 
     /** A percentage in ]0, 100] with two decimals, or null. */

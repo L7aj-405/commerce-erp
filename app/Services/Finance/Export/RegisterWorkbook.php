@@ -15,7 +15,10 @@ use OpenSpout\Common\Entity\Cell\NumericCell;
 use OpenSpout\Common\Entity\Cell\StringCell;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Common\Entity\Style\Border;
+use OpenSpout\Common\Entity\Style\BorderName;
 use OpenSpout\Common\Entity\Style\BorderPart;
+use OpenSpout\Common\Entity\Style\BorderStyle;
+use OpenSpout\Common\Entity\Style\BorderWidth;
 use OpenSpout\Common\Entity\Style\CellAlignment;
 use OpenSpout\Common\Entity\Style\CellVerticalAlignment;
 use OpenSpout\Common\Entity\Style\Style;
@@ -94,10 +97,11 @@ class RegisterWorkbook
         // Also covers a request killed before the response removed the file.
         register_shutdown_function(static fn () => is_file($path) && @unlink($path));
 
-        $options = new Options;
-        $options->setPageSetup(new PageSetup(PageOrientation::LANDSCAPE, $report['paper'] ?? PaperSize::A4, 0, 1));
-        $options->setPageMargin(new PageMargin(0.5, 0.35, 0.6, 0.35, 0.2, 0.3));
-        $options->setHeaderFooter(new HeaderFooter(oddFooter: $this->footer($identity['legal_name'], $report['footer'])));
+        $options = new Options(
+            pageMargin: new PageMargin(0.5, 0.35, 0.6, 0.35, 0.2, 0.3),
+            pageSetup: new PageSetup(PageOrientation::LANDSCAPE, $report['paper'] ?? PaperSize::A4, 0, 1),
+            headerFooter: new HeaderFooter(oddFooter: $this->footer($identity['legal_name'], $report['footer'])),
+        );
         $writer = new Writer($options);
 
         try {
@@ -110,11 +114,7 @@ class RegisterWorkbook
 
             $line = 0;
             $add = function (array $cells, float $height = 0) use ($writer, &$line): int {
-                $row = new Row($cells);
-                if ($height > 0) {
-                    $row->setHeight($height);
-                }
-                $writer->addRow($row);
+                $writer->addRow(new Row($cells, $height));
 
                 return ++$line;
             };
@@ -122,25 +122,25 @@ class RegisterWorkbook
             $block = [$report['title'], $report['period'], $report['store'], 'Généré le '.BusinessTime::now($organization)->format('d/m/Y H:i')];
             $this->masthead($add, $options, $identity, $logo !== null, $widths, $block, $accent);
 
-            $divider = (new Style)->setBorder(new Border(new BorderPart(Border::BOTTOM, $accent, Border::WIDTH_MEDIUM, Border::STYLE_SOLID)));
+            $divider = $this->base()->withBorder(new Border(new BorderPart(BorderName::BOTTOM, $accent, BorderWidth::MEDIUM, BorderStyle::SOLID)));
             $add(array_map(fn () => new EmptyCell(null, $divider), $widths), 8);
 
-            $label = (new Style)->setFontSize(10)->setFontColor(self::MUTED)->setCellVerticalAlignment(CellVerticalAlignment::TOP);
-            $value = (new Style)->setFontSize(10)->setFontBold()->setFontColor(self::INK)->setShouldWrapText()->setCellAlignment(CellAlignment::LEFT)->setCellVerticalAlignment(CellVerticalAlignment::TOP);
+            $label = $this->base()->withFontSize(10)->withFontColor(self::MUTED)->withCellVerticalAlignment(CellVerticalAlignment::TOP);
+            $value = $this->base()->withFontSize(10)->withFontBold(true)->withFontColor(self::INK)->withShouldWrapText(true)->withCellAlignment(CellAlignment::LEFT)->withCellVerticalAlignment(CellVerticalAlignment::TOP);
             foreach ($report['meta'] as [$name, $content]) {
                 $number = $add([$this->text($name, $label), $this->text($content, $value)], 16);
                 $options->mergeCells(1, $number, min(7, $last), $number);
             }
             $add([], 8);
 
-            $head = (new Style)->setFontBold()->setFontSize(10)->setFontColor('FFFFFF')->setBackgroundColor($accent)
-                ->setShouldWrapText()->setCellVerticalAlignment(CellVerticalAlignment::CENTER);
-            $headRight = (clone $head)->setCellAlignment(CellAlignment::RIGHT);
-            $headCenter = (clone $head)->setCellAlignment(CellAlignment::CENTER);
-            $headerRow = $add(array_map(fn (array $column) => $this->text($column['label'], match ($column['type']) {
+            $head = $this->base()->withFontBold(true)->withFontSize(10)->withFontColor('FFFFFF')->withBackgroundColor($accent)
+                ->withShouldWrapText(true)->withCellVerticalAlignment(CellVerticalAlignment::CENTER);
+            $headRight = $head->withCellAlignment(CellAlignment::RIGHT);
+            $headCenter = $head->withCellAlignment(CellAlignment::CENTER);
+            $headerRow = $add(array_values(array_map(fn (array $column) => $this->text($column['label'], match ($column['type']) {
                 'money', 'integer' => $headRight, 'center' => $headCenter, default => $head,
-            }), $columns), 28);
-            $sheet->setSheetView((new SheetView)->setFreezeRow($headerRow + 1));
+            }), $columns)), 28);
+            $sheet->setSheetView(new SheetView(freezeRow: $headerRow + 1));
             $sheet->setAutoFilter(new AutoFilter(0, $headerRow, $last, $headerRow + $report['count']));
             $sheet->setPrintTitleRows('$'.$headerRow.':$'.$headerRow);
 
@@ -150,11 +150,11 @@ class RegisterWorkbook
                 $stripe = $index++ % 2;
                 $currency = $row['currency'];
                 $styles["text{$stripe}"] ??= $this->bodyStyle($stripe === 1);
-                $styles["wrap{$stripe}"] ??= $this->bodyStyle($stripe === 1)->setShouldWrapText();
-                $styles["center{$stripe}"] ??= $this->bodyStyle($stripe === 1)->setCellAlignment(CellAlignment::CENTER);
-                $styles["date{$stripe}"] ??= $this->bodyStyle($stripe === 1)->setFormat('dd/mm/yyyy')->setCellAlignment(CellAlignment::LEFT);
-                $styles["integer{$stripe}"] ??= $this->bodyStyle($stripe === 1)->setFormat('0')->setCellAlignment(CellAlignment::RIGHT);
-                $styles["money{$stripe}{$currency}"] ??= $this->bodyStyle($stripe === 1)->setFormat($this->moneyFormat($currency));
+                $styles["wrap{$stripe}"] ??= $this->bodyStyle($stripe === 1)->withShouldWrapText(true);
+                $styles["center{$stripe}"] ??= $this->bodyStyle($stripe === 1)->withCellAlignment(CellAlignment::CENTER);
+                $styles["date{$stripe}"] ??= $this->bodyStyle($stripe === 1)->withFormat('dd/mm/yyyy')->withCellAlignment(CellAlignment::LEFT);
+                $styles["integer{$stripe}"] ??= $this->bodyStyle($stripe === 1)->withFormat('0')->withCellAlignment(CellAlignment::RIGHT);
+                $styles["money{$stripe}{$currency}"] ??= $this->bodyStyle($stripe === 1)->withFormat($this->moneyFormat($currency));
 
                 $cells = [];
                 $lines = 1;
@@ -177,11 +177,10 @@ class RegisterWorkbook
 
             // Separated by an empty row so a filter or a sort never takes the totals for a row.
             $add([], 8);
-            $total = fn () => (new Style)->setFontBold()->setFontSize(11)->setBackgroundColor(self::TOTAL_FILL)->setCellVerticalAlignment(CellVerticalAlignment::CENTER)
-                ->setBorder(new Border(new BorderPart(Border::TOP, self::INK, Border::WIDTH_MEDIUM, Border::STYLE_SOLID), new BorderPart(Border::BOTTOM, self::INK, Border::WIDTH_THIN, Border::STYLE_SOLID)));
-            $totalText = $total();
+            $totalText = $this->base()->withFontBold(true)->withFontSize(11)->withBackgroundColor(self::TOTAL_FILL)->withCellVerticalAlignment(CellVerticalAlignment::CENTER)
+                ->withBorder(new Border(new BorderPart(BorderName::TOP, self::INK, BorderWidth::MEDIUM, BorderStyle::SOLID), new BorderPart(BorderName::BOTTOM, self::INK, BorderWidth::THIN, BorderStyle::SOLID)));
             foreach ($report['totals'] as $currency => $totals) {
-                $money = $total()->setFormat($this->moneyFormat($currency));
+                $money = $totalText->withFormat($this->moneyFormat($currency));
                 $cells = [];
                 foreach (array_keys($columns) as $position) {
                     $cells[] = match (true) {
@@ -219,17 +218,17 @@ class RegisterWorkbook
         $from = $hasLogo ? self::LOGO_COLUMNS : 0;
         $reportFrom = count($widths) - self::REPORT_COLUMNS;
         $last = count($widths) - 1;
-        $small = (new Style)->setFontSize(9)->setFontColor(self::MUTED)->setShouldWrapText()->setCellVerticalAlignment(CellVerticalAlignment::CENTER);
-        $company = [[$identity['legal_name'], (new Style)->setFontBold()->setFontSize($hasLogo ? 14 : 18)->setFontColor(self::INK)->setShouldWrapText()->setCellVerticalAlignment(CellVerticalAlignment::CENTER)]];
+        $small = $this->base()->withFontSize(9)->withFontColor(self::MUTED)->withShouldWrapText(true)->withCellVerticalAlignment(CellVerticalAlignment::CENTER);
+        $company = [[$identity['legal_name'], $this->base()->withFontBold(true)->withFontSize($hasLogo ? 14 : 18)->withFontColor(self::INK)->withShouldWrapText(true)->withCellVerticalAlignment(CellVerticalAlignment::CENTER)]];
         foreach ([$identity['address'], implode('   ·   ', $identity['contacts']), implode('   ·   ', $identity['identifiers'])] as $content) {
             if ($content !== null && $content !== '') {
                 $company[] = [trim((string) preg_replace('/\s*\R\s*/u', ', ', $content)), $small];
             }
         }
-        $right = (new Style)->setFontSize(10)->setFontColor(self::INK)->setCellAlignment(CellAlignment::RIGHT)->setCellVerticalAlignment(CellVerticalAlignment::CENTER);
-        $title = (new Style)->setFontBold()->setFontSize(mb_strlen($block[0]) > 30 ? 13 : 16)->setFontColor($accent)->setShouldWrapText()
-            ->setCellAlignment(CellAlignment::RIGHT)->setCellVerticalAlignment(CellVerticalAlignment::CENTER);
-        $report = [[$block[0], $title], [$block[1], (clone $right)->setFontBold()], [$block[2], $right], [$block[3], $right]];
+        $right = $this->base()->withFontSize(10)->withFontColor(self::INK)->withCellAlignment(CellAlignment::RIGHT)->withCellVerticalAlignment(CellVerticalAlignment::CENTER);
+        $title = $this->base()->withFontBold(true)->withFontSize(mb_strlen($block[0]) > 30 ? 13 : 16)->withFontColor($accent)->withShouldWrapText(true)
+            ->withCellAlignment(CellAlignment::RIGHT)->withCellVerticalAlignment(CellVerticalAlignment::CENTER);
+        $report = [[$block[0], $title], [$block[1], $right->withFontBold(true)], [$block[2], $right], [$block[3], $right]];
 
         // Characters that fit on one line of each block, to give long names, titles and addresses the height they need.
         $perLine = (int) (array_sum(array_slice($widths, $from, $reportFrom - $from)) * 0.9);
@@ -267,12 +266,18 @@ class RegisterWorkbook
         return htmlspecialchars($footer, ENT_XML1 | ENT_QUOTES, 'UTF-8');
     }
 
+    /** A cell style renders on its own in OpenSpout 5, so it carries the workbook font unless it sets another. */
+    private function base(): Style
+    {
+        return new Style(fontSize: Options::DEFAULT_FONT_SIZE, fontName: Options::DEFAULT_FONT_NAME);
+    }
+
     private function bodyStyle(bool $striped): Style
     {
-        $style = (new Style)->setFontSize(10)->setFontColor(self::INK)->setCellVerticalAlignment(CellVerticalAlignment::CENTER)
-            ->setBorder(new Border(new BorderPart(Border::BOTTOM, self::LINE, Border::WIDTH_THIN, Border::STYLE_SOLID)));
+        $style = $this->base()->withFontSize(10)->withFontColor(self::INK)->withCellVerticalAlignment(CellVerticalAlignment::CENTER)
+            ->withBorder(new Border(new BorderPart(BorderName::BOTTOM, self::LINE, BorderWidth::THIN, BorderStyle::SOLID)));
 
-        return $striped ? $style->setBackgroundColor(self::STRIPE) : $style;
+        return $striped ? $style->withBackgroundColor(self::STRIPE) : $style;
     }
 
     private function text(string $value, ?Style $style = null): Cell

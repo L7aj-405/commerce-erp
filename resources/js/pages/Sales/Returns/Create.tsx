@@ -5,6 +5,7 @@ import SalesLayout from "@/layouts/SalesLayout";
 import { useI18n } from "@/i18n";
 import type { TranslationKey } from "@/i18n/translations";
 import {
+    currencyScale,
     formatDateTime as formatDate,
     formatMoney,
     formatQuantity,
@@ -421,13 +422,13 @@ export default function ReturnCreate({
                         <dl className="grid gap-2 rounded-field bg-raised p-3 text-sm sm:col-span-2 sm:grid-cols-2">
                             <div>
                                 <dt className="text-ink-muted">{t("returns.estimatedValue")}</dt>
-                                <dd className="font-semibold" dir="ltr">{formatMoney(estimatedValue.toFixed(2), order.currency_code)}</dd>
+                                <dd className="font-semibold" dir="ltr">{formatMoney(estimatedValue.toFixed(currencyScale(order.currency_code)), order.currency_code)}</dd>
                             </div>
                             <div>
                                 <dt className="text-ink-muted">
                                     {estimatedBalance < 0 ? t("returns.estimatedOwed") : t("returns.estimatedDue")}
                                 </dt>
-                                <dd className="font-semibold" dir="ltr">{formatMoney(Math.abs(estimatedBalance).toFixed(2), order.currency_code)}</dd>
+                                <dd className="font-semibold" dir="ltr">{formatMoney(Math.abs(estimatedBalance).toFixed(currencyScale(order.currency_code)), order.currency_code)}</dd>
                             </div>
                             <p className="text-xs text-ink-muted sm:col-span-2">{t("returns.estimateHelp")}</p>
                         </dl>

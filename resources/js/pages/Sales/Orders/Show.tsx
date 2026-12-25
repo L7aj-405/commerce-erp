@@ -73,6 +73,8 @@ type Line = {
     margin_rate_snapshot?: string | null;
     cost_status?: 'pending' | 'available' | 'missing' | 'unavailable' | null;
     allocations: Allocation[];
+    /** Per warehouse, including units already shipped by partial hand-overs. */
+    allocation_summary: { quantity: string; warehouse: { name: string; code: string } | null }[];
     out_of_stock_article: OutOfStockArticleRef;
     addendum: { id: number; sequence: number } | null;
     handed_over_quantity?: string | null;
@@ -284,6 +286,8 @@ type Props = {
     activeCorrection: ActiveCorrection | null;
     pendingReplacementInvoice: boolean;
     invoiceBlockedReason: string | null;
+    invoiceBlockedDetail?: InvoicePolicyRefusal | null;
+    partialInvoiceBlocked?: { reason: string; detail: InvoicePolicyRefusal | null } | null;
     // UAT-FIX-01: effective invoicing condition and the server's issuance verdict (CommercialPolicyResolver).
     invoicePolicy: { requirement: string; requirement_source: string; deposit_percent: string | null; timing: string; issue_refusal: string | null; issue_refusal_detail?: InvoicePolicyRefusal | null } | null;
     invoiceStaleAfterCompletion: boolean;
@@ -538,7 +542,7 @@ function RecapPanel({ order, recap, payment, hasDiscount, hasShipping, net }: { 
     );
 }
 
-export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, lineReturns, financialRecap, order, customerAssignment, paymentSummary, payments, refunds, financialAccounts, documents, awaitingReplenishment, fulfillmentRouting, procurement, procurementPlan, fulfillment, transferRequests, revisions, activeCorrection, pendingReplacementInvoice, invoiceBlockedReason, invoicePolicy, invoiceStaleAfterCompletion, addenda, customerReturns, customerExchanges, returnPolicy, returnState, commercialSummary, marginSummary, salespersons, completionEligibility, posDraft, can }: Props) {
+export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, lineReturns, financialRecap, order, customerAssignment, paymentSummary, payments, refunds, financialAccounts, documents, awaitingReplenishment, fulfillmentRouting, procurement, procurementPlan, fulfillment, transferRequests, revisions, activeCorrection, pendingReplacementInvoice, invoiceBlockedReason, invoiceBlockedDetail, partialInvoiceBlocked, invoicePolicy, invoiceStaleAfterCompletion, addenda, customerReturns, customerExchanges, returnPolicy, returnState, commercialSummary, marginSummary, salespersons, completionEligibility, posDraft, can }: Props) {
     const { t } = useI18n();
     const { tenant } = usePage<SharedPageProps>().props;
     const canOpenReturns = tenant.permissions.includes('sales_returns.view');
@@ -1071,10 +1075,10 @@ export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, line
                                                     : t('orders.show.initialDelivered'))}
                                     </div>
                                     <LineReturnInfo info={lineReturns?.[line.id]} currency={order.currency_code} />
-                                    {line.allocations.length > 0 && (
+                                    {line.allocation_summary.length > 0 && (
                                         <div className="mt-0.5 text-xs text-ink-faint">
-                                            {line.allocations
-                                                .map((a) => `${formatQuantity(a.quantity)} · ${a.warehouse.name}`)
+                                            {line.allocation_summary
+                                                .map((a) => `${formatQuantity(a.quantity)} · ${a.warehouse?.name ?? '—'}`)
                                                 .join('  ·  ')}
                                         </div>
                                     )}
@@ -1293,7 +1297,7 @@ export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, line
                 )}
                 {wantsInvoice && invoiceBlockedReason && (
                     <div className="mt-3">
-                        <Alert tone="warning">{invoiceBlockedReason}</Alert>
+                        <Alert tone="warning">{invoicePolicyRefusalText(t, invoiceBlockedDetail, invoiceBlockedReason)}</Alert>
                     </div>
                 )}
                 {!invoiceBlockedReason && createInvoice.hasErrors && (
@@ -1301,7 +1305,8 @@ export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, line
                         <Alert tone="danger">{String((createInvoice.errors as Record<string, string>).order ?? Object.values(createInvoice.errors)[0] ?? '')}</Alert>
                     </div>
                 )}
-                {wantsInvoice && !invoiceBlockedReason && invoicePolicy && (
+                {/* UAT-FIX-03 FIX-08: once a draft exists, the order still says why it cannot be issued yet. */}
+                {invoicePolicy && ((wantsInvoice && !invoiceBlockedReason) || (showContinueInvoice && invoicePolicy.issue_refusal)) && (
                     <div className="mt-3" data-testid="order-invoice-policy">
                         {invoicePolicy.issue_refusal ? (
                             <Alert tone="info">
@@ -1311,7 +1316,7 @@ export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, line
                             <p className="text-sm text-ink-muted">
                                 {t('orders.show.invoicePolicy.ready').replace(
                                     '{condition}',
-                                    `${t(`fc2.terms.invoicing.${invoicePolicy.requirement}` as TranslationKey)}${invoicePolicy.deposit_percent ? ` (${invoicePolicy.deposit_percent} %)` : ''}`,
+                                    `${t(`fc2.terms.invoicing.${invoicePolicy.requirement}` as TranslationKey)}${invoicePolicy.deposit_percent ? ` (${invoicePolicy.deposit_percent} %)` : ''} — ${t(`invoicePolicy.refusal.source.${invoicePolicy.requirement_source}` as TranslationKey)}`,
                                 )}
                             </p>
                         )}
@@ -1333,7 +1338,7 @@ export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, line
                     <div className="mt-4" id="partial-invoicing">
                         {documents.invoiceQuantities && documents.invoiceQuantities.some((row) => Number(row.available) > 0) ? (
                             <PartialInvoicePanel orderId={order.id} customerId={order.customer_id ?? null} rows={documents.invoiceQuantities} modes={documents.invoicingModes}
-                                deliveryNotes={documents.deliveryNotes} noteInvoicing={documents.deliveryNoteInvoicing} canCreate={order.status === 'confirmed' && Boolean(can.createInvoice)} />
+                                deliveryNotes={documents.deliveryNotes} noteInvoicing={documents.deliveryNoteInvoicing} blockedReason={invoicePolicyRefusalText(t, partialInvoiceBlocked?.detail, partialInvoiceBlocked?.reason ?? null)} canCreate={order.status === 'confirmed' && Boolean(can.createInvoice)} />
                         ) : documentableStatus && can.createInvoice && (
                             <div className="flex flex-wrap items-center justify-between gap-3 rounded-field border border-line p-4">
                                 <p className="text-sm text-ink-muted">{documents.invoiceQuantities?.some((row) => Number(row.delivered) > 0) ? t('cp4.nothing') : t('cp4.notDeliveredYet')}</p>

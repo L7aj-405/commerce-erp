@@ -7,9 +7,22 @@ const quantityFormatter = () => new Intl.NumberFormat(uiLocale(), {
     minimumFractionDigits: 0,
     maximumFractionDigits: 4,
 });
-const moneyFormatter = () => new Intl.NumberFormat(uiLocale(), {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
+/**
+ * ISO 4217 minor units that differ from 2 — the twin of App\Support\Money::MINOR_UNITS. UAT-FIX-03: an amount is shown at
+ * the precision at which the server enforces it (a TND deposit of 370.371 is never displayed as 370.37).
+ */
+const MINOR_UNITS: Record<string, number> = {
+    BHD: 3, IQD: 3, JOD: 3, KWD: 3, LYD: 3, OMR: 3, TND: 3,
+    BIF: 0, CLP: 0, DJF: 0, GNF: 0, ISK: 0, JPY: 0, KMF: 0, KRW: 0, PYG: 0, RWF: 0, UGX: 0, VND: 0, VUV: 0, XAF: 0, XOF: 0, XPF: 0,
+};
+
+export function currencyScale(currencyCode: string | null | undefined): number {
+    return MINOR_UNITS[String(currencyCode ?? '').trim().toUpperCase()] ?? 2;
+}
+
+const moneyFormatter = (scale = 2) => new Intl.NumberFormat(uiLocale(), {
+    minimumFractionDigits: scale,
+    maximumFractionDigits: scale,
 });
 
 export function formatQuantity(value: number | string | null | undefined): string {
@@ -89,23 +102,64 @@ export function amountIn(value: MoneyValue, currency: string): string {
     return currency === 'MAD' ? String(value ?? '0') : '0';
 }
 
+/**
+ * A rounding difference below the currency's minor unit (UAT-FIX-03), shown EXACTLY: formatMoney would round 0.0050 MAD to
+ * "0,01 DH" and state a centime nobody can pay. Keeps at least the currency's decimals and up to the 4 internal ones.
+ */
+export function formatRoundingDifference(value: string | number | null | undefined, currencyCode = 'MAD'): string {
+    const scale = currencyScale(currencyCode);
+    const exact = roundDecimalString(String(value ?? '0'), 4);
+    const decimals = Math.max(scale, (exact.split('.')[1] ?? '').replace(/0+$/, '').length);
+    const text = new Intl.NumberFormat(uiLocale(), { minimumFractionDigits: decimals, maximumFractionDigits: decimals }).format(Number(exact));
+
+    return `${text} ${currencyCode === 'MAD' ? 'DH' : currencyCode}`;
+}
+
+/**
+ * Half-up (away from zero) rounding of a plain decimal string to `scale` digits, without floating point — the twin of
+ * App\Support\Decimal::round. Anything that is not a plain decimal string is returned unchanged.
+ */
+export function roundDecimalString(value: string, scale: number): string {
+    const match = /^\s*(-?)(\d*)(?:\.(\d*))?\s*$/.exec(value);
+    if (!match || (match[2] === '' && (match[3] ?? '') === '')) return value;
+    const [, sign, whole, fraction = ''] = match;
+    const digits = ((whole || '0') + fraction.padEnd(scale + 1, '0').slice(0, scale)).split('').map(Number);
+    if (Number(fraction.padEnd(scale + 1, '0')[scale]) >= 5) {
+        let i = digits.length - 1;
+        while (i >= 0) {
+            if (digits[i] === 9) { digits[i] = 0; i--; continue; }
+            digits[i] += 1;
+            break;
+        }
+        if (i < 0) digits.unshift(1);
+    }
+    const text = digits.join('');
+    const intPart = (scale > 0 ? text.slice(0, text.length - scale) : text).replace(/^0+(?=\d)/, '') || '0';
+    const rounded = scale > 0 ? `${intPart}.${text.slice(text.length - scale)}` : intPart;
+
+    return sign === '-' && /[1-9]/.test(rounded) ? `-${rounded}` : rounded;
+}
+
 export function formatMoney(value: MoneyValue, currencyCode = 'MAD'): string {
     if (value !== null && typeof value === 'object') {
         // A map names its own currencies: the fallback code never applies to it.
         return Object.entries(value).map(([code, amount]) => formatMoney(amount, code)).join(' · ');
     }
     if (value === null || value === undefined || value === '') {
-        return currencyCode === 'MAD' ? '0,00 DH' : `0,00 ${currencyCode}`;
+        return currencyCode === 'MAD' ? '0,00 DH' : `${moneyFormatter(currencyScale(currencyCode)).format(0)} ${currencyCode}`;
     }
 
-    const numeric = Number(value);
+    const scale = currencyScale(currencyCode);
+    // Decimal strings are rounded half-up as strings first: Number('456.785') is 456.78499999… and would show 456,78
+    // while the server (Decimal::round) states 456,79.
+    const numeric = Number(typeof value === 'string' ? roundDecimalString(value, scale) : value);
 
     if (!Number.isFinite(numeric)) {
         return String(value);
     }
 
     const normalized = Object.is(numeric, -0) || Math.abs(numeric) < 0.00005 ? 0 : numeric;
-    const formatted = moneyFormatter().format(normalized);
+    const formatted = moneyFormatter(scale).format(normalized);
 
     return currencyCode === 'MAD' ? `${formatted} DH` : `${formatted} ${currencyCode}`;
 }

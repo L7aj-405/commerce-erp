@@ -59,6 +59,9 @@
             <tr class="total"><td>= Position nette fin</td><td class="amount">{{ $section['position_nette_fin'] }}</td></tr>
             <tr><td>dont créances clients</td><td class="amount">{{ $section['creances_fin'] }}</td></tr>
             <tr><td>Obligations de remboursement (factures et ventes non facturées)</td><td class="amount">{{ $section['obligations_remboursement'] }}</td></tr>
+            @if (! empty($section['obligations_remboursement_arrondis']))
+                <tr><td>dont écarts d’arrondi (non remboursables)</td><td class="amount">{{ $section['obligations_remboursement_arrondis'] }}</td></tr>
+            @endif
         </table>
         @if($section['has_variance'])
             <p class="variance">Écart de réconciliation de la position client : {{ $section['variance'] }}. Vérifier notamment les paiements de commandes non encore facturées.</p>

@@ -7,7 +7,6 @@ use App\Actions\Sales\ReassignSalesOrderSalespersonAction;
 use App\Actions\Sales\StartSalesOrderCorrectionAction;
 use App\Actions\Sales\UpdateSalesOrderAction;
 use App\Enums\CatalogStatus;
-use App\Enums\FulfillmentStatus;
 use App\Enums\InvoiceStatus;
 use App\Enums\SalesOrderFulfillmentStatus;
 use App\Enums\SalesOrderLineType;
@@ -21,7 +20,6 @@ use App\Models\Customer;
 use App\Models\CustomerExchange;
 use App\Models\DeliveryNote;
 use App\Models\FinancialAccount;
-use App\Models\FulfillmentItem;
 use App\Models\InventoryBalance;
 use App\Models\InventoryReservation;
 use App\Models\Invoice;
@@ -37,7 +35,9 @@ use App\Services\Documents\DeliveryQuantityLedger;
 use App\Services\Documents\InvoiceCoverage;
 use App\Services\Documents\InvoicedQuantityLedger;
 use App\Services\Documents\InvoiceEligibility;
+use App\Services\Fulfillment\FulfillmentEngine;
 use App\Services\Fulfillment\FulfillmentQuery;
+use App\Services\Fulfillment\SplitShipmentLedger;
 use App\Services\Policies\CommercialPolicyResolver;
 use App\Services\Pos\PosDraftLifecycle;
 use App\Services\Pos\PosOrderCompletionEligibility;
@@ -273,24 +273,18 @@ class SalesOrderController extends Controller
             $returnState = null;
         }
 
-        // Real handed-over quantity per line (BUG-05): a counter-fulfilled order has
-        // delivered its lines; otherwise only shipped (handed to carrier / in transit /
-        // delivered / closed) fulfillment items count — never "confirmed" or "reserved".
-        $shippedStatuses = collect(FulfillmentStatus::cases())->filter(fn ($status) => $status->isShipped())->map->value->all();
-        $handedOver = FulfillmentItem::query()
-            ->where('organization_id', $order->organization_id)
-            ->whereIn('sales_order_line_id', $order->lines->pluck('id'))
-            ->whereHas('fulfillment', fn ($query) => $query->whereIn('status', $shippedStatuses))
-            ->selectRaw('sales_order_line_id, SUM(quantity) as aggregate')->groupBy('sales_order_line_id')
-            ->pluck('aggregate', 'sales_order_line_id');
+        // Real handed-over quantity per line (BUG-05): a counter-fulfilled order has delivered its lines; otherwise the
+        // fulfillment engine's shipped figure (handed-over POS addenda included), never "confirmed" or "reserved".
+        $lineState = app(FulfillmentEngine::class)->lineState($order);
         foreach ($order->lines as $orderLine) {
             $orderLine->setAttribute(
                 'handed_over_quantity',
                 $order->fulfillment_status === SalesOrderFulfillmentStatus::Fulfilled
                     ? Decimal::normalize((string) $orderLine->quantity)
-                    : Decimal::normalize((string) ($handedOver[$orderLine->id] ?? '0')),
+                    : Decimal::normalize((string) ($lineState[(int) $orderLine->id]['shipped'] ?? '0')),
             );
         }
+        $this->attachAllocationSummaries($order);
 
         // Why "Exchange" is unavailable although the order was delivered (shown instead of silently hiding the action).
         $exchangeBlockedReason = $order->fulfillment_status === SalesOrderFulfillmentStatus::Fulfilled
@@ -374,9 +368,9 @@ class SalesOrderController extends Controller
             // FC033-D01: why a full invoice cannot be created for this order (same rule as the invoicing actions).
             // UAT-FIX-02 T09: plus the invoice-timing policy CreateFullInvoiceFromSalesOrderAction enforces (e.g. after complete
             // delivery); without it the button was offered and the refusal came back as an error the page never showed.
-            'invoiceBlockedReason' => app(InvoiceEligibility::class)->refusalReason($order)
-                ?? ($order->status === SalesOrderStatus::Confirmed && $order->sandbox_id === null
-                    ? app(CommercialPolicyResolver::class)->invoiceRefusal($order, issuing: false) : null),
+            // UAT-FIX-03 FIX-08: plus the timing refusal as data (worded in the user's language by the page), and what
+            // refuses a partial invoice (CreateSourcedInvoiceAction: open exchange, then timing), so it is not offered blindly.
+            ...$this->invoiceBlockers($order),
             // UAT-FIX-01 T05-T07: the customer's effective invoicing condition and whether ISSUING would be accepted now, from the
             // resolver IssueInvoiceAction enforces (drafting is never payment-gated). The page never derives it from the balance.
             'invoicePolicy' => $order->status === SalesOrderStatus::Confirmed && $order->sandbox_id === null ? (function () use ($order) {
@@ -699,7 +693,7 @@ class SalesOrderController extends Controller
 
         // Phase 4: routed tables (Test inventory ledger in Test Mode).
         $a = SalesOrderInventoryAllocation::environmentTable();
-        $warehouses = SalesOrderInventoryAllocation::query()
+        $rows = SalesOrderInventoryAllocation::query()
             ->join('sales_order_lines as l', 'l.id', '=', $a.'.sales_order_line_id')
             ->join('warehouses as w', 'w.id', '=', $a.'.warehouse_id')
             ->leftJoin(InventoryReservation::environmentTable().' as r', 'r.id', '=', $a.'.inventory_reservation_id')
@@ -707,7 +701,18 @@ class SalesOrderController extends Controller
             ->where('l.sales_order_id', $order->getKey())
             ->orderBy('w.id')
             ->get(['w.id', 'w.name', $a.'.quantity', 'r.status as reservation_status'])
-            ->groupBy('id')
+            ->toBase();
+        // UAT-FIX-03 FIX-05: units shipped by a partial hand-over left the allocation row but were allocated to the order.
+        $split = [];
+        foreach (app(SplitShipmentLedger::class)->byLineAndWarehouse((int) $order->organization_id, $order->lines->modelKeys()) as $byWarehouse) {
+            foreach ($byWarehouse as $warehouseId => $quantity) {
+                $split[$warehouseId] = Decimal::add($split[$warehouseId] ?? '0.0000', $quantity);
+            }
+        }
+        foreach (Warehouse::query()->where('organization_id', $order->organization_id)->whereKey(array_keys($split))->get(['id', 'name']) as $warehouse) {
+            $rows->push((object) ['id' => $warehouse->id, 'name' => $warehouse->name, 'quantity' => $split[$warehouse->id], 'reservation_status' => 'consumed']);
+        }
+        $warehouses = $rows->sortBy('id')->groupBy('id')
             ->map(fn ($rows) => [
                 'id' => (int) $rows->first()->id,
                 'name' => $rows->first()->name,
@@ -825,6 +830,30 @@ class SalesOrderController extends Controller
         ]);
     }
 
+    /**
+     * What each line was allocated per warehouse: the live allocation rows plus the units that left them by a partial
+     * hand-over (a display attribute only; the allocation rows keep "allocation = active reservation").
+     */
+    private function attachAllocationSummaries(SalesOrder $order): void
+    {
+        $split = app(SplitShipmentLedger::class)->byLineAndWarehouse((int) $order->organization_id, $order->lines->modelKeys());
+        $warehouses = $split === [] ? collect() : Warehouse::query()->where('organization_id', $order->organization_id)
+            ->whereKey(collect($split)->flatMap(fn (array $byWarehouse) => array_keys($byWarehouse))->unique()->values()->all())
+            ->get(['id', 'name', 'code'])->keyBy('id');
+        foreach ($order->lines as $line) {
+            $summary = [];
+            foreach ($line->allocations as $allocation) {
+                $id = (int) $allocation->warehouse_id;
+                $summary[$id] = ['quantity' => Decimal::normalize((string) $allocation->quantity), 'warehouse' => $allocation->warehouse?->only(['name', 'code'])];
+            }
+            foreach ($split[(int) $line->id] ?? [] as $id => $quantity) {
+                $summary[$id] ??= ['quantity' => '0.0000', 'warehouse' => $warehouses->get($id)?->only(['name', 'code'])];
+                $summary[$id]['quantity'] = Decimal::add($summary[$id]['quantity'], $quantity);
+            }
+            $line->setAttribute('allocation_summary', array_values($summary));
+        }
+    }
+
     /** @return array<string, bool> */
     private function abilities(Request $request, SalesOrder $order): array
     {
@@ -835,6 +864,23 @@ class SalesOrderController extends Controller
             'applyDiscount' => $request->user()->hasPermission($order->organization_id, 'sales_orders.apply_discount'),
             'assignSalesperson' => $request->user()->hasPermission($order->organization_id, 'sales_orders.assign_salesperson'),
             'reportOutOfStockArticle' => $request->user()->hasPermission($order->organization_id, 'procurement.manage'),
+        ];
+    }
+
+    /** @return array{invoiceBlockedReason: ?string, invoiceBlockedDetail: ?array<string, string>, partialInvoiceBlocked: ?array{reason: string, detail: ?array<string, string>}} */
+    private function invoiceBlockers(SalesOrder $order): array
+    {
+        $eligibility = app(InvoiceEligibility::class)->refusalReason($order);
+        $timing = $order->status === SalesOrderStatus::Confirmed && $order->sandbox_id === null
+            ? app(CommercialPolicyResolver::class)->invoiceRefusalDetail($order, issuing: false) : null;
+        $timingReason = $timing === null ? null : CommercialPolicyResolver::refusalMessage($timing);
+        $exchange = $eligibility !== null && $eligibility === __('invoices.exchange_in_progress');
+
+        return [
+            'invoiceBlockedReason' => $eligibility ?? $timingReason,
+            'invoiceBlockedDetail' => $eligibility === null ? $timing : null,
+            'partialInvoiceBlocked' => $exchange ? ['reason' => $eligibility, 'detail' => null]
+                : ($timing === null ? null : ['reason' => $timingReason, 'detail' => $timing]),
         ];
     }
 }
