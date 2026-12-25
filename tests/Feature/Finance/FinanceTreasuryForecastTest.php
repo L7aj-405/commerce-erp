@@ -103,6 +103,8 @@ class FinanceTreasuryForecastTest extends PaymentTestCase
     {
         [$owner,$organization,$store,,$account]=$this->paymentFixture();$this->travelTo('2026-10-17');
         app(SetFinancialAccountOpeningPositionAction::class)->execute($owner,$account,['effective_date'=>'2026-10-17','amount'=>'100.0000','currency_code'=>'MAD']);
+        // PUR-02 P-24: a cheque is paid from a bank account that accepts cheques, not from the fixture's cash drawer.
+        $account->forceFill(['type' => 'bank', 'accepted_methods' => ['bank_transfer', 'cheque']])->save();
         $obligation=app(ManageFinanceObligationAction::class)->create($owner,$organization,['store_id'=>$store->id,'category'=>'supplier','label'=>'Dette','supplier_id'=>null,'beneficiary_name'=>'Fournisseur','reference'=>null,'due_date'=>'2026-10-20','planned_amount'=>'50.0000','currency_code'=>'MAD','planned_payment_method'=>'cheque','preferred_financial_account_id'=>$account->id,'notes'=>null]);
         $instrument=app(ManageFinancePaymentInstrumentAction::class)->create($owner,$obligation,['type'=>'cheque','external_reference'=>'CHQ-X','amount'=>'50.0000','issue_date'=>'2026-10-17','maturity_date'=>'2026-10-20','financial_account_id'=>$account->id,'notes'=>null]);
         $before=app(FinanceTreasuryForecastService::class)->forecast($organization,FinancePeriod::fromMonth('2026-10'),null);

@@ -210,7 +210,7 @@ type Props = {
     };
     stores: FinanceStore[];
     suppliers: Entity[];
-    financialAccounts: Entity[];
+    financialAccounts: (Entity & { accepted_methods: string[] | null })[];
     categories: Option[];
     paymentMethods: Option[];
     currencyCode: string;
@@ -244,6 +244,13 @@ type Props = {
 const inputClass = "control-input";
 const selectClass = "control-select";
 const textareaClass = "control-input min-h-24 py-2";
+
+// PUR-02 P-24/P-25 (the server enforces both): cheques and traites go through the instrument form, never a direct
+// payment; an account only takes the methods it accepts, and a traite settles by bank transfer.
+const DIRECT_METHODS = ["cash", "card", "bank_transfer"];
+const isInstrumentMethod = (method: string) => method === "cheque" || method === "traite";
+const accountAccepts = (account: { accepted_methods: string[] | null }, method: string) =>
+    (account.accepted_methods ?? []).includes(method === "traite" ? "bank_transfer" : method);
 
 const emptyObligation = (currency: string, today: string) => ({
     store_id: "",
@@ -436,15 +443,28 @@ export default function MonthlySituation(props: Props) {
         obligationForm.clearErrors();
         setEditing(row);
     };
+    // Direct methods the chosen account accepts (all of them while no account is chosen).
+    const directMethodsFor = (accountId: string) => {
+        const account = financialAccounts.find((a) => String(a.id) === accountId);
+        return DIRECT_METHODS.filter((method) => !account || accountAccepts(account, method));
+    };
+    const directMethodFor = (accountId: string, preferred: string) => {
+        const methods = directMethodsFor(accountId);
+        return methods.includes(preferred) ? preferred : (methods[0] ?? "");
+    };
+    const instrumentAccountId = (accountId: string, type: string) =>
+        financialAccounts.some((a) => String(a.id) === accountId && accountAccepts(a, type)) ? accountId : "";
+
     const openPayment = (row: Obligation) => {
+        const accountId = row.preferred_financial_account_id
+            ? String(row.preferred_financial_account_id)
+            : "";
         paymentForm.setData({
             store_id: row.store?.id ? String(row.store.id) : "",
-            financial_account_id: row.preferred_financial_account_id
-                ? String(row.preferred_financial_account_id)
-                : "",
+            financial_account_id: accountId,
             supplier_id: row.supplier_id ? String(row.supplier_id) : "",
             beneficiary_name: row.beneficiary_name ?? "",
-            payment_method: row.planned_payment_method ?? "bank_transfer",
+            payment_method: directMethodFor(accountId, row.planned_payment_method ?? "bank_transfer"),
             amount: formatEditableNumber(
                 subtractExact(row.remaining_amount, row.committed_amount),
             ),
@@ -468,18 +488,22 @@ export default function MonthlySituation(props: Props) {
         paymentForm.clearErrors();
         setPaying(row);
     };
-    const openInstrument = (row: Obligation) => {
+    const openInstrument = (
+        row: Obligation,
+        type = row.planned_payment_method === "traite" ? "traite" : "cheque",
+        accountId = row.preferred_financial_account_id
+            ? String(row.preferred_financial_account_id)
+            : "",
+    ) => {
         instrumentForm.setData({
-            type: "cheque",
+            type,
             external_reference: "",
             amount: formatEditableNumber(
                 subtractExact(row.remaining_amount, row.committed_amount),
             ),
             issue_date: businessToday,
             maturity_date: row.due_date,
-            financial_account_id: row.preferred_financial_account_id
-                ? String(row.preferred_financial_account_id)
-                : "",
+            financial_account_id: instrumentAccountId(accountId, type),
             notes: "",
         });
         instrumentForm.clearErrors();
@@ -1792,7 +1816,8 @@ export default function MonthlySituation(props: Props) {
                                     {t("common.edit")}
                                 </Button>
                             )}
-                            {shows('fin.closing.supplier_instruments') && can.manage &&
+                            {/* D-B8: instrument entry is available in every finance profile to those the server allows. */}
+                            {can.manage &&
                                 !["paid", "cancelled"].includes(
                                     detail.status,
                                 ) &&
@@ -1874,7 +1899,7 @@ export default function MonthlySituation(props: Props) {
                             form="payment-form"
                             type="submit"
                             loading={protectedProcessing === "payment"}
-                            disabled={!!paymentSummary?.problem}
+                            disabled={!!paymentSummary?.problem || paymentForm.data.payment_method === ""}
                         >
                             Comptabiliser
                         </Button>
@@ -1890,7 +1915,11 @@ export default function MonthlySituation(props: Props) {
                         label={t("finance.monthEnd.financialAccount")}
                         value={paymentForm.data.financial_account_id}
                         onChange={(v) =>
-                            paymentForm.setData("financial_account_id", v)
+                            paymentForm.setData((data) => ({
+                                ...data,
+                                financial_account_id: v,
+                                payment_method: directMethodFor(v, data.payment_method),
+                            }))
                         }
                         error={paymentForm.errors.financial_account_id}
                     >
@@ -1911,15 +1940,30 @@ export default function MonthlySituation(props: Props) {
                         <Select
                             label="Mode de paiement"
                             value={paymentForm.data.payment_method}
-                            onChange={(v) =>
-                                paymentForm.setData("payment_method", v)
-                            }
+                            onChange={(v) => {
+                                if (paying && isInstrumentMethod(v)) {
+                                    setPaying(null);
+                                    openInstrument(paying, v, paymentForm.data.financial_account_id);
+                                    return;
+                                }
+                                paymentForm.setData("payment_method", v);
+                            }}
+                            error={paymentForm.errors.payment_method}
                         >
-                            {paymentMethods.map((m) => (
-                                <option key={m.value} value={m.value}>
-                                    {m.label}
-                                </option>
-                            ))}
+                            {paymentForm.data.payment_method === "" && (
+                                <option value="">{t("finance.monthEnd.select")}</option>
+                            )}
+                            {paymentMethods
+                                .filter((m) =>
+                                    isInstrumentMethod(m.value)
+                                        ? can.manage
+                                        : directMethodsFor(paymentForm.data.financial_account_id).includes(m.value),
+                                )
+                                .map((m) => (
+                                    <option key={m.value} value={m.value}>
+                                        {m.label}
+                                    </option>
+                                ))}
                         </Select>
                         <Field
                             label={t("finance.monthEnd.paymentDate")}
@@ -1932,6 +1976,11 @@ export default function MonthlySituation(props: Props) {
                             error={paymentForm.errors.payment_date}
                         />
                     </div>
+                    {paymentForm.data.payment_method === "" && (
+                        <p role="alert" className="text-xs text-danger">
+                            {t("finance.monthEnd.noDirectMethod")}
+                        </p>
+                    )}
                     <Field
                         label={t("common.amount")}
                         type="number"
@@ -2077,7 +2126,13 @@ export default function MonthlySituation(props: Props) {
                     <Select
                         label={t("finance.monthEnd.type")}
                         value={instrumentForm.data.type}
-                        onChange={(v) => instrumentForm.setData("type", v)}
+                        onChange={(v) =>
+                            instrumentForm.setData((data) => ({
+                                ...data,
+                                type: v,
+                                financial_account_id: instrumentAccountId(data.financial_account_id, v),
+                            }))
+                        }
                     >
                         <option value="cheque">
                             {t("finance.monthEnd.cheque")}
@@ -2135,7 +2190,8 @@ export default function MonthlySituation(props: Props) {
                             .filter(
                                 (a) =>
                                     a.currency_code ===
-                                    instrumentFor?.currency_code,
+                                        instrumentFor?.currency_code &&
+                                    accountAccepts(a, instrumentForm.data.type),
                             )
                             .map((a) => (
                                 <option key={a.id} value={a.id}>
@@ -2143,6 +2199,15 @@ export default function MonthlySituation(props: Props) {
                                 </option>
                             ))}
                     </Select>
+                    {!financialAccounts.some(
+                        (a) =>
+                            a.currency_code === instrumentFor?.currency_code &&
+                            accountAccepts(a, instrumentForm.data.type),
+                    ) && (
+                        <p role="alert" className="text-xs text-danger">
+                            {t(instrumentForm.data.type === "traite" ? "finance.monthEnd.noAccountTraite" : "uat3.inst.noAccountCheque")}
+                        </p>
+                    )}
                     <TextArea
                         label={t("common.notes")}
                         value={instrumentForm.data.notes}

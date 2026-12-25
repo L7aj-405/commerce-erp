@@ -3,6 +3,7 @@
 namespace App\Actions\Finance;
 
 use App\Enums\FinanceOutgoingPaymentStatus;
+use App\Enums\FinancePaymentMethod;
 use App\Models\FinanceObligation;
 use App\Models\FinanceOutgoingPayment;
 use App\Models\FinanceOutgoingPaymentAllocation;
@@ -35,10 +36,22 @@ class RecordFinanceOutgoingPaymentAction
     ) {}
 
     /** @param array<string, mixed> $data */
-    public function execute(User $actor, Organization $organization, array $data): FinanceOutgoingPayment
+    public function execute(User $actor, Organization $organization, array $data, bool $instrumentClearing = false): FinanceOutgoingPayment
     {
         $this->authorize($actor, $organization);
         $amount = Decimal::positive($data['amount']);
+        // D-B4 / P-24: a cheque or traite is never a direct payment; only clearing an instrument (an internal call,
+        // unreachable from HTTP) records one. The instrument id must then be given.
+        $method = FinancePaymentMethod::tryFrom((string) ($data['payment_method'] ?? ''));
+        if ($method === null) {
+            throw ValidationException::withMessages(['payment_method' => 'Mode de règlement invalide.']);
+        }
+        if ($method->requiresInstrument() && (! $instrumentClearing || empty($data['instrument_id']))) {
+            throw ValidationException::withMessages(['payment_method' => 'Les chèques et traites se saisissent comme instruments (émission, présentation, compensation), pas comme paiement direct.']);
+        }
+        if (! $instrumentClearing && isset($data['instrument_id'])) {
+            throw ValidationException::withMessages(['payment_method' => 'Paiement d’instrument réservé à la compensation.']);
+        }
 
         try {
             return DB::transaction(function () use ($actor, $organization, $data, $amount) {
@@ -64,6 +77,9 @@ class RecordFinanceOutgoingPaymentAction
                 }
                 if ($account->currency_code !== strtoupper($data['currency_code'])) {
                     throw ValidationException::withMessages(['currency_code' => 'La devise doit correspondre à celle du compte financier.']);
+                }
+                if (! $account->acceptsMethod($method->accountMethod())) {
+                    throw ValidationException::withMessages(['financial_account_id' => 'Ce compte n’accepte pas ce mode de règlement.']);
                 }
                 $this->assertOptionalReference(Store::class, $organization, $data['store_id'] ?? null, 'store_id');
                 $this->assertOptionalReference(Supplier::class, $organization, $data['supplier_id'] ?? null, 'supplier_id');

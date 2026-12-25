@@ -3,6 +3,7 @@
 namespace App\Actions\Finance;
 
 use App\Enums\FinancePaymentInstrumentState;
+use App\Enums\FinancePaymentMethod;
 use App\Models\FinanceObligation;
 use App\Models\FinancePaymentInstrument;
 use App\Models\FinancialAccount;
@@ -40,6 +41,11 @@ class ManageFinancePaymentInstrumentAction
             $account = FinancialAccount::query()->where('organization_id', $obligation->organization_id)->whereKey($data['financial_account_id'])->first();
             if (! $account || $account->status->value !== 'active' || $account->currency_code !== $obligation->currency_code) {
                 throw ValidationException::withMessages(['financial_account_id' => 'Le compte financier est invalide, inactif ou dans une autre devise.']);
+            }
+            // P-24: the paying account must accept the instrument's settlement method (cheque; traite → bank transfer).
+            $method = FinancePaymentMethod::tryFrom((string) $data['type']);
+            if ($method === null || ! $method->requiresInstrument() || ! $account->acceptsMethod($method->accountMethod())) {
+                throw ValidationException::withMessages(['financial_account_id' => 'Ce compte n’accepte pas ce mode de règlement.']);
             }
             $issue = Carbon::parse($data['issue_date']);
             $maturity = Carbon::parse($data['maturity_date']);
@@ -156,7 +162,7 @@ class ManageFinancePaymentInstrumentAction
                 'currency_code' => $instrument->currency_code, 'payment_date' => $clearedOn, 'reference' => $instrument->external_reference,
                 'notes' => $instrument->notes, 'idempotency_key' => $instrument->clearing_idempotency_key, 'instrument_id' => $instrument->id,
                 'allocations' => [['obligation_id' => $instrument->obligation_id, 'amount' => $instrument->amount]],
-            ]);
+            ], instrumentClearing: true);
             $instrument->state = FinancePaymentInstrumentState::Cleared;
             $instrument->cleared_at = now();
             $instrument->outgoing_payment_id = $payment->id;

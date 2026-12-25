@@ -2487,6 +2487,8 @@ export const fr = {
     "finance.exportXlsx": "Export XLSX",
     "finance.exportPdf": "Export PDF",
     "finance.monthEnd.title": "Situation fin de mois",
+    "finance.monthEnd.noDirectMethod": "Ce compte n’accepte aucun mode de paiement direct. Choisissez un autre compte.",
+    "finance.monthEnd.noAccountTraite": "Aucun compte financier actif dans cette devise n’accepte le virement (nécessaire pour une traite).",
     "finance.monthEnd.description":
         "Obligations, encaissements attendus et prévision de trésorerie",
     "finance.cash.title": "Analyse mensuelle",
@@ -10605,6 +10607,8 @@ export const ar: Record<TranslationKey, string> = {
     "finance.exportXlsx": "تصدير XLSX",
     "finance.exportPdf": "تصدير PDF",
     "finance.monthEnd.title": "وضعية نهاية الشهر",
+    "finance.monthEnd.noDirectMethod": "هذا الحساب لا يقبل أي طريقة أداء مباشر. اختر حسابًا آخر.",
+    "finance.monthEnd.noAccountTraite": "لا يوجد حساب مالي نشط بهذه العملة يقبل التحويل البنكي (ضروري للكمبيالة).",
     "finance.monthEnd.description":
         "الالتزامات والتحصيلات المتوقعة وتوقع الخزينة",
     "finance.cash.title": "التحليل الشهري",

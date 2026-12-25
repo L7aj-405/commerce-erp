@@ -36,7 +36,7 @@ class FinanceMonthlyBackupTest extends PaymentTestCase
         $organization = $this->createOrganization($owner);
         $store = $this->createStore($organization, $owner);
         $this->activate($owner, $organization, $store);
-        $account = $this->createFinancialAccount($organization, ['type' => 'bank', 'code' => 'BANK', 'accepted_methods' => ['bank_transfer']]);
+        $account = $this->createFinancialAccount($organization, ['type' => 'bank', 'code' => 'BANK', 'accepted_methods' => ['bank_transfer', 'cheque']]);
         $template = app(ManageFinanceRecurringTemplateAction::class)->create($owner, $organization, [
             'store_id' => $store->id, 'category' => 'subscription', 'label' => 'SaaS mensuel', 'supplier_id' => null,
             'beneficiary_name' => 'Editeur', 'reference' => 'SAAS', 'planned_amount' => '800.0000', 'currency_code' => 'MAD',
