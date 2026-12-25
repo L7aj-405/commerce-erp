@@ -63,6 +63,7 @@ class InventoryIntegrityScanner
             ->concat($this->returnsWithoutMovement())
             ->concat($this->duplicateMovements())
             ->concat($this->ledgerMismatches())
+            ->concat($this->chainBreaks())
             ->concat($this->impossibleQuantities());
 
         return $this->describe($anomalies);
@@ -190,7 +191,9 @@ class InventoryIntegrityScanner
         $destination = DB::raw('COALESCE(rl.warehouse_id, c.warehouse_id)');
         $lines = $this->query('customer_returns', 'c', $destination, 'rl.product_variant_id')
             ->join('customer_return_lines as rl', fn ($join) => $join->on('rl.customer_return_id', '=', 'c.id')->on('rl.organization_id', '=', 'c.organization_id'))
-            ->whereNull('c.sandbox_id')->where('c.status', 'received')->where('c.disposition', 'restock')->whereNotNull('rl.product_variant_id')
+            ->whereNull('c.sandbox_id')->where('c.status', 'received')->whereNotNull('rl.product_variant_id')
+            // Effective disposition (ReturnConditionStock::effective): the line's own, else resalable under a restock header.
+            ->where(fn (Builder $query) => $query->whereNotNull('rl.disposition')->orWhere('c.disposition', 'restock'))
             ->orderBy('rl.id')
             ->get(['rl.id', 'c.id as return_id', 'c.return_number', DB::raw('COALESCE(rl.warehouse_id, c.warehouse_id) as warehouse_id'), 'rl.product_variant_id', 'rl.quantity', 'rl.disposition']);
         if ($lines->isEmpty()) {
@@ -274,6 +277,29 @@ class InventoryIntegrityScanner
                     'balance_id' => (int) $row->id, 'movement_ids' => [(int) $row->movement_id],
                     'details' => ['ledger_on_hand' => InventoryQuantity::normalize((string) $row->quantity_after)],
                     'state' => $this->stock($row->on_hand, $row->reserved),
+                ]));
+    }
+
+    /**
+     * Report only: within one stock identity, each movement must start where the previous one (by id) ended. The first
+     * movement may start anywhere.
+     */
+    private function chainBreaks(): Collection
+    {
+        $window = 'OVER (PARTITION BY warehouse_id, product_variant_id ORDER BY id)';
+        $chain = $this->query('inventory_movements')->select(['id', 'warehouse_id', 'product_variant_id', 'quantity_before'])
+            ->selectRaw("LAG(id) {$window} as previous_id, LAG(quantity_after) {$window} as previous_after");
+
+        return DB::query()->fromSub($chain, 'chain')
+            ->whereNotNull('previous_id')->whereRaw('ABS(quantity_before - previous_after) > '.self::TOLERANCE)
+            ->orderBy('id')->get()
+            ->map(fn (object $row) => $this->anomaly(AnomalyType::MovementChainBreak, "movement_chain_break:{$row->id}", $row->warehouse_id, $row->product_variant_id,
+                ltrim(InventoryQuantity::subtract((string) $row->quantity_before, (string) $row->previous_after), '-'), [
+                    'movement_ids' => [(int) $row->previous_id, (int) $row->id],
+                    'details' => [
+                        'previous_after' => InventoryQuantity::normalize((string) $row->previous_after),
+                        'next_before' => InventoryQuantity::normalize((string) $row->quantity_before),
+                    ],
                 ]));
     }
 

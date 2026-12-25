@@ -31,6 +31,7 @@ class InventoryMovementController extends Controller
                 'performedBy:id,name',
             ])
             ->latest('created_at')
+            ->latest('id')
             ->paginate(25)
             ->withQueryString();
 

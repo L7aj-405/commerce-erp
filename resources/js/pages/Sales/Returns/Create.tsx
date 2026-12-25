@@ -10,7 +10,7 @@ import {
     formatMoney,
     formatQuantity,
 } from "@/utils/format";
-import { hasReturnSelection, returnPolicyKey, type ReturnState } from "@/utils/returns";
+import { hasReturnSelection, lineDispositionSummary, returnPolicyKey, type ReturnState } from "@/utils/returns";
 import { Head, Link, useForm } from "@inertiajs/react";
 import type { FormEvent } from "react";
 import { newOperationId } from '@/utils/uuid';
@@ -118,6 +118,7 @@ export default function ReturnCreate({
         form.post(submitUrl);
     };
     const nothingLeft = returnState !== "available";
+    const lineDispositions = lineDispositionSummary(form.data.lines);
     // On-screen estimate only: the server computes the return value, the credit note and any refundable amount.
     const estimatedValue = lines.reduce(
         (sum, line, index) => sum + (Number(form.data.lines[index]?.quantity) || 0) * (Number(line.total_incl_tax) / (Number(line.quantity) || 1)),
@@ -388,26 +389,36 @@ export default function ReturnCreate({
                         </table>
                     </section>
                     {!nothingLeft && <section className="grid gap-4 surface-card p-5 sm:grid-cols-2">
-                        <label className="text-sm font-medium">
-                            {t("returns.itemDisposition")}
-                            <select
-                                value={form.data.disposition}
-                                onChange={(e) =>
-                                    form.setData(
-                                        "disposition",
-                                        e.target.value as "restock" | "damaged",
-                                    )
-                                }
-                                className="control-select mt-1 w-full"
-                            >
-                                <option value="restock">
-                                    {t("returns.sellableRestock")}
-                                </option>
-                                <option value="damaged">
-                                    {t("returns.damagedDisposition")}
-                                </option>
-                            </select>
-                        </label>
+                        <div>
+                            <label className="text-sm font-medium">
+                                {t("returns.headerDisposition")}
+                                <select
+                                    value={form.data.disposition}
+                                    onChange={(e) =>
+                                        form.setData(
+                                            "disposition",
+                                            e.target.value as "restock" | "damaged",
+                                        )
+                                    }
+                                    className="control-select mt-1 w-full"
+                                >
+                                    <option value="restock">
+                                        {t("returns.sellableRestock")}
+                                    </option>
+                                    <option value="damaged">
+                                        {t("returns.damagedDisposition")}
+                                    </option>
+                                </select>
+                            </label>
+                            {lineDispositions.length > 0 && (
+                                <p className="mt-2 text-xs text-ink-muted" data-testid="return-line-dispositions">
+                                    {t("returns.lineDispositionSummary")} :{" "}
+                                    {lineDispositions
+                                        .map((entry) => `${entry.count} ${t(`cp6.disposition.${entry.disposition}` as TranslationKey)}`)
+                                        .join(", ")}
+                                </p>
+                            )}
+                        </div>
                         <label className="text-sm font-medium">
                             {t("returns.reason")}
                             <textarea
