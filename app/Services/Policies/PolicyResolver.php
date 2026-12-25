@@ -5,6 +5,7 @@ namespace App\Services\Policies;
 use App\Enums\CreditLimitEnforcementPolicy;
 use App\Enums\InvoiceIssuancePolicy;
 use App\Models\Organization;
+use App\Support\InventoryQuantity;
 
 /**
  * Single read point of the typed organization policies (Phase 1 Step 11, design D-F2: typed columns + resolver).
@@ -24,6 +25,11 @@ final class PolicyResolver
     public const MIN_PAYMENT_TERM_DAYS = 0;
 
     public const MAX_PAYMENT_TERM_DAYS = 365;
+
+    /** PUR-02 (P-14/P-32): default low-stock threshold, the value InventoryStockQuery used to hard-code. */
+    public const DEFAULT_LOW_STOCK_THRESHOLD = '5.0000';
+
+    public const MAX_LOW_STOCK_THRESHOLD = '999999999.9999';
 
     public function invoiceIssuance(Organization $organization): InvoiceIssuancePolicy
     {
@@ -47,6 +53,23 @@ final class PolicyResolver
     {
         return $this->days($organization->getAttribute('invoice_payment_term_days'))
             ?? max(0, (int) config('documents.invoice.payment_term_days', 30));
+    }
+
+    /**
+     * Available quantity (on hand - reserved, summed per variant) at or below which a product is "low stock".
+     * NULL or an invalid stored value inherits the platform default; the result is a 4-decimal string.
+     */
+    public function inventoryLowStockThreshold(Organization $organization): string
+    {
+        $stored = $organization->getAttribute('inventory_low_stock_threshold');
+        if ($stored === null || $stored === '' || ! is_numeric($stored)) {
+            return self::DEFAULT_LOW_STOCK_THRESHOLD;
+        }
+        $value = InventoryQuantity::normalize((string) $stored);
+
+        return InventoryQuantity::compare($value, '0') >= 0 && InventoryQuantity::compare($value, self::MAX_LOW_STOCK_THRESHOLD) <= 0
+            ? $value
+            : self::DEFAULT_LOW_STOCK_THRESHOLD;
     }
 
     /** A stored override is honored only when it is an integer inside the bounds; otherwise null (= inherit). */
