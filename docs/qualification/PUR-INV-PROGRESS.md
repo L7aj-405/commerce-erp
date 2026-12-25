@@ -26,9 +26,13 @@ races, builds and browser UAT.
 | T12 + T21 | P-17, P-28, A-08 | d7708a1 | movement ordering; scanner `movement_chain_break` (report only); return disposition check; Returns/Create.tsx | `Feature/Inventory/InventoryIntegrityPur02Test`, RT-35 in `Frontend/return-inspection.test.ts`; 1 expectation in IntegrityEngineTest | Sonnet; Opus reviewed, duplicate i18n key fixed (`returns.headerDisposition`) |
 | T15 + T17 | P-18, P-21 | 4fe1858 | Create/Update/Convert SO identity snapshot; SupplierAvailabilityRequestRules::defaultQuantity; Sourcing.tsx | RT-27 ×2 in QuotationConversionTest, RT-29 in QuotationSupplierSourcingTest, `Frontend/sourcing-remaining.test.ts` | Sonnet; Opus reviewed |
 | T02 | P-01, A-05 | 6062036 | PurchaseOrderLinePriceResolver, PurchaseOrderLineInvoicing, UpdatePurchaseOrderLinePriceAction (+PATCH route), PO creation lock order + currency guard | `Feature/Procurement/PurchaseOrderPricingTest` (RT-01, RT-02, RT-26, A-05) | Opus |
+| T16 | P-19 | 7206764 | Sales/Orders/Show.tsx, ProcurementReadinessCard.tsx, utils/confirmFailure.ts | `Frontend/confirm-failure.test.ts` (node test runner) | Sonnet; Opus reviewed |
+| T09 | P-11, P-12 | 4242879 | ManageFinanceObligationAction (+ plan message) | `Feature/Finance/FinanceObligationGuardsPur02Test` (RT-14, RT-15) | Sonnet; Opus reviewed |
+| T04 + T05 | P-05, P-06, P-07, A-01 | d8c1bd3 | ClosePurchaseOrderLineRemainderAction (+POST route), CancelPurchaseOrderAction, ReceiveProcurementAction, CancelSalesOrderAction, planner, coverage, MCP PO views | `Feature/Procurement/PurchaseOrderCloseAndCancelPur02Test` (RT-05..RT-08) | Opus |
+| T03 | P-03, D-B7 | 4d8fc0a | ChangeProcurementSupplierAction; `procurement:diagnose-stranded-requirements`, `procurement:restore-requirement` | `Feature/Procurement/ProcurementSupplierChangePur02Test` | Sonnet; Opus reviewed (`--actor` made mandatory with `--apply`) |
 
 ## Remaining tasks (Block A)
-PUR-02: T03, T04, T05, T07, T08, T09, T11, T13, T14, T16, T18, T19, T20, T22, diagnostics command (D-B7); then PUR-03, PUR-04, PUR-05.
+PUR-02: T07 (+A-02), T08, T11, T13, T14, T18, T19, T20, T22, diagnostics command R-11..R-14 (D-B7), FR/AR wave; then PUR-03, PUR-04, PUR-05.
 P-04 residue (found by T06, to fold into T05/T14): ReceiveTransferRequestAction (three-step balance locking),
 ConfirmSalesOrderAction increase loop, ReceiveProcurementAction:154 and ReturnConditionStock:122 per-line lock().
 
@@ -48,6 +52,10 @@ ConfirmSalesOrderAction increase loop, ReceiveProcurementAction:154 and ReturnCo
   toward integrity totals.
 
 ## Open decisions
+- D-A10 (from T09): a supplier installment plan with any posted payment or any instrument is frozen — restructuring was
+  already refused and its installments can no longer be edited one by one (spec §4.8). Confirm, or allow editing of
+  future unpaid installments through the plan action. UI still offers edit/cancel on plan rows (server refuses):
+  a `locked_by_plan` prop is planned with T20.
 - D-A2 store scoping (PUR-03), D-A8 / D-C1..D-C9 valuation and inventory policies (gates for PUR-06, INV-01, INV-02).
 
 ## Risks and dependencies
