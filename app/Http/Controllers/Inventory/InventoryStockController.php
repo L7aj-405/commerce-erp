@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Inventory;
 use App\Actions\Inventory\AdjustInventoryAction;
 use App\Actions\Inventory\ManualStockAdjustmentAction;
 use App\Actions\Inventory\OpeningStockAction;
+use App\Actions\Settings\UpdateOrganizationPoliciesAction;
 use App\Enums\InventoryMovementType;
 use App\Enums\WarehouseStatus;
 use App\Http\Controllers\Controller;
@@ -15,6 +16,7 @@ use App\Models\ProductVariant;
 use App\Models\Warehouse;
 use App\Services\ActiveTenantContext;
 use App\Services\Inventory\InventoryStockQuery;
+use App\Services\Policies\PolicyResolver;
 use App\Services\Sandbox\SandboxContext;
 use App\Services\ShowroomReplenishmentPlanner;
 use App\Support\InventoryQuantity;
@@ -120,6 +122,7 @@ class InventoryStockController extends Controller
         return Inertia::render('Inventory/Stock/Index', [
             'balances' => $balances,
             'filters' => $filters,
+            'lowStockThreshold' => app(PolicyResolver::class)->inventoryLowStockThreshold($organization),
             'warehouses' => $warehouses,
             'brands' => $organization->brands()->where('status', 'active')->orderBy('name')->get(['id', 'name']),
             'categories' => $organization->categories()->where('status', 'active')->orderBy('name')->get(['id', 'name']),
@@ -130,6 +133,24 @@ class InventoryStockController extends Controller
                 'transfer' => $request->user()->hasPermission($organization, 'inventory.transfer'),
             ],
         ]);
+    }
+
+    /** Organization policy behind the "low stock" filter; an empty value restores the platform default. */
+    public function updateLowStockThreshold(Request $request, ActiveTenantContext $context, UpdateOrganizationPoliciesAction $action): RedirectResponse
+    {
+        $organization = $context->organizationOrFail();
+        $this->authorize('adjust', [InventoryBalance::class, $organization]);
+        $data = $request->validate([
+            'inventory_low_stock_threshold' => ['present', 'nullable', 'numeric'],
+            'reason' => ['required', 'string', 'min:5', 'max:500'],
+        ]);
+        $value = $data['inventory_low_stock_threshold'];
+
+        $action->execute($request->user(), $organization, [
+            'inventory_low_stock_threshold' => $value === null ? null : (string) $value,
+        ], $data['reason']);
+
+        return back()->with('success', 'Seuil de stock bas mis à jour.');
     }
 
     public function opening(Request $request, ActiveTenantContext $context, OpeningStockAction $action): RedirectResponse
