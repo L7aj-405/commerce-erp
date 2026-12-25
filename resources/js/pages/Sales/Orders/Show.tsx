@@ -49,6 +49,7 @@ import type { SharedPageProps } from '@/types/app';
 import type { FormEvent, ReactNode } from 'react';
 import { useState } from 'react';
 import { newOperationId } from '@/utils/uuid';
+import { confirmFailureMessages } from '@/utils/confirmFailure';
 
 type Allocation = { quantity: string; warehouse: { name: string; code: string }; inventory_reservation: { status: string } | null };
 type OutOfStockArticleRef = { id: number; status: string } | null;
@@ -564,6 +565,22 @@ export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, line
                 if (message) toast.error(message);
             },
         });
+    // PUR-02 P-19: a refused confirmation is toasted and stays visible next to the button.
+    const [confirming, setConfirming] = useState(false);
+    const [confirmErrors, setConfirmErrors] = useState<string[]>([]);
+    const postConfirm = () => {
+        setConfirming(true);
+        setConfirmErrors([]);
+        router.post(`/sales/orders/${order.id}/confirm`, {}, {
+            preserveScroll: true,
+            onError: (errors) => {
+                const messages = confirmFailureMessages(errors);
+                setConfirmErrors(messages);
+                if (messages[0]) toast.error(messages[0]);
+            },
+            onFinish: () => setConfirming(false),
+        });
+    };
     const correctionForm = useForm({ reason: '' });
     const [showCorrection, setShowCorrection] = useState(false);
     const [showSalespersonCorrection, setShowSalespersonCorrection] = useState(false);
@@ -757,7 +774,7 @@ export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, line
                         </ButtonLink>
                     ) : null}
                     {showConfirm && (
-                        <Button variant={variantFor('confirm')} onClick={() => router.post(`/sales/orders/${order.id}/confirm`)}>{t('common.confirm')}</Button>
+                        <Button variant={variantFor('confirm')} loading={confirming} onClick={postConfirm}>{t('common.confirm')}</Button>
                     )}
 
                     {order.status === 'confirmed' && order.fulfillment_status === 'unfulfilled' && can.correct && !documents.deliveryNotes.some((note) => note.status === 'issued') && (
@@ -833,6 +850,11 @@ export default function ShowOrder({ exchangeBlockedReason, exchangeDetails, line
                         <Button variant="secondary" onClick={() => router.post(`/sales/orders/${order.id}/delivery-notes`)}>
                             {t('orders.show.createDeliveryNote')}
                         </Button>
+                    )}
+                    {confirmErrors.length > 0 && (
+                        <Alert tone="danger" className="basis-full" onDismiss={() => setConfirmErrors([])}>
+                            {confirmErrors.map((message) => <p key={message}>{message}</p>)}
+                        </Alert>
                     )}
                 </div>
                 </div>

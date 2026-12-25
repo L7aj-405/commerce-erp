@@ -1,10 +1,13 @@
+import { Alert } from '@/components/ui/Alert';
 import DatePicker from '@/components/ui/DatePicker';
+import { useToast } from '@/components/ui/toast';
 import { useI18n } from '@/i18n';
 import type { TranslationKey } from '@/i18n/translations';
 import { formatDate, formatMoney, formatQuantity } from '@/utils/format';
 import { Link, router, useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import { newOperationId } from '@/utils/uuid';
+import { confirmFailureMessages } from '@/utils/confirmFailure';
 
 type PlanLine = {
     line_id: number;
@@ -77,6 +80,23 @@ const STATE_CLASS: Record<string, string> = {
 export default function ProcurementReadinessCard({ orderId, plan }: { orderId: number; plan: ProcurementPlan }) {
     const { t } = useI18n();
     const k = (key: string) => t(`orders.show.procurementCard.${key}` as TranslationKey);
+    // PUR-02 P-19: a refused confirmation is toasted and stays visible in the card. Hooks stay above the early returns.
+    const toast = useToast();
+    const [confirming, setConfirming] = useState(false);
+    const [confirmErrors, setConfirmErrors] = useState<string[]>([]);
+    const postConfirm = () => {
+        setConfirming(true);
+        setConfirmErrors([]);
+        router.post(`/sales/orders/${orderId}/confirm`, {}, {
+            preserveScroll: true,
+            onError: (errors) => {
+                const messages = confirmFailureMessages(errors);
+                setConfirmErrors(messages);
+                if (messages[0]) toast.error(messages[0]);
+            },
+            onFinish: () => setConfirming(false),
+        });
+    };
     const { summary } = plan;
     const relevant = plan.lines.filter((line) => line.state !== 'not_applicable');
     if (summary.state === 'not_applicable' || relevant.length === 0) return null;
@@ -188,13 +208,22 @@ export default function ProcurementReadinessCard({ orderId, plan }: { orderId: n
                         // Never automatic: the user confirms the order explicitly.
                         <button
                             type="button"
-                            onClick={() => router.post(`/sales/orders/${orderId}/confirm`, {}, { preserveScroll: true })}
-                            className="rounded-field bg-primary px-3 py-1.5 text-sm font-medium text-primary-fg hover:bg-primary-hover"
+                            onClick={postConfirm}
+                            disabled={confirming}
+                            aria-busy={confirming}
+                            className="rounded-field bg-primary px-3 py-1.5 text-sm font-medium text-primary-fg hover:bg-primary-hover disabled:opacity-60"
                         >
                             {k('confirmOrder')}
                         </button>
                     )}
                 </div>
+            )}
+
+            {/* Outside the block above: the refusal stays visible even if the refreshed plan hides the button. */}
+            {confirmErrors.length > 0 && (
+                <Alert tone="danger" className="mt-3" onDismiss={() => setConfirmErrors([])}>
+                    {confirmErrors.map((message) => <p key={message}>{message}</p>)}
+                </Alert>
             )}
         </section>
     );
