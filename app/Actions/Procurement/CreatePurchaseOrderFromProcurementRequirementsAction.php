@@ -15,6 +15,7 @@ use App\Models\SalesOrderProcurement;
 use App\Models\Supplier;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\Procurement\PurchaseOrderLinePriceResolver;
 use App\Services\PurchaseOrderNumberGenerator;
 use App\Services\Sandbox\SandboxContext;
 use App\Support\BusinessTime;
@@ -49,11 +50,12 @@ class CreatePurchaseOrderFromProcurementRequirementsAction
         private readonly OrderProcurementAction $orderProcurement,
         private readonly DeriveSalesOrderProcurementRequirementsAction $deriveRequirements,
         private readonly AuditLogger $audit,
+        private readonly PurchaseOrderLinePriceResolver $prices,
     ) {}
 
     /**
      * @param  list<int>  $requirementIds
-     * @param  array{expected_delivery_date?: ?string, notes?: ?string, quantities?: array<int|string, string|int|float>, sales_order_id?: ?int}  $data
+     * @param  array{expected_delivery_date?: ?string, notes?: ?string, quantities?: array<int|string, string|int|float>, unit_prices?: array<int|string, string|int|float|null>, apply_catalog_prices?: bool, sales_order_id?: ?int}  $data
      */
     public function execute(User $actor, Organization $organization, Supplier $supplier, array $requirementIds, array $data = [], ?string $clientOperationId = null): PurchaseOrder
     {
@@ -73,11 +75,19 @@ class CreatePurchaseOrderFromProcurementRequirementsAction
                 }
             }
 
+            // Canonical lock order (PUR-02 A-05): sales orders before their requirements, both by ascending id, as
+            // forSalesOrder, receipt and cancellation do. The order ids are read plainly first, then re-verified.
+            $orderIds = SalesOrderProcurement::query()->where('organization_id', $organization->getKey())
+                ->whereKey($requirementIds)->pluck('sales_order_id')->unique()->sort()->values()->all();
+            $orders = SalesOrder::query()->where('organization_id', $organization->getKey())
+                ->whereKey($orderIds)->with('store')->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+
             $requirements = SalesOrderProcurement::query()->where('organization_id', $organization->getKey())
                 ->whereKey($requirementIds)
                 ->when(isset($data['sales_order_id']), fn ($query) => $query->where('sales_order_id', (int) $data['sales_order_id']))
                 ->orderBy('id')->lockForUpdate()->get();
-            if ($requirements->count() !== count($requirementIds)) {
+            if ($requirements->count() !== count($requirementIds)
+                || $requirements->contains(fn (SalesOrderProcurement $r) => ! $orders->has($r->sales_order_id))) {
                 throw (new ModelNotFoundException)->setModel(SalesOrderProcurement::class, $requirementIds);
             }
 
@@ -85,9 +95,15 @@ class CreatePurchaseOrderFromProcurementRequirementsAction
             if ($storeIds->count() !== 1) {
                 throw ValidationException::withMessages(['requirement_ids' => 'Une commande fournisseur ne couvre qu’un seul magasin.']);
             }
-            $orders = SalesOrder::query()->where('organization_id', $organization->getKey())
-                ->whereKey($requirements->pluck('sales_order_id')->unique()->all())
-                ->with('store')->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            // A purchase order has one currency (A-05): orders in different currencies cannot be consolidated.
+            if ($orders->pluck('currency_code')->unique()->count() > 1) {
+                throw ValidationException::withMessages(['requirement_ids' => 'Ces commandes client sont dans des devises différentes : une commande fournisseur par devise.']);
+            }
+            // A price must target a requirement of this purchase order (never silently dropped).
+            $strayPrices = array_diff(array_map('intval', array_keys($data['unit_prices'] ?? [])), $requirementIds);
+            if ($strayPrices !== []) {
+                throw ValidationException::withMessages(['unit_prices' => 'Un prix saisi ne correspond à aucun besoin de cette commande fournisseur.']);
+            }
             $store = $orders->first()?->store;
             // Store access is proven like every store-scoped action: the web active
             // store, or the MCP connection (whose caller checks store membership).
@@ -170,7 +186,12 @@ class CreatePurchaseOrderFromProcurementRequirementsAction
                 $poLine->product_variant_id = $requirement->product_variant_id;
                 $poLine->position = $position + 1;
                 $poLine->quantity = $quantity;
-                $poLine->unit_price = $requirement->supplier_unit_cost;
+                // P-01: explicit buyer price, else (web flow only) a compatible catalogue proposal, else none — never
+                // supplier_unit_cost. MCP creation keeps its published contract: a suggested price is never written.
+                $price = $this->prices->resolve((int) $organization->getKey(), (int) $supplier->getKey(), (int) $requirement->product_variant_id,
+                    (string) $purchaseOrder->currency_code, $quantity, $data['unit_prices'][$requirement->getKey()] ?? null, (bool) ($data['apply_catalog_prices'] ?? false));
+                $poLine->unit_price = $price['unit_price'];
+                $poLine->price_source = $price['price_source'];
                 $poLine->save();
             }
 
@@ -180,6 +201,10 @@ class CreatePurchaseOrderFromProcurementRequirementsAction
                 'sales_order_id' => $row[1]->getKey(), 'sales_order_number' => $row[1]->order_number,
                 'sales_order_line_id' => $row[2]->getKey(), 'quantity' => $row[3],
             ], $prepared);
+            foreach ($purchaseOrder->lines()->orderBy('position')->get(['position', 'unit_price', 'price_source']) as $index => $saved) {
+                $lines[$index]['unit_price'] = $saved->unit_price === null ? null : (string) $saved->unit_price;
+                $lines[$index]['price_source'] = $saved->price_source;
+            }
             $this->audit->record('purchase_order.created', $actor, $organization, $store, $purchaseOrder, newValues: [
                 ...$context, 'status' => PurchaseOrderStatus::Ordered->value, 'expected_delivery_date' => $purchaseOrder->expected_delivery_date?->toDateString(), 'lines' => $lines,
             ]);
@@ -209,7 +234,7 @@ class CreatePurchaseOrderFromProcurementRequirementsAction
      * converted quotation (an order converted before requirements existed) is
      * created first, under the order lock, with the same derivation rules.
      *
-     * @param  array{expected_delivery_date?: ?string, notes?: ?string}  $data
+     * @param  array{expected_delivery_date?: ?string, notes?: ?string, unit_prices?: array<int|string, string|int|float|null>, apply_catalog_prices?: bool}  $data
      */
     public function forSalesOrder(User $actor, SalesOrder $order, Supplier $supplier, array $data = [], ?string $clientOperationId = null): PurchaseOrder
     {

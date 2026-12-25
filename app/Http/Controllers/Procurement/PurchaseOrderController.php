@@ -5,19 +5,20 @@ namespace App\Http\Controllers\Procurement;
 use App\Actions\Procurement\CancelPurchaseOrderAction;
 use App\Actions\Procurement\CreatePurchaseOrderFromProcurementRequirementsAction;
 use App\Actions\Procurement\ReceiveProcurementAction;
+use App\Actions\Procurement\UpdatePurchaseOrderLinePriceAction;
 use App\Enums\PurchaseOrderStatus;
 use App\Enums\WarehouseStatus;
 use App\Http\Controllers\Controller;
 use App\Models\ProcurementReceipt;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
-use App\Models\SalesOrder;
 use App\Models\QuotationSupplierAvailabilityRequest;
+use App\Models\SalesOrder;
 use App\Models\Supplier;
 use App\Models\Warehouse;
+use App\Services\ActiveTenantContext;
 use App\Support\BusinessTime;
 use App\Support\Decimal;
-use App\Services\ActiveTenantContext;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -106,6 +107,8 @@ class PurchaseOrderController extends Controller
                         'remaining_quantity' => Decimal::compare((string) $line->quantity, (string) $line->received_quantity) > 0
                             ? Decimal::subtract((string) $line->quantity, (string) $line->received_quantity) : '0.0000',
                         'unit_price' => $line->unit_price === null ? null : (string) $line->unit_price,
+                        'price_source' => $line->price_source,
+                        'price_updated_at' => $line->price_updated_at?->toIso8601String(),
                         'sales_order' => $line->salesOrder?->only(['id', 'order_number']),
                         'sales_order_line' => $line->salesOrderLine ? ['id' => $line->salesOrderLine->id, 'quantity' => (string) $line->salesOrderLine->quantity] : null,
                         'requirement' => $line->procurement ? [
@@ -141,6 +144,8 @@ class PurchaseOrderController extends Controller
                     && $purchaseOrder->lines->every(fn (PurchaseOrderLine $line) => Decimal::compare((string) $line->received_quantity, '0') === 0)
                     && $request->user()->can('manage', $purchaseOrder),
                 'receive' => $canReceive,
+                // P-01: the buyer may set prices until the order is cancelled (approved invoices freeze a line: server-checked).
+                'edit_prices' => $purchaseOrder->status !== PurchaseOrderStatus::Cancelled && $request->user()->can('manage', $purchaseOrder),
             ],
         ]);
     }
@@ -154,12 +159,18 @@ class PurchaseOrderController extends Controller
             'expected_delivery_date' => ['nullable', 'date_format:Y-m-d'],
             'notes' => ['nullable', 'string', 'max:2000'],
             'client_operation_id' => ['nullable', 'uuid'],
+            // P-01: optional negotiated unit price per requirement id; empty = catalogue proposal or "prix non renseigné".
+            'unit_prices' => ['nullable', 'array'],
+            'unit_prices.*' => ['nullable', 'numeric', 'min:0', 'max:999999999999999', 'regex:/^\d+(\.\d{1,4})?$/'],
         ]);
 
         $supplier = Supplier::query()->where('organization_id', $order->organization_id)->whereKey($data['supplier_id'])->firstOrFail();
         $purchaseOrder = $action->forSalesOrder($request->user(), $order, $supplier, [
             'expected_delivery_date' => $data['expected_delivery_date'] ?? null,
             'notes' => $data['notes'] ?? null,
+            'unit_prices' => array_filter($data['unit_prices'] ?? [], fn ($price) => $price !== null && $price !== ''),
+            // The page shows each line's price and its source ("catalogue"), editable until an invoice is approved.
+            'apply_catalog_prices' => true,
         ], $data['client_operation_id'] ?? null);
 
         return redirect()->route('procurement.purchase-orders.show', $purchaseOrder)
@@ -189,6 +200,19 @@ class PurchaseOrderController extends Controller
         $action->execute($request->user(), $poLine->procurement, $warehouse, [...$data, 'purchase_order_line_id' => $poLine->getKey()]);
 
         return back()->with('success', 'Réception fournisseur enregistrée.');
+    }
+
+    /** P-01: set or correct a line's negotiated unit price (UpdatePurchaseOrderLinePriceAction). */
+    public function updateLinePrice(Request $request, PurchaseOrder $purchaseOrder, int $line, UpdatePurchaseOrderLinePriceAction $action): RedirectResponse
+    {
+        $this->authorize('manage', $purchaseOrder);
+        $data = $request->validate([
+            'unit_price' => ['required', 'numeric', 'min:0', 'max:999999999999999', 'regex:/^\d+(\.\d{1,4})?$/'],
+            'expected_unit_price' => ['present', 'nullable', 'numeric', 'min:0'],
+        ]);
+        $action->execute($request->user(), $purchaseOrder, $line, $data);
+
+        return back()->with('success', 'Prix d’achat enregistré.');
     }
 
     public function cancel(Request $request, PurchaseOrder $purchaseOrder, CancelPurchaseOrderAction $action): RedirectResponse
