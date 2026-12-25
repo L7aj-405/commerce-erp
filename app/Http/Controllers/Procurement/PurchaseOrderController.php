@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Procurement;
 
 use App\Actions\Procurement\CancelPurchaseOrderAction;
+use App\Actions\Procurement\ClosePurchaseOrderLineRemainderAction;
 use App\Actions\Procurement\CreatePurchaseOrderFromProcurementRequirementsAction;
 use App\Actions\Procurement\ReceiveProcurementAction;
 use App\Actions\Procurement\UpdatePurchaseOrderLinePriceAction;
@@ -93,6 +94,7 @@ class PurchaseOrderController extends Controller
                 'ordered_at' => $purchaseOrder->ordered_at?->toIso8601String(),
                 'created_by' => $purchaseOrder->createdBy?->name,
                 'cancelled_at' => $purchaseOrder->cancelled_at?->toIso8601String(),
+                'closed_short_at' => $purchaseOrder->closed_short_at?->toIso8601String(),
                 'cancelled_by' => $purchaseOrder->cancelledBy?->name,
                 'cancellation_reason' => $purchaseOrder->cancellation_reason,
                 'lines' => $purchaseOrder->lines->map(function (PurchaseOrderLine $line) use ($evidence) {
@@ -104,8 +106,10 @@ class PurchaseOrderController extends Controller
                         'reference' => $line->productVariant?->reference ?: $line->productVariant?->sku,
                         'quantity' => (string) $line->quantity,
                         'received_quantity' => (string) $line->received_quantity,
-                        'remaining_quantity' => Decimal::compare((string) $line->quantity, (string) $line->received_quantity) > 0
-                            ? Decimal::subtract((string) $line->quantity, (string) $line->received_quantity) : '0.0000',
+                        'closed_quantity' => (string) $line->closed_quantity,
+                        'close_reason' => $line->close_reason,
+                        'closed_at' => $line->closed_at?->toIso8601String(),
+                        'remaining_quantity' => $line->openQuantity(),
                         'unit_price' => $line->unit_price === null ? null : (string) $line->unit_price,
                         'price_source' => $line->price_source,
                         'price_updated_at' => $line->price_updated_at?->toIso8601String(),
@@ -145,6 +149,7 @@ class PurchaseOrderController extends Controller
                     && $request->user()->can('manage', $purchaseOrder),
                 'receive' => $canReceive,
                 // P-01: the buyer may set prices until the order is cancelled (approved invoices freeze a line: server-checked).
+                'close_remainder' => $purchaseOrder->status->isReceivable() && $request->user()->can('manage', $purchaseOrder),
                 'edit_prices' => $purchaseOrder->status !== PurchaseOrderStatus::Cancelled && $request->user()->can('manage', $purchaseOrder),
             ],
         ]);
@@ -213,6 +218,16 @@ class PurchaseOrderController extends Controller
         $action->execute($request->user(), $purchaseOrder, $line, $data);
 
         return back()->with('success', 'Prix d’achat enregistré.');
+    }
+
+    /** P-05: "Solder le reliquat" of one line (ClosePurchaseOrderLineRemainderAction). */
+    public function closeLineRemainder(Request $request, PurchaseOrder $purchaseOrder, int $line, ClosePurchaseOrderLineRemainderAction $action): RedirectResponse
+    {
+        $this->authorize('manage', $purchaseOrder);
+        $data = $request->validate(['reason' => ['required', 'string', 'min:3', 'max:500']]);
+        $action->execute($request->user(), $purchaseOrder, $line, $data['reason']);
+
+        return back()->with('success', 'Reliquat soldé : la quantité restante n’est plus attendue.');
     }
 
     public function cancel(Request $request, PurchaseOrder $purchaseOrder, CancelPurchaseOrderAction $action): RedirectResponse

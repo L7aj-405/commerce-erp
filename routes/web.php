@@ -834,6 +834,7 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::post('/purchase-orders/{purchaseOrder}/cancel', [PurchaseOrderController::class, 'cancel'])->whereNumber('purchaseOrder')->name('purchase-orders.cancel');
         Route::post('/purchase-orders/{purchaseOrder}/lines/{line}/receive', [PurchaseOrderController::class, 'receive'])->whereNumber(['purchaseOrder', 'line'])->name('purchase-orders.lines.receive');
         Route::patch('/purchase-orders/{purchaseOrder}/lines/{line}/price', [PurchaseOrderController::class, 'updateLinePrice'])->whereNumber(['purchaseOrder', 'line'])->name('purchase-orders.lines.price');
+        Route::post('/purchase-orders/{purchaseOrder}/lines/{line}/close', [PurchaseOrderController::class, 'closeLineRemainder'])->whereNumber(['purchaseOrder', 'line'])->name('purchase-orders.lines.close');
         Route::get('/suppliers', [SupplierController::class, 'index'])->name('suppliers.index');
         Route::post('/suppliers', [SupplierController::class, 'store'])->name('suppliers.store');
         Route::patch('/suppliers/{supplier}', [SupplierController::class, 'update'])->name('suppliers.update');

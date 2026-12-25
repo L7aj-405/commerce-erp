@@ -310,7 +310,8 @@ final class SalesOrderProcurementPlanner
         foreach ($covering as $procurement) {
             $procured = Decimal::add($procured, (string) $procurement->quantity);
             $onPurchaseOrders = ($context['po_lines']->get($procurement->getKey()) ?? collect());
-            $poQuantity = $onPurchaseOrders->reduce(fn (string $sum, PurchaseOrderLine $l) => Decimal::add($sum, (string) $l->quantity), '0.0000');
+            // Closed-short quantities (P-05) never arrive: they are not on order any more.
+            $poQuantity = $onPurchaseOrders->reduce(fn (string $sum, PurchaseOrderLine $l) => Decimal::add($sum, Decimal::subtract((string) $l->quantity, (string) ($l->closed_quantity ?? '0'))), '0.0000');
             // Ordered without a purchase order (V1 special order): the whole quantity.
             $isOrdered = in_array($procurement->status, [SupplierProcurementStatus::Ordered, SupplierProcurementStatus::Received, SupplierProcurementStatus::Completed], true)
                 || ($procurement->status === SupplierProcurementStatus::PartiallyReceived && $onPurchaseOrders->isEmpty());
@@ -331,7 +332,7 @@ final class SalesOrderProcurementPlanner
                     'status' => $poLine->purchaseOrder?->status?->value,
                     'quantity' => Decimal::normalize((string) $poLine->quantity),
                     'received_quantity' => Decimal::normalize((string) $poLine->received_quantity),
-                    'remaining_to_receive' => $this->atLeastZero(Decimal::subtract((string) $poLine->quantity, (string) $poLine->received_quantity)),
+                    'remaining_to_receive' => $poLine->openQuantity(),
                     'expected_delivery_date' => $poLine->purchaseOrder?->expected_delivery_date?->toDateString(),
                 ];
             }
