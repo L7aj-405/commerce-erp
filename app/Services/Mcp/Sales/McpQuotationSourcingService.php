@@ -91,8 +91,8 @@ final class McpQuotationSourcingService
     {
         [$quotation, $line] = $this->quotationAndLine($payload['quotation_id'], $payload['quotation_line_id']);
 
-        // The canonical action defaults the quantity to the line's current shortage
-        // (catalog) or full quantity (non-stock) and refuses meaningless duplicates.
+        // The canonical action defaults the quantity to what is still uncovered
+        // (shortage minus confirmed quantities) and refuses meaningless duplicates.
         $request = $this->createAction->execute($this->context->user(), $quotation, $line, array_filter([
             'supplier_id' => $payload['supplier_id'],
             'requested_quantity' => $payload['requested_quantity'] ?? null,

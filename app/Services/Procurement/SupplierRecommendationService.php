@@ -57,12 +57,13 @@ final class SupplierRecommendationService
     public function __construct(
         private readonly SupplierCatalogQuery $catalog,
         private readonly QuotationSourcing $sourcing,
+        private readonly SupplierAvailabilityRequestRules $rules,
     ) {}
 
     /**
      * Recommendations for each line of a draft quotation that needs supplier
-     * sourcing, keyed by line id. The requested quantity is the line's current
-     * shortage — the quantity an availability request defaults to.
+     * sourcing, keyed by line id. The requested quantity is what is still to be
+     * covered — the quantity an availability request defaults to.
      *
      * @return array<int, array<string, mixed>>
      */
@@ -76,7 +77,7 @@ final class SupplierRecommendationService
             if (! $line['requires_sourcing'] || $line['line_type'] !== QuotationLineType::Catalog->value || ! $line['product_variant_id']) continue;
             $items[$id] = [
                 'product_variant_id' => (int) $line['product_variant_id'],
-                'requested_quantity' => $line['shortage'],
+                'requested_quantity' => $this->rules->defaultQuantity($line['shortage'], $line['covered_quantity']),
                 // The canonical request action refuses a second pending request to the same supplier for a line.
                 'pending_supplier_ids' => collect($line['requests'])->where('status', Availability::Pending->value)->pluck('supplier_id')->filter()->map(fn ($id) => (int) $id)->values()->all(),
             ];

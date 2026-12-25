@@ -54,12 +54,15 @@ class UpdateSalesOrderAction
                 $order->salesperson_id = $salesperson?->getKey();
                 $order->salesperson_name_snapshot = $salesperson?->name;
             }
-            $order->customer_id = $customer?->getKey();
-            $order->customer_name = $customer?->display_name;
-            $order->customer_company = $customer?->company_name;
-            $order->customer_email = $customer?->email;
-            $order->customer_phone = $customer?->phone;
-            $order->customer_whatsapp_username = $customer?->whatsapp_username;
+            // An order with no customer record before and after keeps its typed buyer identity.
+            if ($customer || $order->customer_id !== null) {
+                $order->customer_id = $customer?->getKey();
+                $order->customer_name = $customer?->display_name;
+                $order->customer_company = $customer?->company_name;
+                $order->customer_email = $customer?->email;
+                $order->customer_phone = $customer?->phone;
+                $order->customer_whatsapp_username = $customer?->whatsapp_username;
+            }
             $order->sale_date = $data['sale_date'];
             $order->currency_code = strtoupper($data['currency_code']);
             $order->notes = $data['notes'] ?? null;

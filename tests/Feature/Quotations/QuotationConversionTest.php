@@ -68,6 +68,42 @@ class QuotationConversionTest extends QuotationTestCase
         $this->assertDatabaseHas('audit_logs', ['event' => 'quotation.converted', 'auditable_id' => $issued->id]);
     }
 
+    public function test_conversion_keeps_the_typed_identity_of_a_buyer_without_a_customer_record(): void
+    {
+        [$owner, $organization, $store, $variant, $warehouse] = $this->fixture();
+        $identity = [
+            'customer_name' => 'PUR01 CLIENT',
+            'customer_company' => 'PUR01 SARL',
+            'customer_email' => 'pur01@example.test',
+            'customer_phone' => '0600000000',
+        ];
+        $quotation = $this->createQuotation($owner, $organization, $store, $identity);
+        $this->addCatalogQuotationLine($owner, $quotation, $variant);
+        $accepted = $this->acceptQuotation($owner, $this->issueQuotation($owner, $quotation));
+
+        $order = app(ConvertQuotationToSalesOrderAction::class)->execute($owner, $accepted, ['warehouse_id' => $warehouse->id])['order'];
+
+        $this->assertNull($order->customer_id);
+        $this->assertSame($identity, $order->only(array_keys($identity)));
+    }
+
+    public function test_conversion_uses_the_customer_record_snapshot_when_the_devis_has_one(): void
+    {
+        [$owner, $organization, $store, $variant, $warehouse] = $this->fixture();
+        $customer = $this->createCustomer($organization, 'Client Fiche');
+        $quotation = $this->createQuotation($owner, $organization, $store, [
+            'customer_id' => $customer->id,
+            'customer_name' => 'Nom saisi',
+        ]);
+        $this->addCatalogQuotationLine($owner, $quotation, $variant);
+        $accepted = $this->acceptQuotation($owner, $this->issueQuotation($owner, $quotation));
+
+        $order = app(ConvertQuotationToSalesOrderAction::class)->execute($owner, $accepted, ['warehouse_id' => $warehouse->id])['order'];
+
+        $this->assertSame($customer->id, $order->customer_id);
+        $this->assertSame('Client Fiche', $order->customer_name);
+    }
+
     public function test_conversion_is_idempotent_under_double_submit(): void
     {
         [$owner, $organization, $store, $variant, $warehouse] = $this->fixture();

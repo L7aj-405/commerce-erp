@@ -4,6 +4,7 @@ import StatusBadge, { type StatusVariant } from "@/components/ui/StatusBadge";
 import { useI18n } from "@/i18n";
 import type { TranslationKey } from "@/i18n/translations";
 import { formatQuantity } from "@/utils/format";
+import { defaultRequestQuantity, remainingToCover } from "@/utils/sourcing";
 import { router } from "@inertiajs/react";
 import { useEffect, useId, useState } from "react";
 import SupplierRecommendations, { type SupplierRecommendation } from "./SupplierRecommendations";
@@ -302,9 +303,9 @@ export function SourcingPanel({
         sourcing.requires_sourcing && !sourcing.resolved && can.request;
     const shortageOpen = Number(sourcing.shortage) > 0;
     // Display only: what is still uncovered (the gate itself is server-side).
-    const remaining = Math.max(
-        0,
-        Number(sourcing.shortage) - Number(sourcing.covered_quantity),
+    const remaining = remainingToCover(
+        sourcing.shortage,
+        sourcing.covered_quantity,
     );
     const helper = HELPER[sourcing.state];
     const showConfirmed = sourcing.requires_sourcing && hasRequests;
@@ -599,7 +600,12 @@ export function SupplierRequestDialog({
     const [loading, setLoading] = useState(false);
     const [supplierId, setSupplierId] = useState<number | null>(null);
     const [quantity, setQuantity] = useState(
-        plainNumber(sourcing.shortage),
+        plainNumber(
+            defaultRequestQuantity(
+                sourcing.shortage,
+                sourcing.covered_quantity,
+            ),
+        ),
     );
     const [note, setNote] = useState("");
     const [errors, setErrors] = useState<Record<string, string>>({});
@@ -732,6 +738,17 @@ export function SupplierRequestDialog({
                             {t("sourcing.missing")}:{" "}
                             <span className="font-medium tabular-nums text-warning">
                                 {formatQuantity(sourcing.shortage)}
+                            </span>
+                        </div>
+                        <div>
+                            {t("sourcing.remainingToCover")}:{" "}
+                            <span className="font-medium tabular-nums text-warning">
+                                {formatQuantity(
+                                    remainingToCover(
+                                        sourcing.shortage,
+                                        sourcing.covered_quantity,
+                                    ),
+                                )}
                             </span>
                         </div>
                     </dl>

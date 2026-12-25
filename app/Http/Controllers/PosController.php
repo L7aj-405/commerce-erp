@@ -46,6 +46,7 @@ use App\Services\Pos\PosDraftLifecycle;
 use App\Services\Pos\PosDraftPriceRevalidator;
 use App\Services\Pos\PosLocations;
 use App\Services\PosDraftCheckoutCalculator;
+use App\Services\Procurement\SupplierAvailabilityRequestRules;
 use App\Services\Procurement\SupplierCatalogQuery;
 use App\Services\Procurement\SupplierOptionsQuery;
 use App\Services\Procurement\SupplierRecommendationService;
@@ -873,7 +874,7 @@ class PosController extends Controller
         $evaluation = $sourcing->evaluate($order)['lines'][$line->getKey()] ?? null;
         $items = $evaluation && $evaluation['requires_sourcing'] ? [$line->getKey() => [
             'product_variant_id' => (int) $line->product_variant_id,
-            'requested_quantity' => $evaluation['shortage'],
+            'requested_quantity' => app(SupplierAvailabilityRequestRules::class)->defaultQuantity($evaluation['shortage'], $evaluation['covered_quantity']),
             'pending_supplier_ids' => collect($evaluation['requests'])->where('status', 'pending')->pluck('supplier_id')->filter()->map(fn ($id) => (int) $id)->values()->all(),
         ]] : [];
         $result = $recommendations->recommendForVariants((int) $organization->getKey(), $items, SupplierCatalogQuery::canViewPrices($user, (int) $organization->getKey()));

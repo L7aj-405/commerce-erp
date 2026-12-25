@@ -112,6 +112,20 @@ class QuotationSupplierSourcingTest extends QuotationTestCase
         $this->requestSupplier($quotation, $line);
     }
 
+    public function test_after_a_partial_confirmation_a_new_request_defaults_to_the_remaining_quantity(): void
+    {
+        [$quotation, $line] = $this->shortageQuotation('12');
+        $first = $this->requestSupplier($quotation, $line);
+        $this->record($quotation, $first, 'available', '6');
+
+        $second = $this->requestSupplier($quotation, $line, [
+            'supplier_id' => $this->supplier($this->organization, 'Second Fournisseur')->id,
+        ]);
+
+        $this->assertSame('10.0000', $first->requested_quantity);
+        $this->assertSame('4.0000', $second->requested_quantity);
+    }
+
     public function test_an_in_stock_line_refuses_a_supplier_request(): void
     {
         $quotation = $this->createQuotation($this->owner, $this->organization, $this->store);
