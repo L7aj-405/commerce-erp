@@ -13,6 +13,7 @@ use App\Models\SalesOrderInventoryAllocation;
 use App\Models\Store;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\InventoryBalanceLocker;
 use App\Services\InventoryReservationManager;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\QueryException;
@@ -73,6 +74,7 @@ class PosDraftLifecycle
     public function __construct(
         private readonly InventoryReservationManager $reservations,
         private readonly AuditLogger $audit,
+        private readonly InventoryBalanceLocker $balances,
     ) {}
 
     /**
@@ -323,6 +325,10 @@ class PosDraftLifecycle
                 ->whereIn('id', $this->activeReservationIds($locked))
                 ->with(['warehouse', 'productVariant'])
                 ->orderBy('warehouse_id')->orderBy('product_variant_id')->get();
+            // All balances first (canonical order), then release() locks each reservation.
+            $this->balances->lockMany($locked->organization, $owned->toBase()->map(
+                fn (InventoryReservation $reservation) => [$reservation->warehouse, $reservation->productVariant],
+            )->all());
             foreach ($owned as $reservation) {
                 $this->reservations->release($actor, $locked->organization, $reservation);
                 $released[] = (int) $reservation->getKey();

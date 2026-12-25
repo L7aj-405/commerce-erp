@@ -399,8 +399,7 @@ class SyncWooCommerceProductsAction
                     return false;
                 }
 
-                return $variant->channelIdentifiers->contains(fn (ProductChannelIdentifier $identifier) =>
-                    $identifier->source === WooCommerceIntegration::CHANNEL
+                return $variant->channelIdentifiers->contains(fn (ProductChannelIdentifier $identifier) => $identifier->source === WooCommerceIntegration::CHANNEL
                     && (string) $identifier->external_product_id === (string) $remoteEntityId
                     && ($identifier->woocommerce_integration_id === null
                         || (int) $identifier->woocommerce_integration_id === (int) $integration->getKey()));
@@ -494,7 +493,7 @@ class SyncWooCommerceProductsAction
 
         $remoteEntityId = $v->remoteVariationId ?? $woo->remoteId;
         $this->recordIssue($run, $woo->remoteId, SensitiveDataRedactor::text(
-            "duplicate_reference_skipped : la référence « ".Str::limit($reference, 80)." » (Woo #{$remoteEntityId}) appartient déjà à une autre variante ; variante synchronisée sans référence.",
+            'duplicate_reference_skipped : la référence « '.Str::limit($reference, 80)." » (Woo #{$remoteEntityId}) appartient déjà à une autre variante ; variante synchronisée sans référence.",
             400,
         ));
 
@@ -622,6 +621,8 @@ class SyncWooCommerceProductsAction
          * aggregate ERP physical stock and apply only the delta to the configured
          * sync warehouse through the normal inventory ledger.
          */
+        // Direct balance lock (allow-listed in InventoryBalanceLockOrderTest): one variant, ascending warehouse_id,
+        // which matches the canonical order; unlike InventoryBalanceLocker it does not create missing rows.
         $balances = InventoryBalance::query()
             ->where('organization_id', $organization->getKey())
             ->where('product_variant_id', $variant->getKey())

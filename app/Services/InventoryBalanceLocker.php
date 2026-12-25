@@ -11,8 +11,39 @@ use App\Support\LockedRow;
 use Illuminate\Support\Facades\DB;
 use LogicException;
 
+/**
+ * Single owner of `inventory_balances` row locks.
+ *
+ * CANONICAL LOCK ORDER (master roadmap §2.2, level 9): ascending (warehouse_id, product_variant_id). A transaction
+ * that needs more than one balance MUST take them all up front through lockMany(), before mutating any of them and
+ * before locking reservations; taking them one by one in business order can deadlock against another transaction.
+ */
 class InventoryBalanceLocker
 {
+    /**
+     * Lock several balances in the canonical order, creating missing rows like lock() does. Duplicates (same
+     * warehouse and variant) are locked once.
+     *
+     * @param  iterable<array{0: Warehouse, 1: ProductVariant}>  $pairs  [warehouse, variant] tuples, in any order
+     * @return array<string, InventoryBalance> keyed "{warehouseId}:{variantId}", in lock order
+     */
+    public function lockMany(Organization $organization, iterable $pairs): array
+    {
+        $unique = [];
+        foreach ($pairs as [$warehouse, $variant]) {
+            $unique[$warehouse->getKey().':'.$variant->getKey()] = [$warehouse, $variant];
+        }
+        uasort($unique, fn (array $a, array $b) => [(int) $a[0]->getKey(), (int) $a[1]->getKey()]
+            <=> [(int) $b[0]->getKey(), (int) $b[1]->getKey()]);
+
+        $balances = [];
+        foreach ($unique as $key => [$warehouse, $variant]) {
+            $balances[$key] = $this->lock($organization, $warehouse, $variant);
+        }
+
+        return $balances;
+    }
+
     public function lock(Organization $organization, Warehouse $warehouse, ProductVariant $variant): InventoryBalance
     {
         if (DB::transactionLevel() < 1) {
