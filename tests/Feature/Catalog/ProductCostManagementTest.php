@@ -2,9 +2,11 @@
 
 namespace Tests\Feature\Catalog;
 
+use App\Models\Organization;
 use App\Models\ProductCostImport;
 use App\Models\ProductVariant;
 use App\Models\User;
+use App\Models\Warehouse;
 use Illuminate\Http\UploadedFile;
 use Inertia\Testing\AssertableInertia as Assert;
 use OpenSpout\Reader\XLSX\Reader;
@@ -73,7 +75,7 @@ class ProductCostManagementTest extends InventoryTestCase
         $values = [];
         foreach ($reader->getSheetIterator() as $sheet) {
             foreach ($sheet->getRowIterator() as $row) {
-                $values[] = array_map(fn ($cell) => $cell->getValue(), $row->getCells());
+                $values[] = array_map(fn ($cell) => $cell->getValue(), $row->cells);
             }
         }
         $reader->close();
@@ -174,7 +176,7 @@ class ProductCostManagementTest extends InventoryTestCase
         $this->assertSame(0, ProductVariant::query()->where('organization_id', $organization->id)->whereNotNull('purchase_price')->count());
     }
 
-    /** @return array{User, \App\Models\Organization, \App\Models\Warehouse}|array{User, \App\Models\Organization} */
+    /** @return array{User, Organization, Warehouse}|array{User, Organization} */
     private function context(bool $warehouse = true): array
     {
         $owner = User::factory()->create();

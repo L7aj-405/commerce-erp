@@ -7,6 +7,7 @@ use OpenSpout\Common\Entity\Cell;
 use OpenSpout\Common\Entity\Cell\NumericCell;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Common\Entity\Style\Style;
+use OpenSpout\Writer\XLSX\Options;
 use OpenSpout\Writer\XLSX\Writer;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -52,8 +53,10 @@ final class TabularExport
         try {
             $writer->openToFile($path);
             $writer->getCurrentSheet()->setName(mb_substr($sheetName, 0, 31));
-            $writer->addRow(Row::fromValuesWithStyles(SpreadsheetSafeText::row($headers), (new Style)->setFontBold()->setFontColor('FFFFFF')->setBackgroundColor('243B31')));
-            $money = (new Style)->setFormat('#,##0.00');
+            // A cell style renders on its own in OpenSpout 5, so both styles carry the workbook font.
+            $base = new Style(fontSize: Options::DEFAULT_FONT_SIZE, fontName: Options::DEFAULT_FONT_NAME);
+            $writer->addRow(Row::fromValuesWithStyle(SpreadsheetSafeText::row($headers), $base->withFontBold(true)->withFontColor('FFFFFF')->withBackgroundColor('243B31')));
+            $money = $base->withFormat('#,##0.00');
             foreach ($rows as $row) {
                 $cells = [];
                 foreach (array_values($row) as $i => $value) {

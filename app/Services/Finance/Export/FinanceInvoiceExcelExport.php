@@ -9,6 +9,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Common\Entity\Style\Style;
+use OpenSpout\Writer\XLSX\Options;
 use OpenSpout\Writer\XLSX\Writer;
 
 class FinanceInvoiceExcelExport
@@ -46,7 +47,7 @@ class FinanceInvoiceExcelExport
         }
 
         $seller = $invoice->seller_snapshot ?? [];
-        $writer->addRow(Row::fromValues(['Facture '.$invoice->invoice_number.($invoice->version > 1 ? ' · V'.$invoice->version : '')], $this->titleStyle()));
+        $writer->addRow(Row::fromValuesWithStyle(['Facture '.$invoice->invoice_number.($invoice->version > 1 ? ' · V'.$invoice->version : '')], $this->titleStyle()));
         $writer->addRow(Row::fromValues(['Société', ($seller['trade_name'] ?? null) ?: ($seller['legal_name'] ?? '')]));
         if (($seller['trade_name'] ?? null) && ($seller['legal_name'] ?? null)) {
             $writer->addRow(Row::fromValues(['Raison sociale', $seller['legal_name']]));
@@ -76,7 +77,7 @@ class FinanceInvoiceExcelExport
         $writer->addRow(Row::fromValues(['Commande', $invoice->salesOrder?->order_number ?? '—', 'Client', trim(($invoice->customer_company ?: $invoice->customer_name) ?: '') ?: '—']));
         $writer->addRow(Row::fromValues(['Adresse client', $invoice->billing_address ?? '', 'ICE client', $invoice->customer_tax_identifier ?? '']));
         $writer->addRow(Row::fromValues([]));
-        $writer->addRow(Row::fromValues([
+        $writer->addRow(Row::fromValuesWithStyle([
             'Référence/SKU', 'Type', 'Désignation', 'Variante/Présentation', 'Qté', 'PU HT',
             'Remise', 'TVA %', 'Total HT', 'Total TVA', 'Total TTC',
         ], $this->headerStyle()));
@@ -98,14 +99,14 @@ class FinanceInvoiceExcelExport
         }
 
         $writer->addRow(Row::fromValues([]));
-        $writer->addRow(Row::fromValues(['Totaux', '', '', '', '', '', '', '', $this->number($invoice->subtotal_excl_tax), $this->number($invoice->tax_total), $this->number($invoice->total_incl_tax)], $this->totalStyle()));
+        $writer->addRow(Row::fromValuesWithStyle(['Totaux', '', '', '', '', '', '', '', $this->number($invoice->subtotal_excl_tax), $this->number($invoice->tax_total), $this->number($invoice->total_incl_tax)], $this->totalStyle()));
     }
 
     private function writePaymentsSheet(Writer $writer, Invoice $invoice): void
     {
         $sheet = $writer->addNewSheetAndMakeItCurrent();
         $sheet->setName('Paiements');
-        $writer->addRow(Row::fromValues(['N° paiement', 'Date', 'Mode', 'Montant alloué', 'Référence'], $this->headerStyle()));
+        $writer->addRow(Row::fromValuesWithStyle(['N° paiement', 'Date', 'Mode', 'Montant alloué', 'Référence'], $this->headerStyle()));
 
         $payments = DB::table('payment_allocations')
             ->join('payments', 'payments.id', '=', 'payment_allocations.payment_id')
@@ -130,7 +131,7 @@ class FinanceInvoiceExcelExport
     {
         $sheet = $writer->addNewSheetAndMakeItCurrent();
         $sheet->setName('Avoirs');
-        $writer->addRow(Row::fromValues([
+        $writer->addRow(Row::fromValuesWithStyle([
             'N° avoir', 'Date', 'Motif', 'Référence', 'Désignation', 'Qté', 'PU HT',
             'Remise', 'TVA %', 'Total HT', 'Total TVA', 'Total TTC',
         ], $this->headerStyle()));
@@ -153,23 +154,29 @@ class FinanceInvoiceExcelExport
                     $this->number($line->total_incl_tax),
                 ]));
             }
-            $writer->addRow(Row::fromValues(['Total avoir '.$note->credit_note_number, '', '', '', '', '', '', '', '', $this->number($note->subtotal_excl_tax), $this->number($note->tax_total), $this->number($note->total_incl_tax)], $this->totalStyle()));
+            $writer->addRow(Row::fromValuesWithStyle(['Total avoir '.$note->credit_note_number, '', '', '', '', '', '', '', '', $this->number($note->subtotal_excl_tax), $this->number($note->tax_total), $this->number($note->total_incl_tax)], $this->totalStyle()));
         }
+    }
+
+    /** A cell style renders on its own in OpenSpout 5, so it carries the workbook font unless it sets another. */
+    private function base(): Style
+    {
+        return new Style(fontSize: Options::DEFAULT_FONT_SIZE, fontName: Options::DEFAULT_FONT_NAME);
     }
 
     private function headerStyle(): Style
     {
-        return (new Style)->setFontBold()->setBackgroundColor('EEEEEE');
+        return $this->base()->withFontBold(true)->withBackgroundColor('EEEEEE');
     }
 
     private function titleStyle(): Style
     {
-        return (new Style)->setFontBold()->setFontSize(13);
+        return $this->base()->withFontBold(true)->withFontSize(13);
     }
 
     private function totalStyle(): Style
     {
-        return (new Style)->setFontBold();
+        return $this->base()->withFontBold(true);
     }
 
     private function number(mixed $value): float

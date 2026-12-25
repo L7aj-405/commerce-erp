@@ -11,6 +11,7 @@ use App\Services\Finance\FinanceReceivablesService;
 use App\Support\Decimal;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Common\Entity\Style\Style;
+use OpenSpout\Writer\XLSX\Options;
 use OpenSpout\Writer\XLSX\Writer;
 
 /**
@@ -64,14 +65,20 @@ class FinanceSituationExcelExport
         return $this->withCurrency ? [...$values, $currency] : $values;
     }
 
+    /** A cell style renders on its own in OpenSpout 5, so it carries the workbook font unless it sets another. */
+    private function base(): Style
+    {
+        return new Style(fontSize: Options::DEFAULT_FONT_SIZE, fontName: Options::DEFAULT_FONT_NAME);
+    }
+
     private function headerStyle(): Style
     {
-        return (new Style)->setFontBold()->setBackgroundColor('EEEEEE');
+        return $this->base()->withFontBold(true)->withBackgroundColor('EEEEEE');
     }
 
     private function titleStyle(): Style
     {
-        return (new Style)->setFontBold()->setFontSize(13);
+        return $this->base()->withFontBold(true)->withFontSize(13);
     }
 
     private function writeSituationSheet(Writer $writer, Organization $organization, FinancePeriod $period, ?Store $store): void
@@ -81,7 +88,7 @@ class FinanceSituationExcelExport
 
         $situation = $this->report->situation($organization, $period, $store);
 
-        $writer->addRow(Row::fromValues(['Situation mensuelle'], $this->titleStyle()));
+        $writer->addRow(Row::fromValuesWithStyle(['Situation mensuelle'], $this->titleStyle()));
         $writer->addRow(Row::fromValues(['Organisation', $organization->name]));
         $writer->addRow(Row::fromValues(['Période', $period->label()]));
         $writer->addRow(Row::fromValues(['Boutique', $store?->name ?? 'Toutes les boutiques']));
@@ -89,7 +96,7 @@ class FinanceSituationExcelExport
         $writer->addRow(Row::fromValues([]));
 
         foreach ($situation['by_currency'] as $currency => $figures) {
-            $writer->addRow(Row::fromValues(['Indicateur', $this->withCurrency ? 'Montant TTC ('.$currency.')' : 'Montant TTC'], $this->headerStyle()));
+            $writer->addRow(Row::fromValuesWithStyle(['Indicateur', $this->withCurrency ? 'Montant TTC ('.$currency.')' : 'Montant TTC'], $this->headerStyle()));
             $writer->addRow(Row::fromValues(['Ventes brutes (sale_date)', $this->amount($figures['ventes'])]));
             $writer->addRow(Row::fromValues(['Ventes nettes (ventes brutes - avoirs de la période)', $this->amount($figures['ventes_nettes'])]));
             $writer->addRow(Row::fromValues(['Facturation brute (invoice_date)', $this->amount($figures['facturation_brute'])]));
@@ -102,7 +109,7 @@ class FinanceSituationExcelExport
             $writer->addRow(Row::fromValues(['  dont remboursable (unités monétaires)', $this->amount($figures['obligations_remboursement_executables'] ?? $figures['obligations_remboursement'])]));
             $writer->addRow(Row::fromValues(['  dont écarts d’arrondi (non remboursables)', $this->amount($figures['obligations_remboursement_arrondis'] ?? '0.0000')]));
             $writer->addRow(Row::fromValues([]));
-            $writer->addRow(Row::fromValues(['Réconciliation créances', ''], $this->headerStyle()));
+            $writer->addRow(Row::fromValuesWithStyle(['Réconciliation créances', ''], $this->headerStyle()));
             $writer->addRow(Row::fromValues(['Créances début de période', $this->amount($figures['creances_debut'])]));
             $writer->addRow(Row::fromValues(['+ Facturation nette', $this->amount($figures['facturation'])]));
             $writer->addRow(Row::fromValues(['- Encaissements nets', $this->amount($figures['net_encaisse'])]));
@@ -125,7 +132,7 @@ class FinanceSituationExcelExport
         $sheet = $writer->addNewSheetAndMakeItCurrent();
         $sheet->setName('Ventes');
 
-        $writer->addRow(Row::fromValues(
+        $writer->addRow(Row::fromValuesWithStyle(
             $this->line(['N° commande', 'Date de vente', 'Client', 'Total HT', 'TVA', 'Total TTC', 'Statut paiement'], 'Devise'),
             $this->headerStyle(),
         ));
@@ -148,7 +155,7 @@ class FinanceSituationExcelExport
         $sheet = $writer->addNewSheetAndMakeItCurrent();
         $sheet->setName('Encaissements');
 
-        $writer->addRow(Row::fromValues(
+        $writer->addRow(Row::fromValuesWithStyle(
             $this->line(['N° paiement', 'Date', 'Mode', 'Montant', 'Compte financier', 'N° commande', 'Client'], 'Devise'),
             $this->headerStyle(),
         ));
@@ -170,7 +177,7 @@ class FinanceSituationExcelExport
     {
         $sheet = $writer->addNewSheetAndMakeItCurrent();
         $sheet->setName('Documents');
-        $writer->addRow(Row::fromValues($this->line([
+        $writer->addRow(Row::fromValuesWithStyle($this->line([
             'Type document', 'N° document', 'Date', 'Client', 'Commande', 'Facture d’origine',
             'HT net', 'TVA', 'TTC', 'Effet', 'Montant net signé',
         ], 'Devise'), $this->headerStyle()));
@@ -190,7 +197,7 @@ class FinanceSituationExcelExport
         $sheet = $writer->addNewSheetAndMakeItCurrent();
         $sheet->setName('Créances');
 
-        $writer->addRow(Row::fromValues(
+        $writer->addRow(Row::fromValuesWithStyle(
             $this->line(['N° facture', 'Date facture', 'Client', 'Total HT', 'TVA', 'Total TTC', 'Payé', 'Solde', 'Statut'], 'Devise'),
             $this->headerStyle(),
         ));
@@ -214,7 +221,7 @@ class FinanceSituationExcelExport
     {
         $sheet = $writer->addNewSheetAndMakeItCurrent();
         $sheet->setName('Avoirs');
-        $writer->addRow(Row::fromValues($this->line([
+        $writer->addRow(Row::fromValuesWithStyle($this->line([
             'N° avoir', 'Date avoir', 'Facture d’origine', 'Version', 'Commande', 'Client', 'Qté', 'Référence', 'SKU',
             'Désignation', 'Variante', 'HT ligne', 'Remise ligne', 'Taux TVA', 'TVA ligne', 'TTC ligne',
             'Total HT document', 'Total TVA document', 'Total TTC document',
@@ -240,7 +247,7 @@ class FinanceSituationExcelExport
     {
         $sheet = $writer->addNewSheetAndMakeItCurrent();
         $sheet->setName('Remboursements');
-        $writer->addRow(Row::fromValues($this->line([
+        $writer->addRow(Row::fromValuesWithStyle($this->line([
             'N° remboursement', 'Date', 'Montant', 'Mode', 'Compte financier', 'Paiement source', 'Commande', 'Retour', 'Client', 'Motif',
         ], 'Devise'), $this->headerStyle()));
 

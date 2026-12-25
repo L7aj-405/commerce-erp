@@ -25,6 +25,7 @@ use OpenSpout\Common\Entity\Style\Color;
 use OpenSpout\Common\Entity\Style\Style;
 use OpenSpout\Writer\AutoFilter;
 use OpenSpout\Writer\XLSX\Entity\SheetView;
+use OpenSpout\Writer\XLSX\Options;
 use OpenSpout\Writer\XLSX\Writer;
 
 /**
@@ -60,6 +61,9 @@ class FinanceAccountantWorkbookExport
     ) {}
 
     private bool $withCurrency = false;
+
+    /** @var array<string, Style> */
+    private array $sharedStyles = [];
 
     /** @var list<string> currencies of the records in this dossier */
     private array $currencies = [];
@@ -178,7 +182,7 @@ class FinanceAccountantWorkbookExport
             $sheet->setColumnWidth($w, $i + 1);
         }
         $writer->addRow(new Row(array_map(fn (string $h) => new StringCell($h, $this->header()), $headers)));
-        $sheet->setSheetView((new SheetView)->setFreezeRow(2));
+        $sheet->setSheetView(new SheetView(freezeRow: 2));
 
         $count = 0;
         foreach ($this->register->cursor($organization, $period, $store) as $m) {
@@ -233,7 +237,7 @@ class FinanceAccountantWorkbookExport
             $headers[] = 'Devise';
         }
         $writer->addRow(new Row(array_map(fn (string $h) => new StringCell($h, $this->header()), $headers)));
-        $sheet->setSheetView((new SheetView)->setFreezeRow(2));
+        $sheet->setSheetView(new SheetView(freezeRow: 2));
 
         $scopeLabel = fn (string $scope) => $scope === 'issued' ? 'Émis dans le mois' : 'Référencé par un mouvement du mois';
         $invoicedTotal = $creditTotal = array_fill_keys($this->currencies, '0.0000');
@@ -337,7 +341,7 @@ class FinanceAccountantWorkbookExport
         foreach ([18, 12, 28, 22, 24, 16, 44, 22, 18] as $i => $w) {
             $sheet->setColumnWidth($w, $i + 1);
         }
-        $sheet->setSheetView((new SheetView)->setFreezeRow(2));
+        $sheet->setSheetView(new SheetView(freezeRow: 2));
         $writer->addRow(new Row(array_map(fn (string $h) => new StringCell($h, $this->header()), ['Paiement', 'Date', 'Bénéficiaire / fournisseur', 'Mode', 'Compte financier', 'Montant', 'Charges / obligations réglées', 'Référence', $this->withCurrency ? 'Devise' : ''])));
         $payments = app(FinanceDisbursementRegister::class)->posted($organization, $period, $store);
         $total = array_fill_keys($this->currencies, '0.0000');
@@ -405,33 +409,45 @@ class FinanceAccountantWorkbookExport
 
     private function date(string $iso): Cell
     {
-        return new DateTimeCell(new DateTimeImmutable($iso, new DateTimeZone('UTC')), (new Style)->setFormat('dd/mm/yyyy'));
+        return new DateTimeCell(new DateTimeImmutable($iso, new DateTimeZone('UTC')), $this->shared($this->base()->withFormat('dd/mm/yyyy')));
     }
 
     private function money(string $decimal, string $currency, bool $bold = false): Cell
     {
-        $style = (new Style)->setFormat('#,##0.00" '.preg_replace('/[^A-Z]/', '', $currency).'"');
+        $style = $this->base()->withFormat('#,##0.00" '.preg_replace('/[^A-Z]/', '', $currency).'"');
         if ($bold) {
-            $style->setFontBold();
+            $style = $style->withFontBold(true);
         }
 
         // Output boundary only (reviewed exception in financial-precision-exceptions.php): the exact decimal string is converted once
         // because an XLSX numeric cell stores a double; totals are summed in decimals beforehand and the float is never read back.
-        return new NumericCell((float) $decimal, $style);
+        return new NumericCell((float) $decimal, $this->shared($style));
+    }
+
+    /** A cell style renders on its own in OpenSpout 5, so it carries the workbook font unless it sets another. */
+    private function base(): Style
+    {
+        return new Style(fontSize: Options::DEFAULT_FONT_SIZE, fontName: Options::DEFAULT_FONT_NAME);
+    }
+
+    /** The writer registers one style per object, so identical looks must share one instance. */
+    private function shared(Style $style): Style
+    {
+        return $this->sharedStyles[serialize($style)] ??= $style;
     }
 
     private function title(): Style
     {
-        return (new Style)->setFontBold()->setFontSize(14);
+        return $this->shared($this->base()->withFontBold(true)->withFontSize(14));
     }
 
     private function bold(): Style
     {
-        return (new Style)->setFontBold();
+        return $this->shared($this->base()->withFontBold(true));
     }
 
     private function header(): Style
     {
-        return (new Style)->setFontBold()->setFontColor(Color::WHITE)->setBackgroundColor('1F2937');
+        return $this->shared($this->base()->withFontBold(true)->withFontColor(Color::WHITE)->withBackgroundColor('1F2937'));
     }
 }
