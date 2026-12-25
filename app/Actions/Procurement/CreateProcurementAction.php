@@ -13,8 +13,10 @@ use App\Models\SalesOrderProcurement;
 use App\Models\Supplier;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\Procurement\SalesOrderProcurementPlanner;
 use App\Services\ProcurementNumberGenerator;
 use App\Support\Decimal;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -27,6 +29,10 @@ use Illuminate\Validation\ValidationException;
  * is then ordered through a purchase order and received through it; the order
  * can only be confirmed once the goods are physically received. Creates no
  * inventory effect and no second Sales Order line.
+ *
+ * A line may carry several requirements (PUR-02 A-07, D-B2): a complementary
+ * one covers only the residue neither stock nor the existing requirements
+ * cover, possibly with another supplier.
  */
 class CreateProcurementAction
 {
@@ -35,6 +41,7 @@ class CreateProcurementAction
     public function __construct(
         private readonly ProcurementNumberGenerator $numbers,
         private readonly AuditLogger $audit,
+        private readonly SalesOrderProcurementPlanner $planner,
     ) {}
 
     /** @param array<string, mixed> $data */
@@ -69,18 +76,15 @@ class CreateProcurementAction
                 throw ValidationException::withMessages(['quantity' => 'La quantité doit être positive.']);
             }
 
-            // At most one live procurement per line in V1 (§23 changes the
-            // supplier in place rather than stacking rows).
             $existing = SalesOrderProcurement::query()
                 ->where('organization_id', $order->organization_id)
                 ->where('sales_order_line_id', $line->getKey())
                 ->whereNotIn('status', [SupplierProcurementStatus::Cancelled->value, SupplierProcurementStatus::Unavailable->value])
+                ->orderBy('id')
                 ->lockForUpdate()
-                ->exists();
-            if ($existing) {
-                throw ValidationException::withMessages([
-                    'line' => 'Un approvisionnement est déjà en cours pour cette ligne. Modifiez-le plutôt que d’en créer un second.',
-                ]);
+                ->get(['id', 'status']);
+            if ($existing->isNotEmpty()) {
+                $this->assertComplementaryQuantity($order, $line, $existing, $quantity);
             }
 
             if (Decimal::compare($quantity, (string) $line->quantity) > 0) {
@@ -121,5 +125,34 @@ class CreateProcurementAction
 
             return $procurement;
         });
+    }
+
+    /**
+     * A further requirement on a line only covers the residue: never more than what
+     * neither stock nor the existing requirements cover, and never beside a supplier
+     * answer still awaited (that one may yet cover it).
+     *
+     * @param  Collection<int, SalesOrderProcurement>  $existing
+     */
+    private function assertComplementaryQuantity(SalesOrder $order, SalesOrderLine $line, Collection $existing, string $quantity): void
+    {
+        if ($existing->contains(fn (SalesOrderProcurement $p) => ! $p->status->coversSalesLine())) {
+            throw ValidationException::withMessages([
+                'line' => 'Un approvisionnement attend encore la réponse du fournisseur pour cette ligne. Modifiez-le plutôt que d’en créer un second.',
+            ]);
+        }
+
+        $plan = collect($this->planner->plan($order)['lines'])->firstWhere('line_id', (int) $line->getKey());
+        $residue = $plan['complementary_quantity'] ?? '0.0000';
+        if (Decimal::compare($residue, '0') <= 0) {
+            throw ValidationException::withMessages([
+                'line' => 'Un approvisionnement est déjà en cours pour cette ligne. Modifiez-le plutôt que d’en créer un second.',
+            ]);
+        }
+        if (Decimal::compare($quantity, $residue) > 0) {
+            throw ValidationException::withMessages([
+                'quantity' => "Il ne reste que {$residue} à couvrir pour cette ligne : l’approvisionnement complémentaire ne peut pas dépasser ce reste.",
+            ]);
+        }
     }
 }

@@ -37,6 +37,11 @@ use Illuminate\Support\Collection;
  * never those of a superseded version. The quantity is always the CURRENT Sales
  * Order shortage, not the quantity once confirmed.
  *
+ * A requirement smaller than the shortage stays orderable for its own quantity
+ * (PUR-02 A-07): the line is procurement_required with the residue shown as
+ * uncovered; once nothing is left to order it is unresolved again, and a
+ * complementary requirement (possibly from another supplier) may cover the rest.
+ *
  * Line states: covered_by_stock, procurement_required, procurement_ordered,
  * procurement_partially_received, procurement_received, unresolved,
  * not_applicable (custom lines / cancelled orders).
@@ -307,6 +312,7 @@ final class SalesOrderProcurementPlanner
         $held = '0.0000';
         $awaitingReceipt = false;
         $purchaseOrders = [];
+        $openRequirements = [];
         foreach ($covering as $procurement) {
             $procured = Decimal::add($procured, (string) $procurement->quantity);
             $onPurchaseOrders = ($context['po_lines']->get($procurement->getKey()) ?? collect());
@@ -315,7 +321,16 @@ final class SalesOrderProcurementPlanner
             // Ordered without a purchase order (V1 special order): the whole quantity.
             $isOrdered = in_array($procurement->status, [SupplierProcurementStatus::Ordered, SupplierProcurementStatus::Received, SupplierProcurementStatus::Completed], true)
                 || ($procurement->status === SupplierProcurementStatus::PartiallyReceived && $onPurchaseOrders->isEmpty());
-            $ordered = Decimal::add($ordered, $isOrdered ? (string) $procurement->quantity : $this->min($poQuantity, (string) $procurement->quantity));
+            $onOrder = $isOrdered ? Decimal::normalize((string) $procurement->quantity) : $this->min($poQuantity, (string) $procurement->quantity);
+            $ordered = Decimal::add($ordered, $onOrder);
+            $open = $this->atLeastZero(Decimal::subtract((string) $procurement->quantity, $onOrder));
+            if (Decimal::compare($open, '0') > 0 && $procurement->supplier !== null) {
+                $openRequirements[] = [
+                    'id' => (int) $procurement->getKey(),
+                    'supplier' => ['id' => (int) $procurement->supplier->id, 'name' => $procurement->supplier->name],
+                    'quantity' => $open,
+                ];
+            }
             $received = Decimal::add($received, (string) $procurement->received_quantity);
             $held = Decimal::add($held, $context['receipt_held']->get($procurement->getKey(), '0.0000'));
             $notReceived = $this->atLeastZero(Decimal::subtract((string) $procurement->quantity, (string) $procurement->received_quantity));
@@ -357,14 +372,16 @@ final class SalesOrderProcurementPlanner
                 ->first(fn (array $supplier) => Decimal::compare($supplier['confirmed'], $uncovered) >= 0);
         }
 
-        $first = $covering->first() ?? $live->first();
+        // The requirement still to be ordered speaks for the line (a complementary one may name another supplier).
+        $first = ($openRequirements === [] ? null : $covering->firstWhere('id', $openRequirements[0]['id'])) ?? $covering->first() ?? $live->first();
         $supplier = $first?->supplier ?? $candidate['request']->supplier ?? null;
 
         $state = match (true) {
             $candidate !== null => self::REQUIRED,
+            // A-07: what is already confirmed can be ordered, whatever is still missing beside it.
+            Decimal::compare($remaining, '0') > 0 => self::REQUIRED,
             Decimal::compare($uncovered, '0') > 0 || $pendingSupplier => self::UNRESOLVED,
             $covering->isEmpty() => self::COVERED,
-            Decimal::compare($remaining, '0') > 0 => self::REQUIRED,
             Decimal::compare($received, $procured) >= 0 => self::RECEIVED,
             Decimal::compare($received, '0') > 0 => self::PARTIALLY_RECEIVED,
             default => self::ORDERED,
@@ -377,9 +394,25 @@ final class SalesOrderProcurementPlanner
         $covered = Decimal::compare($covered, $quantity) > 0 ? $quantity : $covered;
         $awaitingReceipt = $candidate !== null || $awaitingReceipt;
 
+        // A second requirement for the residue (CreateProcurementAction): draft order, no supplier answer awaited.
+        $complementary = $order->status === SalesOrderStatus::Draft && $covering->isNotEmpty() && $covering->count() === $live->count()
+            ? $uncovered : '0.0000';
+
         return [
             ...$base,
             'state' => $state,
+            'complementary_quantity' => $complementary,
+            'open_requirements' => $openRequirements,
+            'order_unavailable_reason' => match ($state) {
+                self::ORDERED, self::PARTIALLY_RECEIVED, self::RECEIVED => 'already_ordered',
+                self::UNRESOLVED => match (true) {
+                    $pendingSupplier => 'supplier_pending',
+                    $covering->isNotEmpty() => 'quantity_below_shortage',
+                    $unavailable => 'supplier_unavailable',
+                    default => 'no_supplier',
+                },
+                default => null,
+            },
             'internal_stock_covered_quantity' => $stock,
             'procurement_quantity' => $candidate !== null ? $uncovered : $procured,
             'ordered_quantity' => $ordered,
@@ -462,13 +495,28 @@ final class SalesOrderProcurementPlanner
         // (one still to be derived from the quotation is created when ordering).
         $suppliers = [];
         foreach ($lines as $line) {
-            if ($line['state'] !== self::REQUIRED || $line['supplier'] === null) {
+            if ($line['state'] !== self::REQUIRED) {
                 continue;
             }
-            $key = $line['supplier']['id'];
-            $suppliers[$key] ??= ['supplier' => $line['supplier'], 'requirement_ids' => [], 'line_count' => 0];
-            $suppliers[$key]['requirement_ids'] = [...$suppliers[$key]['requirement_ids'], ...$line['requirement_ids']];
-            $suppliers[$key]['line_count']++;
+            // One line may be split across suppliers (D-B2): group what is still open, requirement by requirement.
+            $open = $line['derivable']
+                ? [['id' => null, 'supplier' => $line['supplier']]]
+                : $line['open_requirements'];
+            $counted = [];
+            foreach ($open as $requirement) {
+                if ($requirement['supplier'] === null) {
+                    continue;
+                }
+                $key = $requirement['supplier']['id'];
+                $suppliers[$key] ??= ['supplier' => $requirement['supplier'], 'requirement_ids' => [], 'line_count' => 0];
+                if ($requirement['id'] !== null) {
+                    $suppliers[$key]['requirement_ids'][] = $requirement['id'];
+                }
+                if (! isset($counted[$key])) {
+                    $counted[$key] = true;
+                    $suppliers[$key]['line_count']++;
+                }
+            }
         }
 
         $orderable = in_array($order->status, [SalesOrderStatus::Draft, SalesOrderStatus::Confirmed], true);
@@ -514,6 +562,7 @@ final class SalesOrderProcurementPlanner
             'remaining_to_order' => '0.0000', 'received_quantity' => '0.0000', 'uncovered_quantity' => '0.0000', 'unresolved_reason' => null,
             'internal_available_unreserved' => null, 'already_reserved_for_this_order' => '0.0000', 'procurement_ordered' => '0.0000',
             'procurement_received' => '0.0000', 'procurement_remaining' => '0.0000', 'total_covered_quantity' => null, 'confirmation_ready' => true,
+            'complementary_quantity' => '0.0000', 'open_requirements' => [], 'order_unavailable_reason' => null,
             'requirement_ids' => [], 'requirements' => [], 'supplier' => null, 'availability' => null, 'purchase_orders' => [], 'source_quotation' => null,
         ];
     }
