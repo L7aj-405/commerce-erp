@@ -28,10 +28,10 @@ export function typedUnitPrices(prices: Record<string, string>): Record<string, 
     );
 }
 
-export type PriceSourceKey = 'purchaseOrders.priceSource.manual' | 'purchaseOrders.priceSource.catalog' | 'purchaseOrders.priceSource.missing';
+export type PriceSourceKey = 'purchaseOrders.priceSource.manual' | 'purchaseOrders.priceSource.catalog' | 'purchaseOrders.priceSource.quotation' | 'purchaseOrders.priceSource.missing';
 
 /** Badge label of a line price; null for a legacy price with no recorded source. */
-export function priceSourceKey(price: string | null, source: 'manual' | 'catalog' | null): PriceSourceKey | null {
+export function priceSourceKey(price: string | null, source: 'manual' | 'catalog' | 'quotation' | null): PriceSourceKey | null {
     if (price === null) return 'purchaseOrders.priceSource.missing';
 
     return source === null ? null : `purchaseOrders.priceSource.${source}`;

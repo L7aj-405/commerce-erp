@@ -33,7 +33,7 @@ type ExistingLine = {
     variant: Variant & { tax_rate: string | null };
     quantity: string;
     unit_price: string | null;
-    price_source: 'manual' | 'catalog' | null;
+    price_source: 'manual' | 'catalog' | 'quotation' | null;
     discount_rate: string;
     tax_rate: string | null;
     supplier_sku: string | null;

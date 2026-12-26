@@ -143,7 +143,16 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
                 { href: '/procurement/purchase-orders', testMode: true, label: t('nav.ia.purchaseOrders'), permission: 'procurement.view', related: [SUPPLIER_INVOICES], icon: <IconClipboard /> },
                 { href: '/procurement/purchase-requests', label: t('nav.ia.purchaseRequests'), permission: ['procurement.replenishment.manage', 'procurement.orders.create'], alsoRequires: 'procurement.view', icon: <IconList /> },
                 { href: '/procurement/replenishment', label: t('nav.ia.replenishment'), permission: ['procurement.replenishment.manage', 'procurement.orders.create'], alsoRequires: 'procurement.view', icon: <IconSync /> },
-                { href: '/procurement/supplier-requests', testMode: true, label: t('nav.ia.supplierRequests'), permission: 'procurement.view', alsoRequires: ['suppliers.view', 'quotations.view'], needsStore: true, icon: <IconChecklist /> },
+                // PUR-04: the header is at its six-tab maximum, so supplier consultations and availability requests share one section.
+                {
+                    key: 'purchasing-consultations',
+                    label: t('nav.ia.consultations'),
+                    icon: <IconChecklist />,
+                    items: [
+                        { href: '/procurement/consultations', label: t('nav.ia.consultations'), permission: ['procurement.consultations.manage', 'procurement.orders.create'], alsoRequires: 'procurement.view', icon: <IconFileText /> },
+                        { href: '/procurement/supplier-requests', testMode: true, label: t('nav.ia.supplierRequests'), permission: 'procurement.view', alsoRequires: ['suppliers.view', 'quotations.view'], needsStore: true, icon: <IconChecklist /> },
+                    ],
+                },
                 { href: '/procurement/out-of-stock-articles', label: t('nav.ia.articlesToProcess'), permission: 'procurement.view', icon: <IconAlertBox /> },
             ],
         },

@@ -41,7 +41,7 @@ type Line = {
     close_reason: string | null;
     closed_at: string | null;
     unit_price: string | null;
-    price_source: 'manual' | 'catalog' | null;
+    price_source: 'manual' | 'catalog' | 'quotation' | null;
     price_updated_at: string | null;
     sales_order: { id: number; order_number: string } | null;
     sales_order_line: { id: number; quantity: string } | null;

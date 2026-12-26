@@ -96,7 +96,7 @@ const ARCHITECTURE: [string, string, [string, string[]][]][] = [
         ['Commandes fournisseurs', ['/procurement/purchase-orders']],
         ['Demandes d’achat', ['/procurement/purchase-requests']],
         ['Réapprovisionnement', ['/procurement/replenishment']],
-        ['Consultations', ['/procurement/supplier-requests']],
+        ['Consultations', ['/procurement/consultations', '/procurement/supplier-requests']],
         ['Articles à traiter', ['/procurement/out-of-stock-articles']],
     ]],
     ['inventory', 'Stock & Logistique', [
@@ -160,6 +160,8 @@ const SURFACED: Record<string, string[]> = {
     // PUR-03 T05: live-only purchasing pages, for buyers who manage replenishment or create independent orders.
     '/procurement/purchase-requests': ['procurement.replenishment.manage', 'procurement.orders.create'],
     '/procurement/replenishment': ['procurement.replenishment.manage', 'procurement.orders.create'],
+    // PUR-04: supplier consultations (quotation requests), grouped with the availability requests under one tab.
+    '/procurement/consultations': ['procurement.consultations.manage', 'procurement.orders.create'],
     '/work/attention': ['quotations.view', 'invoices.view', 'sales_orders.view'],
     '/work/recurring': ['follow_ups.view'],
     '/work/templates': ['follow_ups.manage_all'],
