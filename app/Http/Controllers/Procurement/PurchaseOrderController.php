@@ -18,6 +18,7 @@ use App\Enums\PurchaseOrderLineDemandType;
 use App\Enums\PurchaseOrderStatus;
 use App\Enums\WarehouseStatus;
 use App\Http\Controllers\Controller;
+use App\Models\GoodsReceipt;
 use App\Models\ProcurementReceipt;
 use App\Models\ProductVariant;
 use App\Models\PurchaseOrder;
@@ -220,6 +221,12 @@ class PurchaseOrderController extends Controller
                     && $request->user()->storeMemberships()->where('store_id', $purchaseOrder->store_id)->exists(),
                 'upload_url' => '/procurement/attachments/purchase_order/'.$purchaseOrder->id,
             ],
+            // PUR-05: goods receipts (deliveries) of this order, newest first.
+            'goods_receipts' => $live ? GoodsReceipt::query()->where('organization_id', $purchaseOrder->organization_id)
+                ->where('purchase_order_id', $purchaseOrder->id)->with('postedBy:id,name')->orderByDesc('id')->limit(100)->get()
+                ->map(fn ($receipt) => ['id' => $receipt->id, 'receipt_number' => $receipt->receipt_number, 'status' => $receipt->status->value,
+                    'received_on' => $receipt->received_on?->toDateString(), 'supplier_delivery_reference' => $receipt->supplier_delivery_reference,
+                    'posted_by' => $receipt->postedBy?->name, 'url' => '/procurement/goods-receipts/'.$receipt->id])->values() : [],
             'communications' => $live ? app(SupplierCommunicationLog::class)->forDocument($purchaseOrder->organization, 'purchase_order', (int) $purchaseOrder->id) : [],
             'can' => [
                 // Nothing received yet: once goods arrived, the purchase order stays as history.

@@ -861,6 +861,8 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::post('/purchase-orders/{purchaseOrder}/approve', [PurchaseOrderController::class, 'approve'])->whereNumber('purchaseOrder')->middleware('throttle:30,1')->name('purchase-orders.approve');
         Route::post('/purchase-orders/{purchaseOrder}/reject', [PurchaseOrderController::class, 'reject'])->whereNumber('purchaseOrder')->middleware('throttle:30,1')->name('purchase-orders.reject');
         Route::post('/purchase-orders/{purchaseOrder}/lines/{line}/receive', [PurchaseOrderController::class, 'receive'])->whereNumber(['purchaseOrder', 'line'])->name('purchase-orders.lines.receive');
+        Route::post('/purchase-orders/{purchaseOrder}/goods-receipts', [\App\Http\Controllers\Procurement\GoodsReceiptController::class, 'store'])->whereNumber('purchaseOrder')->name('purchase-orders.goods-receipts.store');
+        Route::get('/goods-receipts/{goodsReceipt}', [\App\Http\Controllers\Procurement\GoodsReceiptController::class, 'show'])->whereNumber('goodsReceipt')->name('goods-receipts.show');
         Route::patch('/purchase-orders/{purchaseOrder}/lines/{line}/price', [PurchaseOrderController::class, 'updateLinePrice'])->whereNumber(['purchaseOrder', 'line'])->name('purchase-orders.lines.price');
         Route::post('/purchase-orders/{purchaseOrder}/lines/{line}/close', [PurchaseOrderController::class, 'closeLineRemainder'])->whereNumber(['purchaseOrder', 'line'])->name('purchase-orders.lines.close');
         // PUR-04 T04: purchase-order documents, issued revisions and the request for quotation (live-only).

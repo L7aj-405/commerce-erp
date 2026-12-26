@@ -116,6 +116,7 @@ class ReceivePurchaseOrderStockLineAction
             $movement->reference_id = $purchaseOrder->getKey();
             $movement->reference = $purchaseOrder->purchase_order_number;
             $movement->reason = "Réception fournisseur {$purchaseOrder->purchase_order_number}";
+            $movement->occurred_at = $receivedOn; // PUR-05 R-15: effective date of the delivery
             $movement->performed_by_user_id = $actor->getKey();
             $movement->metadata = array_filter([
                 'supplier_id' => $purchaseOrder->supplier_id, 'purchase_order_line_ids' => [(int) $line->getKey()],

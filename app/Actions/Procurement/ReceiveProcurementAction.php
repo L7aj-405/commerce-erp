@@ -176,6 +176,7 @@ class ReceiveProcurementAction
             $movement->reference_id = $procurement->getKey();
             $movement->reference = $order->order_number;
             $movement->reason = "Réception fournisseur {$procurement->procurement_number}";
+            $movement->occurred_at = $receivedOn; // PUR-05 R-15: effective date of the delivery
             $movement->performed_by_user_id = $actor->getKey();
             $movement->metadata = array_filter([
                 'supplier_id' => $procurement->supplier_id, 'sales_order_id' => $order->getKey(),
