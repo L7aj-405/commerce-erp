@@ -10,7 +10,8 @@ import CatalogLayout from "@/layouts/CatalogLayout";
 import { useI18n } from "@/i18n";
 import { formatMoney, formatQuantity } from "@/utils/format";
 import { plainText } from "@/utils/plainText";
-import { Head, router } from "@inertiajs/react";
+import type { SharedPageProps } from "@/types/app";
+import { Head, router, usePage } from "@inertiajs/react";
 import { useState, type ReactNode } from "react";
 
 type Variant = {
@@ -96,6 +97,10 @@ export default function ProductShow({
 }) {
     const { t } = useI18n();
     const confirm = useConfirm();
+    // PUR-06: cost history is live only and needs both permissions (the server enforces the same).
+    const { tenant, sandbox } = usePage<SharedPageProps & { sandbox?: { active: boolean } }>().props;
+    const canViewCosts =
+        !sandbox?.active && ["inventory.valuation.view", "product_cost.view"].every((permission) => tenant.permissions.includes(permission));
     const [descriptionOpen, setDescriptionOpen] = useState(false);
     const first = product.variants[0];
     const firstPrice = first ? priceByVariant[first.id] : undefined;
@@ -129,6 +134,11 @@ export default function ProductShow({
                         {can.stock && (
                             <ButtonLink href={`/inventory/stock?search=${stockSearch}`}>
                                 {t("products.show.viewStock")}
+                            </ButtonLink>
+                        )}
+                        {canViewCosts && (
+                            <ButtonLink href={`/inventory/valuation/entries?product=${product.id}`} variant="secondary">
+                                {t("products.show.costHistory")}
                             </ButtonLink>
                         )}
                     </>

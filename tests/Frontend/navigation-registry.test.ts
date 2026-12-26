@@ -105,6 +105,7 @@ const ARCHITECTURE: [string, string, [string, string[]][]][] = [
         ['Transferts', ['/inventory/transfers']],
         ['Demandes de transfert', ['/inventory/transfer-requests']],
         ['Entrepôts', ['/inventory/warehouses']],
+        ['Valorisation', ['/inventory/valuation', '/inventory/valuation/unvalued', '/inventory/valuation/entries', '/inventory/valuation/openings']],
     ]],
     ['catalog', 'Catalogue', [
         ['Produits', ['/catalog/products', '/catalog/products/import']],
@@ -166,6 +167,11 @@ const SURFACED: Record<string, string[]> = {
     '/procurement/archive': ['procurement.view'],
     // PUR-05: condition ledger (quarantine, damaged), grouped with the stock movements.
     '/inventory/condition-ledger': ['inventory.view'],
+    // PUR-06: valuation pages need inventory.valuation.view and product_cost.view (live only).
+    '/inventory/valuation': ['inventory.valuation.view', 'product_cost.view'],
+    '/inventory/valuation/unvalued': ['inventory.valuation.view', 'product_cost.view'],
+    '/inventory/valuation/entries': ['inventory.valuation.view', 'product_cost.view'],
+    '/inventory/valuation/openings': ['inventory.valuation.view', 'product_cost.view'],
     '/work/attention': ['quotations.view', 'invoices.view', 'sales_orders.view'],
     '/work/recurring': ['follow_ups.view'],
     '/work/templates': ['follow_ups.manage_all'],

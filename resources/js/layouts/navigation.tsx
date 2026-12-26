@@ -186,6 +186,18 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
                 { href: '/inventory/transfers', testMode: true, label: t('nav.ia.transfers'), permission: 'inventory.view', icon: <IconTransfer /> },
                 { href: '/inventory/transfer-requests', label: t('nav.ia.transferRequests'), permission: 'inventory.transfer_requests.view', icon: <IconRoute /> },
                 { href: '/inventory/warehouses', label: t('nav.warehouses'), permission: 'warehouses.view', icon: <IconPin /> },
+                // PUR-06: weighted-average valuation (live only: not in the Test Mode allowlist). Cost figures need both permissions.
+                {
+                    key: 'inventory-valuation',
+                    label: t('nav.ia.valuation'),
+                    icon: <IconChart />,
+                    items: [
+                        { href: '/inventory/valuation', label: t('nav.ia.stockValuation'), permission: 'inventory.valuation.view', alsoRequires: 'product_cost.view', icon: <IconChart /> },
+                        { href: '/inventory/valuation/unvalued', label: t('nav.ia.unvaluedStock'), permission: 'inventory.valuation.view', alsoRequires: 'product_cost.view', icon: <IconAlertBox /> },
+                        { href: '/inventory/valuation/entries', label: t('nav.ia.valuationJournal'), permission: 'inventory.valuation.view', alsoRequires: 'product_cost.view', icon: <IconList /> },
+                        { href: '/inventory/valuation/openings', label: t('nav.ia.valuationOpenings'), permission: 'inventory.valuation.view', alsoRequires: 'product_cost.view', icon: <IconFileText /> },
+                    ],
+                },
             ],
         },
         {

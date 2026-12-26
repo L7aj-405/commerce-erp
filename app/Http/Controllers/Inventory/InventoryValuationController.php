@@ -40,7 +40,7 @@ class InventoryValuationController extends Controller
         if (isset($filters['warehouse'])) {
             $filters['warehouse'] = (int) $filters['warehouse'];
         }
-        $rows = $query->rows($organization, $filters)->paginate(50)->withQueryString()->through(fn ($row) => $this->valuationRow($row));
+        $rows = $query->rows($organization, $filters)->paginate(50)->withQueryString()->through(fn ($row) => $this->valuationRow($row, isset($filters['as_of'])));
         $period = $this->period($request);
 
         return Inertia::render('Inventory/Valuation/Index', [
@@ -151,6 +151,7 @@ class InventoryValuationController extends Controller
                 'reversed_at' => $valuation->reversed_at?->toIso8601String(),
                 'reversed_by' => $valuation->reversedBy?->name,
                 'row_version' => (int) $valuation->row_version,
+                'total_value' => $lines->reduce(fn (string $sum, InventoryOpeningValuationLine $line) => ValuationMath::add($sum, ValuationMath::mul((string) $line->quantity, (string) $line->unit_cost)), ValuationMath::ZERO),
             ],
             'lines' => $lines->map(fn (InventoryOpeningValuationLine $line) => [
                 'id' => (int) $line->getKey(),
@@ -257,12 +258,13 @@ class InventoryValuationController extends Controller
         ];
     }
 
-    private function valuationRow(object $row): array
+    /** With an as-of date the warehouse estimate is withheld: warehouse balances are current, not historical. */
+    private function valuationRow(object $row, bool $asOf = false): array
     {
         $valued = ValuationMath::round4((string) $row->valued_quantity);
         $value = ValuationMath::round4((string) $row->total_value);
         $average = ValuationMath::isPositive($valued) ? ValuationMath::div($value, $valued) : null;
-        $warehouseOnHand = isset($row->warehouse_on_hand) ? ValuationMath::round4((string) $row->warehouse_on_hand) : null;
+        $warehouseOnHand = ! $asOf && isset($row->warehouse_on_hand) ? ValuationMath::round4((string) $row->warehouse_on_hand) : null;
 
         return [
             'product_variant_id' => (int) $row->product_variant_id,
