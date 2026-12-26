@@ -28,8 +28,8 @@ class SaveReplenishmentRuleAction
         $this->authorizeReplenishment($actor, $organization, ['procurement.replenishment.manage']);
         abort_if($rule !== null && (int) $rule->organization_id !== (int) $organization->getKey(), 404);
 
-        $min = InventoryQuantity::normalize((string) ($data['min_quantity'] ?? ''));
-        $max = InventoryQuantity::normalize((string) ($data['max_quantity'] ?? ''));
+        $min = InventoryQuantity::normalize((string) ($data['min_quantity'] ?? ''), 'min_quantity');
+        $max = InventoryQuantity::normalize((string) ($data['max_quantity'] ?? ''), 'max_quantity');
         if (Decimal::compare($min, '0') < 0) {
             throw ValidationException::withMessages(['min_quantity' => 'Le stock minimum ne peut pas être négatif.']);
         }

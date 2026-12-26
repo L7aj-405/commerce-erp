@@ -131,7 +131,10 @@ class ReplenishmentController extends Controller
             ],
             'suppliers' => $canConvert ? Supplier::query()->where('organization_id', $organization->getKey())->where('active', true)->orderBy('name')->get(['id', 'name']) : [],
             'can' => [
-                'convert' => $canConvert && $purchaseRequest->status !== PurchaseRequestStatus::Cancelled && $purchaseRequest->lines->contains(fn ($line) => $line->purchase_order_line_id === null),
+                // Conversion acts in the request's store (D-A2): it must be the active store.
+                'convert' => $canConvert && (int) $request->user()->active_store_id === (int) $purchaseRequest->store_id
+                    && $request->user()->storeMemberships()->where('store_id', $purchaseRequest->store_id)->exists()
+                    && $purchaseRequest->status !== PurchaseRequestStatus::Cancelled && $purchaseRequest->lines->contains(fn ($line) => $line->purchase_order_line_id === null),
                 'cancel' => $purchaseRequest->status === PurchaseRequestStatus::Open && $purchaseRequest->lines->every(fn ($line) => $line->purchase_order_line_id === null),
             ],
         ]);

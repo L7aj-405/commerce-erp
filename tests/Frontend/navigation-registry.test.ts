@@ -94,6 +94,8 @@ const ARCHITECTURE: [string, string, [string, string[]][]][] = [
     ['purchasing', 'Achats', [
         ['Approvisionnements', ['/procurement']],
         ['Commandes fournisseurs', ['/procurement/purchase-orders']],
+        ['Demandes d’achat', ['/procurement/purchase-requests']],
+        ['Réapprovisionnement', ['/procurement/replenishment']],
         ['Consultations', ['/procurement/supplier-requests']],
         ['Articles à traiter', ['/procurement/out-of-stock-articles']],
     ]],
@@ -155,6 +157,9 @@ const RELOCATED = ['/account/notifications', '/finance/personnel'];
 /** Pages that existed behind the old Work page tabs and are now listed by the registry, with the server's rule. */
 const SURFACED: Record<string, string[]> = {
     '/work/team': ['follow_ups.manage_all'],
+    // PUR-03 T05: live-only purchasing pages, for buyers who manage replenishment or create independent orders.
+    '/procurement/purchase-requests': ['procurement.replenishment.manage', 'procurement.orders.create'],
+    '/procurement/replenishment': ['procurement.replenishment.manage', 'procurement.orders.create'],
     '/work/attention': ['quotations.view', 'invoices.view', 'sales_orders.view'],
     '/work/recurring': ['follow_ups.view'],
     '/work/templates': ['follow_ups.manage_all'],

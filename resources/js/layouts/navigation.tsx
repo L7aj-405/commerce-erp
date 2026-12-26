@@ -141,6 +141,8 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
             items: [
                 { href: '/procurement', testMode: true, label: t('nav.ia.procurement'), permission: 'procurement.view', related: [SUPPLIER_INVOICES], icon: <IconCart /> },
                 { href: '/procurement/purchase-orders', testMode: true, label: t('nav.ia.purchaseOrders'), permission: 'procurement.view', related: [SUPPLIER_INVOICES], icon: <IconClipboard /> },
+                { href: '/procurement/purchase-requests', label: t('nav.ia.purchaseRequests'), permission: ['procurement.replenishment.manage', 'procurement.orders.create'], alsoRequires: 'procurement.view', icon: <IconList /> },
+                { href: '/procurement/replenishment', label: t('nav.ia.replenishment'), permission: ['procurement.replenishment.manage', 'procurement.orders.create'], alsoRequires: 'procurement.view', icon: <IconSync /> },
                 { href: '/procurement/supplier-requests', testMode: true, label: t('nav.ia.supplierRequests'), permission: 'procurement.view', alsoRequires: ['suppliers.view', 'quotations.view'], needsStore: true, icon: <IconChecklist /> },
                 { href: '/procurement/out-of-stock-articles', label: t('nav.ia.articlesToProcess'), permission: 'procurement.view', icon: <IconAlertBox /> },
             ],

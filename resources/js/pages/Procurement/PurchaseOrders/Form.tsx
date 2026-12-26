@@ -1,6 +1,9 @@
+import { contactJson, firstErrors } from '@/components/contacts/api';
+import type { ContactRequestError } from '@/components/contacts/api';
 import SandboxProcurementBadge from '@/components/SandboxProcurementBadge';
 import { Alert } from '@/components/ui/Alert';
 import { Button, ButtonLink } from '@/components/ui/Button';
+import { Dialog } from '@/components/ui/Dialog';
 import { DateField, SelectField, TextAreaField, TextField } from '@/components/ui/form';
 import PageHeader from '@/components/ui/PageHeader';
 import { SearchableSelect } from '@/components/ui/SearchableSelect';
@@ -27,7 +30,7 @@ type ExistingLine = {
     demand_type: DemandType;
     locked: boolean;
     product_variant_id: number;
-    variant: Variant;
+    variant: Variant & { tax_rate: string | null };
     quantity: string;
     unit_price: string | null;
     price_source: 'manual' | 'catalog' | null;
@@ -40,6 +43,7 @@ type Draft = {
     id: number;
     purchase_order_number: string;
     supplier_id: number;
+    supplier: { id: number; name: string } | null;
     currency_code: string;
     expected_delivery_date: string | null;
     notes: string | null;
@@ -101,7 +105,7 @@ const existingRow = (line: ExistingLine): Row => ({
     discount_rate: editablePrice(line.discount_rate),
     tax_rate: editablePrice(line.tax_rate),
     supplier_sku: line.supplier_sku ?? '',
-    variant_tax: null,
+    variant_tax: line.variant.tax_rate,
     from_catalog: false,
     hint: null,
 });
@@ -131,6 +135,7 @@ function lineAmounts(row: Row): { gross: bigint; net: bigint; tax: bigint } | nu
 export default function PurchaseOrderForm({ suppliers, store_id, demand_types, purchaseOrder }: Props) {
     const { t } = useI18n();
     const [operationId] = useState(newOperationId);
+    const [newProductRow, setNewProductRow] = useState<string | null>(null);
     const form = useForm({
         supplier_id: purchaseOrder ? String(purchaseOrder.supplier_id) : '',
         expected_delivery_date: purchaseOrder?.expected_delivery_date ?? '',
@@ -269,7 +274,7 @@ export default function PurchaseOrderForm({ suppliers, store_id, demand_types, p
                         >
                             <option value="">{t('po.form.chooseSupplier')}</option>
                             {purchaseOrder && !suppliers.some((s) => s.id === purchaseOrder.supplier_id) && (
-                                <option value={purchaseOrder.supplier_id}>#{purchaseOrder.supplier_id}</option>
+                                <option value={purchaseOrder.supplier_id}>{purchaseOrder.supplier?.name ?? `#${purchaseOrder.supplier_id}`}</option>
                             )}
                             {suppliers.map((s) => (
                                 <option key={s.id} value={s.id}>
@@ -335,6 +340,7 @@ export default function PurchaseOrderForm({ suppliers, store_id, demand_types, p
                                                 supplierId={form.data.supplier_id}
                                                 currency={currency}
                                                 includeInactive={row.demand_type === 'new_product'}
+                                                quantity={row.quantity}
                                                 error={error('product_variant_id') ?? error('id')}
                                                 onSelect={(hit) =>
                                                     patchRow(row.key, {
@@ -348,6 +354,11 @@ export default function PurchaseOrderForm({ suppliers, store_id, demand_types, p
                                                 }
                                             />
                                             {row.hint && <p className="mt-1 text-xs text-ink-muted">{row.hint}</p>}
+                                            {row.demand_type === 'new_product' && (
+                                                <Button type="button" size="sm" variant="secondary" className="mt-2" onClick={() => setNewProductRow(row.key)}>
+                                                    {t('po.newProduct.button')}
+                                                </Button>
+                                            )}
                                         </div>
                                         <SelectField
                                             label={t('po.form.demandType')}
@@ -455,6 +466,25 @@ export default function PurchaseOrderForm({ suppliers, store_id, demand_types, p
                     </Button>
                 </div>
             </form>
+
+            {/* Outside the order form: the dialog has a form of its own. */}
+            {newProductRow !== null && (
+                <NewProductDialog
+                    onClose={() => setNewProductRow(null)}
+                    onCreated={(hit) => {
+                        const row = rows.find((candidate) => candidate.key === newProductRow);
+                        patchRow(newProductRow, {
+                            variant: { id: hit.id, sku: hit.sku, label: hit.label, product_name: hit.product_name },
+                            variant_tax: hit.tax_rate,
+                            tax_rate: editablePrice(hit.tax_rate),
+                            unit_price: row?.from_catalog ? '' : (row?.unit_price ?? ''),
+                            from_catalog: false,
+                            hint: t('po.newProduct.hint'),
+                        });
+                        setNewProductRow(null);
+                    }}
+                />
+            )}
         </ProcurementLayout>
     );
 }
@@ -473,6 +503,7 @@ function VariantSearch({
     supplierId,
     currency,
     includeInactive,
+    quantity,
     error,
     onSelect,
 }: {
@@ -480,6 +511,7 @@ function VariantSearch({
     supplierId: string;
     currency: string | null;
     includeInactive: boolean;
+    quantity: string;
     error?: string;
     onSelect: (hit: VariantHit | null) => void;
 }) {
@@ -488,6 +520,8 @@ function VariantSearch({
     const [hits, setHits] = useState<VariantHit[]>([]);
     const [loading, setLoading] = useState(false);
     const [failed, setFailed] = useState(false);
+    // Only a quantity the server accepts is sent; the catalogue hint follows it.
+    const searchQuantity = (toUnits(quantity) ?? 0n) > 0n ? normalizePriceInput(quantity) : '';
 
     useEffect(() => {
         const term = query.trim();
@@ -503,6 +537,7 @@ function VariantSearch({
             const params = new URLSearchParams({ q: term, include_inactive: includeInactive ? '1' : '0' });
             if (supplierId) params.set('supplier_id', supplierId);
             if (currency) params.set('currency_code', currency);
+            if (searchQuantity) params.set('quantity', searchQuantity);
             try {
                 const response = await fetch(`/procurement/purchase-orders/variant-search?${params}`, {
                     headers: { Accept: 'application/json' },
@@ -523,7 +558,7 @@ function VariantSearch({
             controller.abort();
             window.clearTimeout(timer);
         };
-    }, [query, supplierId, currency, includeInactive]);
+    }, [query, supplierId, currency, includeInactive, searchQuantity]);
 
     const options = useMemo(() => {
         const list = hits.map(toOption);
@@ -544,5 +579,86 @@ function VariantSearch({
             emptyLabel={failed ? t('po.form.searchError') : query.trim().length < 2 ? t('po.form.searchMin') : t('po.form.searchEmpty')}
             error={error}
         />
+    );
+}
+
+/** PUR-03 T08: creates an (inactive) article without leaving the order; the server checks products.create. */
+function NewProductDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (hit: VariantHit) => void }) {
+    const { t } = useI18n();
+    const [values, setValues] = useState({ name: '', sku: '', label: '', price: '' });
+    const [errors, setErrors] = useState<Record<string, string>>({});
+    const [failure, setFailure] = useState('');
+    const [processing, setProcessing] = useState(false);
+    const formId = 'po-new-product-form';
+
+    const submit = async (event: FormEvent) => {
+        event.preventDefault();
+        if (processing) return;
+        setProcessing(true);
+        setErrors({});
+        setFailure('');
+        try {
+            const response = await contactJson<{ data: VariantHit }>('/procurement/purchase-orders/new-product', 'POST', {
+                name: values.name,
+                variant: { sku: values.sku, label: values.label || null, public_price_ttc: normalizePriceInput(values.price) },
+            });
+            onCreated(response.data);
+        } catch (caught) {
+            const { status, errors: fieldErrors } = caught as ContactRequestError;
+            if (status === 403) setFailure(t('po.newProduct.forbidden'));
+            else if (status === 422 && fieldErrors) {
+                const first = firstErrors(fieldErrors);
+                const shown = ['name', 'variant.sku', 'variant.label', 'variant.public_price_ttc'];
+                setErrors(first);
+                setFailure(
+                    Object.entries(first)
+                        .filter(([key]) => !shown.includes(key))
+                        .map(([, message]) => message)
+                        .join(' '),
+                );
+            } else setFailure(t('po.newProduct.error'));
+            setProcessing(false);
+        }
+    };
+
+    const field = (key: keyof typeof values) => ({
+        value: values[key],
+        onChange: (e: { target: { value: string } }) => {
+            const { value } = e.target;
+            setValues((current) => ({ ...current, [key]: value }));
+        },
+    });
+
+    return (
+        <Dialog
+            open
+            onClose={onClose}
+            size="md"
+            title={t('po.newProduct.button')}
+            description={t('po.newProduct.hint')}
+            dismissible={!processing}
+            footer={
+                <div className="flex justify-end gap-2">
+                    <Button type="button" variant="secondary" onClick={onClose} disabled={processing}>
+                        {t('common.cancel')}
+                    </Button>
+                    <Button type="submit" form={formId} loading={processing}>
+                        {t('po.newProduct.create')}
+                    </Button>
+                </div>
+            }
+        >
+            <form id={formId} onSubmit={submit} className="grid gap-4 px-4 py-4 sm:grid-cols-2 sm:px-6">
+                {failure && (
+                    <div className="sm:col-span-2">
+                        <Alert tone="danger">{failure}</Alert>
+                    </div>
+                )}
+                <TextField label={t('po.newProduct.name')} required maxLength={255} className="sm:col-span-2" error={errors.name} {...field('name')} />
+                <TextField label={t('po.newProduct.sku')} required maxLength={255} error={errors['variant.sku']} {...field('sku')} />
+                <TextField label={t('po.newProduct.label')} maxLength={255} error={errors['variant.label']} {...field('label')} />
+                <TextField label={t('po.newProduct.publicPrice')} required inputMode="decimal" error={errors['variant.public_price_ttc']} {...field('price')} />
+            </form>
+        </Dialog>
     );
 }
