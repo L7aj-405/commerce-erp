@@ -38,6 +38,7 @@ class PurchaseOrder extends Model
             'submitted_at' => 'datetime',
             'approved_at' => 'datetime',
             'rejected_at' => 'datetime',
+            'current_revision' => 'integer',
         ];
     }
 
@@ -59,6 +60,12 @@ class PurchaseOrder extends Model
     public function lines(): HasMany
     {
         return $this->hasMany(PurchaseOrderLine::class)->orderBy('position')->orderBy('id');
+    }
+
+    /** Live-only: the issued versions of this order (0 = never issued). */
+    public function revisions(): HasMany
+    {
+        return $this->hasMany(PurchaseOrderRevision::class)->orderBy('revision_number');
     }
 
     public function createdBy(): BelongsTo

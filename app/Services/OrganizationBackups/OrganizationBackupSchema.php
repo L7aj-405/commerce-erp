@@ -25,8 +25,13 @@ class OrganizationBackupSchema
         'stock_transfer_sequences', 'stock_transfers', 'stock_transfer_lines',
         'transfer_request_sequences', 'transfer_requests', 'transfer_request_lines',
         'warehouse_replenishment_settings', 'warehouse_replenishment_overrides',
-        'suppliers', 'product_suppliers', 'product_variant_suppliers', 'quotation_supplier_availability_requests', 'procurement_sequences', 'sales_order_procurements', 'purchase_order_sequences', 'purchase_orders', 'purchase_order_lines', 'procurement_receipts', 'out_of_stock_articles',
+        'suppliers', 'product_suppliers', 'product_variant_suppliers', 'quotation_supplier_availability_requests', 'procurement_sequences', 'sales_order_procurements',
+        // PUR-04: consultations and quotations before purchase-order lines (pol.supplier_quotation_line_id); the consultation line → request line
+        // reference has no foreign key, so the order stays linear (no cycle).
+        'supplier_consultation_sequences', 'supplier_consultations', 'supplier_consultation_lines', 'supplier_consultation_suppliers', 'supplier_quotations', 'supplier_quotation_lines',
+        'purchase_order_sequences', 'purchase_orders', 'purchase_order_lines', 'procurement_receipts', 'out_of_stock_articles',
         'inventory_replenishment_rules', 'purchase_request_sequences', 'purchase_requests', 'purchase_request_lines',
+        'purchase_order_revisions', 'supplier_communications', 'procurement_attachments',
         'finance_obligation_sequences', 'finance_outgoing_payment_sequences', 'finance_recurring_template_sequences', 'finance_supplier_plan_sequences', 'finance_instrument_sequences',
         'finance_recurring_obligation_templates', 'finance_supplier_installment_plans', 'finance_obligations', 'finance_outgoing_payments', 'finance_outgoing_payment_allocations', 'finance_payment_instruments',
         'supplier_invoice_sequences', 'supplier_invoices', 'supplier_invoice_lines', 'supplier_invoice_installments', 'supplier_invoice_attachments',

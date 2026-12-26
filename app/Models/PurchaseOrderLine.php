@@ -72,6 +72,12 @@ class PurchaseOrderLine extends Model
         return $this->hasOne(PurchaseRequestLine::class);
     }
 
+    /** Live-only: the quotation line a converted line was priced from. */
+    public function supplierQuotationLine(): BelongsTo
+    {
+        return $this->belongsTo(SupplierQuotationLine::class);
+    }
+
     public function isForSalesOrder(): bool
     {
         return ($this->demand_type ?? PurchaseOrderLineDemandType::SalesOrder) === PurchaseOrderLineDemandType::SalesOrder;

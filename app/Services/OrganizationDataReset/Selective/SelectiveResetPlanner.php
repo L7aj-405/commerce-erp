@@ -367,6 +367,22 @@ class SelectiveResetPlanner
             }
         }
 
+        // PUR-04: attachments and sending log of a deleted purchase order (polymorphic, no foreign key).
+        $key = 'purchase_order_files:'.$signature(['purchase_orders']);
+        if (! isset($done[$key])) {
+            $done[$key] = true;
+            foreach (['procurement_attachments' => 'attachable', 'supplier_communications' => 'document'] as $table => $prefix) {
+                if (! Schema::hasTable($table)) {
+                    continue;
+                }
+                foreach (array_chunk(array_values($doomed['purchase_orders'] ?? []), 500) as $chunk) {
+                    $found = DB::table($table)->where('organization_id', $organizationId)
+                        ->where($prefix.'_type', 'purchase_order')->whereIn($prefix.'_id', $chunk)->pluck('id')->all();
+                    $out[$table] = array_merge($out[$table] ?? [], $found);
+                }
+            }
+        }
+
         $key = 'reservations:'.$signature(['sales_order_inventory_allocations', 'sales_order_procurements']);
         if (! isset($done[$key])) {
             $done[$key] = true;

@@ -17,6 +17,7 @@ class OrganizationDataResetSequenceGuard
         'finance_obligation_sequences', 'finance_outgoing_payment_sequences',
         'finance_recurring_template_sequences', 'finance_supplier_plan_sequences',
         'finance_instrument_sequences', 'supplier_invoice_sequences', 'purchase_request_sequences',
+        'supplier_consultation_sequences',
     ];
 
     /** @var list<string> */

@@ -33,6 +33,9 @@ final class SandboxInventoryGuard
         'supplier_invoices', 'supplier_invoice_lines', 'supplier_invoice_installments', 'supplier_invoice_attachments', 'supplier_invoice_sequences',
         // PUR-03 - purchase requests and replenishment rules (Production only, never available in Test Mode).
         'purchase_requests', 'purchase_request_lines', 'purchase_request_sequences', 'inventory_replenishment_rules',
+        // PUR-04 - consultations, quotations, order revisions, sending log and attachments (Production only).
+        'supplier_consultations', 'supplier_consultation_lines', 'supplier_consultation_suppliers', 'supplier_consultation_sequences',
+        'supplier_quotations', 'supplier_quotation_lines', 'purchase_order_revisions', 'supplier_communications', 'procurement_attachments',
     ];
 
     /**

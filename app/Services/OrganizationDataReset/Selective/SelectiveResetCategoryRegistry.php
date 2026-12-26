@@ -72,7 +72,7 @@ class SelectiveResetCategoryRegistry
             'purchase_orders' => [
                 'module' => 'purchasing',
                 'roots' => [$this->root('purchase_orders', 'purchase_order_number', 'order_date', 'status', ['suppliers', 'supplier_id', 'name'])],
-                'owns' => ['purchase_order_lines'],
+                'owns' => ['purchase_order_lines', 'purchase_order_revisions', 'procurement_attachments', 'supplier_communications'],
             ],
             'supplier_procurements' => [
                 'module' => 'purchasing',

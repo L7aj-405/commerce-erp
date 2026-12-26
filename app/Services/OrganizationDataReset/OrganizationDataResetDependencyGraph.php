@@ -35,6 +35,8 @@ class OrganizationDataResetDependencyGraph
         'supplier_invoice_attachments', 'supplier_invoice_installments', 'supplier_invoice_lines', 'supplier_invoices',
         'financial_account_opening_positions', 'finance_month_reviews', 'commission_entries',
         'customer_returns', 'delivery_notes', 'invoices', 'invoice_families', 'quotations',
+        'procurement_attachments', 'supplier_communications', 'purchase_order_revisions',
+        'supplier_quotation_lines', 'supplier_quotations', 'supplier_consultation_suppliers', 'supplier_consultation_lines', 'supplier_consultations',
         'purchase_request_lines', 'purchase_requests', 'inventory_replenishment_rules',
         'out_of_stock_articles', 'procurement_receipts', 'purchase_order_lines', 'purchase_orders', 'sales_order_procurements', 'transfer_requests', 'stock_transfers',
         'fulfillment_customer_notifications', 'fulfillment_attachments', 'fulfillment_items', 'fulfillments',
