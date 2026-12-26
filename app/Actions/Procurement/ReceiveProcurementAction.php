@@ -3,9 +3,9 @@
 namespace App\Actions\Procurement;
 
 use App\Actions\Procurement\Concerns\AuthorizesProcurementAction;
+use App\Actions\Procurement\Concerns\RefreshesPurchaseOrderReceiptStatus;
 use App\Enums\InventoryMovementType;
 use App\Enums\InventoryReservationStatus;
-use App\Enums\PurchaseOrderStatus;
 use App\Enums\SalesOrderSource;
 use App\Enums\SalesOrderStatus;
 use App\Enums\SupplierProcurementStatus;
@@ -67,6 +67,7 @@ use Illuminate\Validation\ValidationException;
 class ReceiveProcurementAction
 {
     use AuthorizesProcurementAction;
+    use RefreshesPurchaseOrderReceiptStatus;
 
     public function __construct(
         private readonly InventoryBalanceLocker $balances,
@@ -415,28 +416,6 @@ class ReceiveProcurementAction
      * ordered → partially_received → received, from the lines' received and closed-short quantities. The purchase order
      * is already locked by openSlots() in this transaction: no second lock (P-07).
      */
-    private function refreshPurchaseOrderStatus(User $actor, int $organizationId, int $purchaseOrderId): void
-    {
-        $purchaseOrder = PurchaseOrder::query()->where('organization_id', $organizationId)->whereKey($purchaseOrderId)
-            ->with(['lines', 'organization', 'store'])->firstOrFail();
-        $complete = $purchaseOrder->lines->every(fn (PurchaseOrderLine $line) => Decimal::compare($line->openQuantity(), '0') <= 0);
-        if ($complete && $purchaseOrder->closed_short_at === null
-            && $purchaseOrder->lines->contains(fn (PurchaseOrderLine $line) => Decimal::compare((string) $line->closed_quantity, '0') > 0)) {
-            $purchaseOrder->closed_short_at = now();
-        }
-        $status = $complete ? PurchaseOrderStatus::Received : PurchaseOrderStatus::PartiallyReceived;
-        if ($purchaseOrder->status === $status) {
-            return;
-        }
-        $old = $purchaseOrder->status;
-        $purchaseOrder->status = $status;
-        $purchaseOrder->save();
-
-        $this->audit->record($complete ? 'purchase_order.received' : 'purchase_order.partially_received', $actor, $purchaseOrder->organization, $purchaseOrder->store, $purchaseOrder,
-            oldValues: ['status' => $old->value],
-            newValues: ['purchase_order_number' => $purchaseOrder->purchase_order_number, 'status' => $status->value]);
-    }
-
     private function internalTransferFor(User $actor, SalesOrder $order, int $sourceId, int $destinationId): TransferRequest
     {
         $request = TransferRequest::query()

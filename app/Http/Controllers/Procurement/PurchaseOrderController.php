@@ -8,9 +8,11 @@ use App\Actions\Procurement\CreatePurchaseOrderAction;
 use App\Actions\Procurement\CreatePurchaseOrderFromProcurementRequirementsAction;
 use App\Actions\Procurement\DecidePurchaseOrderApprovalAction;
 use App\Actions\Procurement\ReceiveProcurementAction;
+use App\Actions\Procurement\ReceivePurchaseOrderStockLineAction;
 use App\Actions\Procurement\SubmitPurchaseOrderAction;
 use App\Actions\Procurement\UpdatePurchaseOrderDraftAction;
 use App\Actions\Procurement\UpdatePurchaseOrderLinePriceAction;
+use App\Enums\CatalogStatus;
 use App\Enums\PurchaseOrderLineDemandType;
 use App\Enums\PurchaseOrderStatus;
 use App\Enums\WarehouseStatus;
@@ -88,7 +90,7 @@ class PurchaseOrderController extends Controller
         $this->authorize('view', $purchaseOrder);
         $purchaseOrder->load([
             'supplier:id,name,phone,email', 'store:id,name', 'createdBy:id,name', 'cancelledBy:id,name',
-            'lines.salesOrder:id,order_number', 'lines.salesOrderLine:id,product_name,variant_name,quantity', 'lines.productVariant:id,product_id,sku,reference,label', 'lines.productVariant.product:id,name',
+            'lines.salesOrder:id,order_number', 'lines.salesOrderLine:id,product_name,variant_name,quantity', 'lines.productVariant:id,product_id,sku,reference,label,status', 'lines.productVariant.product:id,name,status',
             'lines.procurement:id,procurement_number,status,quantity,received_quantity,source_quotation_id,source_supplier_request_id',
             'lines.procurement.sourceQuotation:id,quotation_number',
             'lines.receipts.warehouse:id,name,code', 'lines.receipts.receivedBy:id,name',
@@ -139,6 +141,9 @@ class PurchaseOrderController extends Controller
                         'tax_rate' => $line->tax_rate === null ? null : (string) $line->tax_rate,
                         'line_total_ht' => $line->line_total_ht === null ? null : (string) $line->line_total_ht,
                         'supplier_sku' => $line->supplier_sku,
+                        // PUR-03 T04: a new-product line is receivable once its article is validated (variant and product active).
+                        'article_active' => $line->productVariant?->status === CatalogStatus::Active
+                            && ($line->productVariant->product === null || $line->productVariant->product->status === CatalogStatus::Active),
                         'reference' => $line->productVariant?->reference ?: $line->productVariant?->sku,
                         'quantity' => (string) $line->quantity,
                         'received_quantity' => (string) $line->received_quantity,
@@ -350,7 +355,7 @@ class PurchaseOrderController extends Controller
     }
 
     /** "Réceptionner": a physical receipt against one purchase order line (ReceiveProcurementAction). */
-    public function receive(Request $request, PurchaseOrder $purchaseOrder, int $line, ReceiveProcurementAction $action): RedirectResponse
+    public function receive(Request $request, PurchaseOrder $purchaseOrder, int $line, ReceiveProcurementAction $action, ReceivePurchaseOrderStockLineAction $stockReceipt): RedirectResponse
     {
         $this->authorize('receive', $purchaseOrder);
         $poLine = PurchaseOrderLine::query()->where('organization_id', $purchaseOrder->organization_id)
@@ -369,7 +374,12 @@ class PurchaseOrderController extends Controller
             throw ValidationException::withMessages(['purchase_order' => 'Cette commande fournisseur n’est pas ouverte à la réception.']);
         }
 
-        $action->execute($request->user(), $poLine->procurement, $warehouse, [...$data, 'purchase_order_line_id' => $poLine->getKey()]);
+        if ($poLine->isForSalesOrder()) {
+            $action->execute($request->user(), $poLine->procurement, $warehouse, [...$data, 'purchase_order_line_id' => $poLine->getKey()]);
+        } else {
+            // PUR-03 T04: stock / new-product line → free stock in the chosen warehouse, no reservation.
+            $stockReceipt->execute($request->user(), $purchaseOrder, (int) $poLine->getKey(), $warehouse, $data);
+        }
 
         return back()->with('success', 'Réception fournisseur enregistrée.');
     }
