@@ -114,13 +114,10 @@ class InventoryHistoryService
         $query = DB::table('inventory_movements as m')->where('m.organization_id', $organizationId);
         $this->filter($query, $warehouseId, $variantIds);
         $result = [];
+        // Effective day of each movement: occurred_at, else its creation day.
         foreach ($query->groupBy('m.warehouse_id', 'm.product_variant_id')
-            ->selectRaw('m.warehouse_id, m.product_variant_id, MIN(m.occurred_at) as first_occurred, MIN(m.created_at) as first_created')->cursor() as $row) {
-            $days = array_filter([
-                $row->first_occurred ? substr((string) $row->first_occurred, 0, 10) : null,
-                $row->first_created ? substr((string) $row->first_created, 0, 10) : null,
-            ]);
-            $result[$row->warehouse_id.':'.$row->product_variant_id] = min($days);
+            ->selectRaw('m.warehouse_id, m.product_variant_id, MIN(COALESCE(m.occurred_at, DATE(m.created_at))) as first_day')->cursor() as $row) {
+            $result[$row->warehouse_id.':'.$row->product_variant_id] = substr((string) $row->first_day, 0, 10);
         }
 
         return $result;

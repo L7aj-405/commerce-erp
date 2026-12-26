@@ -105,7 +105,7 @@ const ARCHITECTURE: [string, string, [string, string[]][]][] = [
         ['Transferts', ['/inventory/transfers']],
         ['Demandes de transfert', ['/inventory/transfer-requests']],
         ['Entrepôts', ['/inventory/warehouses']],
-        ['Valorisation', ['/inventory/valuation', '/inventory/valuation/unvalued', '/inventory/valuation/entries', '/inventory/valuation/openings']],
+        ['Valorisation', ['/inventory/valuation', '/inventory/valuation/unvalued', '/inventory/valuation/entries', '/inventory/valuation/openings', '/inventory/history/as-of', '/inventory/history/reconciliation', '/inventory/history/comparison', '/inventory/history/closures']],
     ]],
     ['catalog', 'Catalogue', [
         ['Produits', ['/catalog/products', '/catalog/products/import']],
@@ -174,6 +174,11 @@ const SURFACED: Record<string, string[]> = {
     '/inventory/valuation/unvalued': ['inventory.valuation.view', 'product_cost.view'],
     '/inventory/valuation/entries': ['inventory.valuation.view', 'product_cost.view'],
     '/inventory/valuation/openings': ['inventory.valuation.view', 'product_cost.view'],
+    // INV-02: history, reconciliation, comparison and period closings (live only).
+    '/inventory/history/as-of': ['inventory.periods.view'],
+    '/inventory/history/reconciliation': ['inventory.periods.view'],
+    '/inventory/history/comparison': ['inventory.periods.view'],
+    '/inventory/history/closures': ['inventory.periods.view'],
     // PUR-07: supplier returns and credit notes (live only).
     '/procurement/supplier-returns': ['procurement.view'],
     '/finance/supplier-credit-notes': ['supplier_invoices.view'],

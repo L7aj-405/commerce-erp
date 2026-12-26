@@ -9,6 +9,7 @@ use App\Services\ActiveTenantContext;
 use App\Services\Finance\Export\FinanceCaEncaisseFullPackageExport;
 use App\Services\Finance\Export\FinanceInvoiceRegisterExcelExport;
 use App\Services\Finance\Export\FinanceMonthlySituationExcelExport;
+use App\Services\Finance\Export\InventoryAccountantParts;
 use App\Services\Finance\Export\SupplierAccountantParts;
 use App\Services\Finance\FinanceAccessGuard;
 use App\Services\Finance\FinanceAccountingDocumentSelector;
@@ -61,12 +62,14 @@ class FinanceAccountingPackageController extends Controller
                 'payments' => $user->hasPermission($organization, 'financial_accounts.view'),
                 // PUR-08 P8-10: the supplier parts need the supplier-invoice reports (live only).
                 'purchases' => ! app(SandboxContext::class)->isSandbox() && $user->hasPermission($organization, 'supplier_invoices.view'),
+                // INV-02: the frozen inventory closing (live only, period and valuation permissions).
+                'inventoryClosing' => app(InventoryAccountantParts::class)->allowed($user, $organization),
             ],
         ]);
     }
 
     /** Personalized package: only the checked parts, in one ZIP (same generators as the standalone exports). */
-    public function export(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard, FinanceCaEncaisseFullPackageExport $package, FinanceMonthlySituationExcelExport $situation, FinanceInvoiceRegisterExcelExport $register, SupplierAccountantParts $supplierParts): BinaryFileResponse
+    public function export(Request $request, ActiveTenantContext $context, FinanceAccessGuard $guard, FinanceCaEncaisseFullPackageExport $package, FinanceMonthlySituationExcelExport $situation, FinanceInvoiceRegisterExcelExport $register, SupplierAccountantParts $supplierParts, InventoryAccountantParts $inventoryParts): BinaryFileResponse
     {
         $organization = $context->organizationOrFail();
         $guard->authorizeExport($request->user(), $organization);
@@ -81,10 +84,12 @@ class FinanceAccountingPackageController extends Controller
             $guard->authorizeView($request->user(), $organization);
         }
         $supplierParts->authorize($request->user(), $organization, $parts);
+        $inventoryParts->authorize($request->user(), $organization, $parts);
         $user = $request->user();
 
-        $extra = function (array $selected) use ($organization, $period, $store, $situation, $register, $supplierParts, $user): array {
-            $files = $supplierParts->files($user, $organization, $period, $store, $selected);
+        $extra = function (array $selected) use ($organization, $period, $store, $situation, $register, $supplierParts, $inventoryParts, $user): array {
+            $files = $supplierParts->files($user, $organization, $period, $store, $selected)
+                + $inventoryParts->files($user, $organization, $period, $selected);
             if (in_array('situation', $selected, true)) {
                 $files['Situation_fin_de_mois_'.$period->month.'.xlsx'] = $situation->build($organization, $period, $store, ['month' => $period->month]);
             }

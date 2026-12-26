@@ -1,3 +1,4 @@
+import ExportStudio from '@/components/exports/ExportStudio';
 import { CountStatusBadge, type CountSummary } from '@/components/inventory/counts/shared';
 import { ButtonLink } from '@/components/ui/Button';
 import { SelectField } from '@/components/ui/form';
@@ -29,11 +30,17 @@ export default function InventoryCountsIndex({ rows, filters, statuses, warehous
         router.get('/inventory/counts', query, { preserveState: true, onStart: () => setBusy(true), onFinish: () => setBusy(false) });
     };
     const create = can.manage ? <ButtonLink href="/inventory/counts/create">{t('counts.new')}</ButtonLink> : undefined;
+    const actions = (
+        <>
+            <ExportStudio reports={[{ key: 'inventory_count_variances', filters: { warehouse: current.warehouse } }]} />
+            {create}
+        </>
+    );
 
     return (
         <InventoryLayout wide>
             <Head title={t('counts.title')} />
-            <PageHeader title={t('counts.title')} description={t('counts.description')} actions={create} />
+            <PageHeader title={t('counts.title')} description={t('counts.description')} actions={actions} />
             <div className="mb-3 flex flex-wrap gap-3">
                 <SelectField label={t('counts.field.status')} value={current.status} onChange={(event) => filter({ status: event.target.value })}>
                     <option value="">{t('counts.all')}</option>

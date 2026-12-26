@@ -32,6 +32,11 @@ final class ExportReportRegistry
         'supplier_invoices' => Reports\SupplierInvoicesReport::class,
         'supplier_installment_plans' => Reports\SupplierInstallmentPlansReport::class,
         'supplier_aging' => Reports\SupplierAgingExportReport::class,
+        'inventory_as_of' => Reports\InventoryAsOfReport::class,
+        'inventory_period_reconciliation' => Reports\InventoryPeriodReconciliationReport::class,
+        'inventory_annual_comparison' => Reports\InventoryAnnualComparisonReport::class,
+        'inventory_period_snapshot' => Reports\InventoryPeriodSnapshotReport::class,
+        'inventory_count_variances' => Reports\InventoryCountVariancesReport::class,
     ];
 
     /** @return list<string> */

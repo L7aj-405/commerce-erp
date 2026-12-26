@@ -21,7 +21,9 @@ class FinanceCaEncaisseFullPackageExport
     /** Selectable parts of a personalized package; the complete package is DEFAULT_PARTS. */
     public const PARTS = ['dossier', 'ca_report', 'invoices_pdf', 'invoices_excel', 'credit_notes_pdf', 'invoice_register', 'situation',
         // PUR-08 P8-10: supplier side, built by SupplierAccountantParts through the package's extra files.
-        'purchase_journal', 'purchase_vat', 'supplier_invoice_register', 'supplier_invoice_attachments'];
+        'purchase_journal', 'purchase_vat', 'supplier_invoice_register', 'supplier_invoice_attachments',
+        // INV-02: built by InventoryAccountantParts through the package's extra files.
+        'inventory_closing'];
 
     public const DEFAULT_PARTS = ['dossier', 'ca_report', 'invoices_pdf', 'invoices_excel', 'credit_notes_pdf'];
 

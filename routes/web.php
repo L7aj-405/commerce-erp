@@ -620,6 +620,17 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::post('/valuation/openings/{valuation}/cancel', [\App\Http\Controllers\Inventory\InventoryValuationController::class, 'cancelOpening'])->name('valuation.openings.cancel');
         Route::post('/valuation/openings/{valuation}/reverse', [\App\Http\Controllers\Inventory\InventoryValuationController::class, 'reverseOpening'])->name('valuation.openings.reverse');
 
+        // INV-02: inventory history, period reconciliation and period closings (live only).
+        Route::prefix('history')->name('history.')->group(function () {
+            Route::get('/as-of', [\App\Http\Controllers\Inventory\InventoryHistoryController::class, 'asOf'])->name('as-of');
+            Route::get('/reconciliation', [\App\Http\Controllers\Inventory\InventoryHistoryController::class, 'reconciliation'])->name('reconciliation');
+            Route::get('/comparison', [\App\Http\Controllers\Inventory\InventoryHistoryController::class, 'comparison'])->name('comparison');
+            Route::get('/closures', [\App\Http\Controllers\Inventory\InventoryHistoryController::class, 'closures'])->name('closures.index');
+            Route::get('/closures/{closure}', [\App\Http\Controllers\Inventory\InventoryHistoryController::class, 'showClosure'])->whereNumber('closure')->name('closures.show');
+            Route::post('/closures', [\App\Http\Controllers\Inventory\InventoryHistoryController::class, 'storeClosure'])->middleware('throttle:10,1')->name('closures.store');
+            Route::post('/closures/{closure}/reopen', [\App\Http\Controllers\Inventory\InventoryHistoryController::class, 'reopenClosure'])->whereNumber('closure')->middleware('throttle:10,1')->name('closures.reopen');
+        });
+
         // INV-01: physical inventory count sessions (live only).
         Route::prefix('counts')->name('counts.')->group(function () {
             Route::get('/', [\App\Http\Controllers\Inventory\InventoryCountController::class, 'index'])->name('index');

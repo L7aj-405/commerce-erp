@@ -42,6 +42,10 @@ class InventoryPeriodReconciliation
         $to = CarbonImmutable::parse($to)->toDateString();
         $dayBefore = CarbonImmutable::parse($from)->subDay()->toDateString();
         $warehouseId = isset($filters['warehouse_id']) ? (int) $filters['warehouse_id'] : null;
+        // One warehouse cannot be set against the organisation valuation: a warehouse filter always groups per warehouse.
+        if ($warehouseId !== null) {
+            $group = self::GROUP_VARIANT_WAREHOUSE;
+        }
         $variantIds = $this->variantFilter($organizationId, $filters);
 
         $opening = $this->history->quantitiesAsOf($organizationId, $dayBefore, $warehouseId, $variantIds);

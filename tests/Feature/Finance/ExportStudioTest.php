@@ -31,8 +31,10 @@ class ExportStudioTest extends InvoiceRegisterTestCase
             // exercised by ValuationExportsPur06Test.
             // PUR-07: the fixtures have no supplier return nor credit note; SupplierReturnExportsPur07Test covers both reports.
             // PUR-08: nor any supplier invoice, installment or supplier-linked payment; PurchaseReportsPur08Test covers the six.
+            // INV-02: nor any stock movement, closing or count session; the inventory history tests cover these five.
             if (! in_array($key, ['purchase_price_differences', 'supplier_returns', 'supplier_credit_notes', 'purchase_journal', 'purchase_vat',
-                'supplier_ledger', 'supplier_invoices', 'supplier_installment_plans', 'supplier_aging'], true)) {
+                'supplier_ledger', 'supplier_invoices', 'supplier_installment_plans', 'supplier_aging',
+                'inventory_as_of', 'inventory_period_reconciliation', 'inventory_annual_comparison', 'inventory_period_snapshot', 'inventory_count_variances'], true)) {
                 $cases[$key] = [$key];
             }
         }

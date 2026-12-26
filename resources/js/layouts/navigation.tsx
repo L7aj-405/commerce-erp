@@ -208,6 +208,11 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
                         { href: '/inventory/valuation/unvalued', label: t('nav.ia.unvaluedStock'), permission: 'inventory.valuation.view', alsoRequires: 'product_cost.view', icon: <IconAlertBox /> },
                         { href: '/inventory/valuation/entries', label: t('nav.ia.valuationJournal'), permission: 'inventory.valuation.view', alsoRequires: 'product_cost.view', icon: <IconList /> },
                         { href: '/inventory/valuation/openings', label: t('nav.ia.valuationOpenings'), permission: 'inventory.valuation.view', alsoRequires: 'product_cost.view', icon: <IconFileText /> },
+                        // INV-02: history and period closings (live only). Values on these pages also need the valuation permissions.
+                        { href: '/inventory/history/as-of', label: t('nav.ia.inventoryAsOf'), permission: 'inventory.periods.view', icon: <IconWarehouse /> },
+                        { href: '/inventory/history/reconciliation', label: t('nav.ia.inventoryReconciliation'), permission: 'inventory.periods.view', icon: <IconSync /> },
+                        { href: '/inventory/history/comparison', label: t('nav.ia.inventoryComparison'), permission: 'inventory.periods.view', icon: <IconArrows /> },
+                        { href: '/inventory/history/closures', label: t('nav.ia.inventoryClosures'), permission: 'inventory.periods.view', icon: <IconChecklist /> },
                     ],
                 },
             ],
