@@ -116,13 +116,15 @@ class SupplierCreditNoteController extends Controller implements HasMiddleware
             'creditNotes' => $notes,
             'filters' => ['status' => $filters['status'] ?? null, 'supplier_id' => $filters['supplier_id'] ?? null, 'allocation' => $filters['allocation'] ?? null, 'search' => $filters['search'] ?? null],
             'suppliers' => Supplier::query()->where('organization_id', $organization->getKey())->orderBy('name')->get(['id', 'name']),
-            'can' => ['create' => $this->activeStoreId($user) !== null && $user->hasPermission($organization, 'supplier_credit_notes.manage')],
+            'can' => ['create' => $this->activeStoreId($user) !== null && $user->hasPermission($organization, 'supplier_credit_notes.manage')
+                && app(SupplierInvoiceSettings::class)->enabledFor($organization)],
         ]);
     }
 
     public function create(Request $request): Response
     {
-        $this->viewableOrganization($request);
+        // Creation follows the supplier-invoice activation policy (Block C closure of Block B).
+        abort_unless(app(SupplierInvoiceSettings::class)->enabledFor($this->viewableOrganization($request)), 404);
 
         return $this->form($request, null);
     }
@@ -131,6 +133,7 @@ class SupplierCreditNoteController extends Controller implements HasMiddleware
     {
         $note = $this->find($request, $supplierCreditNote);
         abort_unless($note->status === SupplierCreditNoteStatus::Draft, 404);
+        abort_unless(app(SupplierInvoiceSettings::class)->enabledFor($this->context->organizationOrFail()), 404);
 
         return $this->form($request, $note);
     }
@@ -257,8 +260,8 @@ class SupplierCreditNoteController extends Controller implements HasMiddleware
             ],
             'obligations' => $open,
             'can' => [
-                'edit' => $note->status === SupplierCreditNoteStatus::Draft && $act && $user->hasPermission($organization, 'supplier_credit_notes.manage'),
-                'approve' => $mayApprove && ! $ownEntry,
+                'edit' => $note->status === SupplierCreditNoteStatus::Draft && $act && $user->hasPermission($organization, 'supplier_credit_notes.manage') && $settings->enabledFor($organization),
+                'approve' => $mayApprove && ! $ownEntry && $settings->enabledFor($organization),
                 'approve_blocked_four_eyes' => $mayApprove && $ownEntry,
                 'void' => $note->status !== SupplierCreditNoteStatus::Void && $act && $user->hasPermission($organization, 'supplier_credit_notes.manage'),
                 'allocate' => $approved && $canAllocate,

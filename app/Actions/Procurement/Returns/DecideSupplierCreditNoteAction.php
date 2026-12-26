@@ -47,6 +47,10 @@ class DecideSupplierCreditNoteAction
         $note->loadMissing(['organization', 'store']);
         $organization = $note->organization;
         $this->authorizeSupplierDocument($actor, $organization, $note->store, 'supplier_credit_notes.approve');
+        // Approving a draft creates a new supplier credit: refused while supplier invoices are disabled (Block C closure).
+        if (! app(SupplierInvoiceSettings::class)->enabledFor($organization)) {
+            throw ValidationException::withMessages(['status' => 'Les factures fournisseurs sont désactivées : un avoir en brouillon ne peut pas être approuvé.']);
+        }
         $orgId = (int) $organization->getKey();
 
         return DB::transaction(function () use ($actor, $organization, $orgId, $note, $rowVersion) {

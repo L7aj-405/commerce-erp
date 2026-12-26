@@ -57,6 +57,11 @@ class SaveSupplierCreditNoteDraftAction
         if ($existing !== null && (int) $existing->organization_id !== $orgId) {
             abort(404);
         }
+        // Block C closure of Block B: creating or editing a credit note follows the supplier-invoice activation policy.
+        // Existing notes stay readable, allocatable and voidable while the feature is off.
+        if (! $this->settings->enabledFor($organization)) {
+            throw ValidationException::withMessages(['supplier_id' => 'Les factures fournisseurs sont désactivées : aucun nouvel avoir fournisseur ne peut être saisi.']);
+        }
         $supplierId = $existing?->supplier_id ?? (is_numeric($input['supplier_id'] ?? null) ? (int) $input['supplier_id'] : 0);
         $supplier = Supplier::query()->where('organization_id', $orgId)->whereKey($supplierId)->first();
         if ($supplier === null || ! $supplier->active) {
