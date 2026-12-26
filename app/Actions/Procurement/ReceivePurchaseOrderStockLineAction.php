@@ -45,7 +45,11 @@ class ReceivePurchaseOrderStockLineAction
      * @param  array{quantity?: mixed, received_on?: ?string, supplier_delivery_reference?: ?string, notes?: ?string,
      *     client_operation_id?: ?string, expected_received_quantity?: mixed}  $data
      */
-    public function execute(User $actor, PurchaseOrder $purchaseOrder, int $lineId, Warehouse $warehouse, array $data = []): ProcurementReceipt
+    /**
+     * $receivedVariantId: PUR-05 T04 only — the substitute article of an approved substitution, checked by the goods
+     * receipt that passes it (never taken from a request); null = the ordered article.
+     */
+    public function execute(User $actor, PurchaseOrder $purchaseOrder, int $lineId, Warehouse $warehouse, array $data = [], ?int $receivedVariantId = null): ProcurementReceipt
     {
         abort_unless($purchaseOrder->isSandboxInventory() === app(SandboxContext::class)->isSandbox(), 404);
         $purchaseOrder->loadMissing(['organization', 'store']);
@@ -56,7 +60,7 @@ class ReceivePurchaseOrderStockLineAction
             && $actor->hasPermission($organization, 'procurement.receive'), 403);
         abort_unless((int) $warehouse->organization_id === (int) $organization->getKey(), 404);
 
-        return DB::transaction(function () use ($actor, $organization, $purchaseOrder, $lineId, $warehouse, $data) {
+        return DB::transaction(function () use ($actor, $organization, $purchaseOrder, $lineId, $warehouse, $data, $receivedVariantId) {
             $operationId = $data['client_operation_id'] ?? null;
             $purchaseOrder = PurchaseOrder::query()->where('organization_id', $organization->getKey())->whereKey($purchaseOrder->getKey())
                 ->with(['organization', 'store', 'supplier'])->lockForUpdate()->firstOrFail();
@@ -76,7 +80,7 @@ class ReceivePurchaseOrderStockLineAction
                 && Decimal::compare(Decimal::normalize((string) $data['expected_received_quantity']), (string) $line->received_quantity) !== 0) {
                 throw ValidationException::withMessages(['quantity' => 'Une autre réception a été enregistrée entre-temps. Rechargez la page avant de réceptionner.']);
             }
-            $variant = ProductVariant::query()->where('organization_id', $organization->getKey())->whereKey($line->product_variant_id)->with('product')->firstOrFail();
+            $variant = ProductVariant::query()->where('organization_id', $organization->getKey())->whereKey($receivedVariantId ?? $line->product_variant_id)->with('product')->firstOrFail();
             if ($variant->status !== CatalogStatus::Active || ($variant->product !== null && $variant->product->status !== CatalogStatus::Active)) {
                 throw ValidationException::withMessages(['purchase_order_line_id' => 'Validez d’abord l’article (fiche produit active) avant de réceptionner cette ligne.']);
             }

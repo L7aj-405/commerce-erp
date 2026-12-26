@@ -8,6 +8,7 @@ use App\Actions\Procurement\ReceiveProcurementAction;
 use App\Actions\Procurement\ReceivePurchaseOrderStockLineAction;
 use App\Enums\CatalogStatus;
 use App\Enums\GoodsReceiptStatus;
+use App\Enums\PurchaseSubstitutionStatus;
 use App\Enums\WarehouseStatus;
 use App\Models\GoodsReceipt;
 use App\Models\GoodsReceiptLine;
@@ -15,6 +16,7 @@ use App\Models\ProcurementReceipt;
 use App\Models\ProductVariant;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
+use App\Models\PurchaseSubstitution;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderLine;
 use App\Models\SalesOrderProcurement;
@@ -123,10 +125,29 @@ class PostGoodsReceiptAction
                 throw ValidationException::withMessages(['received_on' => 'La date de réception ne peut pas être dans le futur.']);
             }
             $this->validateLines($input, $lines, $requirements);
+            // PUR-05 T04: another article is received only through an approved substitution of that line (Q-05-4).
+            $substitutions = PurchaseSubstitution::query()->where('organization_id', $orgId)
+                ->whereKey(collect($input)->pluck('substitution_id')->filter()->unique()->sort()->values()->all())->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+            $receivedVariant = [];
+            foreach ($input as $lineId => $row) {
+                $receivedVariant[$lineId] = (int) $lines->get($lineId)->product_variant_id;
+                if ($row['substitution_id'] === null) {
+                    continue;
+                }
+                $substitution = $substitutions->get($row['substitution_id']);
+                if ($substitution === null || (int) $substitution->purchase_order_line_id !== (int) $lineId || $substitution->status !== PurchaseSubstitutionStatus::Approved) {
+                    throw ValidationException::withMessages(["lines.{$row['index']}.purchase_substitution_id" => 'Substitution absente, non validée ou d’une autre ligne.']);
+                }
+                $remaining = ManagePurchaseSubstitutionAction::remaining($substitution);
+                if (Decimal::compare(Decimal::add($row['accepted'], $row['quarantine']), $remaining) > 0) {
+                    throw ValidationException::withMessages(["lines.{$row['index']}.accepted_quantity" => "La quantité dépasse la substitution validée ({$remaining})."]);
+                }
+                $receivedVariant[$lineId] = (int) $substitution->substitute_variant_id;
+            }
             // Quarantine does not go through the per-line receipt: same article check (a new article is validated first).
             foreach ($input as $lineId => $row) {
                 if (Decimal::compare($row['quarantine'], '0') > 0) {
-                    $article = ProductVariant::query()->where('organization_id', $orgId)->whereKey($lines->get($lineId)->product_variant_id)->with('product')->firstOrFail();
+                    $article = ProductVariant::query()->where('organization_id', $orgId)->whereKey($receivedVariant[$lineId])->with('product')->firstOrFail();
                     if ($article->status !== CatalogStatus::Active || ($article->product !== null && $article->product->status !== CatalogStatus::Active)) {
                         throw ValidationException::withMessages(["lines.{$row['index']}.quarantine_quantity" => 'Validez d’abord l’article (fiche produit active) avant de réceptionner cette ligne.']);
                     }
@@ -149,9 +170,9 @@ class PostGoodsReceiptAction
             $receipt->save();
 
             // Balances of every accepted article, in canonical order, before any per-line receipt.
-            $variants = ProductVariant::query()->where('organization_id', $orgId)->whereKey($lines->pluck('product_variant_id')->unique()->values()->all())->get()->keyBy('id');
+            $variants = ProductVariant::query()->where('organization_id', $orgId)->whereKey(array_values(array_unique($receivedVariant)))->get()->keyBy('id');
             $this->balances->lockMany($organization, collect($input)->filter(fn (array $row) => Decimal::compare($row['accepted'], '0') > 0)
-                ->map(fn (array $row, int $lineId) => [$warehouse, $variants->get((int) $lines->get($lineId)->product_variant_id)])->values()->all());
+                ->map(fn (array $row, int $lineId) => [$warehouse, $variants->get($receivedVariant[$lineId])])->values()->all());
 
             $position = 0;
             $summary = [];
@@ -163,7 +184,8 @@ class PostGoodsReceiptAction
                 $grnLine->position = ++$position;
                 $grnLine->purchase_order_line_id = $line->getKey();
                 $grnLine->ordered_variant_id = $line->product_variant_id;
-                $grnLine->received_variant_id = $line->product_variant_id;
+                $grnLine->received_variant_id = $receivedVariant[$lineId];
+                $grnLine->purchase_substitution_id = $row['substitution_id'];
                 $grnLine->accepted_quantity = $row['accepted'];
                 $grnLine->quarantine_quantity = $row['quarantine'];
                 $grnLine->rejected_quantity = $row['rejected'];
@@ -179,7 +201,8 @@ class PostGoodsReceiptAction
                         $this->salesReceipts->execute($actor, $requirements->get((int) $line->sales_order_procurement_id), $warehouse,
                             $lineData + ['purchase_order_line_id' => (int) $line->getKey()]);
                     } else {
-                        $this->stockReceipts->execute($actor, $purchaseOrder, (int) $line->getKey(), $warehouse, $lineData);
+                        $this->stockReceipts->execute($actor, $purchaseOrder, (int) $line->getKey(), $warehouse, $lineData,
+                            $row['substitution_id'] === null ? null : $receivedVariant[$lineId]);
                     }
                     $created = ProcurementReceipt::query()->where('organization_id', $orgId)->where('client_operation_id', $key)->firstOrFail();
                     ProcurementReceipt::query()->where('organization_id', $orgId)->where('inventory_movement_id', $created->inventory_movement_id)
@@ -192,14 +215,14 @@ class PostGoodsReceiptAction
                     $fresh->received_quantity = Decimal::add((string) $fresh->received_quantity, $row['quarantine']);
                     $fresh->save();
                     DB::table('inventory_condition_movements')->insert([
-                        'organization_id' => $orgId, 'warehouse_id' => $warehouse->getKey(), 'product_variant_id' => $line->product_variant_id,
+                        'organization_id' => $orgId, 'warehouse_id' => $warehouse->getKey(), 'product_variant_id' => $receivedVariant[$lineId],
                         'customer_return_line_id' => null, 'goods_receipt_line_id' => $grnLine->getKey(), 'condition' => 'quarantine', 'kind' => 'received',
                         'operation_key' => 'grn', 'quantity' => $row['quarantine'], 'inventory_movement_id' => null,
                         'reason' => $row['note'] ?? 'Réception fournisseur en quarantaine', 'performed_by_user_id' => $actor->getKey(),
                         'created_at' => now(), 'updated_at' => now(),
                     ]);
                 }
-                $summary[] = ['line_id' => (int) $line->getKey(), 'position' => (int) $line->position, 'product_variant_id' => (int) $line->product_variant_id,
+                $summary[] = ['line_id' => (int) $line->getKey(), 'position' => (int) $line->position, 'product_variant_id' => $receivedVariant[$lineId], 'purchase_substitution_id' => $row['substitution_id'],
                     'accepted' => $row['accepted'], 'quarantine' => $row['quarantine'], 'rejected' => $row['rejected'], 'rejection_reason' => $row['rejection_reason']];
             }
             // A delivery made only of refused goods receives nothing: the order keeps its status.
@@ -249,7 +272,9 @@ class PostGoodsReceiptAction
             }
             $note = isset($row['note']) ? trim(mb_substr((string) $row['note'], 0, 1000)) : '';
             $expected = isset($row['expected_received_quantity']) && $row['expected_received_quantity'] !== '' ? Decimal::normalize((string) $row['expected_received_quantity']) : null;
-            $input[$lineId] = $quantities + ['index' => $index, 'rejection_reason' => $reason === '' ? null : $reason, 'note' => $note === '' ? null : $note, 'expected' => $expected];
+            $substitutionId = isset($row['purchase_substitution_id']) && $row['purchase_substitution_id'] !== '' ? (int) $row['purchase_substitution_id'] : null;
+            $input[$lineId] = $quantities + ['index' => $index, 'rejection_reason' => $reason === '' ? null : $reason, 'note' => $note === '' ? null : $note,
+                'expected' => $expected, 'substitution_id' => $substitutionId];
         }
         if (collect($input)->every(fn (array $row) => Decimal::compare(Decimal::add(Decimal::add($row['accepted'], $row['quarantine']), $row['rejected']), '0') === 0)) {
             throw ValidationException::withMessages(['lines' => 'La réception ne contient aucune quantité.']);

@@ -8,6 +8,7 @@ use App\Actions\Procurement\ClosePurchaseOrderLineRemainderAction;
 use App\Actions\Procurement\CreatePurchaseOrderAction;
 use App\Actions\Procurement\CreatePurchaseOrderFromProcurementRequirementsAction;
 use App\Actions\Procurement\DecidePurchaseOrderApprovalAction;
+use App\Actions\Procurement\Receipts\ManagePurchaseSubstitutionAction;
 use App\Actions\Procurement\ReceiveProcurementAction;
 use App\Actions\Procurement\ReceivePurchaseOrderStockLineAction;
 use App\Actions\Procurement\SubmitPurchaseOrderAction;
@@ -16,6 +17,7 @@ use App\Actions\Procurement\UpdatePurchaseOrderLinePriceAction;
 use App\Enums\CatalogStatus;
 use App\Enums\PurchaseOrderLineDemandType;
 use App\Enums\PurchaseOrderStatus;
+use App\Enums\PurchaseSubstitutionStatus;
 use App\Enums\WarehouseStatus;
 use App\Http\Controllers\Controller;
 use App\Models\GoodsReceipt;
@@ -24,6 +26,7 @@ use App\Models\ProductVariant;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
 use App\Models\PurchaseOrderRevision;
+use App\Models\PurchaseSubstitution;
 use App\Models\QuotationSupplierAvailabilityRequest;
 use App\Models\SalesOrder;
 use App\Models\Supplier;
@@ -38,6 +41,7 @@ use App\Services\Procurement\SupplierCommunicationLog;
 use App\Services\Sandbox\SandboxContext;
 use App\Support\BusinessTime;
 use App\Support\Decimal;
+use App\Support\InventoryQuantity;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -221,6 +225,19 @@ class PurchaseOrderController extends Controller
                     && $request->user()->storeMemberships()->where('store_id', $purchaseOrder->store_id)->exists(),
                 'upload_url' => '/procurement/attachments/purchase_order/'.$purchaseOrder->id,
             ],
+            // PUR-05 T04: substitutions requested on this order's lines (with the quantity still usable when approved).
+            'substitutions' => $live ? PurchaseSubstitution::query()->where('organization_id', $purchaseOrder->organization_id)
+                ->where('purchase_order_id', $purchaseOrder->id)->with(['substituteVariant:id,product_id,sku,label', 'substituteVariant.product:id,name', 'requestedBy:id,name', 'decidedBy:id,name'])
+                ->orderByDesc('id')->limit(200)->get()->map(fn ($substitution) => [
+                    'id' => $substitution->id, 'purchase_order_line_id' => $substitution->purchase_order_line_id, 'status' => $substitution->status->value,
+                    'substitute' => ['id' => $substitution->substitute_variant_id, 'sku' => $substitution->substituteVariant?->sku,
+                        'label' => $substitution->substituteVariant?->label, 'product' => $substitution->substituteVariant?->product?->name],
+                    'quantity' => InventoryQuantity::normalize((string) $substitution->quantity),
+                    'remaining' => $substitution->status === PurchaseSubstitutionStatus::Approved ? ManagePurchaseSubstitutionAction::remaining($substitution) : null,
+                    'reason' => $substitution->reason, 'requested_by' => $substitution->requestedBy?->name, 'requested_by_me' => (int) $substitution->requested_by_user_id === (int) $request->user()->id,
+                    'decided_by' => $substitution->decidedBy?->name, 'decided_at' => $substitution->decided_at?->toIso8601String(), 'decision_note' => $substitution->decision_note,
+                ])->values() : [],
+            'can_approve_substitutions' => $live && $request->user()->hasPermission($purchaseOrder->organization, 'procurement.substitutions.approve'),
             // PUR-05: goods receipts (deliveries) of this order, newest first.
             'goods_receipts' => $live ? GoodsReceipt::query()->where('organization_id', $purchaseOrder->organization_id)
                 ->where('purchase_order_id', $purchaseOrder->id)->with('postedBy:id,name')->orderByDesc('id')->limit(100)->get()

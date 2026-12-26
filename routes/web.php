@@ -865,6 +865,9 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::get('/goods-receipts/{goodsReceipt}', [\App\Http\Controllers\Procurement\GoodsReceiptController::class, 'show'])->whereNumber('goodsReceipt')->name('goods-receipts.show');
         Route::post('/goods-receipts/{goodsReceipt}/reverse', [\App\Http\Controllers\Procurement\GoodsReceiptController::class, 'reverse'])->whereNumber('goodsReceipt')->name('goods-receipts.reverse');
         Route::post('/goods-receipts/{goodsReceipt}/lines/{line}/quarantine', [\App\Http\Controllers\Procurement\GoodsReceiptController::class, 'resolveQuarantine'])->whereNumber(['goodsReceipt', 'line'])->name('goods-receipts.lines.quarantine');
+        Route::post('/purchase-orders/{purchaseOrder}/lines/{line}/substitutions', [\App\Http\Controllers\Procurement\PurchaseSubstitutionController::class, 'store'])->whereNumber(['purchaseOrder', 'line'])->name('purchase-orders.lines.substitutions.store');
+        Route::post('/purchase-substitutions/{substitution}/approve', [\App\Http\Controllers\Procurement\PurchaseSubstitutionController::class, 'approve'])->whereNumber('substitution')->name('purchase-substitutions.approve');
+        Route::post('/purchase-substitutions/{substitution}/reject', [\App\Http\Controllers\Procurement\PurchaseSubstitutionController::class, 'reject'])->whereNumber('substitution')->name('purchase-substitutions.reject');
         Route::patch('/purchase-orders/{purchaseOrder}/lines/{line}/price', [PurchaseOrderController::class, 'updateLinePrice'])->whereNumber(['purchaseOrder', 'line'])->name('purchase-orders.lines.price');
         Route::post('/purchase-orders/{purchaseOrder}/lines/{line}/close', [PurchaseOrderController::class, 'closeLineRemainder'])->whereNumber(['purchaseOrder', 'line'])->name('purchase-orders.lines.close');
         // PUR-04 T04: purchase-order documents, issued revisions and the request for quotation (live-only).

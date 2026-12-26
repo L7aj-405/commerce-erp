@@ -42,6 +42,7 @@ class GoodsReceiptController extends Controller
             'lines.*.rejection_reason' => ['nullable', 'string', 'max:1000'],
             'lines.*.note' => ['nullable', 'string', 'max:1000'],
             'lines.*.expected_received_quantity' => ['nullable', 'numeric', 'gte:0'],
+            'lines.*.purchase_substitution_id' => ['nullable', 'integer'],
         ]);
         $warehouse = Warehouse::query()->where('organization_id', $purchaseOrder->organization_id)->whereKey($data['warehouse_id'])->firstOrFail();
         $receipt = $action->execute($request->user(), $purchaseOrder, $warehouse, $data);
