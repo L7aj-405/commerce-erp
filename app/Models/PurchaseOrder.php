@@ -30,6 +30,14 @@ class PurchaseOrder extends Model
             'ordered_at' => 'datetime',
             'cancelled_at' => 'datetime',
             'closed_short_at' => 'datetime',
+            'subtotal_ht' => 'decimal:4',
+            'discount_total' => 'decimal:4',
+            'freight_ht' => 'decimal:4',
+            'tax_total' => 'decimal:4',
+            'total_ttc' => 'decimal:4',
+            'submitted_at' => 'datetime',
+            'approved_at' => 'datetime',
+            'rejected_at' => 'datetime',
         ];
     }
 

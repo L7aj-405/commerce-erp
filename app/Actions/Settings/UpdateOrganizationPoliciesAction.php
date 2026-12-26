@@ -24,7 +24,8 @@ use Illuminate\Validation\Rule;
  * A payment-term value of null clears the override (inherit the environment default).
  *
  * Accepted $changes keys: invoice_issuance, credit_limit_enforcement, sales_order_payment_term_days, invoice_payment_term_days,
- * inventory_low_stock_threshold (PUR-02; 4-decimal quantity, null = platform default).
+ * inventory_low_stock_threshold (PUR-02; 4-decimal quantity, null = platform default), purchase_approval_threshold (PUR-03;
+ * 4-decimal amount, null = no approval), supplier_invoices_enabled (PUR-03; boolean, null = follow the env flag).
  */
 class UpdateOrganizationPoliciesAction
 {
@@ -38,6 +39,9 @@ class UpdateOrganizationPoliciesAction
         'credit_limit_enforcement' => 'customers.manage_credit',
         // PUR-02 (P-14/P-32): whoever may correct stock may set the threshold used by the stock filters.
         'inventory_low_stock_threshold' => 'inventory.adjust',
+        // PUR-03 (D-A4, D-A7): organisation settings, not something a buyer or approver sets for themselves.
+        'purchase_approval_threshold' => 'settings.update',
+        'supplier_invoices_enabled' => 'settings.update',
     ];
 
     private const DAY_KEYS = ['sales_order_payment_term_days', 'invoice_payment_term_days'];
@@ -61,6 +65,8 @@ class UpdateOrganizationPoliciesAction
             'sales_order_payment_term_days' => $dayRule,
             'invoice_payment_term_days' => $dayRule,
             'inventory_low_stock_threshold' => ['nullable', 'numeric', 'min:0', 'max:'.PolicyResolver::MAX_LOW_STOCK_THRESHOLD, 'regex:/^\d+(\.\d{1,4})?$/'],
+            'purchase_approval_threshold' => ['nullable', 'numeric', 'min:0', 'max:'.PolicyResolver::MAX_PURCHASE_APPROVAL_THRESHOLD, 'regex:/^\d+(\.\d{1,4})?$/'],
+            'supplier_invoices_enabled' => ['nullable', 'boolean'],
         ];
         Validator::make($changes + ['reason' => $reason], ['reason' => ['required', 'string', 'min:5', 'max:500']] + array_intersect_key($rules, $changes))->validate();
 
@@ -70,12 +76,18 @@ class UpdateOrganizationPoliciesAction
                 if (in_array($key, self::DAY_KEYS, true) && $value !== null) {
                     $value = (int) $value;
                 }
-                if ($key === 'inventory_low_stock_threshold') {
+                if (in_array($key, ['inventory_low_stock_threshold', 'purchase_approval_threshold'], true)) {
                     $value = $value === null || $value === '' ? null : InventoryQuantity::normalize((string) $value);
                 }
+                if ($key === 'supplier_invoices_enabled') {
+                    $value = $value === null || $value === '' ? null : (bool) filter_var($value, FILTER_VALIDATE_BOOLEAN);
+                }
                 $old = $locked->getAttribute($key);
-                if ($key === 'inventory_low_stock_threshold' && $old !== null) {
+                if (in_array($key, ['inventory_low_stock_threshold', 'purchase_approval_threshold'], true) && $old !== null) {
                     $old = InventoryQuantity::normalize((string) $old);
+                }
+                if ($key === 'supplier_invoices_enabled' && $old !== null) {
+                    $old = (bool) $old;
                 }
                 if ($old === $value) {
                     continue;

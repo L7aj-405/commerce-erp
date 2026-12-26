@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\PurchaseOrderLineDemandType;
 use App\Models\Concerns\RoutesToSandboxInventory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -20,6 +21,7 @@ class ProcurementReceipt extends Model
     protected function casts(): array
     {
         return [
+            'demand_type' => PurchaseOrderLineDemandType::class,
             'quantity' => 'decimal:4',
             'received_on' => 'date',
         ];

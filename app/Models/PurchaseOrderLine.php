@@ -2,13 +2,18 @@
 
 namespace App\Models;
 
+use App\Enums\PurchaseOrderLineDemandType;
 use App\Models\Concerns\RoutesToSandboxInventory;
 use App\Support\Decimal;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
-/** One ordered quantity of one procurement requirement (and so of one Sales Order line). */
+/**
+ * One ordered quantity. PUR-03: for a sales order line through its requirement (demand_type sales_order, the three sales
+ * links set), or for stock / a new product (no sales link; a receipt reserves nothing).
+ */
 class PurchaseOrderLine extends Model
 {
     use RoutesToSandboxInventory;
@@ -23,7 +28,11 @@ class PurchaseOrderLine extends Model
     protected function casts(): array
     {
         return [
+            'demand_type' => PurchaseOrderLineDemandType::class,
             'quantity' => 'decimal:4',
+            'discount_rate' => 'decimal:4',
+            'tax_rate' => 'decimal:4',
+            'line_total_ht' => 'decimal:4',
             'received_quantity' => 'decimal:4',
             'unit_price' => 'decimal:4',
             'price_updated_at' => 'datetime',
@@ -55,6 +64,17 @@ class PurchaseOrderLine extends Model
     public function productVariant(): BelongsTo
     {
         return $this->belongsTo(ProductVariant::class);
+    }
+
+    /** Live-only (purchase requests have no sandbox mirror); the link is held by the request line. */
+    public function purchaseRequestLine(): HasOne
+    {
+        return $this->hasOne(PurchaseRequestLine::class);
+    }
+
+    public function isForSalesOrder(): bool
+    {
+        return ($this->demand_type ?? PurchaseOrderLineDemandType::SalesOrder) === PurchaseOrderLineDemandType::SalesOrder;
     }
 
     /** Quantity still expected from the supplier: ordered - received - closed short (never negative). */

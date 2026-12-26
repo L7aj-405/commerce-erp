@@ -54,6 +54,7 @@ class OrganizationDataResetBundleRegistry
                 'quotation_supplier_availability_requests',
                 'quotation_lines', 'quotations',
                 'out_of_stock_articles',
+                'purchase_request_lines', 'purchase_requests', 'inventory_replenishment_rules',
                 'procurement_receipts', 'purchase_order_lines', 'purchase_orders',
                 'sales_order_procurements',
                 'fulfillment_customer_notifications', 'fulfillment_attachments', 'fulfillment_items', 'fulfillments',
@@ -124,6 +125,7 @@ class OrganizationDataResetBundleRegistry
             OrganizationDataResetScope::SuppliersAndPurchasing => array_merge(
                 $this->tables($scope, [
                     'quotation_supplier_availability_requests', 'product_suppliers', 'product_variant_suppliers',
+                    'purchase_request_lines', 'purchase_requests', 'inventory_replenishment_rules',
                     'procurement_receipts', 'purchase_order_lines', 'purchase_orders',
                     'sales_order_procurements',
                 ]),

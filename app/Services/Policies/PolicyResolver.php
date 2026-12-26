@@ -5,6 +5,7 @@ namespace App\Services\Policies;
 use App\Enums\CreditLimitEnforcementPolicy;
 use App\Enums\InvoiceIssuancePolicy;
 use App\Models\Organization;
+use App\Support\Decimal;
 use App\Support\InventoryQuantity;
 
 /**
@@ -30,6 +31,8 @@ final class PolicyResolver
     public const DEFAULT_LOW_STOCK_THRESHOLD = '5.0000';
 
     public const MAX_LOW_STOCK_THRESHOLD = '999999999.9999';
+
+    public const MAX_PURCHASE_APPROVAL_THRESHOLD = '999999999999999.9999';
 
     public function invoiceIssuance(Organization $organization): InvoiceIssuancePolicy
     {
@@ -59,6 +62,29 @@ final class PolicyResolver
      * Available quantity (on hand - reserved, summed per variant) at or below which a product is "low stock".
      * NULL or an invalid stored value inherits the platform default; the result is a 4-decimal string.
      */
+    /**
+     * PUR-03 (D-A4, Q-03-1): purchase orders whose total TTC exceeds this amount need another user's approval. NULL (the
+     * default for every organisation) means no approval step; an invalid stored value is treated as NULL. 4-decimal string.
+     */
+    public function purchaseApprovalThreshold(Organization $organization): ?string
+    {
+        $stored = $organization->getAttribute('purchase_approval_threshold');
+        if ($stored === null || $stored === '' || ! is_numeric($stored)) {
+            return null;
+        }
+        $value = Decimal::normalize((string) $stored);
+
+        return Decimal::compare($value, '0') >= 0 ? $value : null;
+    }
+
+    /** PUR-03 (D-A7): organisation-level supplier-invoice activation; NULL follows the SUPPLIER_INVOICES_ENABLED env flag. */
+    public function supplierInvoicesEnabled(Organization $organization): bool
+    {
+        $stored = $organization->getAttribute('supplier_invoices_enabled');
+
+        return $stored === null ? (bool) config('supplier_invoices.enabled') : (bool) $stored;
+    }
+
     public function inventoryLowStockThreshold(Organization $organization): string
     {
         $stored = $organization->getAttribute('inventory_low_stock_threshold');
