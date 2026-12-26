@@ -21,10 +21,10 @@ type Props = {
     stores: FinanceStore[];
     summary: { gross: MoneyValue; refunds: MoneyValue; net: MoneyValue; in_count: number; out_count: number };
     documents: { invoices_issued: number; credit_notes_issued: number; referenced: number };
-    can: { situation: boolean; registers: boolean; payments: boolean };
+    can: { situation: boolean; registers: boolean; payments: boolean; purchases: boolean };
 };
 
-type Part = { key: string; label: TranslationKey; hint: TranslationKey; needs?: 'situation' | 'registers'; checked: boolean };
+type Part = { key: string; label: TranslationKey; hint: TranslationKey; needs?: 'situation' | 'registers' | 'purchases'; checked: boolean };
 
 const PARTS: Part[] = [
     { key: 'dossier', label: 'finance.pkg.part.dossier', hint: 'finance.pkg.part.dossierHint', checked: true },
@@ -34,6 +34,10 @@ const PARTS: Part[] = [
     { key: 'invoices_excel', label: 'finance.pkg.part.invoicesExcel', hint: 'finance.pkg.part.invoicesExcelHint', checked: false },
     { key: 'invoice_register', label: 'finance.pkg.part.invoiceRegister', hint: 'finance.pkg.part.invoiceRegisterHint', needs: 'registers', checked: false },
     { key: 'situation', label: 'finance.pkg.part.situation', hint: 'finance.pkg.part.situationHint', needs: 'situation', checked: false },
+    { key: 'purchase_journal', label: 'finance.pkg.part.purchaseJournal', hint: 'finance.pkg.part.purchaseJournalHint', needs: 'purchases', checked: false },
+    { key: 'purchase_vat', label: 'finance.pkg.part.purchaseVat', hint: 'finance.pkg.part.purchaseVatHint', needs: 'purchases', checked: false },
+    { key: 'supplier_invoice_register', label: 'finance.pkg.part.supplierInvoiceRegister', hint: 'finance.pkg.part.supplierInvoiceRegisterHint', needs: 'purchases', checked: false },
+    { key: 'supplier_invoice_attachments', label: 'finance.pkg.part.supplierInvoiceAttachments', hint: 'finance.pkg.part.supplierInvoiceAttachmentsHint', needs: 'purchases', checked: false },
 ];
 
 /**

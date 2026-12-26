@@ -12,6 +12,7 @@ use App\Models\FinanceObligation;
 use App\Models\FinanceOutgoingPayment;
 use App\Models\FinancialAccount;
 use App\Models\SupplierInvoice;
+use App\Models\SupplierInvoiceAttachment;
 use App\Models\User;
 use App\Services\Exports\ExportReportRegistry;
 use App\Services\Finance\FinanceObligationCalculator;
@@ -20,8 +21,11 @@ use App\Support\Decimal;
 use Carbon\CarbonImmutable;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Inertia\Testing\AssertableInertia as Assert;
 use Tests\Feature\Procurement\Pur07TestCase;
+use ZipArchive;
 
 /**
  * PUR-08 T03: the six supplier financial exports, on data built by the real actions.
@@ -159,6 +163,49 @@ class PurchaseReportsPur08Test extends Pur07TestCase
         foreach (self::REPORTS as $report) {
             $this->assertSame([], $this->cells($report, [], $outsider), $report);
         }
+    }
+
+    public function test_the_accountant_dossier_carries_the_supplier_parts_and_their_permissions(): void
+    {
+        Storage::fake('local');
+        Storage::disk('local')->put('sinv/a.pdf', '%PDF-1.4 facture A');
+        $attachment = new SupplierInvoiceAttachment;
+        $attachment->forceFill(['organization_id' => $this->organization->id, 'supplier_invoice_id' => $this->invoiceA->id, 'disk' => 'local',
+            'storage_key' => 'sinv/a.pdf', 'original_name' => 'facture A.pdf', 'mime' => 'application/pdf', 'size_bytes' => 18,
+            'sha256' => hash('sha256', '%PDF-1.4 facture A'), 'uploaded_by_user_id' => $this->owner->id])->save();
+        $parts = ['purchase_journal', 'purchase_vat', 'supplier_invoice_register', 'supplier_invoice_attachments'];
+
+        $this->get(route('finance.accounting-package', ['month' => '2026-11']))->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('can.purchases', true));
+        $november = $this->zipEntries($this->get(route('finance.accounting-package.export', ['month' => '2026-11', 'parts' => $parts]))->assertOk());
+        foreach (['Journal_achats_2026-11.xlsx', 'TVA_achats_2026-11.xlsx', 'Registre_factures_fournisseurs_2026-11.xlsx'] as $file) {
+            $this->assertContains('Package_CA_2026-11/'.$file, $november, $file);
+        }
+        $pieces = array_values(array_filter($november, fn (string $name) => str_contains($name, 'Pieces_fournisseurs/')));
+        $this->assertCount(1, $pieces);
+        $this->assertStringContainsString((string) $this->invoiceA->internal_number, $pieces[0]);
+
+        // An empty month documents each absence and never breaks the package.
+        $empty = $this->zipEntries($this->get(route('finance.accounting-package.export', ['month' => '2027-02', 'parts' => $parts]))->assertOk());
+        $this->assertContains('Package_CA_2027-02/Journal_achats_2027-02_VIDE.txt', $empty);
+        $this->assertContains('Package_CA_2027-02/Pieces_fournisseurs_2027-02_VIDE.txt', $empty);
+
+        // Each supplier part needs the supplier-invoice reports' permission.
+        $this->actAsMember(['finance.view', 'finance.export'], 'Comptable');
+        $this->flushSession();
+        $this->get(route('finance.accounting-package.export', ['month' => '2026-11', 'parts' => ['purchase_journal']]))->assertForbidden();
+        $this->get(route('finance.accounting-package.export', ['month' => '2026-11', 'parts' => ['supplier_invoice_attachments']]))->assertForbidden();
+    }
+
+    /** @return list<string> */
+    private function zipEntries($response): array
+    {
+        $zip = new ZipArchive;
+        $this->assertTrue($zip->open($response->baseResponse->getFile()->getPathname()));
+        $names = collect(range(0, $zip->numFiles - 1))->map(fn ($i) => $zip->getNameIndex($i))->all();
+        $zip->close();
+
+        return $names;
     }
 
     private function scenario(): void
