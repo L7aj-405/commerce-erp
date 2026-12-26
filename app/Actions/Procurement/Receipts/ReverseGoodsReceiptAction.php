@@ -15,6 +15,8 @@ use App\Models\PurchaseOrderLine;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Services\AuditLogger;
+use App\Services\Inventory\Valuation\CostBasis;
+use App\Services\Inventory\Valuation\InventoryCostEngine;
 use App\Services\InventoryBalanceLocker;
 use App\Services\Procurement\PurchaseOrderLineInvoicing;
 use App\Services\Sandbox\SandboxContext;
@@ -44,6 +46,7 @@ class ReverseGoodsReceiptAction
         private readonly InventoryBalanceLocker $balances,
         private readonly PurchaseOrderLineInvoicing $invoicing,
         private readonly AuditLogger $audit,
+        private readonly InventoryCostEngine $costs,
     ) {}
 
     public function execute(User $actor, GoodsReceipt $receipt, string $reason): GoodsReceipt
@@ -94,6 +97,7 @@ class ReverseGoodsReceiptAction
             $accepted = $lines->filter(fn (GoodsReceiptLine $line) => Decimal::compare((string) $line->accepted_quantity, '0') > 0);
             $variants = ProductVariant::query()->where('organization_id', $orgId)->whereKey($accepted->pluck('received_variant_id')->unique()->values()->all())->get()->keyBy('id');
             $balances = $this->balances->lockMany($organization, $accepted->map(fn (GoodsReceiptLine $line) => [$warehouse, $variants->get((int) $line->received_variant_id)])->values()->all());
+            $this->costs->lockStates($organization, $accepted->pluck('received_variant_id')); // PUR-06: level 11, ascending
 
             $conditions = DB::table('inventory_condition_movements')->where('organization_id', $orgId)->whereIn('goods_receipt_line_id', $lines->pluck('id')->all())
                 ->orderBy('id')->lockForUpdate()->get();
@@ -133,6 +137,8 @@ class ReverseGoodsReceiptAction
                     $movement->metadata = ['purchase_order_id' => $purchaseOrder->getKey(), 'purchase_order_line_ids' => [(int) $line->purchase_order_line_id],
                         'goods_receipt_line_id' => (int) $line->getKey()];
                     $movement->save();
+                    // PUR-06 (D-C3 rule): out at the average, variance against the line's receipt cost recorded as expense.
+                    $this->costs->recordMovement($movement, CostBasis::reversalOf($orderLines->get((int) $line->purchase_order_line_id)), $actor);
                     $balance->on_hand = $after;
                     $balance->save();
                     $movementId = (int) $movement->getKey();

@@ -23,6 +23,7 @@ use App\Models\SalesOrderProcurement;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Services\AuditLogger;
+use App\Services\Inventory\Valuation\InventoryCostEngine;
 use App\Services\InventoryBalanceLocker;
 use App\Services\Procurement\GoodsReceiptNumberGenerator;
 use App\Services\Sandbox\SandboxContext;
@@ -59,6 +60,7 @@ class PostGoodsReceiptAction
         private readonly ReceivePurchaseOrderStockLineAction $stockReceipts,
         private readonly ReceiveProcurementAction $salesReceipts,
         private readonly AuditLogger $audit,
+        private readonly InventoryCostEngine $costs,
     ) {}
 
     /**
@@ -173,6 +175,9 @@ class PostGoodsReceiptAction
             $variants = ProductVariant::query()->where('organization_id', $orgId)->whereKey(array_values(array_unique($receivedVariant)))->get()->keyBy('id');
             $this->balances->lockMany($organization, collect($input)->filter(fn (array $row) => Decimal::compare($row['accepted'], '0') > 0)
                 ->map(fn (array $row, int $lineId) => [$warehouse, $variants->get($receivedVariant[$lineId])])->values()->all());
+            // PUR-06: cost states of the same articles (level 11), ascending, before any balance changes.
+            $this->costs->lockStates($organization, collect($input)->filter(fn (array $row) => Decimal::compare($row['accepted'], '0') > 0)
+                ->map(fn (array $row, int $lineId) => $receivedVariant[$lineId])->values());
 
             $position = 0;
             $summary = [];

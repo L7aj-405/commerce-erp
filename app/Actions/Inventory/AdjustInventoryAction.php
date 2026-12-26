@@ -10,6 +10,8 @@ use App\Models\ProductVariant;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Services\AuditLogger;
+use App\Services\Inventory\Valuation\CostBasis;
+use App\Services\Inventory\Valuation\InventoryCostEngine;
 use App\Services\InventoryBalanceLocker;
 use App\Support\InventoryQuantity;
 use Illuminate\Support\Facades\DB;
@@ -19,7 +21,7 @@ class AdjustInventoryAction
 {
     use AuthorizesInventoryAction;
 
-    public function __construct(private readonly InventoryBalanceLocker $balances, private readonly AuditLogger $audit) {}
+    public function __construct(private readonly InventoryBalanceLocker $balances, private readonly AuditLogger $audit, private readonly InventoryCostEngine $costs) {}
 
     public function execute(User $actor, Organization $organization, Warehouse $warehouse, ProductVariant $variant, InventoryMovementType $type, int|float|string $quantity, string $reason, ?string $reference = null): InventoryMovement
     {
@@ -60,6 +62,8 @@ class AdjustInventoryAction
             $movement->reason = $reason;
             $movement->performed_by_user_id = $actor->getKey();
             $movement->save();
+            // PUR-06: in and out at the weighted average (P6-1, P6-2).
+            $this->costs->recordMovement($movement, CostBasis::average(), $actor);
 
             $balance->on_hand = $after;
             $balance->save();

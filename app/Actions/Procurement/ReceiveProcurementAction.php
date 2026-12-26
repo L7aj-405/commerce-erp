@@ -26,6 +26,7 @@ use App\Models\TransferRequestLine;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Services\AuditLogger;
+use App\Services\Inventory\Valuation\InventoryCostEngine;
 use App\Services\InventoryBalanceLocker;
 use App\Services\InventoryReservationManager;
 use App\Services\TransferRequestNumberGenerator;
@@ -74,6 +75,7 @@ class ReceiveProcurementAction
         private readonly InventoryReservationManager $reservations,
         private readonly TransferRequestNumberGenerator $transferNumbers,
         private readonly AuditLogger $audit,
+        private readonly InventoryCostEngine $costs,
     ) {}
 
     /**
@@ -196,12 +198,14 @@ class ReceiveProcurementAction
             // --- 3. receipt rows + received quantities ----------------------
             $remaining = $quantity;
             $purchaseOrderIds = [];
+            $portions = [];
             foreach ($slots as $slot) {
                 if (Decimal::compare($remaining, '0') <= 0) {
                     break;
                 }
                 $portion = Decimal::compare($slot['open'], $remaining) < 0 ? $slot['open'] : $remaining;
                 $remaining = Decimal::subtract($remaining, $portion);
+                $portions[] = ['line' => $slot['line'], 'quantity' => $portion];
 
                 $receipt = new ProcurementReceipt;
                 $receipt->organization_id = $organization->getKey();
@@ -225,6 +229,15 @@ class ReceiveProcurementAction
                     $slot['line']->received_quantity = Decimal::add((string) $slot['line']->received_quantity, $portion);
                     $slot['line']->save();
                     $purchaseOrderIds[$slot['line']->purchase_order_id] = true;
+                }
+            }
+
+            // PUR-06: one valuation entry per PO-line portion (PO net price, rate snapshot; no PO line → unvalued), then
+            // price-difference matching of each line against approved invoices. After the reservations (level 10).
+            $this->costs->recordPurchaseReceipt($movement, $portions, $actor);
+            foreach ($portions as $portion) {
+                if ($portion['line'] !== null) {
+                    $this->costs->matchPurchaseLine($portion['line'], $actor, [(int) $variant->getKey()]);
                 }
             }
 

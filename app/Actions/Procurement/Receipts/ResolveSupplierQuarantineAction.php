@@ -15,6 +15,8 @@ use App\Models\PurchaseOrderLine;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Services\AuditLogger;
+use App\Services\Inventory\Valuation\CostBasis;
+use App\Services\Inventory\Valuation\InventoryCostEngine;
 use App\Services\InventoryBalanceLocker;
 use App\Services\Procurement\PurchaseOrderLineInvoicing;
 use App\Services\Sandbox\SandboxContext;
@@ -45,6 +47,7 @@ class ResolveSupplierQuarantineAction
         private readonly InventoryBalanceLocker $balances,
         private readonly PurchaseOrderLineInvoicing $invoicing,
         private readonly AuditLogger $audit,
+        private readonly InventoryCostEngine $costs,
     ) {}
 
     public function execute(User $actor, GoodsReceiptLine $line, string $decision, mixed $quantity, ?string $reason, string $operationKey): GoodsReceiptLine
@@ -116,6 +119,9 @@ class ResolveSupplierQuarantineAction
                 $movement->performed_by_user_id = $actor->getKey();
                 $movement->metadata = ['purchase_order_id' => $purchaseOrder->getKey(), 'purchase_order_line_ids' => [(int) $orderLine->getKey()], 'goods_receipt_line_id' => (int) $line->getKey()];
                 $movement->save();
+                // PUR-06 (P6-4): quarantine enters the valuation only now, at the PO line price; then invoice matching.
+                $this->costs->recordMovement($movement, CostBasis::purchase($orderLine->setRelation('purchaseOrder', $purchaseOrder)), $actor);
+                $this->costs->matchPurchaseLine($orderLine, $actor, [(int) $variant->getKey()]);
                 $balance->on_hand = $after;
                 $balance->save();
                 $movementId = (int) $movement->getKey();

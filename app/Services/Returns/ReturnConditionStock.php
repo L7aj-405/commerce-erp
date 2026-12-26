@@ -10,6 +10,8 @@ use App\Models\InventoryMovement;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Services\AuditLogger;
+use App\Services\Inventory\Valuation\CostBasis;
+use App\Services\Inventory\Valuation\InventoryCostEngine;
 use App\Services\InventoryBalanceLocker;
 use App\Support\Decimal;
 use App\Support\InventoryQuantity;
@@ -36,7 +38,7 @@ class ReturnConditionStock
     /** operation_key of the reception row (one per line). */
     private const RECEPTION_KEY = 'reception';
 
-    public function __construct(private readonly InventoryBalanceLocker $balances, private readonly AuditLogger $audit) {}
+    public function __construct(private readonly InventoryBalanceLocker $balances, private readonly AuditLogger $audit, private readonly InventoryCostEngine $costs) {}
 
     /** The physical outcome of a line: its own disposition, or the historical header rule. */
     public static function effective(CustomerReturn $return, CustomerReturnLine $line): string
@@ -137,6 +139,7 @@ class ReturnConditionStock
                 $movement->metadata = ['customer_return_line_id' => $line->getKey(), 'disposition' => 'quarantine_release', 'operation_key' => $operationKey];
                 $movement->performed_by_user_id = $actor->getKey();
                 $movement->save();
+                $this->costs->recordMovement($movement, CostBasis::average(), $actor); // PUR-06: released at the average (P6-2, P6-4)
                 $balance->on_hand = $after;
                 $balance->save();
                 $this->insert($line, $warehouse->getKey(), $received->condition, 'released', Decimal::subtract('0', $release), $movement->getKey(), $reason, $actor, $operationKey);

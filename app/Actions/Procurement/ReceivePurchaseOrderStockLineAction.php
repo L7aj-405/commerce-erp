@@ -15,6 +15,8 @@ use App\Models\PurchaseOrderLine;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Services\AuditLogger;
+use App\Services\Inventory\Valuation\CostBasis;
+use App\Services\Inventory\Valuation\InventoryCostEngine;
 use App\Services\InventoryBalanceLocker;
 use App\Services\Sandbox\SandboxContext;
 use App\Support\BusinessTime;
@@ -39,6 +41,7 @@ class ReceivePurchaseOrderStockLineAction
     public function __construct(
         private readonly InventoryBalanceLocker $balances,
         private readonly AuditLogger $audit,
+        private readonly InventoryCostEngine $costs,
     ) {}
 
     /**
@@ -127,6 +130,9 @@ class ReceivePurchaseOrderStockLineAction
                 'demand_type' => $line->demand_type?->value, 'supplier_delivery_reference' => $data['supplier_delivery_reference'] ?? null,
             ], fn ($value) => $value !== null);
             $movement->save();
+            // PUR-06: valued at the PO line net price (rate snapshot), then matched against approved invoice prices.
+            $this->costs->recordMovement($movement, CostBasis::purchase($line->setRelation('purchaseOrder', $purchaseOrder)), $actor);
+            $this->costs->matchPurchaseLine($line, $actor, [(int) $variant->getKey()]);
             $balance->on_hand = $after;
             $balance->save();
 

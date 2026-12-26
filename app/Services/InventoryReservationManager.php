@@ -13,6 +13,8 @@ use App\Models\Organization;
 use App\Models\ProductVariant;
 use App\Models\User;
 use App\Models\Warehouse;
+use App\Services\Inventory\Valuation\CostBasis;
+use App\Services\Inventory\Valuation\InventoryCostEngine;
 use App\Support\InventoryQuantity;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -21,7 +23,7 @@ class InventoryReservationManager
 {
     use MatchesActorTenant;
 
-    public function __construct(private readonly InventoryBalanceLocker $balances, private readonly AuditLogger $audit) {}
+    public function __construct(private readonly InventoryBalanceLocker $balances, private readonly AuditLogger $audit, private readonly InventoryCostEngine $costs) {}
 
     public function reserve(User $actor, Organization $organization, Warehouse $warehouse, ProductVariant $variant, int|float|string $quantity, ?string $referenceType = null, ?int $referenceId = null, ?string $reference = null, mixed $expiresAt = null): InventoryReservation
     {
@@ -216,6 +218,7 @@ class InventoryReservationManager
             $movement->performed_by_user_id = $actor->getKey();
             $movement->metadata = ['source_reference_type' => $reservation->reference_type, 'source_reference_id' => $reservation->reference_id];
             $movement->save();
+            $this->costs->recordMovement($movement, CostBasis::average(), $actor); // PUR-06: outbound at the average (P6-1)
             $balance->on_hand = $after;
             $balance->reserved = InventoryQuantity::subtract($balance->reserved, $reservation->quantity);
             $balance->save();
@@ -295,6 +298,7 @@ class InventoryReservationManager
             $movement->performed_by_user_id = $actor->getKey();
             $movement->metadata = ['source_reference_type' => $referenceType, 'source_reference_id' => $referenceId, 'split_from_reservation_id' => $reservation->getKey()];
             $movement->save();
+            $this->costs->recordMovement($movement, CostBasis::average(), $actor); // PUR-06: outbound at the average (P6-1)
             $balance->on_hand = $after;
             $balance->reserved = InventoryQuantity::subtract($balance->reserved, $quantity);
             $balance->save();
