@@ -81,6 +81,16 @@ export default function GoodsReceiptShow({ receipt, can }: Props) {
                 actions={
                     <>
                         <Badge variant={receiptStatusVariant(receipt.status)}>{t(`grn.status.${receipt.status as 'draft' | 'posted' | 'reversed'}` as const)}</Badge>
+                        {can.download_pdf && (
+                            <a
+                                href={`/procurement/goods-receipts/${receipt.id}/pdf`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex min-h-9 items-center justify-center rounded-field border border-line-strong bg-surface px-3 text-[13px] font-semibold text-ink shadow-xs transition-soft hover:border-ink-faint hover:bg-sage focus-visible:outline-2 focus-visible:outline-offset-2"
+                            >
+                                PDF
+                            </a>
+                        )}
                         {can.reverse && (
                             <Button type="button" size="sm" variant="danger" onClick={() => setReversing(true)}>
                                 {t('grn.reverse')}

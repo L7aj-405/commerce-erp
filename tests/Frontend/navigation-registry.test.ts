@@ -101,7 +101,7 @@ const ARCHITECTURE: [string, string, [string, string[]][]][] = [
     ]],
     ['inventory', 'Stock & Logistique', [
         ['État du stock', ['/inventory/stock']],
-        ['Mouvements', ['/inventory/movements']],
+        ['Mouvements', ['/inventory/movements', '/inventory/condition-ledger']],
         ['Transferts', ['/inventory/transfers']],
         ['Demandes de transfert', ['/inventory/transfer-requests']],
         ['Entrepôts', ['/inventory/warehouses']],
@@ -164,6 +164,8 @@ const SURFACED: Record<string, string[]> = {
     '/procurement/consultations': ['procurement.consultations.manage', 'procurement.orders.create'],
     // PUR-04: archive of issued purchase-order revisions and sendings, grouped with the orders.
     '/procurement/archive': ['procurement.view'],
+    // PUR-05: condition ledger (quarantine, damaged), grouped with the stock movements.
+    '/inventory/condition-ledger': ['inventory.view'],
     '/work/attention': ['quotations.view', 'invoices.view', 'sales_orders.view'],
     '/work/recurring': ['follow_ups.view'],
     '/work/templates': ['follow_ups.manage_all'],

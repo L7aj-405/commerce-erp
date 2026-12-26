@@ -265,7 +265,7 @@ export default function ProductShow({
                                 )}
                                 {can.stock && (
                                     <ButtonLink
-                                        href={`/inventory/movements?search=${stockSearch}`}
+                                        href={`/inventory/movements?product=${product.id}`}
                                         variant="secondary"
                                         size="sm"
                                     >

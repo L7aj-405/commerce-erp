@@ -76,6 +76,15 @@ export type SupplierInvoiceAttachment = {
     url: string | null;
 };
 
+export type SupplierInvoiceGoodsReceipt = {
+    id: number;
+    receipt_number: string;
+    status: 'draft' | 'posted' | 'reversed';
+    received_on: string | null;
+    url: string;
+    lines: { purchase_order_line_id: number; accepted: string; quarantine: string; rejected: string }[];
+};
+
 export type SupplierInvoiceHeader = {
     id: number;
     internal_number: string;
@@ -94,6 +103,8 @@ export type SupplierInvoiceHeader = {
     supplier_snapshot?: { name: string | null; ice: string | null; tax_identifier: string | null; rc_number: string | null } | null;
     store: { id: number; name: string; code: string };
     purchase_order: { id: number; number: string } | null;
+    /** Deliveries behind the invoiced purchase-order lines (information only; empty in Test Mode). */
+    goods_receipts?: SupplierInvoiceGoodsReceipt[];
     created_by?: string | null;
     created_at?: string | null;
     row_version: number;

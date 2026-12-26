@@ -1,6 +1,6 @@
 import SandboxStockBadge from '@/components/SandboxStockBadge';
 import ExportStudio from '@/components/exports/ExportStudio';
-import { AdvancedFilterBar, ChoiceFilter, FilterSearch } from '@/components/ui/AdvancedFilterBar';
+import { AdvancedFilterBar, ChoiceFilter, DateRangeFilter, FilterSearch } from '@/components/ui/AdvancedFilterBar';
 import type { FilterChip } from '@/components/ui/AdvancedFilterBar';
 import { Button } from '@/components/ui/Button';
 import EmptyState from '@/components/ui/EmptyState';
@@ -10,8 +10,8 @@ import { useQueryFilters } from '@/hooks/useQueryFilters';
 import InventoryLayout from '@/layouts/InventoryLayout';
 import { useI18n } from '@/i18n';
 import type { TranslationKey } from '@/i18n/translations';
-import { formatDateTime, formatSignedQuantity } from '@/utils/format';
-import { Head } from '@inertiajs/react';
+import { formatDate, formatQuantity, formatSignedQuantity } from '@/utils/format';
+import { Head, Link } from '@inertiajs/react';
 
 type Warehouse = { id: number; name: string; code: string };
 type Movement = {
@@ -19,8 +19,10 @@ type Movement = {
     movement_type: string;
     quantity: string;
     reason: string | null;
-    reference: string | null;
-    created_at: string;
+    quantity_before: string | null;
+    quantity_after: string | null;
+    effective_date: string;
+    source: { label: string; number: string | null; url: string | null };
     warehouse: Warehouse;
     product_variant: { label: string | null; sku: string; product: { name: string } };
     performed_by: { name: string } | null;
@@ -28,15 +30,24 @@ type Movement = {
 type LinkData = { url: string | null; label: string; active: boolean };
 type Props = {
     movements: { data: Movement[]; links: LinkData[]; from?: number | null; to?: number | null; total?: number };
-    filters: { search?: string; warehouse?: number | string };
+    filters: { search?: string; warehouse?: number | string; type?: string; from?: string; to?: string; product?: number | string };
+    types: string[];
+    product: { id: number; name: string } | null;
     warehouses: Warehouse[];
 };
 
-export default function MovementIndex({ movements, filters, warehouses }: Props) {
+export default function MovementIndex({ movements, filters, types, product, warehouses }: Props) {
     const { t } = useI18n();
-    const current = { search: filters.search, warehouse: filters.warehouse != null ? String(filters.warehouse) : undefined };
+    const current = {
+        search: filters.search,
+        warehouse: filters.warehouse != null ? String(filters.warehouse) : undefined,
+        type: filters.type,
+        from: filters.from,
+        to: filters.to,
+        product: filters.product != null ? String(filters.product) : undefined,
+    };
     // Exactly the params InventoryMovementController@index validates.
-    const f = useQueryFilters('/inventory/movements', current, { keys: ['search', 'warehouse'] });
+    const f = useQueryFilters('/inventory/movements', current, { keys: ['search', 'warehouse', 'type', 'from', 'to', 'product'] });
 
     const warehouseOptions = warehouses.map((item) => ({ value: String(item.id), label: `${item.code} · ${item.name}` }));
     const chips: FilterChip[] = [];
@@ -48,6 +59,17 @@ export default function MovementIndex({ movements, filters, warehouses }: Props)
             value: warehouseOptions.find((o) => o.value === current.warehouse)?.label ?? current.warehouse,
             onRemove: () => f.remove('warehouse'),
         });
+    const typeOptions = types.map((value) => ({ value, label: t(`inventory.movementType.${value}` as TranslationKey) }));
+    if (current.product)
+        chips.push({
+            key: 'product',
+            label: t('inventory.movements.productHistory'),
+            value: product?.name ?? current.product,
+            onRemove: () => f.remove('product'),
+        });
+    if (current.type) chips.push({ key: 'type', label: t('inventory.type'), value: typeOptions.find((o) => o.value === current.type)?.label ?? current.type, onRemove: () => f.remove('type') });
+    if (current.from) chips.push({ key: 'from', label: t('filters.from'), value: formatDate(current.from), onRemove: () => f.remove('from') });
+    if (current.to) chips.push({ key: 'to', label: t('filters.to'), value: formatDate(current.to), onRemove: () => f.remove('to') });
 
     const filtered = f.activeCount > 0;
     const emptyTitle = filtered ? t('filters.noMatch') : t('inventory.movements.empty');
@@ -58,7 +80,6 @@ export default function MovementIndex({ movements, filters, warehouses }: Props)
         </Button>
     ) : undefined;
     const pager = <TablePager links={movements.links} from={movements.from} to={movements.to} total={movements.total} />;
-    const source = (movement: Movement) => movement.reference ?? movement.reason ?? '—';
 
     return (
         <InventoryLayout wide>
@@ -82,6 +103,8 @@ export default function MovementIndex({ movements, filters, warehouses }: Props)
                         onChange={(value) => f.set('warehouse', value)}
                         searchable={warehouses.length > 8}
                     />
+                    <ChoiceFilter label={t('inventory.type')} options={typeOptions} value={current.type} onChange={(value) => f.set('type', value)} />
+                    <DateRangeFilter label={t('common.date')} from={current.from} to={current.to} onChange={({ from, to }) => f.patch({ from, to })} />
                 </AdvancedFilterBar>
             </div>
 
@@ -95,7 +118,7 @@ export default function MovementIndex({ movements, filters, warehouses }: Props)
                 className="hidden lg:block"
                 footer={movements.data.length === 0 ? undefined : pager}
             >
-                <table className="erp-table min-w-[980px] text-sm">
+                <table className="erp-table min-w-[1180px] text-sm">
                     <thead>
                         <tr>
                             <th className="px-4 py-2.5">{t('common.date')}</th>
@@ -103,14 +126,16 @@ export default function MovementIndex({ movements, filters, warehouses }: Props)
                             <th className="px-4 py-2.5">{t('inventory.warehouse')}</th>
                             <th className="px-4 py-2.5">{t('inventory.type')}</th>
                             <th className="num px-4 py-2.5">{t('inventory.quantity')}</th>
-                            <th className="px-4 py-2.5">{t('inventory.sourceReference')}</th>
+                            <th className="num px-4 py-2.5">{t('inventory.movements.beforeAfter')}</th>
+                            <th className="px-4 py-2.5">{t('inventory.movements.source')}</th>
+                            <th className="px-4 py-2.5">{t('inventory.movements.reason')}</th>
                             <th className="px-4 py-2.5">{t('inventory.user')}</th>
                         </tr>
                     </thead>
                     <tbody>
                         {movements.data.map((movement) => (
                             <tr key={movement.id}>
-                                <td className="px-4 py-3 whitespace-nowrap text-ink-muted tabular-nums">{formatDateTime(movement.created_at)}</td>
+                                <td className="px-4 py-3 whitespace-nowrap text-ink-muted tabular-nums">{formatDate(movement.effective_date)}</td>
                                 <td className="max-w-80 px-4 py-3">
                                     <span className="block truncate font-semibold text-ink">{movement.product_variant.product.name}</span>
                                     <span className="block truncate text-xs text-ink-muted">
@@ -124,13 +149,19 @@ export default function MovementIndex({ movements, filters, warehouses }: Props)
                                     </span>
                                 </td>
                                 <td className="px-4 py-3">
-                                    <MovementType value={movement.movement_type} />
+                                    <MovementType value={movement.movement_type} types={types} />
                                 </td>
                                 <td className="num px-4 py-3">
                                     <QuantityBadge quantity={movement.quantity} />
                                 </td>
-                                <td className="max-w-64 truncate px-4 py-3 text-ink-muted">
-                                    <bdi>{source(movement)}</bdi>
+                                <td className="num px-4 py-3 whitespace-nowrap text-ink-muted tabular-nums">
+                                    <BeforeAfter movement={movement} />
+                                </td>
+                                <td className="max-w-64 px-4 py-3">
+                                    <Source source={movement.source} />
+                                </td>
+                                <td className="max-w-64 truncate px-4 py-3 text-ink-muted" title={movement.reason ?? undefined}>
+                                    {movement.reason ?? '—'}
                                 </td>
                                 <td className="px-4 py-3 text-ink-muted">{movement.performed_by?.name ?? t('inventory.system')}</td>
                             </tr>
@@ -157,21 +188,33 @@ export default function MovementIndex({ movements, filters, warehouses }: Props)
                                     <QuantityBadge quantity={movement.quantity} />
                                 </div>
                                 <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-[13px]">
-                                    <Info label={t('common.date')} value={formatDateTime(movement.created_at)} />
+                                    <Info label={t('common.date')} value={formatDate(movement.effective_date)} />
                                     <div className="min-w-0">
                                         <dt className="text-ink-muted">{t('inventory.type')}</dt>
                                         <dd className="mt-0.5">
-                                            <MovementType value={movement.movement_type} />
+                                            <MovementType value={movement.movement_type} types={types} />
                                         </dd>
                                     </div>
                                     <Info label={t('inventory.warehouse')} value={movement.warehouse.name} />
                                     <Info label={t('inventory.user')} value={movement.performed_by?.name ?? t('inventory.system')} />
-                                    <div className="col-span-2 min-w-0">
-                                        <dt className="text-ink-muted">{t('inventory.sourceReference')}</dt>
-                                        <dd className="truncate text-ink">
-                                            <bdi>{source(movement)}</bdi>
+                                    <div className="min-w-0">
+                                        <dt className="text-ink-muted">{t('inventory.movements.beforeAfter')}</dt>
+                                        <dd className="tabular-nums text-ink">
+                                            <BeforeAfter movement={movement} />
                                         </dd>
                                     </div>
+                                    <div className="min-w-0">
+                                        <dt className="text-ink-muted">{t('inventory.movements.source')}</dt>
+                                        <dd>
+                                            <Source source={movement.source} />
+                                        </dd>
+                                    </div>
+                                    {movement.reason && (
+                                        <div className="col-span-2 min-w-0">
+                                            <dt className="text-ink-muted">{t('inventory.movements.reason')}</dt>
+                                            <dd className="text-ink">{movement.reason}</dd>
+                                        </div>
+                                    )}
                                 </dl>
                             </li>
                         ))}
@@ -183,16 +226,43 @@ export default function MovementIndex({ movements, filters, warehouses }: Props)
     );
 }
 
-const MOVEMENT_TYPES = ['opening', 'adjustment_in', 'adjustment_out', 'transfer_in', 'transfer_out', 'reservation_consumed', 'customer_return', 'supplier_receipt', 'supplier_receipt_reversal'] as const;
-
-/** Localised movement type; unknown future types fall back to the raw value. */
-function MovementType({ value }: { value: string }) {
+/** Localised movement type; a value the server does not list falls back to the raw text. */
+function MovementType({ value, types }: { value: string; types: string[] }) {
     const { t } = useI18n();
-    const known = (MOVEMENT_TYPES as readonly string[]).includes(value);
     return (
         <span className="inline-flex rounded-full bg-sage px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap text-ink">
-            {known ? t(`inventory.movementType.${value}` as TranslationKey) : value.replaceAll('_', ' ')}
+            {types.includes(value) ? t(`inventory.movementType.${value}` as TranslationKey) : value.replaceAll('_', ' ')}
         </span>
+    );
+}
+
+function BeforeAfter({ movement }: { movement: Movement }) {
+    if (movement.quantity_before === null || movement.quantity_after === null) return <>—</>;
+    return (
+        <bdi dir="ltr">
+            {formatQuantity(movement.quantity_before)} → {formatQuantity(movement.quantity_after)}
+        </bdi>
+    );
+}
+
+function Source({ source }: { source: Movement['source'] }) {
+    const text = (
+        <>
+            {source.label}
+            {source.number && (
+                <>
+                    {' '}
+                    <bdi>{source.number}</bdi>
+                </>
+            )}
+        </>
+    );
+    return source.url ? (
+        <Link href={source.url} className="block truncate text-ink underline hover:text-accent">
+            {text}
+        </Link>
+    ) : (
+        <span className="block truncate text-ink-muted">{text}</span>
     );
 }
 

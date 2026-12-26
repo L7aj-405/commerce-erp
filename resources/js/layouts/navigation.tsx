@@ -172,7 +172,17 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
             icon: <IconWarehouse />,
             items: [
                 { href: '/inventory/stock', testMode: true, label: t('nav.stockState'), permission: 'inventory.view', related: [INVENTORY_INTEGRITY], icon: <IconWarehouse /> },
-                { href: '/inventory/movements', testMode: true, label: t('nav.ia.movements'), permission: 'inventory.view', related: [INVENTORY_INTEGRITY], icon: <IconArrows /> },
+                // PUR-05: the movement journal and the condition ledger (stock outside sale) share one tab.
+                {
+                    key: 'inventory-journals',
+                    label: t('nav.ia.movements'),
+                    icon: <IconArrows />,
+                    items: [
+                        { href: '/inventory/movements', testMode: true, label: t('nav.ia.movements'), permission: 'inventory.view', related: [INVENTORY_INTEGRITY], icon: <IconArrows /> },
+                        // Not in the Test Mode allowlist (the ledger joins goods receipts, a Production-only table).
+                        { href: '/inventory/condition-ledger', label: t('nav.ia.conditionLedger'), permission: 'inventory.view', icon: <IconAlertBox /> },
+                    ],
+                },
                 { href: '/inventory/transfers', testMode: true, label: t('nav.ia.transfers'), permission: 'inventory.view', icon: <IconTransfer /> },
                 { href: '/inventory/transfer-requests', label: t('nav.ia.transferRequests'), permission: 'inventory.transfer_requests.view', icon: <IconRoute /> },
                 { href: '/inventory/warehouses', label: t('nav.warehouses'), permission: 'warehouses.view', icon: <IconPin /> },

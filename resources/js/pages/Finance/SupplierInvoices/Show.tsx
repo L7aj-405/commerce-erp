@@ -1,14 +1,15 @@
 import { ApproveDialog, InvoiceTotalsPanel, MatchingStatusBadge, VoidDialog, MatchingWarnings, SoftWarningList, SupplierInvoiceStatusBadge, TestModeRestrictionNotice } from '@/components/finance/supplier-invoices';
 import type { ApprovePayload, SupplierInvoiceShowProps, VoidPayload } from '@/components/finance/supplier-invoices';
 import { interpolate } from '@/components/finance/supplier-invoices/math';
+import { receiptStatusVariant } from '@/components/procurement/PurchaseOrderDeliveries';
 import { Button, ButtonLink } from '@/components/ui/Button';
 import EmptyState from '@/components/ui/EmptyState';
 import PageHeader from '@/components/ui/PageHeader';
-import StatusBadge from '@/components/ui/StatusBadge';
+import StatusBadge, { Badge } from '@/components/ui/StatusBadge';
 import { useI18n } from '@/i18n';
 import ApplicationShell from '@/layouts/ApplicationShell';
 import { formatDate, formatDateTime, formatMoney, formatQuantity } from '@/utils/format';
-import { Head, router, usePage } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useRef, useState } from 'react';
 
 const BASE = '/finance/factures-fournisseurs';
@@ -81,6 +82,9 @@ export default function SupplierInvoiceShow(props: Partial<SupplierInvoiceShowPr
         </div>
     );
     const th = 'px-4 py-3';
+    const receipts = invoice.goods_receipts ?? [];
+    const invoiceLinesFor = (purchaseOrderLineId: number) =>
+        invoice.lines.filter((line) => line.purchase_order_line_id === purchaseOrderLineId).map((line) => `${line.position}. ${line.description}`).join(', ');
 
     return (
         <ApplicationShell wide>
@@ -166,6 +170,42 @@ export default function SupplierInvoiceShow(props: Partial<SupplierInvoiceShowPr
                 <InvoiceTotalsPanel subtotalHt={invoice.subtotal_ht} totalTva={invoice.total_tva} roundingAdjustment={invoice.rounding_adjustment} totalTtc={invoice.total_ttc} controlTotalTtc={invoice.control_total_ttc} currencyCode={c} status={invoice.status} />
                 {matching && <MatchingWarnings matching={matching} positions={positions} />}
             </div>
+
+            <section aria-labelledby="si-receipts" className="mb-6 surface-card">
+                <h2 id="si-receipts" className="border-b border-line px-4 py-3 text-base font-semibold">{t('grn.list.title')}</h2>
+                {receipts.length === 0 ? (
+                    <p className="p-4 text-sm text-ink-muted">{t('grn.list.empty')}</p>
+                ) : (
+                    <ul className="divide-y divide-line">
+                        {receipts.map((receipt) => (
+                            <li key={receipt.id} className="px-4 py-3 text-sm">
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <Link href={receipt.url} className="font-medium text-ink underline hover:text-accent">
+                                        <bdi>{receipt.receipt_number}</bdi>
+                                    </Link>
+                                    <Badge size="sm" variant={receiptStatusVariant(receipt.status)}>{t(`grn.status.${receipt.status}` as const)}</Badge>
+                                    {receipt.received_on && <span className="text-ink-muted">{formatDate(receipt.received_on)}</span>}
+                                </div>
+                                <ul className="mt-2 space-y-1.5">
+                                    {receipt.lines.map((line, index) => (
+                                        <li key={index} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                                            <span className="min-w-0 flex-1 text-ink-muted">{invoiceLinesFor(line.purchase_order_line_id) || '—'}</span>
+                                            <dl className="flex flex-wrap gap-x-4 tabular-nums">
+                                                {([['grn.qty.accepted', line.accepted], ['grn.qty.quarantine', line.quarantine], ['grn.qty.rejected', line.rejected]] as const).map(([label, value]) => (
+                                                    <div key={label} className="flex gap-1">
+                                                        <dt className="text-ink-faint">{t(label)} :</dt>
+                                                        <dd className="font-semibold text-ink">{formatQuantity(value)}</dd>
+                                                    </div>
+                                                ))}
+                                            </dl>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </section>
 
             <section aria-labelledby="si-installments" className="mb-6 overflow-hidden surface-card">
                 <h2 id="si-installments" className="border-b border-line px-4 py-3 text-base font-semibold">{t('supplierInvoice.show.installments')}</h2>
