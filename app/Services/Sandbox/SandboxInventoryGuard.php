@@ -38,6 +38,8 @@ final class SandboxInventoryGuard
         'supplier_quotations', 'supplier_quotation_lines', 'purchase_order_revisions', 'supplier_communications', 'procurement_attachments',
         // PUR-05 - goods-receipt headers, lines and substitutions (Production only).
         'goods_receipts', 'goods_receipt_lines', 'goods_receipt_sequences', 'purchase_substitutions',
+        // PUR-06 - stock valuation and opening valuations (Production only).
+        'inventory_cost_states', 'inventory_valuation_entries', 'inventory_opening_valuations', 'inventory_opening_valuation_lines', 'inventory_opening_valuation_sequences',
     ];
 
     /**

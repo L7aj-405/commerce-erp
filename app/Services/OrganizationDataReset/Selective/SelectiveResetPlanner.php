@@ -55,6 +55,8 @@ class SelectiveResetPlanner
         'procurement_receipts.purchase_order_line_id' => true,
         'procurement_receipts.goods_receipt_line_id' => true,
         'inventory_condition_movements.goods_receipt_line_id' => true,
+        'inventory_valuation_entries.purchase_order_line_id' => true,
+        'inventory_valuation_entries.supplier_invoice_line_id' => true,
     ];
 
     /** Polymorphic (logical) children removed with their document. */

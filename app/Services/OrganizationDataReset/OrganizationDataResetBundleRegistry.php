@@ -43,6 +43,8 @@ class OrganizationDataResetBundleRegistry
             OrganizationDataResetScope::SalesAndDocuments => array_merge($this->tables($scope, [
                 'finance_expected_collection_matches',
                 'document_stamp_appositions',
+                // PUR-06: entries reference the movements this scope removes.
+                'inventory_valuation_entries', 'inventory_cost_states', 'inventory_opening_valuation_lines', 'inventory_opening_valuations',
                 'invoice_settlements', 'invoice_line_sources', 'inventory_condition_movements',
                 'payment_corrections', 'payment_refunds', 'payment_allocations',
                 'credit_note_lines', 'credit_notes',
@@ -77,6 +79,7 @@ class OrganizationDataResetBundleRegistry
                 // PUR-04: quotation lines are deleted before the purchase-order lines that reference them.
                 ['purchase_order_lines.unlink_supplier_quotation_line', 'purchase_order_lines', 'supplier_quotation_line_id'],
                 ['supplier_quotations.unlink_supersedes', 'supplier_quotations', 'supersedes_quotation_id'],
+                ['inventory_valuation_entries.unlink_reverses', 'inventory_valuation_entries', 'reverses_entry_id'],
             ]), [
                 // Attention about deleted quotations / orders / invoices is meaningless history: removed with them.
                 new OrganizationDataResetOperation('attention.document_items', $scope, 'attention_items', OrganizationDataResetOperation::DELETE_DOCUMENT_ATTENTION),
@@ -101,6 +104,9 @@ class OrganizationDataResetBundleRegistry
                 'supplier_invoice_attachments', 'supplier_invoice_installments', 'supplier_invoice_lines', 'supplier_invoices',
                 'financial_account_opening_positions',
                 'finance_month_reviews', 'commission_entries',
+            ], [
+                // PUR-06: valuation entries are kept with the stock ledger; they only lose their invoice line.
+                ['inventory_valuation_entries.unlink_supplier_invoice_line', 'inventory_valuation_entries', 'supplier_invoice_line_id'],
             ]),
             OrganizationDataResetScope::CatalogAndStock => $this->tables($scope, [
                 'woocommerce_stock_tasks', 'woocommerce_category_mappings',
@@ -111,6 +117,7 @@ class OrganizationDataResetBundleRegistry
                 'stock_transfer_lines',
                 'out_of_stock_articles',
                 'sales_order_inventory_allocations',
+                'inventory_valuation_entries', 'inventory_cost_states', 'inventory_opening_valuation_lines', 'inventory_opening_valuations',
                 'inventory_reservations', 'inventory_movements',
                 'stock_transfers', 'inventory_balances',
                 'warehouse_replenishment_overrides', 'warehouse_replenishment_settings',
@@ -119,6 +126,7 @@ class OrganizationDataResetBundleRegistry
                 'categories', 'brands',
             ], [
                 ['categories.unlink_parent', 'categories', 'parent_id'],
+                ['inventory_valuation_entries.unlink_reverses', 'inventory_valuation_entries', 'reverses_entry_id'],
             ]),
             OrganizationDataResetScope::Customers => [
                 new OrganizationDataResetOperation('contacts.unlink_customer', $scope, 'organization_contacts', OrganizationDataResetOperation::SET_NULL, 'customer_id'),
@@ -142,6 +150,8 @@ class OrganizationDataResetBundleRegistry
                 [
                     // PUR-05: condition stock is kept by this scope (like the stock ledger); it only loses its goods-receipt line.
                     new OrganizationDataResetOperation('inventory_condition_movements.unlink_goods_receipt_line', $scope, 'inventory_condition_movements', OrganizationDataResetOperation::SET_NULL, 'goods_receipt_line_id'),
+                    // PUR-06: valuation is kept with the stock ledger; it only loses its purchase-order line.
+                    new OrganizationDataResetOperation('inventory_valuation_entries.unlink_purchase_order_line', $scope, 'inventory_valuation_entries', OrganizationDataResetOperation::SET_NULL, 'purchase_order_line_id'),
                     new OrganizationDataResetOperation('contacts.unlink_supplier', $scope, 'organization_contacts', OrganizationDataResetOperation::SET_NULL, 'supplier_id'),
                     new OrganizationDataResetOperation('suppliers.delete', $scope, 'suppliers'),
                 ],
