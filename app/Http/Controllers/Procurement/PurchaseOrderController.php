@@ -30,6 +30,7 @@ use App\Models\Warehouse;
 use App\Policies\PurchaseOrderPolicy;
 use App\Services\ActiveTenantContext;
 use App\Services\Catalog\CatalogProductDataValidator;
+use App\Services\Procurement\ProcurementAttachmentLister;
 use App\Services\Procurement\PurchaseOrderLinePriceResolver;
 use App\Services\Procurement\PurchaseOrderSnapshot;
 use App\Services\Procurement\SupplierCommunicationLog;
@@ -211,6 +212,14 @@ class PurchaseOrderController extends Controller
                 'content_sha256' => substr($revision->content_sha256, 0, 12),
             ])->values(),
             'has_unissued_changes' => $unissuedChanges,
+            // PUR-04 T06: purchasing attachments (live-only); writes need procurement.attachments.manage and the document's store.
+            'attachments' => app(SandboxContext::class)->isSandbox() ? ['items' => [], 'can_manage' => false] : [
+                'items' => app(ProcurementAttachmentLister::class)->for($purchaseOrder->organization, 'purchase_order', (int) $purchaseOrder->id),
+                'can_manage' => $request->user()->hasPermission($purchaseOrder->organization, 'procurement.attachments.manage')
+                    && (int) $request->user()->active_store_id === (int) $purchaseOrder->store_id
+                    && $request->user()->storeMemberships()->where('store_id', $purchaseOrder->store_id)->exists(),
+                'upload_url' => '/procurement/attachments/purchase_order/'.$purchaseOrder->id,
+            ],
             'communications' => $live ? app(SupplierCommunicationLog::class)->forDocument($purchaseOrder->organization, 'purchase_order', (int) $purchaseOrder->id) : [],
             'can' => [
                 // Nothing received yet: once goods arrived, the purchase order stays as history.

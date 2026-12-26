@@ -17,6 +17,7 @@ use App\Models\SupplierQuotation;
 use App\Models\SupplierQuotationLine;
 use App\Policies\PurchaseOrderPolicy;
 use App\Services\ActiveTenantContext;
+use App\Services\Procurement\ProcurementAttachmentLister;
 use App\Services\Procurement\SupplierCommunicationLog;
 use App\Services\Sandbox\SandboxContext;
 use App\Support\BusinessTime;
@@ -105,6 +106,14 @@ class SupplierConsultationController extends Controller
             'consultation' => $this->detail($consultation, withAnswers: true),
             'suppliers' => $manage ? Supplier::query()->where('organization_id', $organization->getKey())->where('active', true)->orderBy('name')->get(['id', 'name', 'default_currency_code']) : [],
             'today' => BusinessTime::today($organization),
+            // PUR-04 T06: purchasing attachments (live-only); writes need procurement.attachments.manage and the document's store.
+            'attachments' => app(SandboxContext::class)->isSandbox() ? ['items' => [], 'can_manage' => false] : [
+                'items' => app(ProcurementAttachmentLister::class)->for($organization, 'supplier_consultation', (int) $consultation->id),
+                'can_manage' => $request->user()->hasPermission($organization, 'procurement.attachments.manage')
+                    && (int) $request->user()->active_store_id === (int) $consultation->store_id
+                    && $request->user()->storeMemberships()->where('store_id', $consultation->store_id)->exists(),
+                'upload_url' => '/procurement/attachments/supplier_consultation/'.$consultation->id,
+            ],
             'communications' => app(SupplierCommunicationLog::class)->forDocument($organization, 'supplier_consultation', (int) $consultation->id),
             'can' => [
                 'edit' => $manage && $status->isOpen(),

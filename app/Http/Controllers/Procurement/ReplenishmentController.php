@@ -19,6 +19,7 @@ use App\Models\Supplier;
 use App\Models\Warehouse;
 use App\Policies\PurchaseOrderPolicy;
 use App\Services\ActiveTenantContext;
+use App\Services\Procurement\ProcurementAttachmentLister;
 use App\Services\Replenishment\ReplenishmentPlanner;
 use App\Services\Sandbox\SandboxContext;
 use App\Support\Decimal;
@@ -128,6 +129,14 @@ class ReplenishmentController extends Controller
                     'warehouse' => $line->warehouse?->only(['id', 'name', 'code']), 'suggested_supplier' => $line->suggestedSupplier?->only(['id', 'name']),
                     'purchase_order' => $line->purchaseOrderLine?->purchaseOrder ? $line->purchaseOrderLine->purchaseOrder->only(['id', 'purchase_order_number']) + ['status' => $line->purchaseOrderLine->purchaseOrder->status->value] : null,
                 ])->values(),
+            ],
+            // PUR-04 T06: purchasing attachments (live-only); writes need procurement.attachments.manage and the document's store.
+            'attachments' => app(SandboxContext::class)->isSandbox() ? ['items' => [], 'can_manage' => false] : [
+                'items' => app(ProcurementAttachmentLister::class)->for($organization, 'purchase_request', (int) $purchaseRequest->id),
+                'can_manage' => $request->user()->hasPermission($organization, 'procurement.attachments.manage')
+                    && (int) $request->user()->active_store_id === (int) $purchaseRequest->store_id
+                    && $request->user()->storeMemberships()->where('store_id', $purchaseRequest->store_id)->exists(),
+                'upload_url' => '/procurement/attachments/purchase_request/'.$purchaseRequest->id,
             ],
             'suppliers' => $canConvert ? Supplier::query()->where('organization_id', $organization->getKey())->where('active', true)->orderBy('name')->get(['id', 'name']) : [],
             'can' => [
