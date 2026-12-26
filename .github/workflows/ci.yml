@@ -412,6 +412,12 @@ jobs:
       - name: Race - replenishment proposal accepted and converted twice (PUR-03)
         run: php tests/Concurrency/replenishment_proposal_accept_race.php --sessions=4 --rounds=2 --database=commerce_erp_race_test
 
+      - name: Race - double conversion of a supplier consultation (PUR-04)
+        run: php tests/Concurrency/supplier_consultation_double_conversion_race.php --sessions=4 --rounds=2 --database=commerce_erp_race_test
+
+      - name: Race - purchase-order revision issue vs receipts and price change (PUR-04)
+        run: php tests/Concurrency/purchase_order_revision_vs_receipt_race.php --sessions=4 --rounds=2 --database=commerce_erp_race_test
+
       - name: Race - orphan reservation release and duplicate customer return / reception
         run: php tests/Concurrency/inventory_integrity_race.php --sessions=4 --rounds=2 --database=commerce_erp_race_test
 
