@@ -525,7 +525,7 @@ class InventoryCostEnginePur06Test extends QuotationTestCase
     private function supplier(string $currency): Supplier
     {
         $supplier = new Supplier;
-        $supplier->forceFill(['organization_id' => $this->organization->id, 'name' => 'Fournisseur '.$currency.' '.Str::random(4), 'active' => true, 'default_currency_code' => $currency])->save();
+        $supplier->forceFill(['organization_id' => $this->organization->id, 'name' => 'Fournisseur '.$currency.' '.Str::random(4), 'active' => true, 'default_currency_code' => $currency, 'default_payment_term_days' => 30])->save();
 
         return $supplier;
     }

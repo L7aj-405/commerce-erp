@@ -180,6 +180,7 @@ $world = function (string $label) use ($tenant): array {
     $supplier->organization_id = $org->id;
     $supplier->name = 'MIFA';
     $supplier->active = true;
+    $supplier->default_payment_term_days = 30; // approval builds the default schedule from the supplier term
     $supplier->save();
 
     return compact('owner', 'org', 'store', 'warehouse', 'variant', 'supplier');

@@ -3,6 +3,7 @@
 namespace App\Services\Finance;
 
 use App\Enums\FinanceOutgoingPaymentStatus;
+use App\Enums\FinancePaymentMethod;
 use App\Enums\SupplierCreditNoteStatus;
 use App\Models\Organization;
 use App\Models\Supplier;
@@ -120,7 +121,8 @@ class SupplierStatementService
             ->get(['id', 'payment_number', 'payment_method', 'payment_date', 'amount', 'is_advance', 'reversed_at']);
         foreach ($payments as $payment) {
             $date = substr((string) $payment->payment_date, 0, 10);
-            $label = ((bool) $payment->is_advance ? 'Avance' : 'Règlement')." ({$payment->payment_method})";
+            $method = FinancePaymentMethod::tryFrom((string) $payment->payment_method)?->label() ?? (string) $payment->payment_method;
+            $label = ((bool) $payment->is_advance ? 'Avance' : 'Règlement')." ({$method})";
             if ($date <= $to) {
                 $out[] = $this->row($date, (bool) $payment->is_advance ? 'advance' : 'payment', $payment->payment_number, $label, '0', (string) $payment->amount, null, (int) $payment->id);
             }

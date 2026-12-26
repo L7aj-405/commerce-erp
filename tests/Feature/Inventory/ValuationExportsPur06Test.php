@@ -154,7 +154,7 @@ class ValuationExportsPur06Test extends QuotationTestCase
         $open->execute($this->owner, $this->organization, $this->warehouse, $this->gamma, '3');
 
         $supplier = new Supplier;
-        $supplier->forceFill(['organization_id' => $this->organization->id, 'name' => 'MIFA', 'active' => true])->save();
+        $supplier->forceFill(['organization_id' => $this->organization->id, 'name' => 'MIFA', 'active' => true, 'default_payment_term_days' => 30])->save();
         $draft = app(CreatePurchaseOrderAction::class)->execute($this->owner, $this->organization, [
             'store_id' => $this->store->id, 'supplier_id' => $supplier->id,
             'lines' => [['product_variant_id' => $this->beta->id, 'demand_type' => 'stock', 'quantity' => '2', 'unit_price' => '10', 'tax_rate' => '0']],

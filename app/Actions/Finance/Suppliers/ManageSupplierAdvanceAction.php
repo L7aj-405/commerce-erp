@@ -96,6 +96,14 @@ class ManageSupplierAdvanceAction
                 if ($payment->store_id !== null && $obligation->store_id !== null && (int) $obligation->store_id !== (int) $payment->store_id) {
                     throw ValidationException::withMessages(['allocations' => "L’échéance {$obligation->obligation_number} appartient à un autre magasin."]);
                 }
+                // The settlement cannot take effect before the debt exists (dated as on the statement and the aging).
+                $debtDay = $obligation->supplier_invoice_installment_id !== null
+                    ? substr((string) DB::table('supplier_invoice_installments as i')->join('supplier_invoices as v', fn ($join) => $join->on('v.id', '=', 'i.supplier_invoice_id')->on('v.organization_id', '=', 'i.organization_id'))
+                        ->where('i.organization_id', $orgId)->where('i.id', $obligation->supplier_invoice_installment_id)->value('v.invoice_date'), 0, 10)
+                    : BusinessTime::toLocal($organization, $obligation->created_at)->toDateString();
+                if ($effective < $debtDay) {
+                    throw ValidationException::withMessages(['effective_date' => "La date d’effet précède la dette {$obligation->obligation_number} ({$debtDay})."]);
+                }
                 if (FinanceOutgoingPaymentAllocation::query()->where('organization_id', $orgId)->where('outgoing_payment_id', $payment->getKey())->where('obligation_id', $obligationId)->exists()) {
                     throw ValidationException::withMessages(['allocations' => "L’avance est déjà imputée sur l’échéance {$obligation->obligation_number} : retirez cette imputation puis imputez le nouveau total."]);
                 }
