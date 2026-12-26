@@ -3,6 +3,9 @@
 namespace App\Http\Controllers\Procurement;
 
 use App\Actions\Procurement\Receipts\PostGoodsReceiptAction;
+use App\Actions\Procurement\Receipts\ResolveSupplierQuarantineAction;
+use App\Actions\Procurement\Receipts\ReverseGoodsReceiptAction;
+use App\Enums\GoodsReceiptStatus;
 use App\Http\Controllers\Controller;
 use App\Models\GoodsReceipt;
 use App\Models\GoodsReceiptLine;
@@ -13,6 +16,8 @@ use App\Services\Sandbox\SandboxContext;
 use App\Support\InventoryQuantity;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -55,6 +60,11 @@ class GoodsReceiptController extends Controller
             ->firstOrFail();
         $this->authorize('view', $receipt->purchaseOrder);
         $user = $request->user();
+        $held = DB::table('inventory_condition_movements')->where('organization_id', $organization->getKey())
+            ->whereIn('goods_receipt_line_id', $receipt->lines->pluck('id')->all())->groupBy('goods_receipt_line_id')
+            ->selectRaw('goods_receipt_line_id, SUM(quantity) as qty')->pluck('qty', 'goods_receipt_line_id');
+        $member = (int) $user->active_store_id === (int) $receipt->store_id && $user->storeMemberships()->where('store_id', $receipt->store_id)->exists();
+        $posted = $receipt->status === GoodsReceiptStatus::Posted;
 
         return Inertia::render('Procurement/GoodsReceipts/Show', [
             'receipt' => [
@@ -74,13 +84,49 @@ class GoodsReceiptController extends Controller
                     'quarantine_quantity' => InventoryQuantity::normalize((string) $line->quarantine_quantity),
                     'rejected_quantity' => InventoryQuantity::normalize((string) $line->rejected_quantity),
                     'rejection_reason' => $line->rejection_reason, 'note' => $line->note,
+                    'quarantine_held' => InventoryQuantity::normalize((string) ($held[$line->id] ?? '0')),
                 ])->values(),
             ],
             'can' => [
-                'reverse' => false, // PUR-05 T05
+                'reverse' => $posted && $member && $user->hasPermission($organization, 'procurement.receipts.reverse'),
+                'resolve_quarantine' => $posted && $member && $user->hasPermission($organization, 'procurement.receive'),
+                'write_off' => $posted && $member && $user->hasPermission($organization, 'procurement.receive') && $user->hasPermission($organization, 'inventory.adjust'),
                 'download_pdf' => false, // PUR-05 T07
             ],
         ]);
+    }
+
+    public function reverse(Request $request, ActiveTenantContext $context, int $goodsReceipt, ReverseGoodsReceiptAction $action): RedirectResponse
+    {
+        $receipt = $this->receiptOrFail($context, $goodsReceipt);
+        $data = $request->validate(['reason' => ['required', 'string', 'min:3', 'max:1000']]);
+        $action->execute($request->user(), $receipt, $data['reason']);
+
+        return back()->with('success', "Réception {$receipt->receipt_number} annulée.");
+    }
+
+    public function resolveQuarantine(Request $request, ActiveTenantContext $context, int $goodsReceipt, int $line, ResolveSupplierQuarantineAction $action): RedirectResponse
+    {
+        $receipt = $this->receiptOrFail($context, $goodsReceipt);
+        $receiptLine = GoodsReceiptLine::query()->where('organization_id', $receipt->organization_id)->where('goods_receipt_id', $receipt->getKey())->whereKey($line)->firstOrFail();
+        $data = $request->validate([
+            'decision' => ['required', Rule::in(ResolveSupplierQuarantineAction::DECISIONS)],
+            'quantity' => ['required', 'numeric', 'gt:0', 'max:999999999999999'],
+            'reason' => ['nullable', 'string', 'max:1000'],
+            'operation_key' => ['required', 'uuid'],
+        ]);
+        $action->execute($request->user(), $receiptLine, $data['decision'], $data['quantity'], $data['reason'] ?? null, $data['operation_key']);
+
+        return back()->with('success', 'Quarantaine mise à jour.');
+    }
+
+    private function receiptOrFail(ActiveTenantContext $context, int $goodsReceipt): GoodsReceipt
+    {
+        abort_if(app(SandboxContext::class)->isSandbox(), 404);
+        $receipt = GoodsReceipt::query()->where('organization_id', $context->organizationOrFail()->getKey())->whereKey($goodsReceipt)->with('purchaseOrder')->firstOrFail();
+        $this->authorize('view', $receipt->purchaseOrder);
+
+        return $receipt;
     }
 
     /** @return array{id: int, sku: ?string, label: ?string, product: ?string}|null */
