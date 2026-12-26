@@ -58,3 +58,10 @@ the owner's workbook is not yet available and does not block). Source scope: `PU
 3. T03 tests (as-of = replay, I-8, transfers, closure guard, reopen, permissions) and the closure-vs-posting race.
 
 ## 6. Implementation notes (filled as tasks land)
+- T01 (`ec8658d`, lead): schema, guard hooks, history service, reconciliation, closure actions.
+- T03 review fixes (`264e085`): goods held only in quarantine or written off get a reconciliation row; stock held only at
+  unknown cost (unvalued or untracked) has a NULL value in history, reconciliation and snapshots, never 0.
+- Registries (`6db1d0d`): the period and count tables are in organisation backups, both data-reset scopes, the reset
+  dependency graph and the Test Mode guard.
+- Manual adjustments are always dated today, so only dated receipts (and count postings) can hit a closed period through the
+  UI; the guard still covers every writer.

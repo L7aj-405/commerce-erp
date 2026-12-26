@@ -16,7 +16,9 @@ races, builds and browser UAT.
 | PUR-06 | implemented (T01–T09, D-C1..D-C6 approved), awaiting owner validation |
 | PUR-07 | implemented (T01–T06), awaiting owner validation |
 | PUR-08 | implemented (T01–T06 + P8-10), awaiting owner validation |
-| INV-01 / INV-02 (Block C) | not started; needs D-C7 thresholds and the D-C8 workbook — see `PUR-INV-BLOCK-B-HANDOVER.md` |
+| Block B closure | credit-note gating, credit-note PDF, supplier-document e-mail implemented, awaiting owner validation |
+| INV-01 | implemented (T01–T04, D-C7 approved), awaiting owner validation |
+| INV-02 | implemented (T01–T03, D-C8 flexible structure approved), awaiting owner validation; workbook layout to map in Export Studio when available |
 
 ## Completed tasks
 | Task | Findings | Commit | Files / migrations | Tests created | Delegation / review |
@@ -110,6 +112,10 @@ source links open pages that apply their own permissions; the condition ledger i
 PUR-06..PUR-08 implemented in 31 commits after `08e1876`; handover, limitations, UAT and Block C readiness in
 `PUR-INV-BLOCK-B-HANDOVER.md`; commands in `PUR-INV-TEST-REGISTER.md`. Nothing executed.
 
+## Block C (2026-12-26)
+Specs `INV-01-IMPLEMENTATION-SPEC.md`, `INV-02-IMPLEMENTATION-SPEC.md`; final handover `PUR-INV-FINAL-HANDOVER.md`;
+reconciliation `PUR-INV-RECONCILIATION-PROCEDURES.md`; consolidated test batches at the top of `PUR-INV-TEST-REGISTER.md`.
+
 ## Remaining tasks (Block A)
 PUR-02..PUR-05: implemented (all tasks committed; awaiting owner test execution). Next: Block A checkpoint, Block B readiness (D-C1..D-C9).
 P-04 residue (found by T06, to fold into T05/T14): ReceiveTransferRequestAction (three-step balance locking),
@@ -135,7 +141,7 @@ ConfirmSalesOrderAction increase loop, ReceiveProcurementAction:154 and ReturnCo
   already refused and its installments can no longer be edited one by one (spec §4.8). Confirm, or allow editing of
   future unpaid installments through the plan action. UI still offers edit/cancel on plan rows (server refuses):
   a `locked_by_plan` prop is planned with T20.
-- D-A8 / D-C1..D-C9 valuation and inventory policies (gates for PUR-06, INV-01, INV-02).
+- D-A8 / D-C1..D-C9 approved (2026-12-26); remaining: the D-C8 workbook mapping and the A-04 constraint after a data scan.
 
 ## Risks and dependencies
 - No test execution by the agent: every commit is reviewed but unvalidated until the owner runs the register.
