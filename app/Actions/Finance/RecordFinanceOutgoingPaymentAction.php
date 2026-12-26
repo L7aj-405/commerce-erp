@@ -52,9 +52,15 @@ class RecordFinanceOutgoingPaymentAction
         if (! $instrumentClearing && isset($data['instrument_id'])) {
             throw ValidationException::withMessages(['payment_method' => 'Paiement d’instrument réservé à la compensation.']);
         }
+        // PUR-08 P8-1: a supplier advance may stay (partly) unallocated; the remainder is allocated later.
+        $isAdvance = ! $instrumentClearing && filter_var($data['is_advance'] ?? false, FILTER_VALIDATE_BOOL);
+        if ($isAdvance && empty($data['supplier_id'])) {
+            throw ValidationException::withMessages(['supplier_id' => 'Une avance doit désigner son fournisseur.']);
+        }
+        $data['allocations'] ??= [];
 
         try {
-            return DB::transaction(function () use ($actor, $organization, $data, $amount) {
+            return DB::transaction(function () use ($actor, $organization, $data, $amount, $isAdvance) {
                 $existing = FinanceOutgoingPayment::query()
                     ->where('organization_id', $organization->getKey())
                     ->where('idempotency_key', $data['idempotency_key'])
@@ -92,8 +98,10 @@ class RecordFinanceOutgoingPaymentAction
                     throw ValidationException::withMessages(['allocations' => 'Une obligation ne peut apparaître qu’une fois dans un paiement.']);
                 }
                 $allocated = $allocations->reduce(fn (string $sum, array $allocation) => Decimal::add($sum, $allocation['amount']), '0.0000');
-                if (Decimal::compare($allocated, $amount) !== 0) {
-                    throw ValidationException::withMessages(['allocations' => 'La somme des allocations doit correspondre exactement au montant du paiement.']);
+                if ($isAdvance ? Decimal::compare($allocated, $amount) > 0 : Decimal::compare($allocated, $amount) !== 0) {
+                    throw ValidationException::withMessages(['allocations' => $isAdvance
+                        ? 'Les imputations d’une avance ne peuvent pas dépasser son montant.'
+                        : 'La somme des allocations doit correspondre exactement au montant du paiement.']);
                 }
 
                 $obligations = FinanceObligation::query()
@@ -148,6 +156,7 @@ class RecordFinanceOutgoingPaymentAction
                 $payment->notes = ($data['notes'] ?? null) ?: null;
                 $payment->status = FinanceOutgoingPaymentStatus::Posted;
                 $payment->idempotency_key = $data['idempotency_key'];
+                $payment->is_advance = $isAdvance;
                 $payment->recorded_by_user_id = $actor->getKey();
                 $payment->save();
 
@@ -173,6 +182,8 @@ class RecordFinanceOutgoingPaymentAction
                     'supplier_id' => $payment->supplier_id,
                     'beneficiary_name' => $payment->beneficiary_name,
                     'allocation_count' => $allocations->count(),
+                    'is_advance' => $isAdvance,
+                    'unallocated' => Decimal::subtract($amount, $allocated),
                 ]);
 
                 return $payment->load('allocations');

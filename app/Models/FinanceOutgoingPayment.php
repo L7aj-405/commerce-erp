@@ -24,6 +24,7 @@ class FinanceOutgoingPayment extends Model
             'amount' => 'decimal:4',
             'payment_date' => 'date',
             'reversed_at' => 'datetime',
+            'is_advance' => 'boolean',
         ];
     }
 
