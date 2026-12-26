@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Inventory\TransferReceiptEarmarker;
 use App\Services\Inventory\TransferTransitHold;
+use App\Services\InventoryBalanceLocker;
 use App\Support\InventoryQuantity;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -39,6 +40,7 @@ class ReceiveTransferRequestAction
         private readonly TransferReceiptEarmarker $earmarks,
         private readonly AuditLogger $audit,
         private readonly TransferTransitHold $transit,
+        private readonly InventoryBalanceLocker $balances,
     ) {}
 
     public function execute(User $actor, TransferRequest $request): TransferRequest
@@ -66,6 +68,14 @@ class ReceiveTransferRequestAction
             $source = $request->sourceWarehouse;
             $destination = $request->destinationWarehouse;
             $organization = $request->organization;
+
+            // PUR-02 P-04: every balance this receipt touches (source and destination, per variant) is locked once,
+            // in the canonical (warehouse, variant) order, before the holds and the ledger transfer re-read them. The
+            // steps below used to take source balances first and destination ones later, the inverse of a concurrent
+            // direct transfer between the same warehouses.
+            $this->balances->lockMany($organization, $request->lines->flatMap(fn ($line) => [
+                [$source, $line->productVariant], [$destination, $line->productVariant],
+            ])->all());
 
             // --- 1. free the Order's SOURCE hold for the moved quantity ---
             $plan = $this->earmarks->plan($actor, $request, $order);
