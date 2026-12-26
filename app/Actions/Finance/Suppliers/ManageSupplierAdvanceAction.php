@@ -73,7 +73,7 @@ class ManageSupplierAdvanceAction
             if ($obligations->count() !== count($rows)) {
                 throw ValidationException::withMessages(['allocations' => 'Une échéance sélectionnée est invalide pour cette organisation.']);
             }
-            $available = SupplierAdvanceBalance::available($orgId, (int) $payment->supplier_id, lock: true)[(int) $payment->getKey()] ?? '0';
+            $available = SupplierAdvanceBalance::available($orgId, (int) $payment->supplier_id, lock: true, paymentId: (int) $payment->getKey())[(int) $payment->getKey()] ?? '0';
             $total = array_reduce($rows, fn (string $sum, string $amount) => Decimal::add($sum, $amount), '0');
             if (Decimal::compare($total, $available) > 0) {
                 $available = Decimal::normalize($available);

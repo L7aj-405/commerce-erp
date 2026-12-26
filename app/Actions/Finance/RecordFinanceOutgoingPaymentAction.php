@@ -262,7 +262,9 @@ class RecordFinanceOutgoingPaymentAction
     private function assertIdempotentMatch(FinanceOutgoingPayment $payment, array $data, string $amount): void
     {
         $requested = collect($data['allocations'])->mapWithKeys(fn (array $row) => [(int) $row['obligation_id'] => Decimal::normalize($row['amount'])])->sortKeys()->all();
-        $stored = $payment->allocations->mapWithKeys(fn ($row) => [$row->obligation_id => Decimal::normalize($row->amount)])->sortKeys()->all();
+        // PUR-08: only the allocations recorded with the payment; later advance allocations (effective_date set) are not part
+        // of the original request, so a replay stays a replay.
+        $stored = $payment->allocations->whereNull('effective_date')->mapWithKeys(fn ($row) => [$row->obligation_id => Decimal::normalize($row->amount)])->sortKeys()->all();
         if ($payment->financial_account_id !== (int) $data['financial_account_id']
             || ! $this->replayMatches($payment, 'store_id', $data['store_id'] ?? null)
             || ! $this->replayMatches($payment, 'supplier_id', $data['supplier_id'] ?? null)

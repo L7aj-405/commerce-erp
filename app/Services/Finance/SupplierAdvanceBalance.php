@@ -13,10 +13,15 @@ use Illuminate\Support\Facades\DB;
  */
 final class SupplierAdvanceBalance
 {
-    /** @return array<int, string> available amount per advance (payment id), zero ones included */
-    public static function available(int $organizationId, ?int $supplierId = null, ?string $asOf = null, bool $lock = false): array
+    /**
+     * @param  ?int  $paymentId  one advance only: an allocation locks its own advance, never the supplier's other advances
+     *                           (two allocations from two advances of one supplier would otherwise deadlock)
+     * @return array<int, string> available amount per advance (payment id), zero ones included
+     */
+    public static function available(int $organizationId, ?int $supplierId = null, ?string $asOf = null, bool $lock = false, ?int $paymentId = null): array
     {
         $payments = DB::table('finance_outgoing_payments')->where('organization_id', $organizationId)->where('is_advance', true)
+            ->when($paymentId !== null, fn ($query) => $query->where('id', $paymentId))
             ->where('status', FinanceOutgoingPaymentStatus::Posted->value)
             ->when($supplierId !== null, fn ($query) => $query->where('supplier_id', $supplierId))
             ->when($asOf !== null, fn ($query) => $query->where('payment_date', '<=', $asOf))

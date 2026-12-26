@@ -229,7 +229,8 @@ class ManageFinanceObligationAction
             ->where('o.currency_code', strtoupper((string) $data['currency_code']))->whereNull('o.cancelled_at')
             ->limit(500)->get(['o.obligation_number', 'o.planned_amount', 'o.due_date', 'v.internal_number', 'v.invoice_number']);
         $matches = $candidates->filter(function ($row) use ($amount, $reference, $dueDate) {
-            $sameAmount = Decimal::compare(Decimal::abs(Decimal::subtract(Decimal::normalize((string) $row->planned_amount), $amount)), '0.0100') <= 0
+            $gap = Decimal::subtract(Decimal::normalize((string) $row->planned_amount), $amount);
+            $sameAmount = Decimal::compare($gap, '0.0100') <= 0 && Decimal::compare($gap, '-0.0100') >= 0
                 && substr((string) $row->due_date, 0, 7) === $dueDate->format('Y-m');
             $sameReference = $reference !== '' && in_array($reference, [mb_strtolower((string) $row->invoice_number), mb_strtolower((string) $row->internal_number)], true);
 
