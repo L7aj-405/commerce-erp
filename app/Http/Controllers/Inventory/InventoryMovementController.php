@@ -2,11 +2,14 @@
 
 namespace App\Http\Controllers\Inventory;
 
+use App\Enums\InventoryMovementType;
 use App\Http\Controllers\Controller;
 use App\Models\InventoryMovement;
+use App\Models\Product;
 use App\Models\Warehouse;
 use App\Services\ActiveTenantContext;
 use App\Services\Inventory\InventoryMovementQuery;
+use App\Services\Inventory\MovementSourceResolver;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
@@ -21,7 +24,17 @@ class InventoryMovementController extends Controller
         $filters = $request->validate([
             'search' => ['nullable', 'string', 'max:255'],
             'warehouse' => ['nullable', 'integer', Rule::exists('warehouses', 'id')->where('organization_id', $organization->getKey())],
+            'type' => ['nullable', Rule::in(array_column(InventoryMovementType::cases(), 'value'))],
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
+            'product' => ['nullable', 'integer', Rule::exists('products', 'id')->where('organization_id', $organization->getKey())],
         ]);
+        foreach (['warehouse', 'product'] as $key) {
+            if (isset($filters[$key])) {
+                $filters[$key] = (int) $filters[$key];
+            }
+        }
+        $sources = app(MovementSourceResolver::class);
 
         $movements = app(InventoryMovementQuery::class)->movements($organization, $filters)
             ->with([
@@ -33,11 +46,15 @@ class InventoryMovementController extends Controller
             ->latest('created_at')
             ->latest('id')
             ->paginate(25)
-            ->withQueryString();
+            ->withQueryString()
+            ->through(fn (InventoryMovement $movement) => [...$movement->toArray(), 'source' => $sources->resolve($movement),
+                'effective_date' => $movement->occurred_at?->toDateString() ?? $movement->created_at?->toDateString()]);
 
         return Inertia::render('Inventory/Movements/Index', [
             'movements' => $movements,
             'filters' => $filters,
+            'types' => array_column(InventoryMovementType::cases(), 'value'),
+            'product' => isset($filters['product']) ? Product::query()->where('organization_id', $organization->getKey())->whereKey($filters['product'])->first(['id', 'name']) : null,
             'warehouses' => Warehouse::query()->where('organization_id', $organization->getKey())->orderBy('name')->get(['id', 'name', 'code']),
         ]);
     }
