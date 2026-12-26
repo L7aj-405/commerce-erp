@@ -436,6 +436,9 @@ jobs:
       - name: Race - supplier credit allocation vs cash payment on one obligation (PUR-07)
         run: php tests/Concurrency/supplier_credit_allocation_vs_payment_race.php --rounds=2 --database=commerce_erp_race_test
 
+      - name: Race - one supplier advance allocated to two obligations / vs cash (PUR-08)
+        run: php tests/Concurrency/supplier_advance_double_allocation_race.php --rounds=2 --database=commerce_erp_race_test
+
       - name: Race - orphan reservation release and duplicate customer return / reception
         run: php tests/Concurrency/inventory_integrity_race.php --sessions=4 --rounds=2 --database=commerce_erp_race_test
 
