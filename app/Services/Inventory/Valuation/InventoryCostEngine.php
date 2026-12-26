@@ -207,6 +207,8 @@ class InventoryCostEngine
             ->where('l.cost_nature', SupplierInvoiceCostNature::Inventory->value)
             ->where('i.status', SupplierInvoiceStatus::Approved->value)->whereNotNull('i.valuation_tracked_at')
             ->orderBy('i.approved_at')->orderBy('l.id')
+            // Locking read (see receivedByVariant): the callers serialise on the PO lines (level 5), so this never waits on them.
+            ->sharedLock()
             ->get(['l.id', 'l.quantity', 'l.unit_price_ht', 'i.currency_code', 'i.exchange_rate', 'i.exchange_rate_date']);
         if ($invoiceLines->isEmpty()) {
             return [];
@@ -257,13 +259,14 @@ class InventoryCostEngine
     public function variantsForInvoice(SupplierInvoice $invoice): array
     {
         $lineIds = DB::table('supplier_invoice_lines')->where('organization_id', $invoice->organization_id)->where('supplier_invoice_id', $invoice->getKey())
-            ->where('cost_nature', SupplierInvoiceCostNature::Inventory->value)->whereNotNull('purchase_order_line_id')->pluck('purchase_order_line_id');
+            ->where('cost_nature', SupplierInvoiceCostNature::Inventory->value)->whereNotNull('purchase_order_line_id')->sharedLock()->pluck('purchase_order_line_id');
         if ($lineIds->isEmpty()) {
             return [];
         }
 
+        // Locking read (latest committed receipts, see receivedByVariant); the caller holds the PO line locks.
         return DB::table('inventory_valuation_entries')->where('organization_id', $invoice->organization_id)->whereIn('purchase_order_line_id', $lineIds)
-            ->distinct()->pluck('product_variant_id')->map(fn ($id) => (int) $id)->sort()->values()->all();
+            ->distinct()->sharedLock()->pluck('product_variant_id')->map(fn ($id) => (int) $id)->sort()->values()->all();
     }
 
     /**
@@ -304,7 +307,7 @@ class InventoryCostEngine
         $adjustments = InventoryValuationEntry::query()->where('organization_id', $organizationId)
             ->where('entry_type', InventoryValuationEntryType::PriceAdjustment->value)->whereIn('supplier_invoice_line_id', $lineIds)
             ->whereNotExists(fn ($query) => $query->from('inventory_valuation_entries as r')->whereColumn('r.reverses_entry_id', 'inventory_valuation_entries.id')->whereColumn('r.organization_id', 'inventory_valuation_entries.organization_id'))
-            ->orderBy('id')->get();
+            ->orderBy('id')->sharedLock()->get();
         if ($adjustments->isNotEmpty()) {
             $this->periods->assertOpen($organizationId, now()->toDateString(), 'invoice');
         }
@@ -399,7 +402,7 @@ class InventoryCostEngine
         $written = [];
         foreach ($declarations as $declaration) {
             $later = InventoryValuationEntry::query()->where('organization_id', $organizationId)->where('product_variant_id', $declaration->product_variant_id)
-                ->where('id', '>', $declaration->getKey())->where('affects_state', true)->exists();
+                ->where('id', '>', $declaration->getKey())->where('affects_state', true)->sharedLock()->exists();
             if ($later) {
                 throw ValidationException::withMessages(['valuation' => 'Impossible d’annuler cette valorisation : du stock a bougé depuis pour au moins un article. Déclarez une nouvelle valorisation corrective.']);
             }
@@ -412,6 +415,9 @@ class InventoryCostEngine
                 'inventory_opening_valuation_line_id' => $declaration->inventory_opening_valuation_line_id,
                 'reverses_entry_id' => $declaration->getKey(),
                 'created_by_user_id' => $actor->getKey(),
+                // The cancelled cost must not survive as the "last known average" (P6-2): back to the one before it.
+                'restore_average' => InventoryValuationEntry::query()->where('organization_id', $organizationId)->where('product_variant_id', $declaration->product_variant_id)
+                    ->where('id', '<', $declaration->getKey())->where('affects_state', true)->orderByDesc('id')->sharedLock()->value('average_after'),
             ], ValuationMath::neg((string) $declaration->valued_quantity_delta), ValuationMath::neg((string) $declaration->unvalued_quantity_delta), ValuationMath::neg((string) $declaration->value_delta));
         }
 
@@ -593,6 +599,8 @@ class InventoryCostEngine
         $state->total_value = $total;
         if (ValuationMath::isPositive($valued)) {
             $state->average_cost = ValuationMath::div($total, $valued);
+        } elseif (array_key_exists('restore_average', $attributes)) {
+            $state->average_cost = $attributes['restore_average'];
         }
         $entry = $this->insertEntry($state, $attributes, $valuedDelta, $unvaluedDelta, $valueDelta);
         $state->last_entry_id = $entry->getKey();
@@ -722,7 +730,10 @@ class InventoryCostEngine
     {
         $rows = DB::table('inventory_valuation_entries')->where('organization_id', $organizationId)->where('purchase_order_line_id', $lineId)
             ->where('entry_type', InventoryValuationEntryType::Movement->value)->whereNotNull('received_unit_cost')
-            ->orderBy('id')->get(['product_variant_id', 'quantity', 'received_unit_cost']);
+            // Locking read: under InnoDB REPEATABLE READ a plain read returns the transaction snapshot, which may predate a
+            // receipt or approval committed while this transaction waited for its locks; a locking read sees the latest
+            // committed rows. Writers of these rows hold the PO line and cost-state locks already held here.
+            ->orderBy('id')->sharedLock()->get(['product_variant_id', 'quantity', 'received_unit_cost']);
         $byVariant = [];
         foreach ($rows as $row) {
             $id = (int) $row->product_variant_id;
@@ -748,7 +759,7 @@ class InventoryCostEngine
             $query->where('product_variant_id', $variantId);
         }
 
-        return $query->pluck('matched_quantity')->reduce(fn (string $carry, $quantity) => ValuationMath::add($carry, $this->normalized($quantity)), ValuationMath::ZERO);
+        return $query->sharedLock()->pluck('matched_quantity')->reduce(fn (string $carry, $quantity) => ValuationMath::add($carry, $this->normalized($quantity)), ValuationMath::ZERO);
     }
 
     /** @return Collection<int, PurchaseOrderLine> */
