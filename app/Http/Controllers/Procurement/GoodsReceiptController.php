@@ -96,6 +96,7 @@ class GoodsReceiptController extends Controller
                 'resolve_quarantine' => $posted && $member && $user->hasPermission($organization, 'procurement.receive'),
                 'write_off' => $posted && $member && $user->hasPermission($organization, 'procurement.receive') && $user->hasPermission($organization, 'inventory.adjust'),
                 'download_pdf' => true,
+                'create_return' => $posted && $member && $user->hasPermission($organization, 'procurement.returns.manage'),
             ],
         ]);
     }

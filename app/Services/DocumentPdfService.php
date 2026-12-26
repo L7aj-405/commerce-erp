@@ -13,6 +13,7 @@ use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderRevision;
 use App\Models\Supplier;
 use App\Models\SupplierConsultation;
+use App\Models\SupplierReturn;
 use App\Models\Quotation;
 use App\Models\TransferRequest;
 use App\Models\CreditNote;
@@ -30,6 +31,7 @@ class DocumentPdfService
         private readonly PurchaseOrderDocumentRenderer $purchaseOrders,
         private readonly SupplierConsultationDocumentRenderer $consultations,
         private readonly GoodsReceiptDocumentRenderer $goodsReceipts,
+        private readonly SupplierReturnDocumentRenderer $supplierReturns,
     ) {}
 
     /** @return array{bytes:string, filename:string, mime:string} */
@@ -60,6 +62,14 @@ class DocumentPdfService
         $html = $this->goodsReceipts->html($receipt);
 
         return ['bytes' => $this->pdf->generate($html, $this->paginationOptions($receipt->organization, true)), 'filename' => $this->filename('Bon-de-reception', $receipt->receipt_number), 'mime' => 'application/pdf'];
+    }
+
+    /** @return array{bytes:string, filename:string, mime:string} */
+    public function supplierReturn(SupplierReturn $return): array
+    {
+        $html = $this->supplierReturns->html($return);
+
+        return ['bytes' => $this->pdf->generate($html, $this->paginationOptions($return->organization, true)), 'filename' => $this->filename('Bon-de-retour', $return->return_number), 'mime' => 'application/pdf'];
     }
 
     /** @return array{bytes:string, filename:string, mime:string} */

@@ -148,6 +148,8 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
                     items: [
                         { href: '/procurement/purchase-orders', testMode: true, label: t('nav.ia.purchaseOrders'), permission: 'procurement.view', related: [SUPPLIER_INVOICES], icon: <IconClipboard /> },
                         { href: '/procurement/archive', label: t('nav.ia.purchaseArchive'), permission: 'procurement.view', icon: <IconFileText /> },
+                        // PUR-07: supplier returns (live only: not in the Test Mode allowlist).
+                        { href: '/procurement/supplier-returns', label: t('nav.ia.supplierReturns'), permission: 'procurement.view', icon: <IconRotateBack /> },
                     ],
                 },
                 { href: '/procurement/purchase-requests', label: t('nav.ia.purchaseRequests'), permission: ['procurement.replenishment.manage', 'procurement.orders.create'], alsoRequires: 'procurement.view', icon: <IconList /> },
@@ -278,6 +280,8 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
                         // GF-04/05: the obligation register (expenses, supplier obligations, payments) without the month-end closing panels.
                         { href: '/finance/depenses', feature: 'fin.expenses.register', label: t('gf.nav.expensesRegister'), permission: 'finance.monthly_situation.view', icon: <IconList /> },
                         { href: SUPPLIER_INVOICES, feature: 'fin.suppliers.invoices', label: t('nav.supplierInvoices'), permission: 'supplier_invoices.view', icon: <IconInvoice /> },
+                        // PUR-07: supplier credit notes (live only), at the same Finance level as the invoices.
+                        { href: '/finance/supplier-credit-notes', feature: 'fin.suppliers.invoices', label: t('nav.supplierCreditNotes'), permission: 'supplier_invoices.view', icon: <IconRotateBack /> },
                         { href: '/finance/situation-fin-de-mois/echeanciers-fournisseurs', feature: 'fin.suppliers.installments', label: t('nav.supplierInstallments'), permission: 'finance.monthly_situation.view', icon: <IconList /> },
                         { href: '/finance/situation-fin-de-mois/charges-recurrentes', feature: 'fin.charges.recurring', label: t('nav.recurringCharges'), permission: 'finance.monthly_situation.view', icon: <IconSync /> },
                         { href: '/finance/commissions', feature: 'fin.commissions', label: t('nav.commissionDashboard'), permission: 'commissions.ledger.view', icon: <IconPercent /> },

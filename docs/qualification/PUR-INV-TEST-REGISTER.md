@@ -88,6 +88,34 @@ UI (PUR-04 + PUR-05): `$env:UPDATE_NAV_MANIFEST=1; npm run test:frontend; Remove
 Consultations / Archive sections; review the manifest diff and commit), then `npm run test:frontend`, `npx tsc --noEmit`,
 `npm run build`.
 
+## PUR-06 (Block B — costs, cost history, valuation)
+| Task | Command | Expected |
+|---|---|---|
+| T01 | `php artisan migrate --pretend` then (after DB backup) `php artisan migrate` | `2026_12_30_000001/2`, additive (tables + permission provisioning) |
+| T01 | `php vendor/bin/phpunit tests/Feature/DataReset tests/Feature/Backup tests/Feature/Sandbox` | green (registries cover the valuation tables) |
+| T02–T04 | `php vendor/bin/phpunit tests/Unit/Inventory/ValuationMathPur06Test.php tests/Unit/Architecture/InventoryValuationSingleWriterPur06Test.php` | green |
+| T02–T04 | `php vendor/bin/phpunit tests/Feature/Inventory/InventoryCostEnginePur06Test.php tests/Feature/Inventory/InventoryCostEngineCustomerReturnPur06Test.php` | green |
+| T05 | `php vendor/bin/phpunit tests/Feature/Procurement/ExchangeRatePur06Test.php tests/Feature/Procurement/PurchaseOrderPricingTest.php tests/Feature/Finance/SupplierInvoiceApprovalTest.php` | green |
+| T06–T08 | `php vendor/bin/phpunit tests/Feature/Inventory/InventoryValuationPagesPur06Test.php tests/Feature/Inventory/ValuationExportsPur06Test.php tests/Feature/Finance/ExportStudioTest.php` | green |
+| regression | `php vendor/bin/phpunit tests/Feature/Inventory tests/Feature/Procurement tests/Feature/Returns tests/Unit/Architecture` | green |
+| full PUR-06 MySQL | `php -d memory_limit=2G vendor/bin/phpunit -c phpunit.mysql.xml --filter Pur06` | green |
+| races | `php tests/Concurrency/inventory_cost_state_concurrent_receipts_race.php --rounds=3 --database=commerce_erp_dev_test`, `php tests/Concurrency/invoice_approval_vs_receipt_race.php --rounds=5 --database=commerce_erp_dev_test` | exit 0, deadlocks +0 |
+| reconciliation | per (org, variant): `inventory_cost_states.valued_quantity + unvalued_quantity` = on-hand of the variant; `total_value` = Σ `inventory_valuation_entries.value_delta`; no state with `total_value < 0` | 0 mismatches |
+
+## PUR-07 (Block B — supplier returns, credit notes)
+| Task | Command | Expected |
+|---|---|---|
+| T01 | `php artisan migrate --pretend` then (after DB backup) `php artisan migrate` | `2026_12_31_000001/2`, additive |
+| T01 | `php vendor/bin/phpunit tests/Feature/DataReset tests/Feature/Backup tests/Feature/Sandbox tests/Feature/Finance/SupplierCreditPayablesPur07Test.php` | green (registry test included) |
+| T02–T04 | `php vendor/bin/phpunit tests/Feature/Procurement/SupplierReturnPur07Test.php tests/Feature/Procurement/SupplierCreditNotePur07Test.php tests/Feature/Procurement/SupplierCreditAllocationPur07Test.php` | green; the "bug probe" tests target fixes in `e93ab3b` and must pass |
+| T04 | `php vendor/bin/phpunit tests/Unit/Architecture/SupplierReturnLockOrderPur07Test.php tests/Unit/Architecture` | green |
+| T06 | `php vendor/bin/phpunit tests/Feature/Procurement/SupplierReturnExportsPur07Test.php tests/Feature/Finance/ExportStudioTest.php` | green (if the Test Mode case expects 403 and gets 404, report it: assertion, not behavior) |
+| payables | `php vendor/bin/phpunit tests/Feature/Finance` | green: remaining / overdue / forecast now net of credit, `paid` stays cash |
+| regression | `php vendor/bin/phpunit tests/Feature/Procurement tests/Feature/Inventory tests/Feature/Contacts` | green (receipt reversal refused after a shipped return) |
+| full PUR-07 MySQL | `php -d memory_limit=2G vendor/bin/phpunit -c phpunit.mysql.xml --filter Pur07` | green |
+| races | `php tests/Concurrency/supplier_return_vs_reservation_race.php --rounds=4 --database=commerce_erp_dev_test`, `php tests/Concurrency/supplier_credit_allocation_vs_payment_race.php --rounds=4 --database=commerce_erp_dev_test` | exit 0, deadlocks +0 |
+| reconciliation | per credit note: Σ active `supplier_credit_allocations.amount` ≤ `total_ttc`; per obligation: cash posted + active credit ≤ planned; per return line `credited_quantity` ≤ `quantity` | 0 rows over |
+
 ## Frontend
 ```powershell
 npx tsc --noEmit

@@ -115,6 +115,7 @@ type Props = {
         approve: boolean;
         issue_revision: boolean;
         download_pdf: boolean;
+        create_return?: boolean;
         send_email: boolean;
     };
 };
@@ -192,6 +193,11 @@ export default function PurchaseOrderShow({
                             <Button type="button" size="sm" onClick={() => setDelivering(true)}>
                                 {t('grn.delivery.open')}
                             </Button>
+                        )}
+                        {can.create_return && (
+                            <ButtonLink href={`/procurement/supplier-returns/create?purchase_order=${po.id}`} size="sm" variant="secondary">
+                                {t('supplierReturns.createFrom')}
+                            </ButtonLink>
                         )}
                         {can.submit && (
                             <Button type="button" size="sm" onClick={() => setSubmitting(true)}>

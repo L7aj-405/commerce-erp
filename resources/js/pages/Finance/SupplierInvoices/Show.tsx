@@ -107,6 +107,11 @@ export default function SupplierInvoiceShow(props: Partial<SupplierInvoiceShowPr
                                 {t('supplierInvoice.show.void')}
                             </Button>
                         )}
+                        {can?.create_credit_note && invoice.status === 'approved' && (
+                            <ButtonLink href={`/finance/supplier-credit-notes/create?supplier_invoice=${invoice.id}`} variant="secondary">
+                                {t('supplierCreditNotes.createFrom')}
+                            </ButtonLink>
+                        )}
                         {back}
                     </>
                 }

@@ -234,7 +234,8 @@ class SaveSupplierCreditNoteDraftAction
                     || (int) $returnLine->supplierReturn->store_id !== $storeId
                     || strtoupper((string) $returnLine->purchaseOrderLine?->purchaseOrder?->currency_code) !== $currency
                     || $returnLine->supplierReturn->status !== SupplierReturnStatus::Shipped || $returnLine->resolution !== SupplierReturnResolution::Credit
-                    || ($return !== null && (int) $returnLine->supplier_return_id !== (int) $return->getKey())) {
+                    || ($return !== null && (int) $returnLine->supplier_return_id !== (int) $return->getKey())
+                    || ($purchaseOrder !== null && (int) $returnLine->purchaseOrderLine?->purchase_order_id !== (int) $purchaseOrder->getKey())) {
                     throw ValidationException::withMessages(["{$key}.supplier_return_line_id" => 'Choisissez une ligne d’un retour expédié de ce fournisseur, à créditer (même magasin, devise de la commande).']);
                 }
                 $open = Decimal::subtract((string) $returnLine->quantity, (string) $returnLine->credited_quantity);

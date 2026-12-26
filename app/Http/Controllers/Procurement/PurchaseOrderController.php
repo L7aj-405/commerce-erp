@@ -258,6 +258,11 @@ class PurchaseOrderController extends Controller
                     && $request->user()->storeMemberships()->where('store_id', $purchaseOrder->store_id)->exists()
                     && $request->user()->hasPermission($purchaseOrder->organization_id, 'procurement.documents.send'),
                 'download_pdf' => $live,
+                'create_return' => $live && $placed
+                    && (int) $request->user()->active_store_id === (int) $purchaseOrder->store_id
+                    && $request->user()->storeMemberships()->where('store_id', $purchaseOrder->store_id)->exists()
+                    && $request->user()->hasPermission($purchaseOrder->organization_id, 'procurement.view')
+                    && $request->user()->hasPermission($purchaseOrder->organization_id, 'procurement.returns.manage'),
                 'send_email' => $live && $placed
                     && (int) $request->user()->active_store_id === (int) $purchaseOrder->store_id
                     && $request->user()->storeMemberships()->where('store_id', $purchaseOrder->store_id)->exists()

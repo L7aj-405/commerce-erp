@@ -43,7 +43,7 @@ type Receipt = {
     reversal_reason: string | null;
     lines: Line[];
 };
-type Props = { receipt: Receipt; can: { reverse: boolean; resolve_quarantine: boolean; write_off: boolean; download_pdf: boolean } };
+type Props = { receipt: Receipt; can: { reverse: boolean; resolve_quarantine: boolean; write_off: boolean; download_pdf: boolean; create_return?: boolean } };
 type Decision = 'release' | 'write_off' | 'return';
 
 const articleName = (article: Article) => (article ? [article.product, article.label].filter(Boolean).join(' · ') || `#${article.id}` : '—');
@@ -165,6 +165,13 @@ export default function GoodsReceiptShow({ receipt, can }: Props) {
                                         {quantity(t('grn.qty.rejected'), line.rejected_quantity)}
                                     </dl>
                                 </div>
+                                {Number(line.quarantine_held) > 0 && can.create_return && (
+                                    <p className="mt-3">
+                                        <Link href={`/procurement/supplier-returns/create?purchase_order=${receipt.purchase_order.id}&grn_line=${line.id}`} className="text-sm font-medium text-ink underline hover:text-accent">
+                                            {t('supplierReturns.fromQuarantine')}
+                                        </Link>
+                                    </p>
+                                )}
                                 {Number(line.quarantine_held) > 0 && can.resolve_quarantine && (
                                     <div className="mt-3 flex flex-wrap gap-2" role="group" aria-label={`${t('grn.qty.quarantine')} — ${articleName(line.received)}`}>
                                         <Button type="button" size="sm" onClick={() => setResolving({ line, decision: 'release' })}>

@@ -114,6 +114,10 @@ class SupplierInvoiceController extends Controller implements HasMiddleware
                 'approve' => $user->can('approve', $invoice),
                 'void' => $user->can('void', $invoice),
                 'attach' => $this->presenter->canAttach($user, $invoice),
+                'create_credit_note' => $invoice->status === SupplierInvoiceStatus::Approved
+                    && (int) $user->active_store_id === (int) $invoice->store_id
+                    && $user->storeMemberships()->where('store_id', $invoice->store_id)->exists()
+                    && $user->hasPermission($invoice->organization_id, 'supplier_credit_notes.manage'),
             ],
         ]);
     }

@@ -879,6 +879,16 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::get('/goods-receipts/{goodsReceipt}/pdf', [\App\Http\Controllers\Procurement\GoodsReceiptController::class, 'pdf'])->whereNumber('goodsReceipt')->middleware('throttle:30,1')->name('goods-receipts.pdf');
         Route::post('/goods-receipts/{goodsReceipt}/reverse', [\App\Http\Controllers\Procurement\GoodsReceiptController::class, 'reverse'])->whereNumber('goodsReceipt')->name('goods-receipts.reverse');
         Route::post('/goods-receipts/{goodsReceipt}/lines/{line}/quarantine', [\App\Http\Controllers\Procurement\GoodsReceiptController::class, 'resolveQuarantine'])->whereNumber(['goodsReceipt', 'line'])->name('goods-receipts.lines.quarantine');
+        // PUR-07: supplier returns (RF-). Live only (controller middleware; not in the Test Mode allowlist).
+        Route::get('/supplier-returns', [\App\Http\Controllers\Procurement\SupplierReturnController::class, 'index'])->name('supplier-returns.index');
+        Route::get('/supplier-returns/create', [\App\Http\Controllers\Procurement\SupplierReturnController::class, 'create'])->name('supplier-returns.create');
+        Route::post('/supplier-returns', [\App\Http\Controllers\Procurement\SupplierReturnController::class, 'store'])->middleware('throttle:30,1')->name('supplier-returns.store');
+        Route::get('/supplier-returns/{supplierReturn}', [\App\Http\Controllers\Procurement\SupplierReturnController::class, 'show'])->whereNumber('supplierReturn')->name('supplier-returns.show');
+        Route::get('/supplier-returns/{supplierReturn}/edit', [\App\Http\Controllers\Procurement\SupplierReturnController::class, 'edit'])->whereNumber('supplierReturn')->name('supplier-returns.edit');
+        Route::put('/supplier-returns/{supplierReturn}', [\App\Http\Controllers\Procurement\SupplierReturnController::class, 'update'])->whereNumber('supplierReturn')->middleware('throttle:30,1')->name('supplier-returns.update');
+        Route::post('/supplier-returns/{supplierReturn}/ship', [\App\Http\Controllers\Procurement\SupplierReturnController::class, 'ship'])->whereNumber('supplierReturn')->middleware('throttle:30,1')->name('supplier-returns.ship');
+        Route::post('/supplier-returns/{supplierReturn}/cancel', [\App\Http\Controllers\Procurement\SupplierReturnController::class, 'cancel'])->whereNumber('supplierReturn')->middleware('throttle:30,1')->name('supplier-returns.cancel');
+        Route::get('/supplier-returns/{supplierReturn}/pdf', [\App\Http\Controllers\Procurement\SupplierReturnController::class, 'pdf'])->whereNumber('supplierReturn')->middleware('throttle:30,1')->name('supplier-returns.pdf');
         Route::post('/purchase-orders/{purchaseOrder}/lines/{line}/substitutions', [\App\Http\Controllers\Procurement\PurchaseSubstitutionController::class, 'store'])->whereNumber(['purchaseOrder', 'line'])->name('purchase-orders.lines.substitutions.store');
         Route::post('/purchase-substitutions/{substitution}/approve', [\App\Http\Controllers\Procurement\PurchaseSubstitutionController::class, 'approve'])->whereNumber('substitution')->name('purchase-substitutions.approve');
         Route::post('/purchase-substitutions/{substitution}/reject', [\App\Http\Controllers\Procurement\PurchaseSubstitutionController::class, 'reject'])->whereNumber('substitution')->name('purchase-substitutions.reject');
@@ -1062,6 +1072,17 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::delete('/factures-fournisseurs/{supplierInvoice}/attachments/{attachment}', [SupplierInvoiceAttachmentController::class, 'destroy'])->whereNumber(['supplierInvoice', 'attachment'])->name('supplier-invoices.attachments.destroy');
         Route::post('/factures-fournisseurs/{supplierInvoice}/approve', [SupplierInvoiceController::class, 'approve'])->whereNumber('supplierInvoice')->middleware('throttle:20,1')->name('supplier-invoices.approve');
         Route::post('/factures-fournisseurs/{supplierInvoice}/void', [SupplierInvoiceController::class, 'void'])->whereNumber('supplierInvoice')->middleware('throttle:10,1')->name('supplier-invoices.void');
+        // PUR-07: supplier credit notes (AVF-) and their allocations to payables. Live only.
+        Route::get('/supplier-credit-notes', [\App\Http\Controllers\Finance\SupplierCreditNoteController::class, 'index'])->name('supplier-credit-notes.index');
+        Route::get('/supplier-credit-notes/create', [\App\Http\Controllers\Finance\SupplierCreditNoteController::class, 'create'])->name('supplier-credit-notes.create');
+        Route::post('/supplier-credit-notes', [\App\Http\Controllers\Finance\SupplierCreditNoteController::class, 'store'])->middleware('throttle:30,1')->name('supplier-credit-notes.store');
+        Route::get('/supplier-credit-notes/{supplierCreditNote}', [\App\Http\Controllers\Finance\SupplierCreditNoteController::class, 'show'])->whereNumber('supplierCreditNote')->name('supplier-credit-notes.show');
+        Route::get('/supplier-credit-notes/{supplierCreditNote}/edit', [\App\Http\Controllers\Finance\SupplierCreditNoteController::class, 'edit'])->whereNumber('supplierCreditNote')->name('supplier-credit-notes.edit');
+        Route::put('/supplier-credit-notes/{supplierCreditNote}', [\App\Http\Controllers\Finance\SupplierCreditNoteController::class, 'update'])->whereNumber('supplierCreditNote')->middleware('throttle:30,1')->name('supplier-credit-notes.update');
+        Route::post('/supplier-credit-notes/{supplierCreditNote}/approve', [\App\Http\Controllers\Finance\SupplierCreditNoteController::class, 'approve'])->whereNumber('supplierCreditNote')->middleware('throttle:30,1')->name('supplier-credit-notes.approve');
+        Route::post('/supplier-credit-notes/{supplierCreditNote}/void', [\App\Http\Controllers\Finance\SupplierCreditNoteController::class, 'void'])->whereNumber('supplierCreditNote')->middleware('throttle:30,1')->name('supplier-credit-notes.void');
+        Route::post('/supplier-credit-notes/{supplierCreditNote}/allocations', [\App\Http\Controllers\Finance\SupplierCreditNoteController::class, 'allocate'])->whereNumber('supplierCreditNote')->middleware('throttle:30,1')->name('supplier-credit-notes.allocate');
+        Route::post('/supplier-credit-notes/{supplierCreditNote}/allocations/{allocation}/reverse', [\App\Http\Controllers\Finance\SupplierCreditNoteController::class, 'reverseAllocation'])->whereNumber(['supplierCreditNote', 'allocation'])->middleware('throttle:30,1')->name('supplier-credit-notes.allocations.reverse');
         Route::get('/commissions', [CommissionDashboardController::class, 'index'])->name('commissions.dashboard');
         Route::get('/commissions/salespeople/{salesperson}', [CommissionDashboardController::class, 'salesperson'])
             ->where('salesperson', '[0-9]+|unattributed')->name('commissions.salesperson');

@@ -91,3 +91,29 @@ New tables and a nullable column only; no backfill. Legacy PUR-05 quarantine ret
 return document ("Retour historique").
 
 ## 10. Implementation notes (filled as tasks land)
+
+Commits: `b449ea1` T01–T04 · invoice-void guard · `e93ab3b` review fixes · `67cdecc` registries/exports/payables ·
+`1abe5d0` tests · UI/PDF commit (T05/T06). Nothing executed: all validation pending (see `PUR-INV-TEST-REGISTER.md`).
+
+- **Receipt reversal after a return** is refused once a return shipped on the receipt's order lines (goods would leave
+  stock twice); corrections go through a return or an adjustment.
+- **Credit-note lines**: `return` lines come from a shipped `credit` return of the same supplier, store and order currency
+  (and of the linked return / order when given); `price` lines need an approved invoice on the PO line, the same store, and
+  a quantity ≤ received. Not capped across several price notes (owner review: a later rebate on the same line is legitimate).
+- **Void** frees the supplier number (`dedupe_key = null`), like voided invoices; refused while allocations are active.
+- **Payables net of credit**: every "still owed" figure subtracts active credit allocations; `paid` stays cash. Manual
+  obligations: update keeps planned ≥ paid + credited, cancel refused while credited; an installment plan with an imputed
+  credit is frozen (action and `frozenPlanIds`). A supplier with an open credit cannot be archived (`supplier_open_credit`).
+  `PartyLifecycleGuard` now counts posted payments only (it counted reversed ones).
+- **Return status** has no `credited` value (spec §2): the UI derives "Crédité / Partiellement crédité" from
+  `credited_quantity`. Accepted simplification.
+- **Access**: returns need `procurement.view`, credit notes `supplier_invoices.view`, plus membership of the document's store;
+  writing requires the active store to be the document's store. Credit notes are not tied to the supplier-invoice feature
+  switch (owner to confirm). Both answer 404 in Test Mode.
+- **Navigation**: "Retours fournisseurs" inside the purchase-orders section, "Avoirs fournisseurs" after supplier invoices.
+  The owner regenerates `tests/fixtures/navigation-manifest.json`.
+- **Approved credit notes** are protected fiscal documents (`FiscalDocumentProtection`).
+- **Finance-only data reset** deletes credit notes but leaves `supplier_return_lines.credited_quantity`: run the reset by
+  bundle (suppliers + finance together). Documented limitation.
+- **Credit-note PDF** is not built (the "Bon de retour" PDF is); listed in the handover.
+
