@@ -1,3 +1,6 @@
+import GoodsDeliveryDialog from '@/components/procurement/GoodsDeliveryDialog';
+import { GoodsReceiptsCard, SubstitutionRequestDialog, SubstitutionsCard } from '@/components/procurement/PurchaseOrderDeliveries';
+import type { GoodsReceiptSummary, PurchaseSubstitution } from '@/components/procurement/PurchaseOrderDeliveries';
 import ProcurementAttachmentsPanel from '@/components/procurement/ProcurementAttachmentsPanel';
 import type { ProcurementAttachments } from '@/components/procurement/ProcurementAttachmentsPanel';
 import PurchaseOrderDocuments from '@/components/procurement/PurchaseOrderDocuments';
@@ -17,7 +20,8 @@ import type { TranslationKey } from '@/i18n/translations';
 import ProcurementLayout from '@/layouts/ProcurementLayout';
 import { formatDate, formatDateTime, formatMoney, formatQuantity, formatRoundingDifference } from '@/utils/format';
 import { editablePrice, isValidPriceInput, normalizePriceInput, priceSourceKey } from '@/utils/purchaseOrderPricing';
-import { Head, Link, useForm } from '@inertiajs/react';
+import type { SharedPageProps } from '@/types/app';
+import { Head, Link, useForm, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 import { newOperationId } from '@/utils/uuid';
 
@@ -94,6 +98,9 @@ type Props = {
     has_unissued_changes: boolean;
     attachments: ProcurementAttachments;
     communications: PurchasingCommunication[];
+    goods_receipts: GoodsReceiptSummary[];
+    substitutions: PurchaseSubstitution[];
+    can_approve_substitutions: boolean;
     can: {
         cancel: boolean;
         receive: boolean;
@@ -126,9 +133,17 @@ export default function PurchaseOrderShow({
     has_unissued_changes: hasUnissuedChanges,
     attachments,
     communications,
+    goods_receipts: goodsReceipts,
+    substitutions,
+    can_approve_substitutions: canApproveSubstitutions,
     can,
 }: Props) {
     const { t } = useI18n();
+    const [delivering, setDelivering] = useState(false);
+    // Goods receipts and substitutions are live-only.
+    const live = !usePage<SharedPageProps & { sandbox?: { active: boolean } }>().props.sandbox?.active;
+    // Open lines a delivery can cover: a sales-order line needs its requirement.
+    const deliverable = po.lines.filter((line) => Number(line.remaining_quantity) > 0 && (line.requirement || line.demand_type !== 'sales_order'));
     const [cancelling, setCancelling] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [rejecting, setRejecting] = useState(false);
@@ -168,6 +183,11 @@ export default function PurchaseOrderShow({
                             <ButtonLink href={`/procurement/purchase-orders/${po.id}/edit`} size="sm" variant="secondary">
                                 {t('common.edit')}
                             </ButtonLink>
+                        )}
+                        {live && can.receive && deliverable.length > 0 && (
+                            <Button type="button" size="sm" onClick={() => setDelivering(true)}>
+                                {t('grn.delivery.open')}
+                            </Button>
                         )}
                         {can.submit && (
                             <Button type="button" size="sm" onClick={() => setSubmitting(true)}>
@@ -244,7 +264,7 @@ export default function PurchaseOrderShow({
                 <h2 className="border-b border-line px-5 py-3 text-sm font-semibold text-ink">{t('purchaseOrders.lines')}</h2>
                 <ul className="divide-y divide-line">
                     {po.lines.map((line) => (
-                        <PurchaseOrderLineItem key={line.id} po={po} line={line} warehouses={warehouses} today={today} canReceive={can.receive} canEditPrices={can.edit_prices} canClose={can.close_remainder} />
+                        <PurchaseOrderLineItem key={line.id} po={po} line={line} warehouses={warehouses} today={today} canReceive={can.receive} canEditPrices={can.edit_prices} canClose={can.close_remainder} canSubstitute={live && can.receive} />
                     ))}
                 </ul>
                 {po.lines.some((line) => line.demand_type === 'sales_order') && (
@@ -279,6 +299,13 @@ export default function PurchaseOrderShow({
                 {po.total_ttc === null && <p className="mt-2 text-xs text-warning">{t('po.totals.missingPrice')}</p>}
             </section>
 
+            {live && (
+                <>
+                    <GoodsReceiptsCard receipts={goodsReceipts} />
+                    <SubstitutionsCard substitutions={substitutions} lines={po.lines} canApprove={canApproveSubstitutions} />
+                </>
+            )}
+
             {/* Purchasing documents are live-only: Test Mode sends no right to read or write them. */}
             {can.download_pdf && (
                 <>
@@ -294,6 +321,17 @@ export default function PurchaseOrderShow({
                 </>
             )}
 
+            {delivering && can.receive && (
+                <GoodsDeliveryDialog
+                    orderId={po.id}
+                    orderNumber={po.purchase_order_number}
+                    lines={deliverable}
+                    substitutions={substitutions}
+                    warehouses={warehouses}
+                    today={today}
+                    onClose={() => setDelivering(false)}
+                />
+            )}
             {submitting && <SubmitDialog po={po} onClose={() => setSubmitting(false)} />}
             {rejecting && can.approve && <RejectDialog po={po} onClose={() => setRejecting(false)} />}
 
@@ -348,13 +386,15 @@ type LineItemProps = {
     canReceive: boolean;
     canEditPrices: boolean;
     canClose: boolean;
+    canSubstitute: boolean;
 };
 
-function PurchaseOrderLineItem({ po, line, warehouses, today, canReceive, canEditPrices, canClose }: LineItemProps) {
+function PurchaseOrderLineItem({ po, line, warehouses, today, canReceive, canEditPrices, canClose, canSubstitute }: LineItemProps) {
     const { t } = useI18n();
     const [receiving, setReceiving] = useState(false);
     const [editingPrice, setEditingPrice] = useState(false);
     const [closing, setClosing] = useState(false);
+    const [substituting, setSubstituting] = useState(false);
     const open = Number(line.remaining_quantity) > 0;
     const closed = Number(line.closed_quantity) > 0;
     const sourceKey = priceSourceKey(line.unit_price, line.price_source);
@@ -510,6 +550,14 @@ function PurchaseOrderLineItem({ po, line, warehouses, today, canReceive, canEdi
                 </div>
             )}
 
+            {canSubstitute && open && line.demand_type !== 'sales_order' && (
+                <div className="mt-3">
+                    <Button type="button" size="sm" variant="secondary" onClick={() => setSubstituting(true)}>
+                        {t('psub.request')}
+                    </Button>
+                </div>
+            )}
+
             {canClose && open && (
                 <div className="mt-3">
                     <Button type="button" size="sm" variant="secondary" onClick={() => setClosing(true)}>
@@ -518,6 +566,7 @@ function PurchaseOrderLineItem({ po, line, warehouses, today, canReceive, canEdi
                 </div>
             )}
 
+            {substituting && <SubstitutionRequestDialog orderId={po.id} line={line} onClose={() => setSubstituting(false)} />}
             {editingPrice && <PriceDialog po={po} line={line} onClose={() => setEditingPrice(false)} />}
             {closing && <CloseRemainderDialog po={po} line={line} onClose={() => setClosing(false)} />}
         </li>

@@ -30,6 +30,8 @@ type StockRow = {
     initial_warehouse_ids: number[];
     /** PUR-03: open remainder on placed purchase orders, per article (all warehouses). */
     incoming: string;
+    /** PUR-05: held in quarantine, outside sellable stock. */
+    quarantine: string;
     summary: { id?: number; name?: string; code?: string; on_hand: string; reserved: string; available: string };
 };
 type LinkData = { url: string | null; label: string; active: boolean };
@@ -169,7 +171,7 @@ export default function StockIndex({ balances, filters, warehouses, brands, cate
                                 className="hidden lg:block"
                                 footer={<TablePager links={balances.links} from={balances.from} to={balances.to} total={balances.total} />}
                             >
-                                    <table className="erp-table min-w-[1120px] text-sm">
+                                    <table className="erp-table min-w-[1220px] text-sm">
                                         <thead>
                                             <tr>
                                                 <th className="px-4 py-3">{t('inventory.stock.product')}</th>
@@ -180,6 +182,7 @@ export default function StockIndex({ balances, filters, warehouses, brands, cate
                                                 <th className="num px-4 py-3">{t('inventory.stock.reserved')}</th>
                                                 <th className="num px-4 py-3">{t('inventory.stock.available')}</th>
                                                 <th className="num px-4 py-3" title={t('inventory.stock.incomingHint')}>{t('inventory.stock.incoming')}</th>
+                                                <th className="num px-4 py-3" title={t('inventory.stock.quarantineHint')}>{t('inventory.stock.quarantine')}</th>
                                                 <th className="px-4 py-3">{t('inventory.stock.state')}</th>
                                                 <th className="px-4 py-3"><span className="sr-only">{t('common.actions')}</span></th>
                                             </tr>
@@ -222,6 +225,7 @@ export default function StockIndex({ balances, filters, warehouses, brands, cate
                                                         <td className="num px-4 py-3 text-ink-muted">{formatQuantity(row.summary.reserved)}</td>
                                                         <td className="num px-4 py-3 font-semibold text-ink">{formatQuantity(row.summary.available)}</td>
                                                         <td className="num px-4 py-3 text-ink-muted">{Number(row.incoming) > 0 ? formatQuantity(row.incoming) : '—'}</td>
+                                                        <td className="num px-4 py-3 text-ink-muted">{Number(row.quarantine) > 0 ? formatQuantity(row.quarantine) : '—'}</td>
                                                         <td className="px-4 py-3"><span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${state.className}`}>{state.label}</span></td>
                                                         <td className="px-4 py-3 text-end">
                                                             <div className="flex justify-end gap-2">
@@ -269,6 +273,10 @@ export default function StockIndex({ balances, filters, warehouses, brands, cate
                                                     <div>
                                                         <dt className="text-xs text-ink-muted" title={t('inventory.stock.incomingHint')}>{t('inventory.stock.incoming')}</dt>
                                                         <dd className="mt-1 font-semibold tabular-nums text-ink">{Number(row.incoming) > 0 ? formatQuantity(row.incoming) : '—'}</dd>
+                                                    </div>
+                                                    <div>
+                                                        <dt className="text-xs text-ink-muted" title={t('inventory.stock.quarantineHint')}>{t('inventory.stock.quarantine')}</dt>
+                                                        <dd className="mt-1 font-semibold tabular-nums text-ink">{Number(row.quarantine) > 0 ? formatQuantity(row.quarantine) : '—'}</dd>
                                                     </div>
                                                 </dl>
                                                 <div className="mt-3 space-y-1 text-sm text-ink-muted">
