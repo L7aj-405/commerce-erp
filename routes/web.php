@@ -89,6 +89,7 @@ use App\Http\Controllers\PosController;
 use App\Http\Controllers\Procurement\OutOfStockArticleController;
 use App\Http\Controllers\Procurement\ProcurementController;
 use App\Http\Controllers\Procurement\PurchaseOrderController;
+use App\Http\Controllers\Procurement\ReplenishmentController;
 use App\Http\Controllers\Procurement\QuotationSupplierRequestController;
 use App\Http\Controllers\Procurement\SupplierCatalogController;
 use App\Http\Controllers\Procurement\SupplierController;
@@ -831,6 +832,16 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::patch('/supplier-requests/{supplierRequest}', [QuotationSupplierRequestController::class, 'record'])->name('supplier-requests.record');
         Route::post('/supplier-requests/{supplierRequest}/cancel', [QuotationSupplierRequestController::class, 'cancel'])->name('supplier-requests.cancel');
         Route::get('/purchase-orders', [PurchaseOrderController::class, 'index'])->name('purchase-orders.index');
+        // PUR-03 T05: replenishment rules, proposals and purchase requests (live-only).
+        Route::get('/replenishment', [ReplenishmentController::class, 'index'])->name('replenishment.index');
+        Route::post('/replenishment/rules', [ReplenishmentController::class, 'storeRule'])->middleware('throttle:60,1')->name('replenishment.rules.store');
+        Route::put('/replenishment/rules/{rule}', [ReplenishmentController::class, 'updateRule'])->whereNumber('rule')->middleware('throttle:60,1')->name('replenishment.rules.update');
+        Route::delete('/replenishment/rules/{rule}', [ReplenishmentController::class, 'destroyRule'])->whereNumber('rule')->middleware('throttle:60,1')->name('replenishment.rules.destroy');
+        Route::get('/purchase-requests', [ReplenishmentController::class, 'requests'])->name('purchase-requests.index');
+        Route::post('/purchase-requests', [ReplenishmentController::class, 'storeRequest'])->middleware('throttle:30,1')->name('purchase-requests.store');
+        Route::get('/purchase-requests/{purchaseRequest}', [ReplenishmentController::class, 'showRequest'])->whereNumber('purchaseRequest')->name('purchase-requests.show');
+        Route::post('/purchase-requests/{purchaseRequest}/convert', [ReplenishmentController::class, 'convertRequest'])->whereNumber('purchaseRequest')->middleware('throttle:30,1')->name('purchase-requests.convert');
+        Route::post('/purchase-requests/{purchaseRequest}/cancel', [ReplenishmentController::class, 'cancelRequest'])->whereNumber('purchaseRequest')->middleware('throttle:30,1')->name('purchase-requests.cancel');
         // PUR-03 T02: independent (stock / new product) draft purchase orders.
         Route::get('/purchase-orders/create', [PurchaseOrderController::class, 'create'])->name('purchase-orders.create');
         Route::post('/purchase-orders', [PurchaseOrderController::class, 'store'])->middleware('throttle:30,1')->name('purchase-orders.store');

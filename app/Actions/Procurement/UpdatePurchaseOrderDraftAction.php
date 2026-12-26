@@ -4,8 +4,11 @@ namespace App\Actions\Procurement;
 
 use App\Actions\Concerns\MatchesActorTenant;
 use App\Actions\Procurement\Concerns\PreparesPurchaseOrderDraftLines;
+use App\Enums\PurchaseRequestStatus;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
+use App\Models\PurchaseRequest;
+use App\Models\PurchaseRequestLine;
 use App\Models\Supplier;
 use App\Models\User;
 use App\Services\AuditLogger;
@@ -43,6 +46,15 @@ class UpdatePurchaseOrderDraftAction
         $this->authorizeIndependentPurchasing($actor, $organization);
 
         return DB::transaction(function () use ($actor, $organization, $purchaseOrder, $data) {
+            // PUR-03 T05: purchase requests sit before purchase orders in the canonical lock order; lock the requests whose
+            // lines point at this order first, so a removed converted line can be handed back to its request.
+            $requestIds = PurchaseRequestLine::query()->where('organization_id', $organization->getKey())
+                ->whereIn('purchase_order_line_id', PurchaseOrderLine::query()->where('organization_id', $organization->getKey())
+                    ->where('purchase_order_id', $purchaseOrder->getKey())->select('id'))
+                ->distinct()->pluck('purchase_request_id')->sort()->values()->all();
+            if ($requestIds !== []) {
+                PurchaseRequest::query()->where('organization_id', $organization->getKey())->whereKey($requestIds)->orderBy('id')->lockForUpdate()->get(['id']);
+            }
             $purchaseOrder = PurchaseOrder::query()->where('organization_id', $organization->getKey())->whereKey($purchaseOrder->getKey())
                 ->with('store')->lockForUpdate()->firstOrFail();
             abort_unless($this->actorTenantMatches($actor, $organization, $purchaseOrder->store)
@@ -108,6 +120,17 @@ class UpdatePurchaseOrderDraftAction
             }
             $removed = $existing->reject(fn (PurchaseOrderLine $line) => $line->isForSalesOrder() || in_array((int) $line->getKey(), $kept, true));
             if ($removed->isNotEmpty()) {
+                // A removed line that came from a purchase request goes back to that request (open again).
+                $unlinked = PurchaseRequestLine::query()->where('organization_id', $organization->getKey())
+                    ->whereIn('purchase_order_line_id', $removed->modelKeys())->lockForUpdate()->get();
+                foreach ($unlinked as $requestLine) {
+                    $requestLine->purchase_order_line_id = null;
+                    $requestLine->save();
+                }
+                if ($unlinked->isNotEmpty()) {
+                    PurchaseRequest::query()->where('organization_id', $organization->getKey())->whereKey($unlinked->pluck('purchase_request_id')->unique()->all())
+                        ->where('status', PurchaseRequestStatus::Converted->value)->update(['status' => PurchaseRequestStatus::Open->value, 'updated_at' => now()]);
+                }
                 PurchaseOrderLine::query()->where('organization_id', $organization->getKey())->whereKey($removed->modelKeys())->delete();
             }
 
