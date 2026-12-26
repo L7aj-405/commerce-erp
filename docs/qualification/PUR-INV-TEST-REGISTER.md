@@ -5,31 +5,156 @@ Working directory: `C:\Users\toshiba\Project dev\Work Laravel\claude\commerce-er
 Prerequisites: `composer install`, `npm ci`; MySQL tests need the local `commerce_erp_dev_test` database (phpunit.mysql.xml).
 Run in this order; stop at the first failure and send the output.
 
-## 0. Formatting and static checks
+## Final validation run — Blocks A, B and C (owner-executed, PowerShell, in this order)
+Stop at the first failure and send the output. Three databases are involved, never mixed:
+- `commerce_erp` — **local development database** (manual UAT). Only batch 1 touches it: backup, then `migrate`.
+- `commerce_erp_dev_test` — **automated MySQL tests** (`phpunit.mysql.xml`, `RefreshDatabase` wipes it each run).
+- `commerce_erp_race_test` — **concurrency scripts** (migrated once in batch 9; the scripts refuse any non `*_test` / `*_dev` name).
+SQLite batches use an in-memory database (`phpunit.xml`) and touch no MySQL database.
+
+### Batch 0 — environment and database safety
 ```powershell
-vendor/bin/pint --test --dirty
+Set-Location "C:\Users\toshiba\Project dev\Work Laravel\claude\commerce-erp"
+$php = "C:\laragon\bin\php\php-8.4.12-nts-Win32-vs17-x64\php.exe"
+$mysqlBin = "C:\laragon\bin\mysql\mysql-8.4.3-winx64\bin"
+git status --short --branch
+git log --oneline -1
+& $php -v
+& $php artisan about --only=environment
+& $php artisan tinker --execute="echo DB::connection()->getDatabaseName();"
 ```
+Expected: branch `feat/procurement-inventory-lifecycle`, clean tree except the five owner-local paths, PHP 8.4, environment
+`local`, database `commerce_erp`. If the database is anything else, stop.
 
-## Consolidated sequential run — Blocks A, B and C (use this order; per-phase detail below)
-Each batch is independent enough to run in one sitting; stop at the first failure and send the output.
-Environment: PowerShell in the repository root, `.env` pointing to the local `commerce_erp`; SQLite tests need nothing
-else; MySQL batches need `commerce_erp_dev_test` (phpunit.mysql.xml) and race scripts a local `*_test` database.
+### Batch 1 — backup and migration validation (local development database `commerce_erp`)
+```powershell
+New-Item -ItemType Directory -Force "..\backups\pur-inv-final" | Out-Null
+& "$mysqlBin\mysqldump.exe" -u root -p --single-transaction --routines --triggers commerce_erp --result-file="..\backups\pur-inv-final\commerce_erp-before-migrate.sql"
+& $php artisan migrate:status
+& $php artisan migrate --pretend
+& $php artisan migrate
+& $php artisan migrate:status
+```
+Expected: dump file non-empty; `--pretend` lists only the pending migrations of `PUR-INV-FINAL-HANDOVER.md` §E (create /
+add statements only, no drop); afterwards all ran. Never `migrate:fresh` here. Restore if needed:
+`Get-Content "..\backups\pur-inv-final\commerce_erp-before-migrate.sql" | & "$mysqlBin\mysql.exe" -u root -p commerce_erp`.
 
-| Batch | Scope | Command | Expected |
-|---|---|---|---|
-| 0 | DB backup + migrations | back up `commerce_erp`, then `php artisan migrate --pretend` and `php artisan migrate` | 19 additive migrations of Blocks A–C (list in `PUR-INV-FINAL-HANDOVER.md` §E) |
-| 1 | Formatting | `vendor/bin/pint --test` | passed |
-| 2 | Architecture + tenancy | `php vendor/bin/phpunit tests/Unit/Architecture tests/Feature/Security/TenantRedTeam` | green |
-| 3 | Block A (PUR-02..05) | `php vendor/bin/phpunit tests/Feature/Procurement tests/Feature/Quotations tests/Feature/Mcp` | green |
-| 4 | Inventory (A + PUR-06 + Block C) | `php vendor/bin/phpunit tests/Feature/Inventory tests/Feature/Returns tests/Unit/Inventory` | green; `_bug_probe` tests must pass |
-| 5 | Finance (PUR-07/08 + Block C closure) | `php vendor/bin/phpunit tests/Feature/Finance tests/Feature/Contacts` | green |
-| 6 | Test Mode, settings, documents, tenancy | `php vendor/bin/phpunit tests/Feature/Sandbox tests/Feature/Settings tests/Feature/CommercialPolicies tests/Feature/Policies tests/Feature/Documents tests/Feature/Tenancy tests/Feature/Pos` | green |
-| 7 | Whole SQLite suite once | `php -d memory_limit=2G vendor/bin/phpunit` | green (catches suites outside batches 2–6) |
-| 8 | Frontend | `$env:UPDATE_NAV_MANIFEST=1; npm run test:frontend` (review and commit the manifest diff), then `Remove-Item Env:UPDATE_NAV_MANIFEST; npm run test:frontend`, `npx tsc --noEmit`, `npm run build` | green, build OK |
-| 9 | MySQL targeted | `php -d memory_limit=2G vendor/bin/phpunit -c phpunit.mysql.xml --filter "Pur0[2-8]|Inv0[12]"` | green |
-| 10 | MySQL races | every script listed in "Concurrency" below, PUR-02 → INV-02 order, `--database=commerce_erp_dev_test` | exit 0, InnoDB deadlock counter unchanged |
-| 11 | Reconciliation | `PUR-INV-RECONCILIATION-PROCEDURES.md` R-A → R-F on `commerce_erp` | 0 mismatches (legacy rows classified) |
-| 12 | Browser UAT | `PUR-INV-FINAL-HANDOVER.md` §C | all scenarios PASS |
+### Batch 2 — changed-file formatting and architecture guards (SQLite)
+```powershell
+$changed = git diff --name-only 9d9f469 HEAD -- "*.php" | Where-Object { (Test-Path $_) -and $_ -notin @("routes/web.php", "app/Services/DocumentPdfService.php", "app/Services/SupplierInvoices/SupplierInvoicePresenter.php") }
+& $php vendor/bin/pint --test $changed
+& $php vendor/bin/phpunit tests/Unit/Architecture
+& $php vendor/bin/phpunit tests/Feature/Security tests/Feature/Tenancy
+```
+Expected: Pint passed (the three excluded files predate Pint and are edited minimally); all green.
+
+### Batch 3 — targeted new-feature tests, Block C (SQLite)
+```powershell
+& $php vendor/bin/phpunit tests/Feature/Finance/SupplierDocumentsBlockCTest.php
+& $php vendor/bin/phpunit tests/Feature/Inventory/InventoryCountLifecycleInv01Test.php tests/Feature/Inventory/InventoryCountApprovalInv01Test.php tests/Feature/Inventory/InventoryCountFreezeInv01Test.php tests/Feature/Inventory/InventoryCountPdfLimitInv01Test.php
+& $php vendor/bin/phpunit tests/Feature/Inventory/InventoryHistoryInv02Test.php tests/Feature/Inventory/InventoryPeriodReconciliationInv02Test.php tests/Feature/Inventory/InventoryPeriodClosureInv02Test.php tests/Feature/Inventory/InventoryPeriodCustomerReturnInv02Test.php
+& $php vendor/bin/phpunit tests/Feature/Inventory/InventoryHistoryCoverageInv02Test.php tests/Feature/Inventory/InventoryHistoryHttpInv02Test.php
+& $php vendor/bin/phpunit tests/Feature/Inventory/InventoryHistoryExportsInv02Test.php tests/Feature/Finance/InventoryClosingDossierInv02Test.php
+& $php vendor/bin/phpunit tests/Feature/Qualification/PurInvLifecycleEndToEndTest.php tests/Feature/Qualification/PurInvLifecycleNegativeTest.php
+```
+Expected: green, including every `*_bug_probe` test (each targets a fix already committed; a failing probe is a defect).
+Watch point: `InventoryHistoryHttpInv02Test` expects Test Mode to redirect GET requests to `/test-mode` and refuse POSTs
+with 403 `SANDBOX_DOMAIN_UNAVAILABLE` (behaviour of `ResolveSandboxContext`). The older
+`InventoryValuationPagesPur06Test::test_pages_do_not_exist_in_test_mode` expects 404 for the same situation: if it fails
+with a redirect, the assertion is wrong, not the isolation (the page stays unreachable). Report it; do not change code.
+
+### Batch 4 — backend regression, Blocks A and B (SQLite)
+```powershell
+& $php vendor/bin/phpunit tests/Feature/Procurement tests/Feature/Quotations
+& $php vendor/bin/phpunit tests/Feature/Inventory tests/Feature/Returns tests/Unit/Inventory
+& $php vendor/bin/phpunit tests/Feature/Finance tests/Feature/Contacts
+& $php vendor/bin/phpunit tests/Feature/Sales tests/Feature/Pos tests/Feature/Fulfillment tests/Feature/Mcp
+& $php vendor/bin/phpunit tests/Feature/Sandbox tests/Feature/Settings tests/Feature/CommercialPolicies tests/Feature/Policies tests/Feature/Documents
+```
+Expected: green. Known: older tests creating a manual supplier obligation equal to an approved installment need
+`confirm_duplicate` (PUR-08).
+
+### Batch 5 — complete SQLite suite
+```powershell
+& $php -d memory_limit=2G vendor/bin/phpunit
+```
+Expected: green (catches suites outside batches 2–4).
+
+### Batch 6 — frontend: navigation manifest, tests, TypeScript, production build
+```powershell
+$env:UPDATE_NAV_MANIFEST = "1"; npm run test:frontend; Remove-Item Env:UPDATE_NAV_MANIFEST
+git diff --stat tests/Fixtures/navigation-manifest.json
+npm run test:frontend
+npx tsc --noEmit
+npm run build
+```
+Expected: the manifest diff adds only `/inventory/counts` and the four `/inventory/history/*` pages (commit it); tests
+green; 0 TypeScript errors; build succeeds.
+
+### Batch 7 — MySQL critical suites (`commerce_erp_dev_test`)
+```powershell
+& "$mysqlBin\mysql.exe" -u root -p -e "CREATE DATABASE IF NOT EXISTS commerce_erp_dev_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+& $php -d memory_limit=2G vendor/bin/phpunit -c phpunit.mysql.xml --filter "Pur0[2-8]|Inv0[12]|BlockC|PurInvLifecycle"
+& $php -d memory_limit=2G vendor/bin/phpunit -c phpunit.mysql.xml tests/Feature/Procurement tests/Feature/Inventory tests/Feature/Finance tests/Feature/Qualification
+```
+Expected: green.
+
+### Batch 8 — MySQL complete suite (`commerce_erp_dev_test`, long)
+```powershell
+& $php -d memory_limit=4G vendor/bin/phpunit -c phpunit.mysql.xml
+```
+Expected: green. Run once, at the final gate.
+
+### Batch 9 — MySQL concurrency (`commerce_erp_race_test`)
+```powershell
+& "$mysqlBin\mysql.exe" -u root -p -e "CREATE DATABASE IF NOT EXISTS commerce_erp_race_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+$env:DB_DATABASE = "commerce_erp_race_test"; & $php artisan tinker --execute="echo DB::connection()->getDatabaseName();"
+& $php artisan migrate --force; Remove-Item Env:DB_DATABASE
+& "$mysqlBin\mysql.exe" -u root -p -e "SHOW ENGINE INNODB STATUS\G" | Select-String "LATEST DETECTED DEADLOCK" 
+$races = @(
+  "procurement_receipt_vs_po_cancel_race.php --sessions=4 --rounds=2", "procurement_receipt_vs_sales_cancel_race.php --sessions=4 --rounds=2",
+  "inventory_transfer_vs_confirm_race.php --sessions=4 --rounds=2", "supplier_invoice_po_line_approval_race.php --sessions=4 --rounds=2",
+  "finance_obligation_cancel_vs_instrument_race.php --sessions=4 --rounds=2", "transfer_receipt_race.php --rivals=4 --rounds=2",
+  "transfer_priority_race.php --rounds=3", "purchase_order_double_approval_race.php --sessions=4 --rounds=2",
+  "stock_receipt_vs_po_edit_race.php --sessions=4 --rounds=2", "replenishment_proposal_accept_race.php --sessions=4 --rounds=2",
+  "supplier_consultation_double_conversion_race.php --sessions=4 --rounds=2", "purchase_order_revision_vs_receipt_race.php --sessions=4 --rounds=2",
+  "goods_receipt_double_posting_race.php --rounds=2", "goods_receipt_reversal_vs_consumption_race.php --rounds=2",
+  "inventory_cost_state_concurrent_receipts_race.php --rounds=3", "invoice_approval_vs_receipt_race.php --rounds=5",
+  "supplier_return_vs_reservation_race.php --rounds=4", "supplier_credit_allocation_vs_payment_race.php --rounds=4",
+  "supplier_advance_double_allocation_race.php --rounds=4", "inventory_count_double_post_race.php --rounds=3",
+  "inventory_count_post_vs_sale_race.php --rounds=4", "inventory_count_two_counters_race.php --rounds=5",
+  "inventory_period_close_vs_backdated_write_race.php --rounds=4", "inventory_count_post_vs_period_close_race.php --rounds=4",
+  "inventory_integrity_race.php --sessions=4 --rounds=2", "reserved_balance_reconciliation_race.php --rounds=3"
+)
+foreach ($race in $races) {
+  $parts = $race -split " "
+  & $php "tests/Concurrency/$($parts[0])" $parts[1..($parts.Length - 1)] --database=commerce_erp_race_test
+  if ($LASTEXITCODE -ne 0) { Write-Host "FAILED: $race"; break }
+}
+& "$mysqlBin\mysql.exe" -u root -p -e "SHOW ENGINE INNODB STATUS\G" | Select-String "LATEST DETECTED DEADLOCK"
+```
+Expected: every script exits 0 (the loop stops and names the first failure); no new "LATEST DETECTED DEADLOCK" section
+after the run compared with before (or the same timestamp). The tinker line must print `commerce_erp_race_test` before
+`migrate` runs; if it prints `commerce_erp`, stop.
+
+### Batch 10 — financial and inventory reconciliation (local development database, read only)
+Run the SQL of `PUR-INV-RECONCILIATION-PROCEDURES.md` R-A → R-F against `commerce_erp`
+(`& "$mysqlBin\mysql.exe" -u root -p commerce_erp`), then after the UAT session again. Expected: 0 mismatch rows; legacy
+rows listed by R-A.2 classified (QA data), not corrected by hand. Also run the A-04 read-only diagnostic (R-A.4: balances
+with `reserved > on_hand`): 0 rows is the precondition for the deferred reservation constraint.
+
+### Batch 11 — dependency security audits
+```powershell
+composer audit --no-dev
+composer audit
+npm audit --omit=dev
+npm audit
+```
+Expected: no advisory of severity high or critical on production dependencies; report any other finding (no automatic fix:
+`npm audit fix` / version bumps only after review).
+
+### Batch 12 — browser UAT
+`PUR-INV-FINAL-HANDOVER.md` §C on `composer run dev` (http://localhost:8000) with the `commerce_erp` users.
 
 ## PUR-02 (filled as tasks land)
 | Task | Command | Expected |

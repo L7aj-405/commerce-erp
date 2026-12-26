@@ -78,9 +78,11 @@ races; INV-02 pages, exports, dossier part; INV-02 tests and race. Every report 
 See §F.
 
 ## B. Automated test checklist
-`PUR-INV-TEST-REGISTER.md`, section "Consolidated sequential run": batches 0–12 (migrations → formatting → architecture
-and tenancy → Block A → inventory → finance → Test Mode / settings / documents → whole SQLite suite → frontend → MySQL →
-races → reconciliation → browser), each with command and expected result, then the per-phase tables.
+`PUR-INV-TEST-REGISTER.md`, section "Final validation run": PowerShell batches 0–12 — environment and database safety,
+backup and migration of `commerce_erp`, changed-file Pint and architecture guards, Block C targeted tests, backend
+regression, complete SQLite suite, navigation manifest + frontend tests + TypeScript + build, MySQL critical and complete
+suites (`commerce_erp_dev_test`), concurrency (`commerce_erp_race_test`), reconciliation (read only), composer / npm audits,
+browser UAT — each with expected result. Coverage per area: §H.
 
 ## C. Manual browser UAT (owner) — `composer run dev`, http://localhost:8000, existing users of `commerce_erp`
 Blocks A and B scenarios: `PUR-INV-BLOCK-A-CHECKPOINT.md` and `PUR-INV-BLOCK-B-HANDOVER.md` §C (B-01..B-16). End-to-end
@@ -123,13 +125,38 @@ R-D and R-E.
 - Repository `C:\Users\toshiba\Project dev\Work Laravel\claude\commerce-erp`, branch `feat/procurement-inventory-lifecycle`,
   no upstream, nothing pushed; no extra worktree.
 - Block C commits after `9d9f469`: `8937966`, `28e690b`, `9f68bc3`, `c3b7089`, `ec8658d`, `d681ca8`, `6db1d0d`, `264e085`,
-  `1aee32b`, `7c4ac49`, then this document's commit (final SHA: `git log -1`).
+  `1aee32b`, `7c4ac49`, `3f77dcc`; coverage closure `834007e`, `a310750`, `3f17be1`, then the register / handover commit
+  (final SHA: `git log -1`).
 - Untracked on purpose (not part of this work): `docs/phase-1-foundation/*`, `docs/product-audit/`, `docs/sprint-1/`,
   `docs/finance/fc-03.2/staging-uat/`, `phpunit.mysql.local.xml`.
 - Needed before UAT: database backup, `php artisan migrate` (19 migrations), `npm run build` (or `composer run dev`),
   navigation manifest regeneration.
 - Start: `composer run dev` → http://localhost:8000.
 - Checks run by agents: `php -l` and Pint on edited PHP files only. No test, race, TypeScript, build or browser check.
+
+## G. Approved design decisions (final)
+- Product-cost permission governs every cost and valuation figure (counts, history, exports, dossier).
+- Count PDFs stop at 2 000 lines: sheet and variance PDFs are refused with an explicit message pointing to Excel; the
+  archived final report keeps totals of all lines and prints the number of omitted lines; Excel is always complete.
+- Unknown valuation: empty numeric cell plus a status column (Non suivi / Non valorisé); a genuine zero cost stays 0.
+- Navigation structure unchanged (counts under État du stock, history under Valorisation).
+- Deferred: the exact D-C8 workbook layout; the reservation DB constraint until R-A.4 is clean.
+
+## H. Automated coverage matrix
+| Area | Tests (files) | Count |
+|---|---|---|
+| Block C closure: credit-note gating, PDF, e-mail | `Finance/SupplierDocumentsBlockCTest` | 8 |
+| INV-01 lifecycle, approvals D-C7, freeze, lock order | `Inventory/InventoryCount{Lifecycle,Approval,Freeze}Inv01Test`, `Unit/Architecture/InventoryCountLockOrderInv01Test` | 45 |
+| INV-01 PDF limit | `Inventory/InventoryCountPdfLimitInv01Test` | 4 |
+| INV-02 history, reconciliation, closure (core) | `Inventory/InventoryHistoryInv02Test`, `InventoryPeriod{Reconciliation,Closure,CustomerReturn}Inv02Test` | 25 |
+| INV-02 extended coverage (as of, costs, unknown vs zero, quarantine, warehouse vs organisation, N/N−1, returns / reversals / adjustments, closed period, reopen) | `Inventory/InventoryHistoryCoverageInv02Test` | 13 |
+| INV-02 pages: permissions, value gating, tenancy, Test Mode, validation | `Inventory/InventoryHistoryHttpInv02Test` | 12 |
+| Five inventory exports (filters, totals, XLSX types, PDF, status columns, limits, sources) | `Inventory/InventoryHistoryExportsInv02Test` | 20 |
+| Accountant dossier `inventory_closing` | `Finance/InventoryClosingDossierInv02Test` | 6 |
+| Cross-phase lifecycle consultation → annual reconciliation | `Qualification/PurInvLifecycleEndToEndTest` | 2 |
+| Cross-phase negatives, idempotency, tenancy, cost visibility | `Qualification/PurInvLifecycleNegativeTest` | 9 |
+| MySQL races Block C | `inventory_count_{double_post,post_vs_sale,two_counters,post_vs_period_close}_race`, `inventory_period_close_vs_backdated_write_race` | 5 scripts |
+| Blocks A and B | per-phase tables of `PUR-INV-TEST-REGISTER.md` | — |
 
 ## E. Migration inventory and recovery strategy
 | Migration | Phase | Kind | Rollback |
@@ -179,10 +206,19 @@ Recovery strategy:
   historical in-transit and reserved quantities are not reconstructed; values are organisation figures (no per-warehouse
   value); the first closing of an organisation created after the migration relies on the MySQL gap lock (as the finance
   period guard); every movement now reads the period row with a shared lock (one indexed read).
-- Optional `reserved ≤ on_hand` DB constraint (A-04 / D-C3) not added: needs the owner's production data scan first.
-- D-C8: the owner's comparison workbook is still to be matched with a saved Export Studio configuration.
+- `reserved ≤ on_hand` DB constraint (A-04 / D-C3) deferred until the read-only diagnostic R-A.4 returns no row.
+- D-C8: only the exact workbook layout is deferred; it maps to a saved Export Studio configuration of the comparison report.
+- Exports at warehouse level keep the value and status columns with empty cells (not removed), so column layouts stay
+  stable between levels.
+- Count-variance exports hide values on `product_cost.view` alone (same rule as the count screens); the four history
+  reports need `inventory.valuation.view` and `product_cost.view`.
+- Not automated: XLSX over-limit for the as-of, reconciliation, comparison and count-variance reports (needs 20 001
+  distinct articles; the limit code is shared and tested through the snapshot report); real Dompdf rendering of a
+  2 000-line document (a recording fake is used); Test Mode refusal of the dossier part; brand / category filters in
+  exports; backdated transfers, adjustments, returns and reversals (they are always dated today, so they cannot reach a
+  closed period); a count posting into a closed period (unreachable: open counts block the closing).
 - Block A/B limitations listed in their handovers remain (except the credit-note gating, PDF and sending, now done).
-- INV-02 pages, the five inventory exports and the dossier part have no dedicated automated tests yet (the keys are
-  excluded from the generic Export Studio provider); covered by UAT C-16..C-22 — writing them is the first follow-up.
 - Unknown values in exports: empty cell plus a status column (Non suivi / Non valorisé), keeping XLSX cells numeric.
 - Lots, serial numbers and expiry: out of scope (D-C9).
+
+IMPLEMENTATION AND TEST COVERAGE COMPLETE — AWAITING OWNER VALIDATION

@@ -17,6 +17,12 @@ never a reason to edit historical records. SQL is MySQL; replace `:org` with the
    Expected: empty. Rows here are legacy balances without full movement history; INV-02 history is only exact for the
    others (INV-H1). List them in the UAT report.
 3. Quarantine: Σ `inventory_condition_movements.quantity` (condition `quarantine`) per (warehouse, variant) ≥ 0.
+4. A-04 read-only diagnostic (precondition of the deferred `reserved ≤ on_hand` constraint), all organisations:
+   ```sql
+   SELECT organization_id, warehouse_id, product_variant_id, on_hand, reserved
+   FROM inventory_balances WHERE reserved > on_hand OR reserved < 0;
+   ```
+   Expected: empty. Only then may the constraint be proposed; any row is investigated, never corrected by hand.
 
 ## R-B Valuation (PUR-06)
 1. State = Σ entries (V-2):
