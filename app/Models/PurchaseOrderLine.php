@@ -78,6 +78,12 @@ class PurchaseOrderLine extends Model
         return $this->belongsTo(SupplierQuotationLine::class);
     }
 
+    /** Live-only: substitute articles requested for this line. */
+    public function substitutions(): HasMany
+    {
+        return $this->hasMany(PurchaseSubstitution::class)->orderBy('id');
+    }
+
     public function isForSalesOrder(): bool
     {
         return ($this->demand_type ?? PurchaseOrderLineDemandType::SalesOrder) === PurchaseOrderLineDemandType::SalesOrder;

@@ -18,6 +18,7 @@ class InventoryMovementsReport extends BaseReport
         'opening' => 'Stock initial', 'adjustment_in' => 'Ajustement (entrée)', 'adjustment_out' => 'Ajustement (sortie)',
         'transfer_in' => 'Transfert reçu', 'transfer_out' => 'Transfert expédié', 'reservation_consumed' => 'Sortie sur vente',
         'customer_return' => 'Retour client', 'supplier_receipt' => 'Réception fournisseur',
+        'supplier_receipt_reversal' => 'Annulation de réception fournisseur',
     ];
 
     public function __construct(private readonly InventoryMovementQuery $query) {}

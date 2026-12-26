@@ -14,4 +14,7 @@ enum InventoryMovementType: string
 
     /** Goods received against a supplier special-order (earmarked, never free stock). */
     case SupplierReceipt = 'supplier_receipt';
+
+    /** PUR-05: compensating outbound movement of a reversed supplier receipt. */
+    case SupplierReceiptReversal = 'supplier_receipt_reversal';
 }

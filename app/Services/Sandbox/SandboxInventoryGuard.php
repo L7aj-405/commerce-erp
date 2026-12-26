@@ -36,6 +36,8 @@ final class SandboxInventoryGuard
         // PUR-04 - consultations, quotations, order revisions, sending log and attachments (Production only).
         'supplier_consultations', 'supplier_consultation_lines', 'supplier_consultation_suppliers', 'supplier_consultation_sequences',
         'supplier_quotations', 'supplier_quotation_lines', 'purchase_order_revisions', 'supplier_communications', 'procurement_attachments',
+        // PUR-05 - goods-receipt headers, lines and substitutions (Production only).
+        'goods_receipts', 'goods_receipt_lines', 'goods_receipt_sequences', 'purchase_substitutions',
     ];
 
     /**

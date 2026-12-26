@@ -68,6 +68,12 @@ class PurchaseOrder extends Model
         return $this->hasMany(PurchaseOrderRevision::class)->orderBy('revision_number');
     }
 
+    /** Live-only: the goods receipts (BR) recorded against this order. */
+    public function goodsReceipts(): HasMany
+    {
+        return $this->hasMany(GoodsReceipt::class)->orderBy('id');
+    }
+
     public function createdBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by_user_id');

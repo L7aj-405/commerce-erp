@@ -32,6 +32,7 @@ class InventoryMovement extends Model
             'quantity_before' => 'decimal:4',
             'quantity_after' => 'decimal:4',
             'metadata' => 'array',
+            'occurred_at' => 'date',
         ];
     }
 

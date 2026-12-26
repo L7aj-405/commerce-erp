@@ -38,7 +38,7 @@ class OrganizationDataResetDependencyGraph
         'procurement_attachments', 'supplier_communications', 'purchase_order_revisions',
         'supplier_quotation_lines', 'supplier_quotations', 'supplier_consultation_suppliers', 'supplier_consultation_lines', 'supplier_consultations',
         'purchase_request_lines', 'purchase_requests', 'inventory_replenishment_rules',
-        'out_of_stock_articles', 'procurement_receipts', 'purchase_order_lines', 'purchase_orders', 'sales_order_procurements', 'transfer_requests', 'stock_transfers',
+        'out_of_stock_articles', 'procurement_receipts', 'goods_receipt_lines', 'purchase_substitutions', 'goods_receipts', 'purchase_order_lines', 'purchase_orders', 'sales_order_procurements', 'transfer_requests', 'stock_transfers',
         'fulfillment_customer_notifications', 'fulfillment_attachments', 'fulfillment_items', 'fulfillments',
         'sales_order_lines', 'sales_order_revisions', 'sales_order_addenda', 'sales_orders',
         'product_imports', 'product_cost_imports',

@@ -57,7 +57,7 @@ class OrganizationDataResetBundleRegistry
                 'procurement_attachments', 'supplier_communications', 'purchase_order_revisions',
                 'supplier_quotation_lines', 'supplier_quotations', 'supplier_consultation_suppliers', 'supplier_consultation_lines', 'supplier_consultations',
                 'purchase_request_lines', 'purchase_requests', 'inventory_replenishment_rules',
-                'procurement_receipts', 'purchase_order_lines', 'purchase_orders',
+                'procurement_receipts', 'goods_receipt_lines', 'purchase_substitutions', 'goods_receipts', 'purchase_order_lines', 'purchase_orders',
                 'sales_order_procurements',
                 'fulfillment_customer_notifications', 'fulfillment_attachments', 'fulfillment_items', 'fulfillments',
                 'sales_order_revisions', 'sales_order_addenda',
@@ -133,13 +133,15 @@ class OrganizationDataResetBundleRegistry
                     'procurement_attachments', 'supplier_communications', 'purchase_order_revisions',
                     'supplier_quotation_lines', 'supplier_quotations', 'supplier_consultation_suppliers', 'supplier_consultation_lines', 'supplier_consultations',
                     'purchase_request_lines', 'purchase_requests', 'inventory_replenishment_rules',
-                    'procurement_receipts', 'purchase_order_lines', 'purchase_orders',
+                    'procurement_receipts', 'goods_receipt_lines', 'purchase_substitutions', 'goods_receipts', 'purchase_order_lines', 'purchase_orders',
                     'sales_order_procurements',
                 ], [
                     ['purchase_order_lines.unlink_supplier_quotation_line', 'purchase_order_lines', 'supplier_quotation_line_id'],
                     ['supplier_quotations.unlink_supersedes', 'supplier_quotations', 'supersedes_quotation_id'],
                 ]),
                 [
+                    // PUR-05: condition stock is kept by this scope (like the stock ledger); it only loses its goods-receipt line.
+                    new OrganizationDataResetOperation('inventory_condition_movements.unlink_goods_receipt_line', $scope, 'inventory_condition_movements', OrganizationDataResetOperation::SET_NULL, 'goods_receipt_line_id'),
                     new OrganizationDataResetOperation('contacts.unlink_supplier', $scope, 'organization_contacts', OrganizationDataResetOperation::SET_NULL, 'supplier_id'),
                     new OrganizationDataResetOperation('suppliers.delete', $scope, 'suppliers'),
                 ],

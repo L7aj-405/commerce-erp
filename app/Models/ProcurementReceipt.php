@@ -27,6 +27,8 @@ class ProcurementReceipt extends Model
         ];
     }
 
+    /** Live-only; null on legacy receipts, which have no goods-receipt header. */
+    public function goodsReceiptLine(): BelongsTo { return $this->belongsTo(GoodsReceiptLine::class); }
     public function procurement(): BelongsTo { return $this->belongsTo(SalesOrderProcurement::class, 'sales_order_procurement_id'); }
     public function purchaseOrderLine(): BelongsTo { return $this->belongsTo(PurchaseOrderLine::class); }
     public function warehouse(): BelongsTo { return $this->belongsTo(Warehouse::class); }
