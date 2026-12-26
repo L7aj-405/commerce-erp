@@ -430,6 +430,12 @@ jobs:
       - name: Race - invoice price matching vs goods receipts on one purchase-order line (PUR-06)
         run: php tests/Concurrency/invoice_approval_vs_receipt_race.php --rounds=2 --database=commerce_erp_race_test
 
+      - name: Race - supplier return vs reservation on the last units (PUR-07)
+        run: php tests/Concurrency/supplier_return_vs_reservation_race.php --rounds=2 --database=commerce_erp_race_test
+
+      - name: Race - supplier credit allocation vs cash payment on one obligation (PUR-07)
+        run: php tests/Concurrency/supplier_credit_allocation_vs_payment_race.php --rounds=2 --database=commerce_erp_race_test
+
       - name: Race - orphan reservation release and duplicate customer return / reception
         run: php tests/Concurrency/inventory_integrity_race.php --sessions=4 --rounds=2 --database=commerce_erp_race_test
 
