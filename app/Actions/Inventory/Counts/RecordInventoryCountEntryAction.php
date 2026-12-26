@@ -60,6 +60,9 @@ class RecordInventoryCountEntryAction
             $entry->round = $line->round;
             $entry->quantity = $quantity;
             $entry->on_hand_at_entry = InventoryQuantity::normalize($balance->on_hand);
+            // Plain read on purpose: a locking read of transfer requests here (after the balance lock) could deadlock with
+            // shipping, which locks the request first. Residual window: a shipment committed while this entry waited for
+            // the balance may be missed; it is visible on the line and a recount resolves it (frozen mode blocks shipping).
             $entry->in_transit_at_entry = $this->quantities->inTransitOut((int) $organization->getKey(), (int) $session->warehouse_id, [(int) $line->product_variant_id])[(int) $line->product_variant_id] ?? InventoryQuantity::ZERO;
             $entry->note = $note;
             $entry->counted_by_user_id = $actor->getKey();
@@ -194,7 +197,9 @@ class RecordInventoryCountEntryAction
     /** Counted = Σ non-voided entries of the round; expected = capture of the last of them (C1-4). */
     private function refresh(InventoryCountLine $line): void
     {
-        $entries = InventoryCountEntry::query()->withoutGlobalScopes()->where('inventory_count_line_id', $line->getKey())->where('round', $line->round)->orderBy('id')->get();
+        // Locking (current) read: the transaction's snapshot may predate the line lock wait (REPEATABLE READ), and a plain
+        // read would then miss another counter's committed entry (lost update).
+        $entries = InventoryCountEntry::query()->withoutGlobalScopes()->where('inventory_count_line_id', $line->getKey())->where('round', $line->round)->orderBy('id')->lockForUpdate()->get();
         $voided = $entries->whereNotNull('voids_entry_id')->pluck('voids_entry_id')->map(fn ($id) => (int) $id)->all();
         $live = $entries->whereNull('voids_entry_id')->reject(fn (InventoryCountEntry $entry) => in_array((int) $entry->getKey(), $voided, true))->values();
         if ($live->isEmpty()) {

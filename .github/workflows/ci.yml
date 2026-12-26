@@ -439,6 +439,15 @@ jobs:
       - name: Race - one supplier advance allocated to two obligations / vs cash (PUR-08)
         run: php tests/Concurrency/supplier_advance_double_allocation_race.php --rounds=2 --database=commerce_erp_race_test
 
+      - name: Race - double posting of one inventory count (INV-01)
+        run: php tests/Concurrency/inventory_count_double_post_race.php --rounds=3 --database=commerce_erp_race_test
+
+      - name: Race - inventory count posting vs stock-out (INV-01)
+        run: php tests/Concurrency/inventory_count_post_vs_sale_race.php --rounds=4 --database=commerce_erp_race_test
+
+      - name: Race - two counters on one inventory count line (INV-01)
+        run: php tests/Concurrency/inventory_count_two_counters_race.php --rounds=5 --database=commerce_erp_race_test
+
       - name: Race - orphan reservation release and duplicate customer return / reception
         run: php tests/Concurrency/inventory_integrity_race.php --sessions=4 --rounds=2 --database=commerce_erp_race_test
 

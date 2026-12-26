@@ -42,13 +42,18 @@ class SubmitInventoryCountAction
             $this->assertStatus($session, [InventoryCountStatus::Counting], 'Seul un inventaire en cours de comptage peut être soumis.');
             $this->assertVersion($session, $rowVersion);
             $lines = InventoryCountLine::query()->withoutGlobalScopes()->where('inventory_count_session_id', $session->getKey())->orderBy('id')->lockForUpdate()->get();
-            $uncounted = $lines->filter(fn (InventoryCountLine $line) => $line->status !== InventoryCountLineStatus::Counted || $line->counted_quantity === null);
+            // Lines approved before a partial recount keep their variance and approvals; every other line must be counted.
+            $uncounted = $lines->filter(fn (InventoryCountLine $line) => $line->status !== InventoryCountLineStatus::Approved
+                && ($line->status !== InventoryCountLineStatus::Counted || $line->counted_quantity === null));
             if ($uncounted->isNotEmpty()) {
                 throw ValidationException::withMessages(['lines' => sprintf('%d ligne(s) ne sont pas comptées. Comptez-les (0 si l’article est absent) avant de soumettre.', $uncounted->count())]);
             }
             $averages = $this->quantities->averages((int) $organization->getKey(), $lines->pluck('product_variant_id')->map(fn ($id) => (int) $id)->all());
             $toApprove = 0;
             foreach ($lines as $line) {
+                if ($line->status === InventoryCountLineStatus::Approved) {
+                    continue;
+                }
                 $variance = InventoryQuantity::subtract($line->counted_quantity, $line->expected_quantity);
                 $unit = $averages[(int) $line->product_variant_id] ?? null;
                 $value = $unit === null ? null : ValuationMath::mul($variance, $unit);
