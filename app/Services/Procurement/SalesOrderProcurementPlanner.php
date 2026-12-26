@@ -88,7 +88,7 @@ final class SalesOrderProcurementPlanner
         $lines = [];
         foreach ($context['lines'] as $line) {
             $plan = $this->linePlan($order, $line, $context);
-            unset($plan['evidence']);
+            unset($plan['evidence'], $plan['derivation']);
             $lines[] = $plan;
         }
 
@@ -152,13 +152,13 @@ final class SalesOrderProcurementPlanner
         $result = [];
         foreach ($context['lines'] as $line) {
             $plan = $this->linePlan($order, $line, $context);
-            if ($plan['derivable']) {
+            foreach ($plan['derivable'] ? $plan['derivation'] : [] as $portion) {
                 $result[] = [
                     'line' => $line,
-                    'quantity' => $plan['uncovered_quantity'],
+                    'quantity' => $portion['quantity'],
                     'quotation' => $context['quotation'],
                     'quotation_line' => $context['candidates'][$line->getKey()]['quotation_line'],
-                    'request' => $plan['evidence'],
+                    'request' => $portion['request'],
                 ];
             }
         }
@@ -276,7 +276,7 @@ final class SalesOrderProcurementPlanner
         ];
         $isCatalog = $line->line_type === SalesOrderLineType::Catalog && $line->productVariant !== null;
         if (! $isCatalog || $order->status === SalesOrderStatus::Cancelled) {
-            return [...$base, 'state' => self::NOT_APPLICABLE, ...$this->emptyFigures(), 'derivable' => false, 'awaiting_receipt' => false, 'evidence' => null];
+            return [...$base, 'state' => self::NOT_APPLICABLE, ...$this->emptyFigures(), 'derivable' => false, 'awaiting_receipt' => false, 'evidence' => null, 'derivation' => [], 'derivation_suppliers' => []];
         }
 
         // Internal stock covering the line: reserved allocations once confirmed,
@@ -367,9 +367,33 @@ final class SalesOrderProcurementPlanner
         // for yet (cancelled / unavailable ones included) may be derived from
         // the quotation; a supplier that later refused is never revived.
         $candidate = null;
+        $derivation = [];
         if (Decimal::compare($uncovered, '0') > 0 && $rows->isEmpty()) {
-            $candidate = collect($context['candidates'][$line->getKey()]['suppliers'] ?? [])
-                ->first(fn (array $supplier) => Decimal::compare($supplier['confirmed'], $uncovered) >= 0);
+            $suppliers = collect($context['candidates'][$line->getKey()]['suppliers'] ?? []);
+            $candidate = $suppliers->first(fn (array $supplier) => Decimal::compare($supplier['confirmed'], $uncovered) >= 0);
+            if ($candidate !== null) {
+                $derivation = [['request' => $candidate['request'], 'quantity' => $uncovered]];
+            } else {
+                // PUR-03 A-11 / D-B2: no single supplier confirmed the whole quantity, but several together do (6 + 4):
+                // one requirement per supplier, in the candidates' order, never more than the uncovered quantity.
+                $left = $uncovered;
+                foreach ($suppliers as $supplier) {
+                    if (Decimal::compare($left, '0') <= 0) {
+                        break;
+                    }
+                    if (Decimal::compare($supplier['confirmed'], '0') <= 0) {
+                        continue;
+                    }
+                    $portion = Decimal::compare($supplier['confirmed'], $left) < 0 ? Decimal::normalize($supplier['confirmed']) : $left;
+                    $derivation[] = ['request' => $supplier['request'], 'quantity' => $portion];
+                    $left = Decimal::subtract($left, $portion);
+                }
+                if (Decimal::compare($left, '0') > 0) {
+                    $derivation = []; // still short: the line stays unresolved, nothing is derived
+                } else {
+                    $candidate = $suppliers->first(fn (array $supplier) => $supplier['request'] === $derivation[0]['request']);
+                }
+            }
         }
 
         // The requirement still to be ordered speaks for the line (a complementary one may name another supplier).
@@ -445,6 +469,9 @@ final class SalesOrderProcurementPlanner
             // Quotation-derived quantity the order still waits for physically (only receipt makes it confirmable).
             'awaiting_receipt' => $awaitingReceipt,
             'evidence' => $candidate['request'] ?? null,
+            // One entry per requirement to derive: a single supplier, or a multi-supplier split (A-11).
+            'derivation' => $derivation,
+            'derivation_suppliers' => array_map(fn (array $row) => ['id' => (int) $row['request']->supplier_id, 'name' => $row['request']->supplier?->name, 'quantity' => $row['quantity']], $derivation),
         ];
     }
 
@@ -500,7 +527,7 @@ final class SalesOrderProcurementPlanner
             }
             // One line may be split across suppliers (D-B2): group what is still open, requirement by requirement.
             $open = $line['derivable']
-                ? [['id' => null, 'supplier' => $line['supplier']]]
+                ? array_map(fn (array $supplier) => ['id' => null, 'supplier' => ['id' => $supplier['id'], 'name' => $supplier['name']]], $line['derivation_suppliers'])
                 : $line['open_requirements'];
             $counted = [];
             foreach ($open as $requirement) {
