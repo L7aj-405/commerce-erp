@@ -2,6 +2,7 @@
 
 namespace App\Actions\Procurement\Concerns;
 
+use App\Actions\Procurement\IssuePurchaseOrderRevisionAction;
 use App\Enums\PurchaseOrderStatus;
 use App\Enums\SalesOrderStatus;
 use App\Enums\SupplierProcurementStatus;
@@ -64,6 +65,8 @@ trait TransitionsPurchaseOrders
         $this->audit->record('purchase_order.ordered', $actor, $purchaseOrder->organization, $purchaseOrder->store, $purchaseOrder,
             newValues: ['purchase_order_number' => $purchaseOrder->purchase_order_number, 'status' => PurchaseOrderStatus::Ordered->value,
                 'ordered_at' => $purchaseOrder->ordered_at->toIso8601String(), 'total_ttc' => $purchaseOrder->total_ttc === null ? null : (string) $purchaseOrder->total_ttc]);
+        // PUR-04 (Q-04-2): placing an order issues revision 1 (snapshot only; the order and its lines are already locked).
+        app(IssuePurchaseOrderRevisionAction::class)->execute($actor, $purchaseOrder, 'Commande passée au fournisseur', automatic: true);
 
         if ($requirements->isEmpty()) {
             return;

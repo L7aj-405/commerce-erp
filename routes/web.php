@@ -89,6 +89,9 @@ use App\Http\Controllers\PosController;
 use App\Http\Controllers\Procurement\OutOfStockArticleController;
 use App\Http\Controllers\Procurement\ProcurementController;
 use App\Http\Controllers\Procurement\PurchaseOrderController;
+use App\Http\Controllers\Procurement\ProcurementAttachmentController;
+use App\Http\Controllers\Procurement\PurchaseOrderDocumentController;
+use App\Http\Controllers\Procurement\SupplierConsultationController;
 use App\Http\Controllers\Procurement\ReplenishmentController;
 use App\Http\Controllers\Procurement\QuotationSupplierRequestController;
 use App\Http\Controllers\Procurement\SupplierCatalogController;
@@ -858,6 +861,29 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::post('/purchase-orders/{purchaseOrder}/lines/{line}/receive', [PurchaseOrderController::class, 'receive'])->whereNumber(['purchaseOrder', 'line'])->name('purchase-orders.lines.receive');
         Route::patch('/purchase-orders/{purchaseOrder}/lines/{line}/price', [PurchaseOrderController::class, 'updateLinePrice'])->whereNumber(['purchaseOrder', 'line'])->name('purchase-orders.lines.price');
         Route::post('/purchase-orders/{purchaseOrder}/lines/{line}/close', [PurchaseOrderController::class, 'closeLineRemainder'])->whereNumber(['purchaseOrder', 'line'])->name('purchase-orders.lines.close');
+        // PUR-04 T04: purchase-order documents, issued revisions and the request for quotation (live-only).
+        Route::get('/purchase-orders/{purchaseOrder}/pdf', [PurchaseOrderDocumentController::class, 'pdf'])->whereNumber('purchaseOrder')->middleware('throttle:30,1')->name('purchase-orders.pdf');
+        Route::get('/purchase-orders/{purchaseOrder}/revisions/{revision}/pdf', [PurchaseOrderDocumentController::class, 'revisionPdf'])->whereNumber(['purchaseOrder', 'revision'])->middleware('throttle:30,1')->name('purchase-orders.revisions.pdf');
+        Route::post('/purchase-orders/{purchaseOrder}/revisions', [PurchaseOrderDocumentController::class, 'issueRevision'])->whereNumber('purchaseOrder')->middleware('throttle:30,1')->name('purchase-orders.revisions.store');
+        Route::get('/consultations/{consultation}/pdf', [PurchaseOrderDocumentController::class, 'consultationPdf'])->whereNumber('consultation')->middleware('throttle:30,1')->name('consultations.pdf');
+        // PUR-04 T02/T03: supplier consultations (RFQ), answers, award and conversion (live-only).
+        Route::get('/consultations', [SupplierConsultationController::class, 'index'])->name('consultations.index');
+        Route::get('/consultations/create', [SupplierConsultationController::class, 'create'])->name('consultations.create');
+        Route::post('/consultations', [SupplierConsultationController::class, 'store'])->middleware('throttle:30,1')->name('consultations.store');
+        Route::get('/consultations/{consultation}', [SupplierConsultationController::class, 'show'])->whereNumber('consultation')->name('consultations.show');
+        Route::get('/consultations/{consultation}/edit', [SupplierConsultationController::class, 'edit'])->whereNumber('consultation')->name('consultations.edit');
+        Route::put('/consultations/{consultation}', [SupplierConsultationController::class, 'update'])->whereNumber('consultation')->middleware('throttle:30,1')->name('consultations.update');
+        Route::post('/consultations/{consultation}/send', [SupplierConsultationController::class, 'send'])->whereNumber('consultation')->middleware('throttle:30,1')->name('consultations.send');
+        Route::post('/consultations/{consultation}/close', [SupplierConsultationController::class, 'close'])->whereNumber('consultation')->middleware('throttle:30,1')->name('consultations.close');
+        Route::post('/consultations/{consultation}/cancel', [SupplierConsultationController::class, 'cancel'])->whereNumber('consultation')->middleware('throttle:30,1')->name('consultations.cancel');
+        Route::post('/consultations/{consultation}/quotations', [SupplierConsultationController::class, 'recordQuotation'])->whereNumber('consultation')->middleware('throttle:30,1')->name('consultations.quotations.store');
+        Route::post('/supplier-quotations/{quotation}/reject', [SupplierConsultationController::class, 'rejectQuotation'])->whereNumber('quotation')->middleware('throttle:30,1')->name('supplier-quotations.reject');
+        Route::post('/consultations/{consultation}/award', [SupplierConsultationController::class, 'award'])->whereNumber('consultation')->middleware('throttle:30,1')->name('consultations.award');
+        Route::post('/consultations/{consultation}/convert', [SupplierConsultationController::class, 'convert'])->whereNumber('consultation')->middleware('throttle:30,1')->name('consultations.convert');
+        // PUR-04 T06: purchasing attachments (purchase_order | supplier_consultation | supplier_quotation | purchase_request).
+        Route::post('/attachments/{type}/{id}', [ProcurementAttachmentController::class, 'store'])->whereIn('type', ['purchase_order', 'supplier_consultation', 'supplier_quotation', 'purchase_request'])->whereNumber('id')->middleware('throttle:20,1')->name('attachments.store');
+        Route::get('/attachments/{attachment}', [ProcurementAttachmentController::class, 'show'])->whereNumber('attachment')->name('attachments.show');
+        Route::delete('/attachments/{attachment}', [ProcurementAttachmentController::class, 'destroy'])->whereNumber('attachment')->middleware('throttle:20,1')->name('attachments.destroy');
         Route::get('/suppliers', [SupplierController::class, 'index'])->name('suppliers.index');
         Route::post('/suppliers', [SupplierController::class, 'store'])->name('suppliers.store');
         Route::patch('/suppliers/{supplier}', [SupplierController::class, 'update'])->name('suppliers.update');

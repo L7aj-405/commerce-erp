@@ -8,6 +8,10 @@ use App\Enums\InvoiceStatus;
 use App\Enums\QuotationStatus;
 use App\Models\DeliveryNote;
 use App\Models\Invoice;
+use App\Models\PurchaseOrder;
+use App\Models\PurchaseOrderRevision;
+use App\Models\Supplier;
+use App\Models\SupplierConsultation;
 use App\Models\Quotation;
 use App\Models\TransferRequest;
 use App\Models\CreditNote;
@@ -22,6 +26,8 @@ class DocumentPdfService
         private readonly QuotationDocumentRenderer $quotations,
         private readonly TransferRequestDocumentRenderer $transferRequests,
         private readonly CreditNoteDocumentRenderer $creditNotes,
+        private readonly PurchaseOrderDocumentRenderer $purchaseOrders,
+        private readonly SupplierConsultationDocumentRenderer $consultations,
     ) {}
 
     /** @return array{bytes:string, filename:string, mime:string} */
@@ -31,6 +37,27 @@ class DocumentPdfService
             throw ValidationException::withMessages(['credit_note' => 'Only an issued Credit Note has an official PDF.']);
         }
         return ['bytes' => $this->pdf->generate($this->creditNotes->html($note), $this->snapshotPaginationOptions($note->seller_snapshot ?? [], true)), 'filename' => $this->filename('Avoir', $note->credit_note_number), 'mime' => 'application/pdf'];
+    }
+
+    /**
+     * PUR-04: an issued revision (frozen supplier data) or, without one, the order's current state.
+     *
+     * @return array{bytes:string, filename:string, mime:string}
+     */
+    public function purchaseOrder(PurchaseOrder $purchaseOrder, ?PurchaseOrderRevision $revision = null): array
+    {
+        $html = $this->purchaseOrders->html($purchaseOrder, $revision);
+        $number = $purchaseOrder->purchase_order_number.($revision ? '-R'.$revision->revision_number : '');
+
+        return ['bytes' => $this->pdf->generate($html, $this->paginationOptions($purchaseOrder->organization, true)), 'filename' => $this->filename('Bon-de-commande', $number), 'mime' => 'application/pdf'];
+    }
+
+    /** @return array{bytes:string, filename:string, mime:string} */
+    public function supplierConsultation(SupplierConsultation $consultation, ?Supplier $supplier = null): array
+    {
+        $html = $this->consultations->html($consultation, $supplier);
+
+        return ['bytes' => $this->pdf->generate($html, $this->paginationOptions($consultation->organization, true)), 'filename' => $this->filename('Demande-de-prix', $consultation->consultation_number), 'mime' => 'application/pdf'];
     }
 
     /**

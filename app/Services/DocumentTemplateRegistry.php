@@ -21,6 +21,26 @@ class DocumentTemplateRegistry
         return (string) config('documents.quotation_template_version', 'v1');
     }
 
+    public function currentPurchaseOrderVersion(): string
+    {
+        return (string) config('documents.purchase_order_template_version', 'v1');
+    }
+
+    public function currentSupplierConsultationVersion(): string
+    {
+        return (string) config('documents.supplier_consultation_template_version', 'v1');
+    }
+
+    public function purchaseOrderView(string $version): string
+    {
+        return $this->view('purchase-order', $version);
+    }
+
+    public function supplierConsultationView(string $version): string
+    {
+        return $this->view('supplier-consultation', $version);
+    }
+
     public function invoiceView(string $version): string
     {
         return $this->view('invoice', $version);

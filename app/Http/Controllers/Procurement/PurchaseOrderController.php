@@ -22,6 +22,7 @@ use App\Models\ProcurementReceipt;
 use App\Models\ProductVariant;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
+use App\Models\PurchaseOrderRevision;
 use App\Models\QuotationSupplierAvailabilityRequest;
 use App\Models\SalesOrder;
 use App\Models\Supplier;
@@ -30,6 +31,8 @@ use App\Policies\PurchaseOrderPolicy;
 use App\Services\ActiveTenantContext;
 use App\Services\Catalog\CatalogProductDataValidator;
 use App\Services\Procurement\PurchaseOrderLinePriceResolver;
+use App\Services\Procurement\PurchaseOrderSnapshot;
+use App\Services\Sandbox\SandboxContext;
 use App\Support\BusinessTime;
 use App\Support\Decimal;
 use Illuminate\Database\Eloquent\Builder;
@@ -107,6 +110,13 @@ class PurchaseOrderController extends Controller
             ->whereKey($purchaseOrder->lines->pluck('procurement.source_supplier_request_id')->filter()->unique()->all())
             ->with('supplier:id,name')->get(['id', 'supplier_id', 'status', 'confirmed_quantity', 'resolved_at'])->keyBy('id');
         $canReceive = $purchaseOrder->status->isReceivable() && $request->user()->can('receive', $purchaseOrder);
+        // PUR-04: revisions are live-only.
+        $live = ! app(SandboxContext::class)->isSandbox();
+        $placed = in_array($purchaseOrder->status, [PurchaseOrderStatus::Ordered, PurchaseOrderStatus::PartiallyReceived, PurchaseOrderStatus::Received], true);
+        $revisions = $live ? $purchaseOrder->revisions()->with('issuedBy:id,name')->get() : collect();
+        $snapshots = app(PurchaseOrderSnapshot::class);
+        $unissuedChanges = $live && $placed && ($revisions->isEmpty()
+            || $revisions->last()->content_sha256 !== $snapshots->contentHash($snapshots->build($purchaseOrder)));
 
         return Inertia::render('Procurement/PurchaseOrders/Show', [
             'purchaseOrder' => [
@@ -191,12 +201,26 @@ class PurchaseOrderController extends Controller
                     ->orderBy('name')->get(['id', 'name', 'code'])
                 : [],
             'today' => BusinessTime::today($purchaseOrder->organization),
+            'current_revision' => (int) $purchaseOrder->current_revision,
+            'revisions' => $revisions->map(fn (PurchaseOrderRevision $revision) => [
+                'number' => $revision->revision_number,
+                'issued_at' => $revision->issued_at?->toIso8601String(),
+                'issued_by' => $revision->issuedBy?->name,
+                'reason' => $revision->reason,
+                'content_sha256' => substr($revision->content_sha256, 0, 12),
+            ])->values(),
+            'has_unissued_changes' => $unissuedChanges,
             'can' => [
                 // Nothing received yet: once goods arrived, the purchase order stays as history.
                 'cancel' => in_array($purchaseOrder->status, [PurchaseOrderStatus::Draft, PurchaseOrderStatus::PendingApproval, PurchaseOrderStatus::Ordered], true)
                     && $purchaseOrder->lines->every(fn (PurchaseOrderLine $line) => Decimal::compare((string) $line->received_quantity, '0') === 0)
                     && $request->user()->can('manage', $purchaseOrder),
                 'receive' => $canReceive,
+                'issue_revision' => $live && $placed
+                    && (int) $request->user()->active_store_id === (int) $purchaseOrder->store_id
+                    && $request->user()->storeMemberships()->where('store_id', $purchaseOrder->store_id)->exists()
+                    && $request->user()->hasPermission($purchaseOrder->organization_id, 'procurement.documents.send'),
+                'download_pdf' => $live,
                 // P-01: the buyer may set prices until the order is cancelled (approved invoices freeze a line: server-checked).
                 'close_remainder' => $purchaseOrder->status->isReceivable() && $request->user()->can('manage', $purchaseOrder),
                 'edit_prices' => $purchaseOrder->status !== PurchaseOrderStatus::Cancelled && $request->user()->can('manage', $purchaseOrder),

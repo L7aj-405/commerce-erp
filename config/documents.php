@@ -5,6 +5,8 @@ return [
     'invoice_template_version' => 'v1',
     'delivery_note_template_version' => 'v1',
     'quotation_template_version' => 'v1',
+    'purchase_order_template_version' => 'v1',
+    'supplier_consultation_template_version' => 'v1',
     'email_recipient_limit' => 25,
 
     /*

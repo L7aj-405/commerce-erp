@@ -241,6 +241,8 @@ class CreatePurchaseOrderFromProcurementRequirementsAction
             $this->audit->record('purchase_order.ordered', $actor, $organization, $store, $purchaseOrder, oldValues: ['status' => PurchaseOrderStatus::Draft->value], newValues: [
                 ...$context, 'status' => PurchaseOrderStatus::Ordered->value, 'ordered_at' => $purchaseOrder->ordered_at->toIso8601String(),
             ]);
+            // PUR-04 (Q-04-2): placing an order issues revision 1 (snapshot only, inside the same locks).
+            app(IssuePurchaseOrderRevisionAction::class)->execute($actor, $purchaseOrder, 'Commande passée au fournisseur', automatic: true);
 
             // Requirements whose whole quantity is now on purchase orders are ordered.
             foreach ($prepared as [$requirement, , , $quantity]) {
