@@ -14,6 +14,7 @@ use App\Models\ProductVariant;
 use App\Models\Warehouse;
 use App\Services\ActiveTenantContext;
 use App\Services\Inventory\InventoryStockQuery;
+use App\Services\Inventory\QuarantineQuantities;
 use App\Services\Policies\PolicyResolver;
 use App\Services\Procurement\IncomingPurchaseQuantities;
 use App\Services\Sandbox\SandboxContext;
@@ -80,7 +81,9 @@ class InventoryStockController extends Controller
 
         // PUR-03 T09: open remainder on placed purchase orders, per article (a purchase-order line has no warehouse).
         $incoming = app(IncomingPurchaseQuantities::class)->forVariants((int) $organization->getKey(), collect($variants->items())->pluck('id')->map(fn ($id) => (int) $id)->all());
-        $balances = $variants->through(function (ProductVariant $variant) use ($stockByVariant, $selectedWarehouseId, $canOpen, $warehouseScope, $movedByVariant, $incoming) {
+        // PUR-05 P-28: quarantine held outside on_hand (supplier deliveries and customer returns).
+        $quarantine = app(QuarantineQuantities::class)->forVariants((int) $organization->getKey(), collect($variants->items())->pluck('id')->map(fn ($id) => (int) $id)->all());
+        $balances = $variants->through(function (ProductVariant $variant) use ($stockByVariant, $selectedWarehouseId, $canOpen, $warehouseScope, $movedByVariant, $incoming, $quarantine) {
             $warehouseStock = collect($stockByVariant[$variant->getKey()] ?? []);
             $summary = $warehouseStock->reduce(function (array $carry, array $warehouse) {
                 $carry['on_hand'] = InventoryQuantity::add($carry['on_hand'], $warehouse['on_hand']);
@@ -110,6 +113,7 @@ class InventoryStockController extends Controller
                 ],
                 'warehouses' => $warehouseStock->values()->all(),
                 'incoming' => $incoming[$variant->getKey()] ?? InventoryQuantity::ZERO,
+                'quarantine' => QuarantineQuantities::total($quarantine[$variant->getKey()] ?? [], $selectedWarehouseId === null ? null : (int) $selectedWarehouseId),
                 // Active warehouses with no physical movement yet: the only places the
                 // existing opening-stock rule accepts an initial quantity.
                 'initial_warehouse_ids' => $canOpen

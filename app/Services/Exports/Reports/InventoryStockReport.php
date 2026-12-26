@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Services\Exports\ExportColumn;
 use App\Services\Exports\ExportDataset;
 use App\Services\Inventory\InventoryStockQuery;
+use App\Services\Inventory\QuarantineQuantities;
 use App\Services\Procurement\IncomingPurchaseQuantities;
 use App\Support\InventoryQuantity;
 
@@ -59,6 +60,7 @@ class InventoryStockReport extends BaseReport
             // PUR-03 T09: per article, all warehouses (purchase-order lines carry no warehouse): on the article's first row
             // only and never summed, so per-warehouse subtotals cannot double-count it.
             new ExportColumn('incoming', 'À recevoir (article)', ExportColumn::QUANTITY, 13, full: true),
+            new ExportColumn('quarantine', 'Quarantaine', ExportColumn::QUANTITY, 13, full: true),
         ];
     }
 
@@ -92,6 +94,7 @@ class InventoryStockReport extends BaseReport
                 ->get(['product_variant_id', 'warehouse_id', 'on_hand', 'reserved'])
                 ->groupBy('product_variant_id');
             $incoming = $this->incoming->forVariants((int) $organization->getKey(), $chunk->pluck('id')->map(fn ($id) => (int) $id)->all());
+            $quarantine = app(QuarantineQuantities::class)->forVariants((int) $organization->getKey(), $chunk->pluck('id')->map(fn ($id) => (int) $id)->all());
             foreach ($chunk as $variant) {
                 $first = true;
                 // An article with no balance anywhere is listed once at zero, as on the page.
@@ -112,6 +115,7 @@ class InventoryStockReport extends BaseReport
                         'reserved' => $reserved,
                         'available' => InventoryQuantity::subtract($onHand, $reserved),
                         'incoming' => $first ? ($incoming[$variant->getKey()] ?? InventoryQuantity::ZERO) : null,
+                        'quarantine' => $balance === null ? InventoryQuantity::ZERO : ($quarantine[$variant->getKey()][(int) $balance->warehouse_id] ?? InventoryQuantity::ZERO),
                     ]];
                     $first = false;
                 }
