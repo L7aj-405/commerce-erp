@@ -41,7 +41,7 @@ class SupplierInvoiceController extends Controller implements HasMiddleware
     {
         return [function (Request $request, Closure $next) {
             abort_if(app(SandboxContext::class)->isSandbox(), 404);
-            abort_unless(app(SupplierInvoiceSettings::class)->enabled(), 404);
+            abort_unless(app(SupplierInvoiceSettings::class)->enabledFor(app(ActiveTenantContext::class)->organization()), 404);
 
             return $next($request);
         }];

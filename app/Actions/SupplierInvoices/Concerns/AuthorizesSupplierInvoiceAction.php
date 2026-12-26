@@ -19,7 +19,7 @@ trait AuthorizesSupplierInvoiceAction
     protected function assertInvoiceAccess(User $actor, Organization $organization, string $permission): void
     {
         abort_if(app(SandboxContext::class)->isSandbox(), 404);
-        abort_unless(app(SupplierInvoiceSettings::class)->enabled(), 404);
+        abort_unless(app(SupplierInvoiceSettings::class)->enabledFor($organization), 404);
         abort_unless(
             $organization->status === 'active'
                 && $actor->active_organization_id === $organization->getKey()
