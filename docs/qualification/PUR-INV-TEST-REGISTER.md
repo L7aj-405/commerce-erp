@@ -29,6 +29,9 @@ vendor/bin/pint --test --dirty
 | diagnostics | `php vendor/bin/phpunit tests/Feature/Procurement/DiagnoseProcurementFinanceCommandTest.php`; on the local DB (read-only): `php artisan pur:diagnose --organization=<id>` and `php artisan pur:diagnose --organization=<id> --requirement=APV-000001 --sales-order=SO-000007` | exit 0; owner reviews R-11..R-14 |
 | T19 | `php vendor/bin/phpunit tests/Feature/Finance/FinancePaymentMethodPur02Test.php tests/Feature/Finance/FinanceMonthlyBackupTest.php tests/Feature/Finance/FinanceTreasuryForecastTest.php tests/Feature/Finance/FinanceSupplierInstallmentInstrumentTest.php tests/Unit/Architecture` then `php vendor/bin/phpunit tests/Feature/Finance` (fixture accounts must accept the methods they pay with) | green |
 | T13 | `node --experimental-strip-types --test tests/Frontend/purchase-order-pricing.test.ts` (or `npm run test:frontend`) | green |
+| T20 | `php vendor/bin/phpunit tests/Feature/Finance/FinancePayablesDisplayPur02Test.php tests/Feature/Finance/FinanceSupplierInstallmentInstrumentTest.php tests/Feature/Finance/FinanceMonthlySituationPageTest.php tests/Feature/Finance/FinanceMonthlyBackupTest.php` | green |
+| T11 | `php vendor/bin/phpunit tests/Feature/Procurement/LegacyEndpointsRemovedPur02Test.php tests/Feature/Procurement/PosSupplierProcurementTest.php tests/Feature/Inventory tests/Feature/Sales/SalesAuthorizationTest.php tests/Feature/Sandbox tests/Feature/Security/TenantRedTeam/InventoryTenantAttackTest.php` | green |
+| T14 | `php vendor/bin/phpunit tests/Unit/Architecture`; MySQL: `php -d memory_limit=2G vendor/bin/phpunit -c phpunit.mysql.xml tests/Feature/Procurement/LockOrderPur02Test.php` (skipped on SQLite) | green / 6 MySQL tests |
 | frontend (T10/T17/T21) | `npx vitest run tests/Frontend/return-inspection.test.ts tests/Frontend/sourcing-remaining.test.ts` | green |
 
 ## Frontend
@@ -44,5 +47,14 @@ php -d memory_limit=2G vendor/bin/phpunit -c phpunit.mysql.xml tests/Feature/Pro
 ```
 
 ## Concurrency (MySQL, local `*_test` only)
+PUR-02 T14 scripts (run each against a local `*_test` database, e.g. `--database=commerce_erp_dev_test`):
+`php tests/Concurrency/procurement_receipt_vs_po_cancel_race.php --sessions=4 --rounds=2`,
+`php tests/Concurrency/procurement_receipt_vs_sales_cancel_race.php --sessions=4 --rounds=2`,
+`php tests/Concurrency/inventory_transfer_vs_confirm_race.php --sessions=4 --rounds=2`,
+`php tests/Concurrency/supplier_invoice_po_line_approval_race.php --sessions=4 --rounds=2`,
+`php tests/Concurrency/finance_obligation_cancel_vs_instrument_race.php --sessions=4 --rounds=2` — each exits 0 with the
+InnoDB deadlock counter unchanged. Also re-run `transfer_receipt_race.php` and `transfer_priority_race.php` (T14 changed
+transfer lock order).
+
 | Script | Command |
 |---|---|

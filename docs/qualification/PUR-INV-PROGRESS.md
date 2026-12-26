@@ -37,8 +37,12 @@ races, builds and browser UAT.
 | T13 | P-01, P-05, P-22 (UI) | 0e041a1 | PurchaseOrders/Show.tsx (price badge/dialog, close-short), ProcurementReadinessCard.tsx (unit prices per requirement, reasons, residue), utils/purchaseOrderPricing.ts, FR+AR | `Frontend/purchase-order-pricing.test.ts` | Sonnet, reviewed by Opus |
 | T19 | P-24, P-25, D-B4, D-B8 | f272a35 | FinancePaymentMethod (accountMethod, requiresInstrument), outgoing payment + instrument guards (internal clearing flag), MonthlySituation.tsx method filter + instrument entry in every profile | `Feature/Finance/FinancePaymentMethodPur02Test`; fixtures in FinanceMonthlyBackupTest, FinanceTreasuryForecastTest | Opus (server) + Sonnet (UI, fixtures) |
 
+| T20 | P-26, P-27, P-36, A-10, D-A10 | 5a3f466 | FinanceSupplierInstallmentController (withCount), FinanceMonthlySituationService (cancelled remaining 0, next due, locked_by_plan), FinanceObligationCalculator, MonthlySituation/SupplierInstallments/SupplierInstallmentShow.tsx, FR+AR | `Feature/Finance/FinancePayablesDisplayPur02Test` | Sonnet, reviewed by Opus |
+| T11 | P-16 | 7cd0163 | removed procurement order/receive/availability routes + controller methods; InventoryStockController adjustment requires operation + expected_on_hand | `Feature/Procurement/LegacyEndpointsRemovedPur02Test`; 8 test files moved to the guarded payload (assertions unchanged) | Sonnet, reviewed by Opus |
+| T14 | P-04, A-03, RT-37 | 5a89c5a, 6cd0e01, 1743362 | ReceiveTransferRequestAction and CreateStockTransferAction pre-lock balances (lockMany) before holds / sequence; CI critical suites + race steps + allowlist | `Unit/Architecture/TransferReceiptLockOrderTest`, `Feature/Procurement/LockOrderPur02Test` (MySQL only), 5 race scripts | Opus (fixes) + Sonnet (tests), reviewed by Opus |
+
 ## Remaining tasks (Block A)
-PUR-02: T11, T14, T20 (in progress); then PUR-03, PUR-04, PUR-05. FR/AR keys were added with each UI task.
+PUR-02: implemented (all tasks committed; awaiting owner test execution). PUR-03: spec draft `PUR-03-IMPLEMENTATION-SPEC.md`, gated on D-A2 (and proposed defaults Q-03-1, Q-03-2). Then PUR-04, PUR-05.
 P-04 residue (found by T06, to fold into T05/T14): ReceiveTransferRequestAction (three-step balance locking),
 ConfirmSalesOrderAction increase loop, ReceiveProcurementAction:154 and ReturnConditionStock:122 per-line lock().
 
@@ -74,3 +78,14 @@ ConfirmSalesOrderAction increase loop, ReceiveProcurementAction:154 and ReturnCo
   from HTTP); direct payments use cash, card or bank transfer. R-13 (in `pur:diagnose`) lists legacy payments whose method
   the account does not accept today.
 - T18: the complementary requirement cap reads the plan without locking stock (requirements are planning, not commitments).
+- T14 P-04 residue reviewed: ReceiveProcurementAction and ReturnConditionStock lock one balance per transaction;
+  ConfirmSalesOrderAction increases re-enter balances held by its sorted reservation loop (no change).
+- T14 lock-order deviations found by RT-37 and NOT changed (documented, owner decision / later phase):
+  CancelSalesOrderAction locks sales invoices, delivery notes, transfer requests and payments before requirements and PO
+  lines, and its draft-order releases interleave balance and reservation locks; ApproveSupplierInvoiceAction share-reads
+  other invoices' lines after the supplier lock (PO lines are locked FOR UPDATE first, so approvals on the same lines are
+  serialised). RT-37 leaves those statements unranked.
+- T20 / D-A10: the server freezes a plan on ANY instrument (cancelled ones included) and the UI mirrors it; edit/cancel are
+  disabled on all plan installments because assertNotPlanLinked refuses them anyway. installment_count includes
+  installments cancelled by a plan edit (open).
+- T11: SalesOrderProcurementPolicy::receive may now be unused (left in place).
