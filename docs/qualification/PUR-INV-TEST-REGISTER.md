@@ -50,6 +50,44 @@ vendor/bin/pint --test --dirty
 | UI | `$env:UPDATE_NAV_MANIFEST=1; npm run test:frontend; Remove-Item Env:UPDATE_NAV_MANIFEST` (regenerates `tests/Fixtures/navigation-manifest.json`, two new purchasing entries: review and commit), then `npm run test:frontend`, `npx tsc --noEmit`, `npm run build` | green |
 | full PUR-03 MySQL | `php -d memory_limit=2G vendor/bin/phpunit -c phpunit.mysql.xml --filter Pur03` | green |
 
+## PUR-04
+| Task | Command | Expected |
+|---|---|---|
+| T01 | `php artisan migrate --pretend` then (after DB backup) `php artisan migrate` | migrations `2026_12_28_000001/2`, additive |
+| T01 | `php vendor/bin/phpunit tests/Feature/DataReset tests/Feature/Backup tests/Feature/Sandbox` | green (registries cover the new tables) |
+| T02/T03 | `php vendor/bin/phpunit tests/Feature/Procurement/SupplierConsultationPur04Test.php tests/Feature/Procurement/IndependentPurchaseOrderPur03Test.php` | green |
+| T04 | `php vendor/bin/phpunit tests/Feature/Procurement/PurchaseOrderRevisionPur04Test.php tests/Feature/Documents` | green; check older tests counting audit rows after placement |
+| T05 | `php vendor/bin/phpunit tests/Feature/Procurement/PurchasingDocumentSendingPur04Test.php tests/Feature/Procurement/PurchaseOrderApprovalPur03Test.php tests/Feature/Procurement/ReplenishmentPur03Test.php tests/Feature/Procurement/StockPurchaseReceiptPur03Test.php` | green (the PUR-03 tests now pass `roleName:`) |
+| T06 | `php vendor/bin/phpunit tests/Feature/Procurement/ProcurementAttachmentPur04Test.php` | green |
+| T08 | `php vendor/bin/phpunit tests/Unit/Architecture/PurchasingLockOrderPur04Test.php` | green |
+| full PUR-04 MySQL | `php -d memory_limit=2G vendor/bin/phpunit -c phpunit.mysql.xml --filter Pur04` | green |
+| reconciliation | `SELECT price_source, COUNT(*) FROM purchase_order_lines GROUP BY price_source;` and `SELECT COUNT(*) FROM purchase_order_lines WHERE price_source = 'quotation' AND supplier_quotation_line_id IS NULL;` | every line has a source; 0 orphan quotation sources (a line whose price was edited loses its quotation link and source) |
+
+## PUR-05
+| Task | Command | Expected |
+|---|---|---|
+| T01 | `php artisan migrate --pretend` then (after DB backup) `php artisan migrate` | migrations `2026_12_29_000001/2`, additive |
+| T01 | `php vendor/bin/phpunit tests/Feature/DataReset tests/Feature/Backup tests/Feature/Sandbox tests/Feature/Exports` | green |
+| T02 | `php vendor/bin/phpunit tests/Feature/Procurement/GoodsReceiptPostingPur05Test.php tests/Feature/Procurement/StockPurchaseReceiptPur03Test.php tests/Feature/Procurement/SalesOrderProcurementReceiptTest.php` | green (RT-05-01, RT-05-04, RT-05-07) |
+| T03/T05 | `php vendor/bin/phpunit tests/Feature/Procurement/GoodsReceiptQuarantineAndReversalPur05Test.php tests/Feature/Inventory tests/Feature/Returns` | green (RT-05-03, RT-05-05) |
+| T04 | `php vendor/bin/phpunit tests/Feature/Procurement/PurchaseSubstitutionPur05Test.php` | green (RT-05-02) |
+| T06 | `php vendor/bin/phpunit tests/Feature/Inventory tests/Feature/Exports` | green (journal filters, source column, condition ledger; RT-05-06) |
+| T07 | `php vendor/bin/phpunit tests/Feature/Procurement/GoodsReceiptDocumentPur05Test.php` | green |
+| T08 | `php vendor/bin/phpunit tests/Feature/Finance tests/Feature/SupplierInvoices` (whichever exists) | green |
+| T09 | `php vendor/bin/phpunit tests/Unit/Architecture/PurchasingLockOrderPur05Test.php tests/Unit/Architecture` | green |
+| full PUR-05 MySQL | `php -d memory_limit=2G vendor/bin/phpunit -c phpunit.mysql.xml --filter Pur05` | green |
+| reconciliation | Σ accepted of posted GRN lines = Σ `supplier_receipt` movements linked to their receipts − Σ `supplier_receipt_reversal` of reversed GRNs; per GRN line `SUM(inventory_condition_movements.quantity)` ≥ 0 and = quarantine − released − written off − returned | equal; no negative quarantine |
+
+PUR-04 / PUR-05 races (local `*_test` MySQL only, same rules as above):
+`php tests/Concurrency/supplier_consultation_double_conversion_race.php --sessions=4 --rounds=2`,
+`php tests/Concurrency/purchase_order_revision_vs_receipt_race.php --sessions=4 --rounds=2`,
+`php tests/Concurrency/goods_receipt_double_posting_race.php --rounds=2`,
+`php tests/Concurrency/goods_receipt_reversal_vs_consumption_race.php --rounds=2` — each exits 0, deadlock counter unchanged.
+
+UI (PUR-04 + PUR-05): `$env:UPDATE_NAV_MANIFEST=1; npm run test:frontend; Remove-Item Env:UPDATE_NAV_MANIFEST` (new
+Consultations / Archive sections; review the manifest diff and commit), then `npm run test:frontend`, `npx tsc --noEmit`,
+`npm run build`.
+
 ## Frontend
 ```powershell
 npx tsc --noEmit

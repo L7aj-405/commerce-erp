@@ -89,3 +89,19 @@ page → release / write-off → reverse a second GRN → journal shows each mov
 New tables and nullable columns only; legacy receipts keep `goods_receipt_line_id` NULL; no backfill.
 
 ## 10. Implementation notes (filled as tasks land)
+- Q-05-1..Q-05-6 applied as proposed; confirmation requested at the Block A checkpoint.
+- Posting reuses the per-line receipt actions for accepted quantities (all PUR-02/03 invariants, reservations and audits
+  unchanged); the outer action pre-locks sales parents, every PO and line a requirement's FIFO receipt may touch, then
+  the balances (lockMany), so the nested calls only re-acquire held locks. The receipt is numbered last (temporary
+  number until then) to keep the sequence at the end of the lock order. Movements now carry `occurred_at` = received on.
+- A delivery of refused goods only keeps the order status; quarantine of a not-yet-validated article is refused like its
+  acceptance; an operation id reused on another order is refused.
+- Reversal is whole-receipt and refused for receipts with an accepted sales-order line (goods reserved for a customer —
+  limitation, to reopen with the sales-return design). Quarantine already partly resolved also blocks the reversal.
+- Substitutions: one receipt line per PO line; the substitute is received on the ordered line up to the approved quantity
+  not used by posted receipts (reversal frees it). Stock / new-product lines only.
+- The "Quarantaine" stock column sums the `quarantine` condition (supplier deliveries and customer returns); damaged
+  returns are not included. The export lists a warehouse that holds only quarantine.
+- Journal: type / period / product filters, effective date, before → after, source document link (MovementSourceResolver);
+  export gains a Source column and every type has a label (unknown types shown as stored). Condition ledger page + export.
+- Supplier invoice: deliveries behind its PO lines are shown (information only; matching rule unchanged).

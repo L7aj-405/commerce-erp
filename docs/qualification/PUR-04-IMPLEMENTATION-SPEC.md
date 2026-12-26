@@ -101,3 +101,20 @@ New tables only plus two defaulted columns; existing POs have `current_revision 
 tables in reverse order.
 
 ## 10. Implementation notes (filled as tasks land)
+- Q-04-1..Q-04-6 applied as proposed (award per quotation line; automatic revision 1 on placement, explicit re-issue only
+  when the content hash differs; consultations for stock / new-product / purchase requests; buyer-entered immutable
+  quotations, a new answer supersedes; WhatsApp click-to-chat + signed link 14 days; supplier-invoice attachments not
+  moved). Confirmation requested at the Block A checkpoint.
+- Placement issues revision 1 inside the transition locks with snapshot + content hash only; the PDF is rendered outside
+  the locks at first download and `pdf_sha256` is written once (hash of that first rendering).
+- `supplier_consultation_lines.purchase_request_line_id` has no foreign key (index only): an FK would close the cycle
+  request line → PO line → quotation line → consultation line → request line and break reset / restore ordering.
+- Conversion: one draft PO per awarded supplier, freight once per answer, supplier currency must equal the quotation
+  currency, lead time → expected date; a repeat conversion returns nothing. A price edited on the draft clears the
+  quotation link (source becomes manual).
+- Sending: purchase orders only as their current issued revision (unissued changes refused); consultations one invited
+  supplier at a time; a cancelled order's shared links stop serving. Review fixes: article search open to consultation
+  buyers; a supplier deactivated after invitation no longer blocks a sent consultation; four older tests passed a role
+  name as membership status (now `roleName:`).
+- Navigation: Purchasing stays at six tabs — "Consultations" (RFQ + "Disponibilités fournisseurs") and "Commandes
+  fournisseurs" (orders + "Archive achats") are sections. Manifest to regenerate by the owner.
