@@ -127,8 +127,12 @@ class ResolveSupplierQuarantineAction
                 }
                 $orderLine->received_quantity = $remaining;
                 $orderLine->save();
-                if (in_array($purchaseOrder->status->value, ['received'], true)) {
-                    $purchaseOrder->status = PurchaseOrderStatus::PartiallyReceived; // the returned quantity is open again
+                if (in_array($purchaseOrder->status, [PurchaseOrderStatus::Received, PurchaseOrderStatus::PartiallyReceived], true)) {
+                    // The returned quantity is open again; nothing received nor closed any more → ordered.
+                    $orderLines = PurchaseOrderLine::query()->where('organization_id', $orgId)->where('purchase_order_id', $purchaseOrder->getKey())->get();
+                    $anyReceived = $orderLines->contains(fn (PurchaseOrderLine $other) => Decimal::compare((string) $other->received_quantity, '0') > 0
+                        || Decimal::compare((string) $other->closed_quantity, '0') > 0);
+                    $purchaseOrder->status = $anyReceived ? PurchaseOrderStatus::PartiallyReceived : PurchaseOrderStatus::Ordered;
                     $purchaseOrder->save();
                 }
             }

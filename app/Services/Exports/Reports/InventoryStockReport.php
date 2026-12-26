@@ -97,8 +97,16 @@ class InventoryStockReport extends BaseReport
             $quarantine = app(QuarantineQuantities::class)->forVariants((int) $organization->getKey(), $chunk->pluck('id')->map(fn ($id) => (int) $id)->all());
             foreach ($chunk as $variant) {
                 $first = true;
+                // A warehouse holding only quarantine (no balance row yet) is listed too, at zero sellable stock.
+                $rows = collect($balances[$variant->getKey()] ?? [])->values()->all();
+                $covered = array_map(fn ($balance) => (int) $balance->warehouse_id, $rows);
+                foreach ($quarantine[$variant->getKey()] ?? [] as $warehouseId => $held) {
+                    if (! in_array((int) $warehouseId, $covered, true) && isset($warehouses[$warehouseId])) {
+                        $rows[] = (object) ['warehouse_id' => (int) $warehouseId, 'on_hand' => '0', 'reserved' => '0'];
+                    }
+                }
                 // An article with no balance anywhere is listed once at zero, as on the page.
-                foreach ($balances[$variant->getKey()] ?? [null] as $balance) {
+                foreach ($rows ?: [null] as $balance) {
                     $this->within(count($records) + 1, $limit);
                     $onHand = InventoryQuantity::normalize((string) ($balance?->on_hand ?? '0'));
                     $reserved = InventoryQuantity::normalize((string) ($balance?->reserved ?? '0'));
