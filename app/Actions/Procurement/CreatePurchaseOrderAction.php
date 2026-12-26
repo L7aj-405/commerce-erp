@@ -43,11 +43,15 @@ class CreatePurchaseOrderAction
     /**
      * @param  array{store_id: int, supplier_id: int, expected_delivery_date?: ?string, notes?: ?string, freight_ht?: string|int|float|null, lines: list<array<string, mixed>>}  $data
      */
-    public function execute(User $actor, Organization $organization, array $data, ?string $clientOperationId = null): PurchaseOrder
+    /**
+     * @param  array<int, array{supplier_quotation_line_id: int, unit_price: string}>  $quotationSources  internal (PUR-04 conversion), keyed
+     *                                                                                                    by line index: the line is priced from that quotation line (price_source quotation), never from HTTP input
+     */
+    public function execute(User $actor, Organization $organization, array $data, ?string $clientOperationId = null, array $quotationSources = []): PurchaseOrder
     {
         $this->authorizeIndependentPurchasing($actor, $organization);
 
-        return DB::transaction(function () use ($actor, $organization, $data, $clientOperationId) {
+        return DB::transaction(function () use ($actor, $organization, $data, $clientOperationId, $quotationSources) {
             if ($clientOperationId !== null && ($existing = PurchaseOrder::query()->where('organization_id', $organization->getKey())
                 ->where('client_operation_id', $clientOperationId)->first())) {
                 return $existing->load('lines'); // retried submit
@@ -94,6 +98,11 @@ class CreatePurchaseOrderAction
                 $poLine->quantity = $line['quantity'];
                 $poLine->unit_price = $line['unit_price'];
                 $poLine->price_source = $line['price_source'];
+                if (isset($quotationSources[$position])) {
+                    $poLine->unit_price = $quotationSources[$position]['unit_price'];
+                    $poLine->price_source = PurchaseOrderLinePriceResolver::SOURCE_QUOTATION;
+                    $poLine->supplier_quotation_line_id = $quotationSources[$position]['supplier_quotation_line_id'];
+                }
                 $poLine->discount_rate = $line['discount_rate'];
                 $poLine->tax_rate = $line['tax_rate'];
                 $poLine->save();
@@ -109,6 +118,7 @@ class CreatePurchaseOrderAction
                 'lines' => $lines->map(fn (PurchaseOrderLine $l) => [
                     'demand_type' => $l->demand_type->value, 'product_variant_id' => $l->product_variant_id, 'quantity' => (string) $l->quantity,
                     'unit_price' => $l->unit_price === null ? null : (string) $l->unit_price, 'price_source' => $l->price_source,
+                    'supplier_quotation_line_id' => $l->supplier_quotation_line_id,
                     'discount_rate' => (string) $l->discount_rate, 'tax_rate' => $l->tax_rate === null ? null : (string) $l->tax_rate,
                 ])->all(),
             ]);

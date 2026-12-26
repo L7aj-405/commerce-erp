@@ -21,6 +21,9 @@ final class PurchaseOrderLinePriceResolver
 
     public const SOURCE_CATALOG = 'catalog';
 
+    /** PUR-04 (R-24): priced from an awarded supplier quotation line (purchase_order_lines.supplier_quotation_line_id). */
+    public const SOURCE_QUOTATION = 'quotation';
+
     /**
      * @return array{unit_price: ?string, price_source: ?string, hint: ?string}
      *                                                                          hint explains why a catalogue price was not proposed (null when proposed or when no relation exists)

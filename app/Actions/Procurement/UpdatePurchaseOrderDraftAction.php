@@ -109,6 +109,15 @@ class UpdatePurchaseOrderDraftAction
                     $poLine->unit_price = $line['unit_price'];
                     $poLine->price_source = $line['price_source'];
                 }
+                // PUR-04 (R-24): a line priced from a supplier quotation keeps that source while its price is unchanged;
+                // another article breaks the link.
+                if ($poLine->supplier_quotation_line_id !== null) {
+                    if ($poLine->isDirty('product_variant_id')) {
+                        $poLine->supplier_quotation_line_id = null;
+                    } elseif (! $poLine->isDirty('unit_price') && $poLine->unit_price !== null) {
+                        $poLine->price_source = PurchaseOrderLinePriceResolver::SOURCE_QUOTATION;
+                    }
+                }
                 $poLine->discount_rate = $line['discount_rate'];
                 $poLine->tax_rate = $line['tax_rate'];
                 if ($poLine->isDirty('unit_price')) {
