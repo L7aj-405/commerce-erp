@@ -403,6 +403,15 @@ jobs:
       - name: Race - finance obligation cancellation vs cheque issue
         run: php tests/Concurrency/finance_obligation_cancel_vs_instrument_race.php --sessions=4 --rounds=2 --database=commerce_erp_race_test
 
+      - name: Race - double approval of one purchase order (PUR-03)
+        run: php tests/Concurrency/purchase_order_double_approval_race.php --sessions=4 --rounds=2 --database=commerce_erp_race_test
+
+      - name: Race - stock receipts vs purchase-order edit and cancellation (PUR-03)
+        run: php tests/Concurrency/stock_receipt_vs_po_edit_race.php --sessions=4 --rounds=2 --database=commerce_erp_race_test
+
+      - name: Race - replenishment proposal accepted and converted twice (PUR-03)
+        run: php tests/Concurrency/replenishment_proposal_accept_race.php --sessions=4 --rounds=2 --database=commerce_erp_race_test
+
       - name: Race - orphan reservation release and duplicate customer return / reception
         run: php tests/Concurrency/inventory_integrity_race.php --sessions=4 --rounds=2 --database=commerce_erp_race_test
 
