@@ -12,7 +12,7 @@ races, builds and browser UAT.
 | PUR-02 | implemented, awaiting owner validation |
 | PUR-03 | implemented (T01–T10), awaiting owner validation |
 | PUR-04 | implemented (T01–T08), proposed defaults Q-04-1..6 to confirm, awaiting owner validation |
-| PUR-05 | implemented (T01–T09; T07 UI in final review), proposed defaults Q-05-1..6 to confirm, awaiting owner validation |
+| PUR-05 | implemented (T01–T09), proposed defaults Q-05-1..6 to confirm, awaiting owner validation |
 | PUR-06 / PUR-07 / PUR-08 (Block B) | gated: valuation decisions D-C1..D-C6 before PUR-06 |
 | INV-01 / INV-02 (Block C) | not started; INV-02 gated by D-C1, D-C4, D-C8 |
 
@@ -102,8 +102,7 @@ goods are reserved for the customer; reverse from the order — not supported); 
 stock / new-product lines only; one receipt line per purchase-order line (a delivery mixing the ordered and a substitute
 article on the same line needs two receipts); the delivery is posted directly (no saved draft); GRNs are live-only
 (Test Mode keeps per-line receipts); the "Quarantaine" stock column also counts customer-return quarantine; journal
-source links open pages that apply their own permissions; the condition-ledger and journal UI (filters, links) follow in
-the T06 UI commit; invoice ↔ receipt link is informational (matching rule unchanged).
+source links open pages that apply their own permissions; the condition ledger is live-only (hidden in Test Mode); invoice ↔ receipt link is informational (matching rule unchanged).
 
 ## Remaining tasks (Block A)
 PUR-02..PUR-05: implemented (all tasks committed; awaiting owner test execution). Next: Block A checkpoint, Block B readiness (D-C1..D-C9).
