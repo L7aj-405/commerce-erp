@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\Schema;
 /**
  * PUR-03 T01 (R-03..R-05, D-A4, D-A7): non-sales purchase demand and replenishment.
  *
- * - purchase_requests / purchase_request_lines: manual, reorder-proposal and out-of-stock demand that a buyer converts into
+ * - purchase_request_sequences (DA-000001), purchase_requests / purchase_request_lines: manual, reorder-proposal and out-of-stock demand that a buyer converts into
  *   purchase-order lines (demand_type stock / new_product). Live-only, like supplier invoices.
  * - inventory_replenishment_rules: min / max per (warehouse, variant) (Q-03-2, approved 2026-12-26).
  * - organizations.purchase_approval_threshold: NULL = no approval (D-A4); applies to every purchase order (Q-03-1).
@@ -19,6 +19,13 @@ return new class extends Migration
 {
     public function up(): void
     {
+        Schema::create('purchase_request_sequences', function (Blueprint $table) {
+            $table->unsignedBigInteger('organization_id')->primary();
+            $table->unsignedBigInteger('next_number')->default(1);
+            $table->timestamps();
+            $table->foreign('organization_id', 'preq_seq_org_fk')->references('id')->on('organizations')->cascadeOnDelete();
+        });
+
         Schema::create('purchase_requests', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('organization_id');
@@ -104,5 +111,6 @@ return new class extends Migration
         Schema::dropIfExists('inventory_replenishment_rules');
         Schema::dropIfExists('purchase_request_lines');
         Schema::dropIfExists('purchase_requests');
+        Schema::dropIfExists('purchase_request_sequences');
     }
 };

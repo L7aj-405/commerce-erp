@@ -31,6 +31,8 @@ final class SandboxInventoryGuard
         'fulfillments', 'fulfillment_items', 'fulfillment_attachments', 'fulfillment_customer_notifications',
         // Phase 2 Sprint 1 - supplier invoices (Production only, never available in Test Mode).
         'supplier_invoices', 'supplier_invoice_lines', 'supplier_invoice_installments', 'supplier_invoice_attachments', 'supplier_invoice_sequences',
+        // PUR-03 - purchase requests and replenishment rules (Production only, never available in Test Mode).
+        'purchase_requests', 'purchase_request_lines', 'purchase_request_sequences', 'inventory_replenishment_rules',
     ];
 
     /**
