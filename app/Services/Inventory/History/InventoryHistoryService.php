@@ -143,11 +143,13 @@ class InventoryHistoryService
         foreach ($query->groupBy('e.product_variant_id')
             ->selectRaw('e.product_variant_id, SUM(e.valued_quantity_delta) as valued, SUM(e.unvalued_quantity_delta) as unvalued, SUM(e.value_delta) as value')->cursor() as $row) {
             $valued = ValuationMath::round4((string) $row->valued);
+            $unvalued = ValuationMath::round4((string) $row->unvalued);
             $value = ValuationMath::round4((string) $row->value);
             $result[(int) $row->product_variant_id] = [
                 'valued' => $valued,
-                'unvalued' => ValuationMath::round4((string) $row->unvalued),
-                'value' => $value,
+                'unvalued' => $unvalued,
+                // Stock held only at unknown cost has no value (NULL), never 0 (INV-H6).
+                'value' => ValuationMath::isZero($valued) && ! ValuationMath::isZero($unvalued) ? null : $value,
                 'average' => ValuationMath::isPositive($valued) ? ValuationMath::div($value, $valued) : null,
                 'available' => true,
             ];

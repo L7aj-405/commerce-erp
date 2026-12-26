@@ -94,7 +94,7 @@ class ManageInventoryPeriodAction
                 $untracked = ValuationMath::sub(ValuationMath::round4($qty), $tracked);
                 $rows[] = ['organization_id' => $orgId, 'inventory_period_closure_id' => $closure->getKey(), 'warehouse_id' => null, 'product_variant_id' => $variant,
                     'quantity' => $qty, 'quarantine_quantity' => InventoryQuantity::ZERO, 'valued_quantity' => $v['valued'] ?? null, 'unvalued_quantity' => $v['unvalued'] ?? null,
-                    'untracked_quantity' => $untracked, 'value' => $v['value'] ?? null, 'average_cost' => $v['average'] ?? null, 'valuation_available' => $v !== null, 'created_at' => $now];
+                    'untracked_quantity' => $untracked, 'value' => $v === null || (ValuationMath::isZero($v['valued']) && ! ValuationMath::isZero(ValuationMath::round4($qty))) ? null : $v['value'], 'average_cost' => $v['average'] ?? null, 'valuation_available' => $v !== null, 'created_at' => $now];
                 $totals['qty'] = ValuationMath::add($totals['qty'], ValuationMath::round4($qty));
                 $totals['valued'] = ValuationMath::add($totals['valued'], $v['valued'] ?? '0.0000');
                 $totals['unvalued'] = ValuationMath::add($totals['unvalued'], $v['unvalued'] ?? '0.0000');

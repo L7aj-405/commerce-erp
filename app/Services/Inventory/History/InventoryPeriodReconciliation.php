@@ -52,7 +52,10 @@ class InventoryPeriodReconciliation
         $conditions = $this->history->conditionMovementsBetween($organizationId, $from, $to);
         $counts = $this->countedInPeriod($organizationId, $from, $to, $warehouseId);
 
-        $keys = array_unique(array_merge(array_keys($opening), array_keys($closing), array_keys($movements), array_keys($counts)));
+        // Goods held only in quarantine or written off in the period also get a row (quarantine is a reported column).
+        $conditionKeys = array_values(array_filter(array_unique(array_merge(array_keys($quarantine), array_keys($conditions))),
+            fn (string $key) => $warehouseId === null || (int) explode(':', $key)[0] === $warehouseId));
+        $keys = array_unique(array_merge(array_keys($opening), array_keys($closing), array_keys($movements), array_keys($counts), $conditionKeys));
         $pairs = [];
         foreach ($keys as $key) {
             [$wh, $variant] = array_map('intval', explode(':', $key));
@@ -241,8 +244,9 @@ class InventoryPeriodReconciliation
         $row['closing_untracked_quantity'] = null;
         $row['closing_coverage'] = null;
         if ($group === self::GROUP_VARIANT) {
-            $row['opening_value'] = $o['value'] ?? null;
-            $row['closing_value'] = $c['value'] ?? null;
+            // A quantity with nothing valued (unvalued or untracked only) has no value: NULL, never 0.
+            $row['opening_value'] = $this->valueOf($o, $row['opening_quantity']);
+            $row['closing_value'] = $this->valueOf($c, $row['closing_quantity']);
             $row['value_movements'] = $moves[$variant] ?? [];
             // Quantity with no valuation history at all (before the first entry): untracked, not unvalued.
             $tracked = $c === null ? '0.0000' : ValuationMath::add($c['valued'], $c['unvalued']);
@@ -253,6 +257,19 @@ class InventoryPeriodReconciliation
         $fully = $c !== null && ValuationMath::isZero($c['unvalued'] ?? '0')
             && ($group !== self::GROUP_VARIANT || ValuationMath::isZero($row['closing_untracked_quantity'] ?? '0'));
         $row['closing_fully_valued'] = InventoryQuantity::compare($row['closing_quantity'], '0') === 0 ? true : $fully;
+    }
+
+    /** @param array<string, mixed>|null $valuation */
+    private function valueOf(?array $valuation, string $quantity): ?string
+    {
+        if ($valuation === null || $valuation['value'] === null) {
+            return null;
+        }
+        if (ValuationMath::isZero($valuation['valued']) && InventoryQuantity::compare($quantity, '0') !== 0) {
+            return null;
+        }
+
+        return $valuation['value'];
     }
 
     /** @return array<string, array{counted: string, session_number: string}> latest posted count per (warehouse, variant) */

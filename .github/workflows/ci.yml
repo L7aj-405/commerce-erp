@@ -448,6 +448,9 @@ jobs:
       - name: Race - two counters on one inventory count line (INV-01)
         run: php tests/Concurrency/inventory_count_two_counters_race.php --rounds=5 --database=commerce_erp_race_test
 
+      - name: Race - inventory period closing vs backdated receipt (INV-02)
+        run: php tests/Concurrency/inventory_period_close_vs_backdated_write_race.php --rounds=4 --database=commerce_erp_race_test
+
       - name: Race - orphan reservation release and duplicate customer return / reception
         run: php tests/Concurrency/inventory_integrity_race.php --sessions=4 --rounds=2 --database=commerce_erp_race_test
 
