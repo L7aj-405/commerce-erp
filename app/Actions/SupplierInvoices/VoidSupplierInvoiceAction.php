@@ -166,7 +166,14 @@ class VoidSupplierInvoiceAction
             ->first(['a.obligation_id']);
         if ($paid !== null) {
             $number = $obligations->firstWhere('id', $paid->obligation_id)?->obligation_number;
-            throw ValidationException::withMessages(['invoice' => "Un paiement est enregistré sur l’échéance {$number} : inversez d’abord les paiements, puis annulez la facture. En cas d’avoir, de retour ou de remise du fournisseur, n’annulez pas la facture (la gestion des avoirs fournisseurs viendra plus tard)."]);
+            throw ValidationException::withMessages(['invoice' => "Un paiement est enregistré sur l’échéance {$number} : inversez d’abord les paiements, puis annulez la facture. En cas d’avoir, de retour ou de remise du fournisseur, n’annulez pas la facture : saisissez un avoir fournisseur."]);
+        }
+        // PUR-07 P7-4: a supplier credit applied to an installment settles it like a payment; take the imputation back first.
+        $credited = DB::table('supplier_credit_allocations')->where('organization_id', $invoice->organization_id)
+            ->whereIn('obligation_id', $obligations->pluck('id'))->whereNull('reversed_at')->orderBy('id')->lockForUpdate()->first(['obligation_id']);
+        if ($credited !== null) {
+            $number = $obligations->firstWhere('id', $credited->obligation_id)?->obligation_number;
+            throw ValidationException::withMessages(['invoice' => "Un avoir fournisseur est imputé sur l’échéance {$number} : annulez d’abord l’imputation, puis la facture."]);
         }
         foreach ($obligations as $obligation) {
             if (Decimal::compare($this->commitments->committed($obligation, null, true), '0.0000') > 0) {
