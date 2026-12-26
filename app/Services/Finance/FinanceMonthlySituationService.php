@@ -64,8 +64,34 @@ class FinanceMonthlySituationService
             ->whereIn('obligation_id', $ids)
             ->with(['outgoingPayment:id,organization_id,store_id,payment_number,financial_account_id,payment_method,amount,currency_code,payment_date,reference,status,recorded_by_user_id,reversed_at,reversed_by_user_id,reversal_reason,created_at', 'outgoingPayment.financialAccount:id,name,code', 'outgoingPayment.recordedBy:id,name', 'outgoingPayment.reversedBy:id,name'])
             ->orderBy('id')->get()->groupBy('obligation_id');
+        $frozenPlans = $this->frozenPlanIds($organization, $paginator->getCollection()->pluck('supplier_installment_plan_id')->filter()->unique()->values()->all());
 
-        return $paginator->through(fn (FinanceObligation $obligation) => $this->present($obligation, $cutoff, $period, $payments->get($obligation->id, collect())));
+        return $paginator->through(fn (FinanceObligation $obligation) => [
+            ...$this->present($obligation, $cutoff, $period, $payments->get($obligation->id, collect())),
+            'supplier_installment_plan_id' => $obligation->supplier_installment_plan_id,
+            'locked_by_plan' => isset($frozenPlans[$obligation->supplier_installment_plan_id]),
+        ]);
+    }
+
+    /**
+     * D-A10: plans that can no longer be restructured, resolved in ONE query for the whole page. Same rule as
+     * ManageFinanceSupplierInstallmentPlanAction::update: a posted payment, or a recorded instrument, on any installment.
+     *
+     * @param  array<int,int>  $planIds
+     * @return array<int,int> flipped list of frozen plan ids
+     */
+    private function frozenPlanIds(Organization $organization, array $planIds): array
+    {
+        if ($planIds === []) {
+            return [];
+        }
+
+        return FinanceObligation::query()->withoutGlobalScopes()
+            ->where('finance_obligations.organization_id', $organization->getKey())
+            ->whereIn('finance_obligations.supplier_installment_plan_id', $planIds)
+            ->where(fn (Builder $query) => $query->whereRaw(self::PAID_SQL.' > 0')
+                ->orWhereRaw('EXISTS (SELECT 1 FROM finance_payment_instruments i WHERE i.organization_id = finance_obligations.organization_id AND i.obligation_id = finance_obligations.id)'))
+            ->distinct()->pluck('finance_obligations.supplier_installment_plan_id')->flip()->all();
     }
 
     /** @param array<string,mixed> $filters @return LazyCollection<int,array<string,mixed>> */
@@ -309,7 +335,7 @@ class FinanceMonthlySituationService
             ->selectRaw('COALESCE(SUM(CASE WHEN finance_obligations.cancelled_at IS NULL THEN finance_obligations.planned_amount - '.self::PAID_SQL.' ELSE 0 END),0) as remaining')
             ->selectRaw('COALESCE(SUM(CASE WHEN finance_obligations.cancelled_at IS NULL AND finance_obligations.due_date < ? AND '.self::PAID_SQL.' < finance_obligations.planned_amount THEN finance_obligations.planned_amount - '.self::PAID_SQL.' ELSE 0 END),0) as overdue', [$cutoff->toDateString()])
             ->selectRaw('COALESCE(SUM(CASE WHEN finance_obligations.cancelled_at IS NULL THEN '.$committedSql.' ELSE 0 END),0) as committed')
-            ->selectRaw('MIN(CASE WHEN finance_obligations.cancelled_at IS NULL THEN finance_obligations.due_date ELSE NULL END) as next_due_date')
+            ->selectRaw('MIN(CASE WHEN finance_obligations.cancelled_at IS NULL AND '.self::PAID_SQL.' < finance_obligations.planned_amount THEN finance_obligations.due_date ELSE NULL END) as next_due_date')
             ->selectRaw('SUM(CASE WHEN finance_obligations.cancelled_at IS NULL THEN 1 ELSE 0 END) as obligation_count')
             ->orderBy('beneficiary')
             ->get();
@@ -348,7 +374,7 @@ class FinanceMonthlySituationService
         $planned = Decimal::normalize((string) $obligation->planned_amount);
         $paid = Decimal::normalize((string) ($obligation->getAttribute('paid_amount') ?? '0'));
         $remaining = Decimal::subtract($planned, $paid);
-        if (Decimal::compare($remaining, '0.0000') < 0) {
+        if ($obligation->cancelled_at || Decimal::compare($remaining, '0.0000') < 0) {
             $remaining = '0.0000';
         }
         if ($obligation->cancelled_at) {
@@ -438,7 +464,7 @@ class FinanceMonthlySituationService
         $planned = Decimal::normalize((string) $row->planned_amount);
         $paid = Decimal::normalize((string) ($row->getAttribute('paid_amount') ?? '0'));
         $remaining = Decimal::subtract($planned, $paid);
-        if (Decimal::compare($remaining, '0.0000') < 0) {
+        if ($row->cancelled_at || Decimal::compare($remaining, '0.0000') < 0) {
             $remaining = '0.0000';
         }
         $status = $row->cancelled_at ? 'Annulée' : (Decimal::compare($remaining, '0.0000') === 0 ? 'Payée'

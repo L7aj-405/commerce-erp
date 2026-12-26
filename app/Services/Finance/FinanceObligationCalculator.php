@@ -38,7 +38,8 @@ class FinanceObligationCalculator
         $planned = Decimal::normalize((string) $obligation->planned_amount);
         $paid = $this->paid($obligation, $lock);
         $remaining = Decimal::subtract($planned, $paid);
-        if (Decimal::compare($remaining, '0.0000') < 0) {
+        // P-27: a cancelled obligation owes nothing. Presentation only: the stored amounts are untouched.
+        if ($obligation->cancelled_at || Decimal::compare($remaining, '0.0000') < 0) {
             $remaining = '0.0000';
         }
 

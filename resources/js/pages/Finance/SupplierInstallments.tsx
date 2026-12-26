@@ -7,7 +7,7 @@ import { Sheet } from "@/components/ui/Sheet";
 import ApplicationShell from "@/layouts/ApplicationShell";
 import { useI18n } from "@/i18n";
 import { useBusinessToday } from "@/utils/businessDate";
-import { formatDate, formatMoney } from "@/utils/format";
+import { formatBusinessDate, formatMoney } from "@/utils/format";
 import { Head, router, useForm } from "@inertiajs/react";
 import { type FormEvent, useMemo, useState } from "react";
 
@@ -273,9 +273,7 @@ export default function SupplierInstallments(props: Props) {
                                             )}
                                         </td>
                                         <td className="px-4 py-3">
-                                            {p.next_due_date
-                                                ? formatDate(p.next_due_date)
-                                                : "—"}
+                                            {formatBusinessDate(p.next_due_date)}
                                         </td>
                                         <td className="px-4 py-3">
                                             <ButtonLink

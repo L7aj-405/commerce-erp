@@ -22,6 +22,7 @@ import ApplicationShell from "@/layouts/ApplicationShell";
 import { useBusinessToday } from "@/utils/businessDate";
 import { useI18n } from "@/i18n";
 import {
+    formatBusinessDate,
     formatDate,
     formatDateTime,
     formatEditableNumber,
@@ -187,6 +188,9 @@ type Obligation = {
     /** From the supplier-invoice integration (absent for legacy/manual obligations). */
     supplier_invoice?: { id: number; internal_number: string; invoice_number: string } | null;
     locked_by_invoice?: boolean;
+    supplier_installment_plan_id?: number | null;
+    /** D-A10: the plan has a posted payment or an instrument and can no longer be restructured. */
+    locked_by_plan?: boolean;
     instruments: Instrument[];
 };
 type Paginator = {
@@ -392,6 +396,10 @@ export default function MonthlySituation(props: Props) {
         return () => window.clearTimeout(timer);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [search]);
+    const planLockText = (row: Obligation) =>
+        row.supplier_installment_plan_id
+            ? t(row.locked_by_plan ? "finance.obligation.planLock.frozenBody" : "finance.obligation.planLock.body")
+            : undefined;
     const statusOptions: Option[] = [
         { value: "upcoming", label: t("status.upcoming") },
         { value: "partial", label: t("status.partially_paid") },
@@ -891,7 +899,7 @@ export default function MonthlySituation(props: Props) {
                                     <td className="px-4 py-2 text-end"><Amount value={row.paid} currency={row.currency_code} /></td>
                                     <td className="px-4 py-2 text-end"><Amount value={row.remaining} currency={row.currency_code} strong /></td>
                                     <td className="px-4 py-2 text-end"><Amount value={row.overdue} currency={row.currency_code} tone={Number(row.overdue) > 0 ? "danger" : undefined} /></td>
-                                    <td className="px-4 py-2">{row.next_due_date ?? "—"}</td>
+                                    <td className="px-4 py-2">{formatBusinessDate(row.next_due_date)}</td>
                                 </tr>
                             ))}
                         </tbody>
@@ -1202,7 +1210,7 @@ export default function MonthlySituation(props: Props) {
                                         <td className="px-4 py-3">
                                             <Status
                                                 value={row.status}
-                                                label={row.status_label}
+                                                label={row.status === "cancelled" ? t("finance.obligation.cancelledBadge") : row.status_label}
                                             />
                                         </td>
                                         <td className="px-4 py-3">
@@ -1802,17 +1810,39 @@ export default function MonthlySituation(props: Props) {
                                     )}
                                 </div>
                             )}
+                            {detail.supplier_installment_plan_id && (
+                                <div
+                                    role="status"
+                                    className="w-full rounded-card border border-line bg-raised px-4 py-3 text-sm"
+                                >
+                                    <p className="font-semibold text-ink">
+                                        <span aria-hidden="true">🔒 </span>
+                                        {t(detail.locked_by_plan ? "finance.obligation.planLock.frozenTitle" : "finance.obligation.planLock.title")}
+                                    </p>
+                                    <p className="mt-1 text-ink-muted">
+                                        {t(detail.locked_by_plan ? "finance.obligation.planLock.frozenBody" : "finance.obligation.planLock.body")}
+                                    </p>
+                                    <ButtonLink
+                                        href={`/finance/situation-fin-de-mois/echeanciers-fournisseurs/${detail.supplier_installment_plan_id}`}
+                                        variant="secondary"
+                                        size="sm"
+                                        className="mt-2"
+                                    >
+                                        {t("finance.obligation.planLock.open")}
+                                    </ButtonLink>
+                                </div>
+                            )}
                             {can.manage && !detail.cancelled_at && (
                                 <Button
                                     variant="secondary"
-                                    disabled={detail.locked_by_invoice}
-                                    title={detail.locked_by_invoice ? t("supplierInvoice.lock.body") : undefined}
+                                    disabled={detail.locked_by_invoice || !!detail.supplier_installment_plan_id}
+                                    title={detail.locked_by_invoice ? t("supplierInvoice.lock.body") : planLockText(detail)}
                                     onClick={() => {
                                         setDetail(null);
                                         openEdit(detail);
                                     }}
                                 >
-                                    {detail.locked_by_invoice && <span aria-hidden="true">🔒</span>}
+                                    {(detail.locked_by_invoice || detail.supplier_installment_plan_id) && <span aria-hidden="true">🔒</span>}
                                     {t("common.edit")}
                                 </Button>
                             )}
@@ -1861,14 +1891,14 @@ export default function MonthlySituation(props: Props) {
                                 Number(detail.paid_amount) === 0 && (
                                     <Button
                                         variant="danger"
-                                        disabled={detail.locked_by_invoice}
-                                        title={detail.locked_by_invoice ? t("supplierInvoice.lock.body") : undefined}
+                                        disabled={detail.locked_by_invoice || !!detail.supplier_installment_plan_id}
+                                        title={detail.locked_by_invoice ? t("supplierInvoice.lock.body") : planLockText(detail)}
                                         onClick={() => {
                                             setCancelling(detail);
                                             cancelForm.setData("reason", "");
                                         }}
                                     >
-                                        {detail.locked_by_invoice && <span aria-hidden="true">🔒</span>}
+                                        {(detail.locked_by_invoice || detail.supplier_installment_plan_id) && <span aria-hidden="true">🔒</span>}
                                         {t("finance.monthEnd.cancelObligation")}
                                     </Button>
                                 )}
