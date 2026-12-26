@@ -336,9 +336,10 @@ class PurchaseOrderController extends Controller
     public function variantSearch(Request $request, ActiveTenantContext $context, PurchaseOrderLinePriceResolver $prices): JsonResponse
     {
         $organization = $context->organizationOrFail();
-        // PUR-04: consultation lines use the same catalogue search (no price is written from it).
+        // PUR-04/05: consultation lines and substitutions use the same catalogue search (no price is written from it).
         abort_unless($request->user()->can('createIndependent', [PurchaseOrder::class, $organization])
-            || ($request->user()->hasPermission($organization, 'procurement.view') && $request->user()->hasPermission($organization, 'procurement.consultations.manage')), 403);
+            || ($request->user()->hasPermission($organization, 'procurement.view') && ($request->user()->hasPermission($organization, 'procurement.consultations.manage')
+                || $request->user()->hasPermission($organization, 'procurement.receive'))), 403); // PUR-05: substitute article search
         $data = $request->validate(['q' => ['nullable', 'string', 'max:100'], 'supplier_id' => ['nullable', 'integer'], 'currency_code' => ['nullable', 'string', 'size:3'], 'include_inactive' => ['nullable', 'boolean'],
             'quantity' => ['nullable', 'numeric', 'gt:0', 'max:999999999999999']]);
         $term = trim((string) ($data['q'] ?? ''));
