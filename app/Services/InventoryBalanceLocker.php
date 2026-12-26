@@ -6,6 +6,7 @@ use App\Models\InventoryBalance;
 use App\Models\Organization;
 use App\Models\ProductVariant;
 use App\Models\Warehouse;
+use App\Services\Inventory\Counts\InventoryCountFreeze;
 use App\Services\Sandbox\SandboxContext;
 use App\Support\LockedRow;
 use Illuminate\Support\Facades\DB;
@@ -80,6 +81,10 @@ class InventoryBalanceLocker
             ]);
         }
 
-        return InventoryBalance::query()->where($identity)->lockForUpdate()->firstOrFail();
+        $balance = InventoryBalance::query()->where($identity)->lockForUpdate()->firstOrFail();
+        // INV-01: frozen count sessions refuse every write on their balances except their own (current read under the lock).
+        app(InventoryCountFreeze::class)->assertWritable($balance);
+
+        return $balance;
     }
 }

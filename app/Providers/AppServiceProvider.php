@@ -6,6 +6,7 @@ use App\Contracts\ChallengeVerifier;
 use App\Contracts\DnsResolver;
 use App\Contracts\PdfGenerator;
 use App\Services\ActiveTenantContext;
+use App\Services\Inventory\Counts\InventoryCountFreeze;
 use App\Services\Mcp\McpExecutionContext;
 use App\Services\Pdf\DompdfPdfGenerator;
 use App\Services\Security\NullChallengeVerifier;
@@ -30,6 +31,8 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->scoped(ActiveTenantContext::class);
         $this->app->scoped(McpExecutionContext::class);
+        // INV-01: holds the count session whose own writes may pass its freeze (per request / job).
+        $this->app->scoped(InventoryCountFreeze::class);
         $this->app->bind(PdfGenerator::class, DompdfPdfGenerator::class);
         // Tests bind a fake resolver (see Tests\TestCase::setUp()) so SSRF-guard
         // validation never performs a real DNS lookup for `.test`/`.example`

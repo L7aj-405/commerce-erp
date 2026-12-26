@@ -77,6 +77,34 @@ final class PolicyResolver
         return Decimal::compare($value, '0') >= 0 ? $value : null;
     }
 
+    /**
+     * INV-01 D-C7c: a count variance whose absolute quantity reaches this threshold needs a second approval. NULL (default)
+     * or an invalid / negative stored value means the rule is off. 4-decimal string.
+     */
+    public function inventoryCountQuantityThreshold(Organization $organization): ?string
+    {
+        return $this->nonNegativeOrNull($organization->getAttribute('inventory_count_quantity_threshold'));
+    }
+
+    /**
+     * INV-01 D-C7c/d: a count variance whose absolute value reaches this amount — or whose value is unknown — needs a second
+     * approval. NULL (default) means the rule is off. 4-decimal string in the base currency.
+     */
+    public function inventoryCountValueThreshold(Organization $organization): ?string
+    {
+        return $this->nonNegativeOrNull($organization->getAttribute('inventory_count_value_threshold'));
+    }
+
+    private function nonNegativeOrNull(mixed $stored): ?string
+    {
+        if ($stored === null || $stored === '' || ! is_numeric($stored)) {
+            return null;
+        }
+        $value = Decimal::normalize((string) $stored);
+
+        return Decimal::compare($value, '0') >= 0 ? $value : null;
+    }
+
     /** PUR-03 (D-A7): organisation-level supplier-invoice activation; NULL follows the SUPPLIER_INVOICES_ENABLED env flag. */
     public function supplierInvoicesEnabled(Organization $organization): bool
     {
