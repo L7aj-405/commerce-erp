@@ -7,11 +7,13 @@ use App\Enums\FinanceOutgoingPaymentStatus;
 use App\Enums\SupplierInvoiceStatus;
 use App\Enums\SupplierInvoiceVoidReason;
 use App\Models\FinanceObligation;
+use App\Models\PurchaseOrderLine;
 use App\Models\SupplierInvoice;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Finance\FinanceClosedPeriodGuard;
 use App\Services\Finance\FinanceInstrumentCommitmentService;
+use App\Services\Inventory\Valuation\InventoryCostEngine;
 use App\Services\SupplierInvoices\SupplierInvoiceObligationScope;
 use App\Services\SupplierInvoices\SupplierInvoiceSettings;
 use App\Support\Decimal;
@@ -39,6 +41,7 @@ class VoidSupplierInvoiceAction
         private readonly FinanceClosedPeriodGuard $periods,
         private readonly SupplierInvoiceSettings $settings,
         private readonly AuditLogger $audit,
+        private readonly InventoryCostEngine $costs,
     ) {}
 
     /**
@@ -58,6 +61,13 @@ class VoidSupplierInvoiceAction
     private function void(User $actor, SupplierInvoice $invoice, array $data): array
     {
         $organization = $invoice->organization;
+        // PUR-06: the purchase-order lines (level 5) before the invoice (level 7), so a receipt on them cannot interleave
+        // with the price-difference reversal; ids read plainly, then locked.
+        $lineIds = DB::table('supplier_invoice_lines')->where('organization_id', $organization->getKey())->where('supplier_invoice_id', $invoice->getKey())
+            ->whereNotNull('purchase_order_line_id')->pluck('purchase_order_line_id')->map(fn ($id) => (int) $id)->unique()->sort()->values()->all();
+        if ($lineIds !== []) {
+            PurchaseOrderLine::query()->where('organization_id', $organization->getKey())->whereKey($lineIds)->orderBy('id')->lockForUpdate()->get(['id']);
+        }
         $invoice = SupplierInvoice::query()->where('organization_id', $organization->getKey())->whereKey($invoice->getKey())->lockForUpdate()->firstOrFail();
         if ($invoice->status === SupplierInvoiceStatus::Void) {
             return ['invoice' => $invoice, 'voided_now' => false];
@@ -74,6 +84,10 @@ class VoidSupplierInvoiceAction
 
         $wasApproved = $invoice->status === SupplierInvoiceStatus::Approved;
         $obligations = collect();
+        $tracked = $wasApproved && $invoice->valuation_tracked_at !== null;
+        if ($tracked) {
+            $this->costs->lockStates($organization, $this->costs->variantsForInvoice($invoice)); // level 11, before finance
+        }
         if ($invoice->status === SupplierInvoiceStatus::Approved) {
             $obligations = $this->lockAndCheck($invoice);
         }
@@ -86,6 +100,17 @@ class VoidSupplierInvoiceAction
         $invoice->dedupe_key = null;
         $invoice->row_version = (int) $invoice->row_version + 1;
         $invoice->save();
+
+        if ($tracked) {
+            // D-C2: compensating price-difference entries (coverage recomputed now); the history is never edited.
+            $entries = $this->costs->unmatchInvoice($invoice, $actor);
+            if ($entries !== []) {
+                $this->audit->record('inventory_cost.revalued', $actor, $organization, $invoice->store, $invoice, newValues: [
+                    'origin' => 'supplier_invoice_voided', 'invoice_number' => $invoice->invoice_number,
+                    'entries' => array_map(fn ($entry) => $entry->only(['id', 'entry_type', 'product_variant_id', 'purchase_order_line_id', 'supplier_invoice_line_id', 'matched_quantity', 'value_delta', 'expense_amount']), $entries),
+                ]);
+            }
+        }
 
         $cancellation = 'Facture fournisseur annulée : '.($reason === '' ? $code->label() : $reason);
         SupplierInvoiceObligationScope::run(function () use ($obligations, $actor, $invoice, $cancellation): void {

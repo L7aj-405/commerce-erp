@@ -16,6 +16,8 @@ use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Finance\FinanceClosedPeriodGuard;
 use App\Services\Finance\FinanceNumberGenerator;
+use App\Services\Inventory\Valuation\InventoryCostEngine;
+use App\Services\Inventory\Valuation\ValuationMath;
 use App\Services\SupplierInvoices\SupplierInvoiceCalculator;
 use App\Services\SupplierInvoices\SupplierInvoiceDuplicateGuard;
 use App\Services\SupplierInvoices\SupplierInvoiceMatchingService;
@@ -51,6 +53,7 @@ class ApproveSupplierInvoiceAction
         private readonly SupplierInvoiceWarnings $warnings,
         private readonly SupplierInvoiceSettings $settings,
         private readonly AuditLogger $audit,
+        private readonly InventoryCostEngine $costs,
     ) {}
 
     /**
@@ -105,6 +108,9 @@ class ApproveSupplierInvoiceAction
         if ($this->settings->requireSupplierIceOnApproval() && trim((string) $supplier->ice) === '') {
             throw ValidationException::withMessages(['invoice' => 'L’ICE du fournisseur est obligatoire pour approuver une facture.']);
         }
+        $this->assertExchangeRate($invoice);
+        // PUR-06: cost states of the received articles (level 11) before the period and finance locks.
+        $this->costs->lockStates($organization, $this->costs->variantsForInvoice($invoice));
 
         $total = $this->assertTotals($invoice, $data['control_total_ttc'] ?? null);
         $installments = $this->installments($invoice, $supplier, $total);
@@ -149,6 +155,15 @@ class ApproveSupplierInvoiceAction
             ]);
         if ($affected !== 1) {
             throw ValidationException::withMessages(['invoice' => 'La facture n’est plus un brouillon : rechargez la page.']);
+        }
+
+        // PUR-06 (D-C2): invoice price differences against the valued receipts, before the number sequences.
+        $revaluation = $this->costs->matchInvoice($invoice, $actor);
+        if ($revaluation !== []) {
+            $this->audit->record('inventory_cost.revalued', $actor, $organization, $invoice->store, $invoice, newValues: [
+                'origin' => 'supplier_invoice_approved', 'invoice_number' => $invoice->invoice_number,
+                'entries' => array_map(fn ($entry) => $entry->only(['id', 'entry_type', 'product_variant_id', 'purchase_order_line_id', 'supplier_invoice_line_id', 'matched_quantity', 'unit_cost', 'received_unit_cost', 'value_delta', 'expense_amount']), $revaluation),
+            ]);
         }
 
         $obligations = $this->createObligations($actor, $invoice, $supplier, $installments);
@@ -258,6 +273,15 @@ class ApproveSupplierInvoiceAction
         ])->all());
 
         return $invoice->installments->sortBy([fn ($a, $b) => $a->due_date <=> $b->due_date, fn ($a, $b) => $a->position <=> $b->position])->values();
+    }
+
+    /** D-C5: a foreign-currency invoice carries its rate to the base currency (never guessed). */
+    private function assertExchangeRate(SupplierInvoice $invoice): void
+    {
+        if (strtoupper((string) $invoice->currency_code) !== InventoryCostEngine::baseCurrency()
+            && ($invoice->exchange_rate === null || ValuationMath::cmp((string) $invoice->exchange_rate, '0') <= 0)) {
+            throw ValidationException::withMessages(['exchange_rate' => "La facture est en {$invoice->currency_code} : indiquez le taux de change vers ".InventoryCostEngine::baseCurrency().' avant de l’approuver.']);
+        }
     }
 
     private function assertDedupe(SupplierInvoice $invoice): void
