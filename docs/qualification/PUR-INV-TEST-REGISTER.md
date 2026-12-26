@@ -34,6 +34,22 @@ vendor/bin/pint --test --dirty
 | T14 | `php vendor/bin/phpunit tests/Unit/Architecture`; MySQL: `php -d memory_limit=2G vendor/bin/phpunit -c phpunit.mysql.xml tests/Feature/Procurement/LockOrderPur02Test.php` (skipped on SQLite) | green / 6 MySQL tests |
 | frontend (T10/T17/T21) | `npx vitest run tests/Frontend/return-inspection.test.ts tests/Frontend/sourcing-remaining.test.ts` | green |
 
+## PUR-03
+| Task | Command | Expected |
+|---|---|---|
+| T01/T06 | `php artisan migrate --pretend` then (after DB backup) `php artisan migrate` | 4 migrations `2026_12_27_000001..4`, additive (2 schema, 2 permission provisioning) |
+| T01 | `php vendor/bin/phpunit tests/Feature/Procurement/PurchaseOrderDemandSchemaPur03Test.php tests/Feature/DataReset tests/Feature/Backup tests/Feature/Sandbox` | green (registries cover the new tables) |
+| T07 | `php vendor/bin/phpunit tests/Feature/Settings/PurchasingPoliciesPur03Test.php tests/Feature/Finance/SupplierInvoiceApprovalTest.php` | green |
+| T02 | `php vendor/bin/phpunit tests/Feature/Procurement/IndependentPurchaseOrderPur03Test.php tests/Feature/Procurement/PurchaseOrderPricingTest.php` | green |
+| T03 | `php vendor/bin/phpunit tests/Feature/Procurement/PurchaseOrderApprovalPur03Test.php tests/Feature/Procurement/SalesOrderProcurementRequirementTest.php tests/Feature/Procurement/SalesOrderProcurementReceiptTest.php` | green |
+| T04/T08 | `php vendor/bin/phpunit tests/Feature/Procurement/StockPurchaseReceiptPur03Test.php tests/Feature/Procurement/MultiSupplierDerivationPur03Test.php tests/Feature/Procurement/ProcurementPlanningPur02Test.php` | green |
+| T05 | `php vendor/bin/phpunit tests/Feature/Procurement/ReplenishmentPur03Test.php` | green |
+| T06 | `php vendor/bin/phpunit tests/Feature/Procurement/PurchasingStoreScopePur03Test.php tests/Feature/Procurement` | green |
+| T09 | `php vendor/bin/phpunit tests/Feature/Procurement/IncomingQuantitiesPur03Test.php tests/Feature/Inventory/InventoryStockQueryTest.php tests/Feature/Exports tests/Feature/Mcp/McpPurchasingToolsTest.php tests/Feature/Mcp` | green |
+| T10 | `php vendor/bin/phpunit tests/Unit/Architecture/PurchasingLockOrderPur03Test.php tests/Unit/Architecture` | green |
+| UI | `$env:UPDATE_NAV_MANIFEST=1; npm run test:frontend; Remove-Item Env:UPDATE_NAV_MANIFEST` (regenerates `tests/Fixtures/navigation-manifest.json`, two new purchasing entries: review and commit), then `npm run test:frontend`, `npx tsc --noEmit`, `npm run build` | green |
+| full PUR-03 MySQL | `php -d memory_limit=2G vendor/bin/phpunit -c phpunit.mysql.xml --filter Pur03` | green |
+
 ## Frontend
 ```powershell
 npx tsc --noEmit
@@ -58,3 +74,8 @@ transfer lock order).
 
 | Script | Command |
 |---|---|
+
+PUR-03 T10 scripts (same rules):
+`php tests/Concurrency/purchase_order_double_approval_race.php --sessions=4 --rounds=2`,
+`php tests/Concurrency/stock_receipt_vs_po_edit_race.php --sessions=4 --rounds=2`,
+`php tests/Concurrency/replenishment_proposal_accept_race.php --sessions=4 --rounds=2` — each exits 0, deadlocks +0.
