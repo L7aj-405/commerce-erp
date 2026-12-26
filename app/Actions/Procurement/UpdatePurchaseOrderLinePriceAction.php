@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Procurement\PurchaseOrderLineInvoicing;
 use App\Services\Procurement\PurchaseOrderLinePriceResolver;
+use App\Services\Procurement\PurchaseOrderTotals;
 use App\Services\Sandbox\SandboxContext;
 use App\Support\Decimal;
 use Illuminate\Support\Facades\DB;
@@ -32,6 +33,7 @@ class UpdatePurchaseOrderLinePriceAction
     public function __construct(
         private readonly AuditLogger $audit,
         private readonly PurchaseOrderLineInvoicing $invoicing,
+        private readonly PurchaseOrderTotals $totals,
     ) {}
 
     /** @param array{unit_price: mixed, expected_unit_price?: mixed} $data */
@@ -79,6 +81,10 @@ class UpdatePurchaseOrderLinePriceAction
             $line->price_updated_at = now();
             $line->price_updated_by_user_id = $actor->getKey();
             $line->save();
+            // PUR-03 T02: line and header totals follow the price (the purchase-order lock serialises every line writer).
+            $this->totals->apply($purchaseOrder, PurchaseOrderLine::query()->where('organization_id', $purchaseOrder->organization_id)
+                ->where('purchase_order_id', $purchaseOrder->getKey())->orderBy('id')->lockForUpdate()->get());
+            $line->refresh();
 
             $this->audit->record('purchase_order_line.price_updated', $actor, $purchaseOrder->organization, $purchaseOrder->store, $line, $old, [
                 'purchase_order_number' => $purchaseOrder->purchase_order_number,

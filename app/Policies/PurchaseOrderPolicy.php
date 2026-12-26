@@ -28,6 +28,12 @@ class PurchaseOrderPolicy
         return $this->allowed($user, $purchaseOrder->organization_id, 'procurement.manage');
     }
 
+    /** PUR-03: create / edit draft purchase orders for stock or new products (no sales order). */
+    public function createIndependent(User $user, Organization $organization): bool
+    {
+        return $this->allowed($user, $organization->getKey(), 'procurement.orders.create');
+    }
+
     /** Record the physical receipt of supplier goods (the existing procurement.receive permission). */
     public function receive(User $user, PurchaseOrder $purchaseOrder): bool
     {

@@ -4,13 +4,17 @@ namespace App\Http\Controllers\Procurement;
 
 use App\Actions\Procurement\CancelPurchaseOrderAction;
 use App\Actions\Procurement\ClosePurchaseOrderLineRemainderAction;
+use App\Actions\Procurement\CreatePurchaseOrderAction;
 use App\Actions\Procurement\CreatePurchaseOrderFromProcurementRequirementsAction;
 use App\Actions\Procurement\ReceiveProcurementAction;
+use App\Actions\Procurement\UpdatePurchaseOrderDraftAction;
 use App\Actions\Procurement\UpdatePurchaseOrderLinePriceAction;
+use App\Enums\PurchaseOrderLineDemandType;
 use App\Enums\PurchaseOrderStatus;
 use App\Enums\WarehouseStatus;
 use App\Http\Controllers\Controller;
 use App\Models\ProcurementReceipt;
+use App\Models\ProductVariant;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
 use App\Models\QuotationSupplierAvailabilityRequest;
@@ -18,8 +22,11 @@ use App\Models\SalesOrder;
 use App\Models\Supplier;
 use App\Models\Warehouse;
 use App\Services\ActiveTenantContext;
+use App\Services\Procurement\PurchaseOrderLinePriceResolver;
 use App\Support\BusinessTime;
 use App\Support\Decimal;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -70,7 +77,7 @@ class PurchaseOrderController extends Controller
         $this->authorize('view', $purchaseOrder);
         $purchaseOrder->load([
             'supplier:id,name,phone,email', 'store:id,name', 'createdBy:id,name', 'cancelledBy:id,name',
-            'lines.salesOrder:id,order_number', 'lines.salesOrderLine:id,product_name,variant_name,quantity', 'lines.productVariant:id,sku,reference',
+            'lines.salesOrder:id,order_number', 'lines.salesOrderLine:id,product_name,variant_name,quantity', 'lines.productVariant:id,product_id,sku,reference,label', 'lines.productVariant.product:id,name',
             'lines.procurement:id,procurement_number,status,quantity,received_quantity,source_quotation_id,source_supplier_request_id',
             'lines.procurement.sourceQuotation:id,quotation_number',
             'lines.receipts.warehouse:id,name,code', 'lines.receipts.receivedBy:id,name',
@@ -95,6 +102,16 @@ class PurchaseOrderController extends Controller
                 'created_by' => $purchaseOrder->createdBy?->name,
                 'cancelled_at' => $purchaseOrder->cancelled_at?->toIso8601String(),
                 'closed_short_at' => $purchaseOrder->closed_short_at?->toIso8601String(),
+                // PUR-03 T02: header totals (NULL while a line is unpriced) and the approval trail.
+                'subtotal_ht' => $purchaseOrder->subtotal_ht === null ? null : (string) $purchaseOrder->subtotal_ht,
+                'discount_total' => $purchaseOrder->discount_total === null ? null : (string) $purchaseOrder->discount_total,
+                'freight_ht' => (string) ($purchaseOrder->freight_ht ?? '0.0000'),
+                'tax_total' => $purchaseOrder->tax_total === null ? null : (string) $purchaseOrder->tax_total,
+                'total_ttc' => $purchaseOrder->total_ttc === null ? null : (string) $purchaseOrder->total_ttc,
+                'submitted_at' => $purchaseOrder->submitted_at?->toIso8601String(),
+                'approved_at' => $purchaseOrder->approved_at?->toIso8601String(),
+                'rejected_at' => $purchaseOrder->rejected_at?->toIso8601String(),
+                'rejection_reason' => $purchaseOrder->rejection_reason,
                 'cancelled_by' => $purchaseOrder->cancelledBy?->name,
                 'cancellation_reason' => $purchaseOrder->cancellation_reason,
                 'lines' => $purchaseOrder->lines->map(function (PurchaseOrderLine $line) use ($evidence) {
@@ -102,7 +119,14 @@ class PurchaseOrderController extends Controller
 
                     return [
                         'id' => $line->id,
-                        'article' => trim(($line->salesOrderLine?->product_name ?? '').($line->salesOrderLine?->variant_name ? ' — '.$line->salesOrderLine->variant_name : '')),
+                        'article' => $line->salesOrderLine
+                            ? trim(($line->salesOrderLine->product_name ?? '').($line->salesOrderLine->variant_name ? ' — '.$line->salesOrderLine->variant_name : ''))
+                            : trim(($line->productVariant?->product?->name ?? '').($line->productVariant?->label ? ' — '.$line->productVariant->label : '')),
+                        'demand_type' => ($line->demand_type ?? PurchaseOrderLineDemandType::SalesOrder)->value,
+                        'discount_rate' => (string) ($line->discount_rate ?? '0.0000'),
+                        'tax_rate' => $line->tax_rate === null ? null : (string) $line->tax_rate,
+                        'line_total_ht' => $line->line_total_ht === null ? null : (string) $line->line_total_ht,
+                        'supplier_sku' => $line->supplier_sku,
                         'reference' => $line->productVariant?->reference ?: $line->productVariant?->sku,
                         'quantity' => (string) $line->quantity,
                         'received_quantity' => (string) $line->received_quantity,
@@ -151,11 +175,136 @@ class PurchaseOrderController extends Controller
                 // P-01: the buyer may set prices until the order is cancelled (approved invoices freeze a line: server-checked).
                 'close_remainder' => $purchaseOrder->status->isReceivable() && $request->user()->can('manage', $purchaseOrder),
                 'edit_prices' => $purchaseOrder->status !== PurchaseOrderStatus::Cancelled && $request->user()->can('manage', $purchaseOrder),
+                'edit_draft' => $purchaseOrder->status->isEditable() && $request->user()->can('createIndependent', [PurchaseOrder::class, $purchaseOrder->organization]),
             ],
         ]);
     }
 
     /** "Créer la commande fournisseur" from a Sales Order: the open requirements of one supplier on that order. */
+    /** PUR-03 T02: "Nouvelle commande fournisseur" for stock or new products (draft). */
+    public function create(Request $request, ActiveTenantContext $context): Response
+    {
+        $organization = $context->organizationOrFail();
+        $this->authorize('createIndependent', [PurchaseOrder::class, $organization]);
+
+        return Inertia::render('Procurement/PurchaseOrders/Form', $this->formProps($organization->getKey(), $context->store()?->getKey()) + ['purchaseOrder' => null]);
+    }
+
+    public function store(Request $request, ActiveTenantContext $context, CreatePurchaseOrderAction $action): RedirectResponse
+    {
+        $organization = $context->organizationOrFail();
+        $this->authorize('createIndependent', [PurchaseOrder::class, $organization]);
+        $data = $request->validate($this->draftRules() + ['client_operation_id' => ['nullable', 'uuid']]);
+        $purchaseOrder = $action->execute($request->user(), $organization, [...$data, 'store_id' => (int) $context->store()?->getKey()], $data['client_operation_id'] ?? null);
+
+        return redirect()->route('procurement.purchase-orders.show', $purchaseOrder)
+            ->with('success', "Commande fournisseur {$purchaseOrder->purchase_order_number} enregistrée en brouillon.");
+    }
+
+    public function edit(Request $request, ActiveTenantContext $context, PurchaseOrder $purchaseOrder): Response|RedirectResponse
+    {
+        $this->authorize('view', $purchaseOrder);
+        $this->authorize('createIndependent', [PurchaseOrder::class, $purchaseOrder->organization]);
+        if (! $purchaseOrder->status->isEditable()) {
+            return redirect()->route('procurement.purchase-orders.show', $purchaseOrder)->withErrors(['status' => 'Seule une commande fournisseur en brouillon peut être modifiée.']);
+        }
+        $purchaseOrder->load(['supplier:id,name', 'lines.productVariant:id,product_id,sku,label', 'lines.productVariant.product:id,name']);
+
+        return Inertia::render('Procurement/PurchaseOrders/Form', $this->formProps($purchaseOrder->organization_id, $purchaseOrder->store_id) + ['purchaseOrder' => [
+            'id' => $purchaseOrder->id, 'purchase_order_number' => $purchaseOrder->purchase_order_number,
+            'supplier_id' => $purchaseOrder->supplier_id, 'currency_code' => $purchaseOrder->currency_code,
+            'expected_delivery_date' => $purchaseOrder->expected_delivery_date?->toDateString(), 'notes' => $purchaseOrder->notes,
+            'freight_ht' => (string) $purchaseOrder->freight_ht, 'updated_at' => $purchaseOrder->updated_at?->toIso8601String(),
+            'rejection_reason' => $purchaseOrder->rejection_reason,
+            'lines' => $purchaseOrder->lines->sortBy('position')->values()->map(fn (PurchaseOrderLine $line) => [
+                'id' => $line->id, 'demand_type' => ($line->demand_type ?? PurchaseOrderLineDemandType::SalesOrder)->value,
+                'locked' => $line->isForSalesOrder(), 'product_variant_id' => $line->product_variant_id,
+                'variant' => ['id' => $line->productVariant?->id, 'sku' => $line->productVariant?->sku, 'label' => $line->productVariant?->label, 'product_name' => $line->productVariant?->product?->name],
+                'quantity' => (string) $line->quantity, 'unit_price' => $line->unit_price === null ? null : (string) $line->unit_price,
+                'price_source' => $line->price_source, 'discount_rate' => (string) $line->discount_rate,
+                'tax_rate' => $line->tax_rate === null ? null : (string) $line->tax_rate, 'supplier_sku' => $line->supplier_sku,
+                'line_total_ht' => $line->line_total_ht === null ? null : (string) $line->line_total_ht,
+            ])->all(),
+        ]]);
+    }
+
+    public function update(Request $request, PurchaseOrder $purchaseOrder, UpdatePurchaseOrderDraftAction $action): RedirectResponse
+    {
+        $this->authorize('view', $purchaseOrder);
+        $data = $request->validate($this->draftRules() + ['expected_updated_at' => ['nullable', 'string', 'max:64'], 'lines.*.id' => ['nullable', 'integer']]);
+        $action->execute($request->user(), $purchaseOrder, $data);
+
+        return redirect()->route('procurement.purchase-orders.show', $purchaseOrder)->with('success', 'Brouillon enregistré.');
+    }
+
+    /** Variant picker for the purchase-order form; with a supplier, the catalogue term proposal for the quantity. */
+    public function variantSearch(Request $request, ActiveTenantContext $context, PurchaseOrderLinePriceResolver $prices): JsonResponse
+    {
+        $organization = $context->organizationOrFail();
+        $this->authorize('createIndependent', [PurchaseOrder::class, $organization]);
+        $data = $request->validate(['q' => ['nullable', 'string', 'max:100'], 'supplier_id' => ['nullable', 'integer'], 'currency_code' => ['nullable', 'string', 'size:3'], 'include_inactive' => ['nullable', 'boolean']]);
+        $term = trim((string) ($data['q'] ?? ''));
+        if (mb_strlen($term) < 2) {
+            return response()->json(['data' => []]);
+        }
+        $like = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $term).'%';
+        $supplierId = isset($data['supplier_id']) && Supplier::query()->where('organization_id', $organization->getKey())->whereKey($data['supplier_id'])->exists() ? (int) $data['supplier_id'] : null;
+
+        $variants = ProductVariant::query()->where('product_variants.organization_id', $organization->getKey())
+            ->when(! ($data['include_inactive'] ?? false), fn (Builder $query) => $query->where('product_variants.status', 'active'))
+            ->where(function (Builder $query) use ($like) {
+                foreach (['sku', 'reference', 'barcode', 'label'] as $column) {
+                    $query->orWhereRaw("product_variants.{$column} LIKE ? ESCAPE '!'", [$like]);
+                }
+                $query->orWhereHas('product', fn (Builder $product) => $product->whereRaw("products.name LIKE ? ESCAPE '!'", [$like]));
+            })
+            ->with(['product:id,name', 'taxRate:id,rate'])->orderBy('product_variants.id')->limit(20)
+            ->get(['product_variants.id', 'product_variants.product_id', 'product_variants.sku', 'product_variants.label', 'product_variants.status', 'product_variants.tax_rate_id']);
+
+        return response()->json(['data' => $variants->map(fn (ProductVariant $variant) => [
+            'id' => $variant->id, 'sku' => $variant->sku, 'label' => $variant->label, 'product_name' => $variant->product?->name,
+            'status' => $variant->status->value, 'tax_rate' => $variant->taxRate ? Decimal::normalize((string) $variant->taxRate->rate) : null,
+            // D-A5: the catalogue price is proposed only when the term is compatible (currency, MOQ, multiple); else a hint.
+            'catalog' => $supplierId === null ? null : $prices->proposal((int) $organization->getKey(), $supplierId, (int) $variant->id,
+                strtoupper((string) ($data['currency_code'] ?? config('platform.currency_code', 'MAD'))), '1'),
+        ])->values()->all()]);
+    }
+
+    /** @return array<string, mixed> */
+    private function formProps(int $organizationId, ?int $storeId): array
+    {
+        return [
+            'suppliers' => Supplier::query()->where('organization_id', $organizationId)->where('active', true)->orderBy('name')
+                ->get(['id', 'name', 'default_currency_code'])->map(fn (Supplier $s) => [
+                    'id' => $s->id, 'name' => $s->name, 'currency_code' => strtoupper((string) ($s->default_currency_code ?: config('platform.currency_code', 'MAD'))),
+                ])->all(),
+            'store_id' => $storeId,
+            'demand_types' => [PurchaseOrderLineDemandType::Stock->value, PurchaseOrderLineDemandType::NewProduct->value],
+        ];
+    }
+
+    /** @return array<string, list<mixed>> */
+    private function draftRules(): array
+    {
+        $amount = ['nullable', 'numeric', 'min:0', 'max:999999999999999', 'regex:/^\d+(\.\d{1,4})?$/'];
+        $rate = ['nullable', 'numeric', 'min:0', 'max:100', 'regex:/^\d+(\.\d{1,4})?$/'];
+
+        return [
+            'supplier_id' => ['required', 'integer'],
+            'expected_delivery_date' => ['nullable', 'date_format:Y-m-d'],
+            'notes' => ['nullable', 'string', 'max:2000'],
+            'freight_ht' => $amount,
+            'lines' => ['present', 'array', 'max:200'],
+            'lines.*.product_variant_id' => ['required', 'integer'],
+            'lines.*.demand_type' => ['required', Rule::in([PurchaseOrderLineDemandType::Stock->value, PurchaseOrderLineDemandType::NewProduct->value])],
+            'lines.*.quantity' => ['required', 'numeric', 'gt:0', 'max:999999999999999', 'regex:/^\d+(\.\d{1,4})?$/'],
+            'lines.*.unit_price' => $amount,
+            'lines.*.discount_rate' => $rate,
+            'lines.*.tax_rate' => $rate,
+            'lines.*.supplier_sku' => ['nullable', 'string', 'max:100'],
+        ];
+    }
+
     public function storeFromSalesOrder(Request $request, SalesOrder $order, CreatePurchaseOrderFromProcurementRequirementsAction $action): RedirectResponse
     {
         $this->authorize('view', $order);

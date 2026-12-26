@@ -831,6 +831,12 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::patch('/supplier-requests/{supplierRequest}', [QuotationSupplierRequestController::class, 'record'])->name('supplier-requests.record');
         Route::post('/supplier-requests/{supplierRequest}/cancel', [QuotationSupplierRequestController::class, 'cancel'])->name('supplier-requests.cancel');
         Route::get('/purchase-orders', [PurchaseOrderController::class, 'index'])->name('purchase-orders.index');
+        // PUR-03 T02: independent (stock / new product) draft purchase orders.
+        Route::get('/purchase-orders/create', [PurchaseOrderController::class, 'create'])->name('purchase-orders.create');
+        Route::post('/purchase-orders', [PurchaseOrderController::class, 'store'])->middleware('throttle:30,1')->name('purchase-orders.store');
+        Route::get('/purchase-orders/variant-search', [PurchaseOrderController::class, 'variantSearch'])->middleware('throttle:60,1')->name('purchase-orders.variant-search');
+        Route::get('/purchase-orders/{purchaseOrder}/edit', [PurchaseOrderController::class, 'edit'])->whereNumber('purchaseOrder')->name('purchase-orders.edit');
+        Route::put('/purchase-orders/{purchaseOrder}', [PurchaseOrderController::class, 'update'])->whereNumber('purchaseOrder')->middleware('throttle:30,1')->name('purchase-orders.update');
         Route::get('/purchase-orders/{purchaseOrder}', [PurchaseOrderController::class, 'show'])->whereNumber('purchaseOrder')->name('purchase-orders.show');
         Route::post('/purchase-orders/{purchaseOrder}/cancel', [PurchaseOrderController::class, 'cancel'])->whereNumber('purchaseOrder')->name('purchase-orders.cancel');
         Route::post('/purchase-orders/{purchaseOrder}/lines/{line}/receive', [PurchaseOrderController::class, 'receive'])->whereNumber(['purchaseOrder', 'line'])->name('purchase-orders.lines.receive');

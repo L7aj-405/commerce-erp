@@ -7,6 +7,7 @@ use App\Enums\PurchaseOrderStatus;
 use App\Enums\SalesOrderStatus;
 use App\Enums\SupplierProcurementStatus;
 use App\Models\Organization;
+use App\Models\ProductVariant;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
 use App\Models\SalesOrder;
@@ -16,6 +17,7 @@ use App\Models\Supplier;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Procurement\PurchaseOrderLinePriceResolver;
+use App\Services\Procurement\PurchaseOrderTotals;
 use App\Services\PurchaseOrderNumberGenerator;
 use App\Services\Sandbox\SandboxContext;
 use App\Support\BusinessTime;
@@ -51,6 +53,7 @@ class CreatePurchaseOrderFromProcurementRequirementsAction
         private readonly DeriveSalesOrderProcurementRequirementsAction $deriveRequirements,
         private readonly AuditLogger $audit,
         private readonly PurchaseOrderLinePriceResolver $prices,
+        private readonly PurchaseOrderTotals $totals,
     ) {}
 
     /**
@@ -176,6 +179,10 @@ class CreatePurchaseOrderFromProcurementRequirementsAction
             $purchaseOrder->ordered_by_user_id = $actor->getKey();
             $purchaseOrder->save();
 
+            // PUR-03 T02: the line VAT defaults to the variant's tax rate, so the header total TTC is meaningful.
+            $taxRates = ProductVariant::query()->where('organization_id', $organization->getKey())
+                ->whereKey(array_map(fn (array $row) => (int) $row[0]->product_variant_id, $prepared))->with('taxRate')->get()
+                ->mapWithKeys(fn (ProductVariant $variant) => [$variant->getKey() => $variant->taxRate ? Decimal::normalize((string) $variant->taxRate->rate) : null]);
             foreach ($prepared as $position => [$requirement, $order, $line, $quantity]) {
                 $poLine = new PurchaseOrderLine;
                 $poLine->organization_id = $organization->getKey();
@@ -192,8 +199,10 @@ class CreatePurchaseOrderFromProcurementRequirementsAction
                     (string) $purchaseOrder->currency_code, $quantity, $data['unit_prices'][$requirement->getKey()] ?? null, (bool) ($data['apply_catalog_prices'] ?? false));
                 $poLine->unit_price = $price['unit_price'];
                 $poLine->price_source = $price['price_source'];
+                $poLine->tax_rate = $taxRates[(int) $requirement->product_variant_id] ?? null;
                 $poLine->save();
             }
+            $this->totals->apply($purchaseOrder, $purchaseOrder->lines()->orderBy('position')->get());
 
             $context = ['purchase_order_number' => $purchaseOrder->purchase_order_number, 'supplier_id' => $supplier->getKey(), 'supplier_name' => $supplier->name];
             $lines = array_map(fn (array $row) => [
