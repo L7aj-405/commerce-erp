@@ -3,7 +3,12 @@
 namespace App\Http\Controllers\Procurement;
 
 use App\Actions\Procurement\IssuePurchaseOrderRevisionAction;
+use App\Actions\Procurement\SendPurchaseOrderEmailAction;
+use App\Actions\Procurement\SendSupplierConsultationEmailAction;
+use App\Actions\Procurement\SharePurchasingDocumentLinkAction;
 use App\Enums\SupplierCommunicationChannel;
+use App\Exceptions\Mail\OrganizationMailDeliveryException;
+use App\Exceptions\Mail\OrganizationMailNotConfiguredException;
 use App\Http\Controllers\Controller;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderRevision;
@@ -14,9 +19,12 @@ use App\Policies\PurchaseOrderPolicy;
 use App\Services\ActiveTenantContext;
 use App\Services\DocumentPdfService;
 use App\Services\Sandbox\SandboxContext;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Throwable;
 
 /** PUR-04 T04: purchasing documents (purchase-order PDF and revisions, request for quotation). Live-only. */
@@ -90,6 +98,83 @@ class PurchaseOrderDocumentController extends Controller
         }
 
         return $this->stream(fn () => $documents->supplierConsultation($consultation, $supplier));
+    }
+
+    public function email(Request $request, PurchaseOrder $purchaseOrder, SendPurchaseOrderEmailAction $action): RedirectResponse
+    {
+        $this->authorize('view', $purchaseOrder);
+        $data = $request->validate($this->emailRules());
+
+        return $this->sendEmail(fn () => $action->execute($request->user(), $purchaseOrder, $data, $data['subject'] ?? null, $data['message'] ?? null));
+    }
+
+    public function whatsapp(Request $request, PurchaseOrder $purchaseOrder, SharePurchasingDocumentLinkAction $action): JsonResponse
+    {
+        $this->abortInSandbox();
+        $this->authorize('view', $purchaseOrder);
+
+        return response()->json($action->purchaseOrder($request->user(), $purchaseOrder));
+    }
+
+    public function consultationEmail(Request $request, ActiveTenantContext $context, SupplierConsultation $consultation, SendSupplierConsultationEmailAction $action): RedirectResponse
+    {
+        $this->assertConsultationVisible($request, $context, $consultation);
+        $data = $request->validate(['supplier_id' => ['required', 'integer'], ...$this->emailRules()]);
+
+        return $this->sendEmail(fn () => $action->execute($request->user(), $consultation, (int) $data['supplier_id'], $data, $data['subject'] ?? null, $data['message'] ?? null));
+    }
+
+    public function consultationWhatsapp(Request $request, ActiveTenantContext $context, SupplierConsultation $consultation, SharePurchasingDocumentLinkAction $action): JsonResponse
+    {
+        $this->assertConsultationVisible($request, $context, $consultation);
+        $data = $request->validate(['supplier_id' => ['required', 'integer']]);
+
+        return response()->json($action->consultation($request->user(), $consultation, (int) $data['supplier_id']));
+    }
+
+    private function assertConsultationVisible(Request $request, ActiveTenantContext $context, SupplierConsultation $consultation): void
+    {
+        $this->abortInSandbox();
+        $organization = $context->organizationOrFail();
+        abort_unless((int) $consultation->organization_id === (int) $organization->getKey(), 404);
+        abort_unless($request->user()->hasPermission($organization, 'procurement.view'), 403);
+        $storeIds = PurchaseOrderPolicy::visibleStoreIds($request->user(), $organization);
+        abort_unless($storeIds === null || in_array((int) $consultation->store_id, $storeIds, true), 404);
+    }
+
+    /** @return array<string, list<string>> */
+    private function emailRules(): array
+    {
+        return [
+            'email' => ['nullable', 'email:rfc', 'max:254'],
+            'to' => ['nullable', 'array'],
+            'cc' => ['nullable', 'array'],
+            'bcc' => ['nullable', 'array'],
+            'subject' => ['nullable', 'string', 'max:255'],
+            'message' => ['nullable', 'string', 'max:5000'],
+        ];
+    }
+
+    /** @param callable(): SupplierCommunication $send */
+    private function sendEmail(callable $send): RedirectResponse
+    {
+        try {
+            $communication = $send();
+        } catch (OrganizationMailNotConfiguredException $exception) {
+            return back()->withErrors(['email' => $exception->getMessage()])->with('mailNotConfigured', true);
+        } catch (OrganizationMailDeliveryException $exception) {
+            return back()->withErrors(['email' => $exception->getMessage()]);
+        } catch (ValidationException|HttpExceptionInterface $exception) {
+            throw $exception;
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return back()->withErrors(['email' => 'Le document n\'a pas pu être envoyé. Réessayez.']);
+        }
+
+        return back()->with('success', $communication->status === 'simulated'
+            ? 'EMAIL TEST — NON ENVOYÉ : envoi simulé, aucun e-mail réel n’a été expédié.'
+            : 'Document envoyé par e-mail.');
     }
 
     private function abortInSandbox(): void

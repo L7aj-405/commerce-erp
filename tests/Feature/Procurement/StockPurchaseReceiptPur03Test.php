@@ -136,7 +136,7 @@ class StockPurchaseReceiptPur03Test extends QuotationTestCase
     {
         $po = $this->orderedPurchaseOrder('stock', '2');
         $clerk = User::factory()->create();
-        $this->addOrganizationMember($this->organization, $clerk, ['procurement.view', 'procurement.manage'], 'Acheteur');
+        $this->addOrganizationMember($this->organization, $clerk, ['procurement.view', 'procurement.manage'], roleName: 'Acheteur');
         $this->addStoreMember($this->store, $clerk);
         $this->activate($clerk, $this->organization, $this->store);
 

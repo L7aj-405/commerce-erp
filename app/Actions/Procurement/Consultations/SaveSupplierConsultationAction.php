@@ -100,9 +100,12 @@ class SaveSupplierConsultationAction
                 throw ValidationException::withMessages(['supplier_ids' => 'Au plus '.self::MAX_SUPPLIERS.' fournisseurs par consultation.']);
             }
             $suppliers = Supplier::query()->where('organization_id', $organizationId)->whereKey($supplierIds)->get()->keyBy('id');
+            $alreadyInvited = $consultation->exists ? SupplierConsultationSupplier::query()->where('organization_id', $organizationId)
+                ->where('supplier_consultation_id', $consultation->getKey())->pluck('supplier_id')->map(fn ($id) => (int) $id)->all() : [];
             foreach ($supplierIds as $index => $supplierId) {
                 $supplier = $suppliers->get($supplierId);
-                if ($supplier === null || ! $supplier->active) {
+                // A supplier invited earlier and deactivated since stays on the consultation; new invitations need an active one.
+                if ($supplier === null || (! $supplier->active && ! in_array($supplierId, $alreadyInvited, true))) {
                     throw ValidationException::withMessages(["supplier_ids.{$index}" => 'Fournisseur introuvable ou inactif.']);
                 }
             }

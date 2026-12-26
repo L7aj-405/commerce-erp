@@ -17,6 +17,7 @@ use App\Models\SupplierQuotation;
 use App\Models\SupplierQuotationLine;
 use App\Policies\PurchaseOrderPolicy;
 use App\Services\ActiveTenantContext;
+use App\Services\Procurement\SupplierCommunicationLog;
 use App\Services\Sandbox\SandboxContext;
 use App\Support\BusinessTime;
 use App\Support\Decimal;
@@ -104,6 +105,7 @@ class SupplierConsultationController extends Controller
             'consultation' => $this->detail($consultation, withAnswers: true),
             'suppliers' => $manage ? Supplier::query()->where('organization_id', $organization->getKey())->where('active', true)->orderBy('name')->get(['id', 'name', 'default_currency_code']) : [],
             'today' => BusinessTime::today($organization),
+            'communications' => app(SupplierCommunicationLog::class)->forDocument($organization, 'supplier_consultation', (int) $consultation->id),
             'can' => [
                 'edit' => $manage && $status->isOpen(),
                 'send' => $manage && $status === SupplierConsultationStatus::Draft,
@@ -113,7 +115,7 @@ class SupplierConsultationController extends Controller
                     && in_array($status, [SupplierConsultationStatus::Sent, SupplierConsultationStatus::Closed], true),
                 'close' => $manage && $status === SupplierConsultationStatus::Sent,
                 'cancel' => $manage && $status->isOpen(),
-                'send_documents' => $manage && $user->hasPermission($organization, 'procurement.documents.send') && $status !== SupplierConsultationStatus::Cancelled,
+                'send_documents' => $manage && $user->hasPermission($organization, 'procurement.documents.send') && in_array($status, [SupplierConsultationStatus::Draft, SupplierConsultationStatus::Sent], true),
             ],
         ]);
     }

@@ -32,6 +32,7 @@ use App\Services\ActiveTenantContext;
 use App\Services\Catalog\CatalogProductDataValidator;
 use App\Services\Procurement\PurchaseOrderLinePriceResolver;
 use App\Services\Procurement\PurchaseOrderSnapshot;
+use App\Services\Procurement\SupplierCommunicationLog;
 use App\Services\Sandbox\SandboxContext;
 use App\Support\BusinessTime;
 use App\Support\Decimal;
@@ -210,6 +211,7 @@ class PurchaseOrderController extends Controller
                 'content_sha256' => substr($revision->content_sha256, 0, 12),
             ])->values(),
             'has_unissued_changes' => $unissuedChanges,
+            'communications' => $live ? app(SupplierCommunicationLog::class)->forDocument($purchaseOrder->organization, 'purchase_order', (int) $purchaseOrder->id) : [],
             'can' => [
                 // Nothing received yet: once goods arrived, the purchase order stays as history.
                 'cancel' => in_array($purchaseOrder->status, [PurchaseOrderStatus::Draft, PurchaseOrderStatus::PendingApproval, PurchaseOrderStatus::Ordered], true)
@@ -221,6 +223,10 @@ class PurchaseOrderController extends Controller
                     && $request->user()->storeMemberships()->where('store_id', $purchaseOrder->store_id)->exists()
                     && $request->user()->hasPermission($purchaseOrder->organization_id, 'procurement.documents.send'),
                 'download_pdf' => $live,
+                'send_email' => $live && $placed
+                    && (int) $request->user()->active_store_id === (int) $purchaseOrder->store_id
+                    && $request->user()->storeMemberships()->where('store_id', $purchaseOrder->store_id)->exists()
+                    && $request->user()->hasPermission($purchaseOrder->organization_id, 'procurement.documents.send'),
                 // P-01: the buyer may set prices until the order is cancelled (approved invoices freeze a line: server-checked).
                 'close_remainder' => $purchaseOrder->status->isReceivable() && $request->user()->can('manage', $purchaseOrder),
                 'edit_prices' => $purchaseOrder->status !== PurchaseOrderStatus::Cancelled && $request->user()->can('manage', $purchaseOrder),
@@ -297,7 +303,9 @@ class PurchaseOrderController extends Controller
     public function variantSearch(Request $request, ActiveTenantContext $context, PurchaseOrderLinePriceResolver $prices): JsonResponse
     {
         $organization = $context->organizationOrFail();
-        $this->authorize('createIndependent', [PurchaseOrder::class, $organization]);
+        // PUR-04: consultation lines use the same catalogue search (no price is written from it).
+        abort_unless($request->user()->can('createIndependent', [PurchaseOrder::class, $organization])
+            || ($request->user()->hasPermission($organization, 'procurement.view') && $request->user()->hasPermission($organization, 'procurement.consultations.manage')), 403);
         $data = $request->validate(['q' => ['nullable', 'string', 'max:100'], 'supplier_id' => ['nullable', 'integer'], 'currency_code' => ['nullable', 'string', 'size:3'], 'include_inactive' => ['nullable', 'boolean'],
             'quantity' => ['nullable', 'numeric', 'gt:0', 'max:999999999999999']]);
         $term = trim((string) ($data['q'] ?? ''));

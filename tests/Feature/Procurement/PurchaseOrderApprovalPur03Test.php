@@ -56,7 +56,7 @@ class PurchaseOrderApprovalPur03Test extends QuotationTestCase
         $this->supplier->forceFill(['organization_id' => $this->organization->id, 'name' => 'MIFA', 'active' => true])->save();
 
         $this->approver = User::factory()->create();
-        $this->addOrganizationMember($this->organization, $this->approver, ['procurement.view', 'procurement.approve'], 'Approbateur');
+        $this->addOrganizationMember($this->organization, $this->approver, ['procurement.view', 'procurement.approve'], roleName: 'Approbateur');
         $this->addStoreMember($this->store, $this->approver);
         $this->activate($this->approver, $this->organization, $this->store);
     }
@@ -116,7 +116,7 @@ class PurchaseOrderApprovalPur03Test extends QuotationTestCase
         $this->threshold('10');
         $po = app(SubmitPurchaseOrderAction::class)->execute($this->owner, $this->draft('100'));
         $clerk = User::factory()->create();
-        $this->addOrganizationMember($this->organization, $clerk, ['procurement.view', 'procurement.manage'], 'Acheteur');
+        $this->addOrganizationMember($this->organization, $clerk, ['procurement.view', 'procurement.manage'], roleName: 'Acheteur');
         $this->addStoreMember($this->store, $clerk);
         $this->activate($clerk, $this->organization, $this->store);
 

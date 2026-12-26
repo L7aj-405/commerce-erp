@@ -179,7 +179,7 @@ class ReplenishmentPur03Test extends QuotationTestCase
     public function test_permissions(): void
     {
         $viewer = User::factory()->create();
-        $this->addOrganizationMember($this->organization, $viewer, ['procurement.view', 'procurement.manage'], 'Lecteur');
+        $this->addOrganizationMember($this->organization, $viewer, ['procurement.view', 'procurement.manage'], roleName: 'Lecteur');
         $this->addStoreMember($this->store, $viewer);
         $this->activate($viewer, $this->organization, $this->store);
 

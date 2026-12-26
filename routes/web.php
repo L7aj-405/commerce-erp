@@ -91,6 +91,8 @@ use App\Http\Controllers\Procurement\ProcurementController;
 use App\Http\Controllers\Procurement\PurchaseOrderController;
 use App\Http\Controllers\Procurement\ProcurementAttachmentController;
 use App\Http\Controllers\Procurement\PurchaseOrderDocumentController;
+use App\Http\Controllers\Procurement\PurchasingArchiveController;
+use App\Http\Controllers\Procurement\SharedPurchasingDocumentController;
 use App\Http\Controllers\Procurement\SupplierConsultationController;
 use App\Http\Controllers\Procurement\ReplenishmentController;
 use App\Http\Controllers\Procurement\QuotationSupplierRequestController;
@@ -866,6 +868,12 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::get('/purchase-orders/{purchaseOrder}/revisions/{revision}/pdf', [PurchaseOrderDocumentController::class, 'revisionPdf'])->whereNumber(['purchaseOrder', 'revision'])->middleware('throttle:30,1')->name('purchase-orders.revisions.pdf');
         Route::post('/purchase-orders/{purchaseOrder}/revisions', [PurchaseOrderDocumentController::class, 'issueRevision'])->whereNumber('purchaseOrder')->middleware('throttle:30,1')->name('purchase-orders.revisions.store');
         Route::get('/consultations/{consultation}/pdf', [PurchaseOrderDocumentController::class, 'consultationPdf'])->whereNumber('consultation')->middleware('throttle:30,1')->name('consultations.pdf');
+        // PUR-04 T05: sending purchasing documents, and the archive of issued revisions and sendings (live-only).
+        Route::post('/purchase-orders/{purchaseOrder}/email', [PurchaseOrderDocumentController::class, 'email'])->whereNumber('purchaseOrder')->middleware('throttle:20,1')->name('purchase-orders.email');
+        Route::post('/purchase-orders/{purchaseOrder}/whatsapp-link', [PurchaseOrderDocumentController::class, 'whatsapp'])->whereNumber('purchaseOrder')->middleware('throttle:20,1')->name('purchase-orders.whatsapp');
+        Route::post('/consultations/{consultation}/email', [PurchaseOrderDocumentController::class, 'consultationEmail'])->whereNumber('consultation')->middleware('throttle:20,1')->name('consultations.email');
+        Route::post('/consultations/{consultation}/whatsapp-link', [PurchaseOrderDocumentController::class, 'consultationWhatsapp'])->whereNumber('consultation')->middleware('throttle:20,1')->name('consultations.whatsapp');
+        Route::get('/archive', [PurchasingArchiveController::class, 'index'])->name('archive.index');
         // PUR-04 T02/T03: supplier consultations (RFQ), answers, award and conversion (live-only).
         Route::get('/consultations', [SupplierConsultationController::class, 'index'])->name('consultations.index');
         Route::get('/consultations/create', [SupplierConsultationController::class, 'create'])->name('consultations.create');
@@ -1098,3 +1106,14 @@ Route::get('/shared/fulfillment-proofs/{attachment}', [FulfillmentController::cl
 Route::get('/quotations/{quotation}/shared-pdf', [QuotationRenderingController::class, 'shared'])
     ->middleware(['signed', 'throttle:30,1'])
     ->name('quotations.shared-pdf');
+
+// Public, signature-gated read of one issued purchase-order revision, or one request for quotation addressed to an
+// invited supplier (WhatsApp sharing, PUR-04).
+Route::get('/shared/purchase-orders/{purchaseOrder}/revisions/{revision}', [SharedPurchasingDocumentController::class, 'purchaseOrder'])
+    ->whereNumber(['purchaseOrder', 'revision'])
+    ->middleware(['signed', 'throttle:30,1'])
+    ->name('procurement.purchase-orders.shared-pdf');
+Route::get('/shared/consultations/{consultation}/suppliers/{supplier}', [SharedPurchasingDocumentController::class, 'consultation'])
+    ->whereNumber(['consultation', 'supplier'])
+    ->middleware(['signed', 'throttle:30,1'])
+    ->name('procurement.consultations.shared-pdf');

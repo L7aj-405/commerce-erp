@@ -110,7 +110,7 @@ class PurchaseOrderRevisionPur04Test extends QuotationTestCase
     {
         $order = $this->placed();
         $user = User::factory()->create();
-        $this->addOrganizationMember($this->organization, $user, ['procurement.view', 'procurement.manage'], 'Acheteur');
+        $this->addOrganizationMember($this->organization, $user, ['procurement.view', 'procurement.manage'], roleName: 'Acheteur');
         $this->addStoreMember($this->store, $user);
         $this->activate($user, $this->organization, $this->store);
 
