@@ -30,9 +30,15 @@ races, builds and browser UAT.
 | T09 | P-11, P-12 | 4242879 | ManageFinanceObligationAction (+ plan message) | `Feature/Finance/FinanceObligationGuardsPur02Test` (RT-14, RT-15) | Sonnet; Opus reviewed |
 | T04 + T05 | P-05, P-06, P-07, A-01 | d8c1bd3 | ClosePurchaseOrderLineRemainderAction (+POST route), CancelPurchaseOrderAction, ReceiveProcurementAction, CancelSalesOrderAction, planner, coverage, MCP PO views | `Feature/Procurement/PurchaseOrderCloseAndCancelPur02Test` (RT-05..RT-08) | Opus |
 | T03 | P-03, D-B7 | 4d8fc0a | ChangeProcurementSupplierAction; `procurement:diagnose-stranded-requirements`, `procurement:restore-requirement` | `Feature/Procurement/ProcurementSupplierChangePur02Test` | Sonnet; Opus reviewed (`--actor` made mandatory with `--apply`) |
+| T07 + T22 | P-09, A-02, A-06, P-37, R-14 | 35b9bea | ApproveSupplierInvoiceAction (lock PO → lines → invoice → supplier, coherence, stored control total); matching sharedLock; duplicate guard per currency | `Feature/Finance/SupplierInvoiceApprovalPur02Test` | Opus |
+| T08 | P-10, P-13, R-11 | 3037a21 | RecordFinanceOutgoingPaymentAction (supplier/store from obligations, no future date); MonthlySituation.tsx date max | `Feature/Finance/FinanceOutgoingPaymentPur02Test` | Sonnet, reviewed by Opus |
+| T18 | P-22, A-07, D-B2 | 65fbd09 | SalesOrderProcurementPlanner (residue, open requirements, unavailable reasons), CreateProcurementAction (complementary requirement capped), SalesOrderController plan props | `Feature/Procurement/ProcurementPlanningPur02Test` (RT-30/31) | Sonnet, reviewed by Opus |
+| diagnostics | R-11..R-14, D-B7 (APV-000001, SO-000007) | 7d47bcc | `pur:diagnose` (read-only) | `Feature/Procurement/DiagnoseProcurementFinanceCommandTest` | Opus |
+| T13 | P-01, P-05, P-22 (UI) | 0e041a1 | PurchaseOrders/Show.tsx (price badge/dialog, close-short), ProcurementReadinessCard.tsx (unit prices per requirement, reasons, residue), utils/purchaseOrderPricing.ts, FR+AR | `Frontend/purchase-order-pricing.test.ts` | Sonnet, reviewed by Opus |
+| T19 | P-24, P-25, D-B4, D-B8 | f272a35 | FinancePaymentMethod (accountMethod, requiresInstrument), outgoing payment + instrument guards (internal clearing flag), MonthlySituation.tsx method filter + instrument entry in every profile | `Feature/Finance/FinancePaymentMethodPur02Test`; fixtures in FinanceMonthlyBackupTest, FinanceTreasuryForecastTest | Opus (server) + Sonnet (UI, fixtures) |
 
 ## Remaining tasks (Block A)
-PUR-02: T07 (+A-02), T08, T11, T13, T14, T18, T19, T20, T22, diagnostics command R-11..R-14 (D-B7), FR/AR wave; then PUR-03, PUR-04, PUR-05.
+PUR-02: T11, T14, T20 (in progress); then PUR-03, PUR-04, PUR-05. FR/AR keys were added with each UI task.
 P-04 residue (found by T06, to fold into T05/T14): ReceiveTransferRequestAction (three-step balance locking),
 ConfirmSalesOrderAction increase loop, ReceiveProcurementAction:154 and ReturnConditionStock:122 per-line lock().
 
@@ -61,3 +67,10 @@ ConfirmSalesOrderAction increase loop, ReceiveProcurementAction:154 and ReturnCo
 ## Risks and dependencies
 - No test execution by the agent: every commit is reviewed but unvalidated until the owner runs the register.
 - MySQL-only lock-order and race tests need a local `*_test` MySQL database.
+- T19 / D-B8 (open for owner confirmation): instrument creation keeps the server permission `finance.monthly_situation.manage`
+  (stricter than the `finance.outgoing_payments.manage` named in D-B8); the UI is gated on the same permission. No permission
+  was widened.
+- T19: cheque/traite payments are recorded only by instrument clearing (`execute(..., instrumentClearing: true)`, unreachable
+  from HTTP); direct payments use cash, card or bank transfer. R-13 (in `pur:diagnose`) lists legacy payments whose method
+  the account does not accept today.
+- T18: the complementary requirement cap reads the plan without locking stock (requirements are planning, not commitments).
