@@ -607,6 +607,18 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
 
         Route::get('/movements', [InventoryMovementController::class, 'index'])->name('movements.index');
         Route::get('/condition-ledger', [\App\Http\Controllers\Inventory\ConditionLedgerController::class, 'index'])->name('condition-ledger.index');
+        // PUR-06: weighted-average valuation (live only).
+        Route::get('/valuation', [\App\Http\Controllers\Inventory\InventoryValuationController::class, 'index'])->name('valuation.index');
+        Route::get('/valuation/unvalued', [\App\Http\Controllers\Inventory\InventoryValuationController::class, 'unvalued'])->name('valuation.unvalued');
+        Route::get('/valuation/entries', [\App\Http\Controllers\Inventory\InventoryValuationController::class, 'entries'])->name('valuation.entries');
+        Route::get('/valuation/openings', [\App\Http\Controllers\Inventory\InventoryValuationController::class, 'openings'])->name('valuation.openings.index');
+        Route::get('/valuation/openings/create', [\App\Http\Controllers\Inventory\InventoryValuationController::class, 'createOpening'])->name('valuation.openings.create');
+        Route::post('/valuation/openings', [\App\Http\Controllers\Inventory\InventoryValuationController::class, 'storeOpening'])->name('valuation.openings.store');
+        Route::get('/valuation/openings/{valuation}', [\App\Http\Controllers\Inventory\InventoryValuationController::class, 'showOpening'])->name('valuation.openings.show');
+        Route::put('/valuation/openings/{valuation}', [\App\Http\Controllers\Inventory\InventoryValuationController::class, 'updateOpening'])->name('valuation.openings.update');
+        Route::post('/valuation/openings/{valuation}/approve', [\App\Http\Controllers\Inventory\InventoryValuationController::class, 'approveOpening'])->name('valuation.openings.approve');
+        Route::post('/valuation/openings/{valuation}/cancel', [\App\Http\Controllers\Inventory\InventoryValuationController::class, 'cancelOpening'])->name('valuation.openings.cancel');
+        Route::post('/valuation/openings/{valuation}/reverse', [\App\Http\Controllers\Inventory\InventoryValuationController::class, 'reverseOpening'])->name('valuation.openings.reverse');
 
         Route::get('/transfers', [StockTransferController::class, 'index'])->name('transfers.index');
         Route::get('/transfers/create', [StockTransferController::class, 'create'])->name('transfers.create');
