@@ -6,7 +6,9 @@ use App\Actions\Procurement\CancelPurchaseOrderAction;
 use App\Actions\Procurement\ClosePurchaseOrderLineRemainderAction;
 use App\Actions\Procurement\CreatePurchaseOrderAction;
 use App\Actions\Procurement\CreatePurchaseOrderFromProcurementRequirementsAction;
+use App\Actions\Procurement\DecidePurchaseOrderApprovalAction;
 use App\Actions\Procurement\ReceiveProcurementAction;
+use App\Actions\Procurement\SubmitPurchaseOrderAction;
 use App\Actions\Procurement\UpdatePurchaseOrderDraftAction;
 use App\Actions\Procurement\UpdatePurchaseOrderLinePriceAction;
 use App\Enums\PurchaseOrderLineDemandType;
@@ -67,9 +69,18 @@ class PurchaseOrderController extends Controller
                 'order_date' => $po->order_date?->toDateString(),
                 'expected_delivery_date' => $po->expected_delivery_date?->toDateString(),
                 'line_count' => $po->lines_count,
+                'total_ttc' => $po->total_ttc === null ? null : (string) $po->total_ttc,
+                'currency_code' => $po->currency_code,
             ]);
 
-        return Inertia::render('Procurement/PurchaseOrders/Index', ['purchaseOrders' => $orders, 'filters' => $filters]);
+        // PUR-03 T03 approval inbox: the index filtered on pending_approval; approvers see how many wait.
+        $canApprove = $request->user()->hasPermission($organization, 'procurement.approve');
+
+        return Inertia::render('Procurement/PurchaseOrders/Index', [
+            'purchaseOrders' => $orders, 'filters' => $filters,
+            'pendingApprovalCount' => $canApprove ? PurchaseOrder::query()->where('organization_id', $organization->getKey())->where('status', PurchaseOrderStatus::PendingApproval->value)->count() : null,
+            'can' => ['create' => $request->user()->can('createIndependent', [PurchaseOrder::class, $organization]), 'approve' => $canApprove],
+        ]);
     }
 
     public function show(Request $request, PurchaseOrder $purchaseOrder): Response
@@ -112,6 +123,7 @@ class PurchaseOrderController extends Controller
                 'approved_at' => $purchaseOrder->approved_at?->toIso8601String(),
                 'rejected_at' => $purchaseOrder->rejected_at?->toIso8601String(),
                 'rejection_reason' => $purchaseOrder->rejection_reason,
+                'updated_at' => $purchaseOrder->updated_at?->toIso8601String(),
                 'cancelled_by' => $purchaseOrder->cancelledBy?->name,
                 'cancellation_reason' => $purchaseOrder->cancellation_reason,
                 'lines' => $purchaseOrder->lines->map(function (PurchaseOrderLine $line) use ($evidence) {
@@ -168,7 +180,7 @@ class PurchaseOrderController extends Controller
             'today' => BusinessTime::today($purchaseOrder->organization),
             'can' => [
                 // Nothing received yet: once goods arrived, the purchase order stays as history.
-                'cancel' => in_array($purchaseOrder->status, [PurchaseOrderStatus::Draft, PurchaseOrderStatus::Ordered], true)
+                'cancel' => in_array($purchaseOrder->status, [PurchaseOrderStatus::Draft, PurchaseOrderStatus::PendingApproval, PurchaseOrderStatus::Ordered], true)
                     && $purchaseOrder->lines->every(fn (PurchaseOrderLine $line) => Decimal::compare((string) $line->received_quantity, '0') === 0)
                     && $request->user()->can('manage', $purchaseOrder),
                 'receive' => $canReceive,
@@ -176,6 +188,12 @@ class PurchaseOrderController extends Controller
                 'close_remainder' => $purchaseOrder->status->isReceivable() && $request->user()->can('manage', $purchaseOrder),
                 'edit_prices' => $purchaseOrder->status !== PurchaseOrderStatus::Cancelled && $request->user()->can('manage', $purchaseOrder),
                 'edit_draft' => $purchaseOrder->status->isEditable() && $request->user()->can('createIndependent', [PurchaseOrder::class, $purchaseOrder->organization]),
+                // PUR-03 T03: submit a draft; approve / reject by another user than its creator or submitter.
+                'submit' => $purchaseOrder->status === PurchaseOrderStatus::Draft && $purchaseOrder->lines->isNotEmpty()
+                    && ($request->user()->can('createIndependent', [PurchaseOrder::class, $purchaseOrder->organization]) || $request->user()->can('manage', $purchaseOrder)),
+                'approve' => $purchaseOrder->status === PurchaseOrderStatus::PendingApproval
+                    && $request->user()->hasPermission($purchaseOrder->organization_id, 'procurement.approve')
+                    && ! in_array((int) $request->user()->getKey(), [(int) $purchaseOrder->created_by_user_id, (int) $purchaseOrder->submitted_by_user_id], true),
             ],
         ]);
     }
@@ -386,5 +404,33 @@ class PurchaseOrderController extends Controller
         $action->execute($request->user(), $purchaseOrder, $data['reason']);
 
         return back()->with('success', 'Commande fournisseur annulée.');
+    }
+
+    /** PUR-03 T03: "Commander" a draft: ordered at once, or pending approval above the organisation threshold. */
+    public function submit(Request $request, PurchaseOrder $purchaseOrder, SubmitPurchaseOrderAction $action): RedirectResponse
+    {
+        $this->authorize('view', $purchaseOrder);
+        $purchaseOrder = $action->execute($request->user(), $purchaseOrder);
+
+        return back()->with('success', $purchaseOrder->status === PurchaseOrderStatus::PendingApproval
+            ? 'Commande fournisseur soumise à approbation.' : 'Commande fournisseur passée au fournisseur.');
+    }
+
+    public function approve(Request $request, PurchaseOrder $purchaseOrder, DecidePurchaseOrderApprovalAction $action): RedirectResponse
+    {
+        $this->authorize('view', $purchaseOrder);
+        $data = $request->validate(['expected_updated_at' => ['nullable', 'string', 'max:64']]);
+        $action->approve($request->user(), $purchaseOrder, $data['expected_updated_at'] ?? null);
+
+        return back()->with('success', 'Commande fournisseur approuvée et passée au fournisseur.');
+    }
+
+    public function reject(Request $request, PurchaseOrder $purchaseOrder, DecidePurchaseOrderApprovalAction $action): RedirectResponse
+    {
+        $this->authorize('view', $purchaseOrder);
+        $data = $request->validate(['reason' => ['required', 'string', 'max:1000'], 'expected_updated_at' => ['nullable', 'string', 'max:64']]);
+        $action->reject($request->user(), $purchaseOrder, $data['reason'], $data['expected_updated_at'] ?? null);
+
+        return back()->with('success', 'Commande fournisseur refusée : elle repasse en brouillon.');
     }
 }

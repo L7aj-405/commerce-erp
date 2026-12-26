@@ -53,9 +53,9 @@ class CancelPurchaseOrderAction
             $plainLines = PurchaseOrderLine::query()->where('organization_id', $organizationId)
                 ->where('purchase_order_id', $purchaseOrder->getKey())->get(['sales_order_id', 'sales_order_procurement_id']);
             SalesOrder::query()->where('organization_id', $organizationId)
-                ->whereKey($plainLines->pluck('sales_order_id')->unique()->sort()->values()->all())->orderBy('id')->lockForUpdate()->get(['id']);
+                ->whereKey($plainLines->pluck('sales_order_id')->filter()->unique()->sort()->values()->all())->orderBy('id')->lockForUpdate()->get(['id']);
             $requirements = SalesOrderProcurement::query()->where('organization_id', $organizationId)
-                ->whereKey($plainLines->pluck('sales_order_procurement_id')->unique()->sort()->values()->all())
+                ->whereKey($plainLines->pluck('sales_order_procurement_id')->filter()->unique()->sort()->values()->all())
                 ->orderBy('id')->lockForUpdate()->get();
 
             $purchaseOrder = PurchaseOrder::query()->where('organization_id', $organizationId)
@@ -65,7 +65,8 @@ class CancelPurchaseOrderAction
             }
             $lines = PurchaseOrderLine::query()->where('organization_id', $organizationId)
                 ->where('purchase_order_id', $purchaseOrder->getKey())->orderBy('id')->lockForUpdate()->get();
-            if ($lines->pluck('sales_order_procurement_id')->diff($requirements->modelKeys())->isNotEmpty()) {
+            // Stock / new-product lines (PUR-03) carry no requirement.
+            if ($lines->pluck('sales_order_procurement_id')->filter()->diff($requirements->modelKeys())->isNotEmpty()) {
                 throw ValidationException::withMessages(['purchase_order' => 'Cette commande fournisseur a été modifiée entre-temps : rechargez la page.']);
             }
             $purchaseOrder->setRelation('lines', $lines);

@@ -839,6 +839,10 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::put('/purchase-orders/{purchaseOrder}', [PurchaseOrderController::class, 'update'])->whereNumber('purchaseOrder')->middleware('throttle:30,1')->name('purchase-orders.update');
         Route::get('/purchase-orders/{purchaseOrder}', [PurchaseOrderController::class, 'show'])->whereNumber('purchaseOrder')->name('purchase-orders.show');
         Route::post('/purchase-orders/{purchaseOrder}/cancel', [PurchaseOrderController::class, 'cancel'])->whereNumber('purchaseOrder')->name('purchase-orders.cancel');
+        // PUR-03 T03: submit / approve / reject.
+        Route::post('/purchase-orders/{purchaseOrder}/submit', [PurchaseOrderController::class, 'submit'])->whereNumber('purchaseOrder')->middleware('throttle:30,1')->name('purchase-orders.submit');
+        Route::post('/purchase-orders/{purchaseOrder}/approve', [PurchaseOrderController::class, 'approve'])->whereNumber('purchaseOrder')->middleware('throttle:30,1')->name('purchase-orders.approve');
+        Route::post('/purchase-orders/{purchaseOrder}/reject', [PurchaseOrderController::class, 'reject'])->whereNumber('purchaseOrder')->middleware('throttle:30,1')->name('purchase-orders.reject');
         Route::post('/purchase-orders/{purchaseOrder}/lines/{line}/receive', [PurchaseOrderController::class, 'receive'])->whereNumber(['purchaseOrder', 'line'])->name('purchase-orders.lines.receive');
         Route::patch('/purchase-orders/{purchaseOrder}/lines/{line}/price', [PurchaseOrderController::class, 'updateLinePrice'])->whereNumber(['purchaseOrder', 'line'])->name('purchase-orders.lines.price');
         Route::post('/purchase-orders/{purchaseOrder}/lines/{line}/close', [PurchaseOrderController::class, 'closeLineRemainder'])->whereNumber(['purchaseOrder', 'line'])->name('purchase-orders.lines.close');

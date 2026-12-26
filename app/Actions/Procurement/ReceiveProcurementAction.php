@@ -309,7 +309,8 @@ class ReceiveProcurementAction
             ->where('sales_order_procurement_id', $procurement->getKey())->distinct()->pluck('purchase_order_id')->sort()->values()->all();
         $activeOrderIds = $purchaseOrderIds === [] ? [] : PurchaseOrder::query()->where('organization_id', $procurement->organization_id)
             ->whereKey($purchaseOrderIds)->orderBy('id')->lockForUpdate()->get(['id', 'status'])
-            ->reject(fn (PurchaseOrder $po) => $po->status === PurchaseOrderStatus::Cancelled)->modelKeys();
+            // PUR-03 T03: only an order placed with the supplier is received (never a draft or one waiting for approval).
+            ->filter(fn (PurchaseOrder $po) => $po->status->isReceivable())->modelKeys();
         $lines = $activeOrderIds === [] ? collect() : PurchaseOrderLine::query()->where('organization_id', $procurement->organization_id)
             ->where('sales_order_procurement_id', $procurement->getKey())
             ->whereIn('purchase_order_id', $activeOrderIds)

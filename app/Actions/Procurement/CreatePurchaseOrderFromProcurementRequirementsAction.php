@@ -16,6 +16,7 @@ use App\Models\SalesOrderProcurement;
 use App\Models\Supplier;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\Procurement\PurchaseOrderApproval;
 use App\Services\Procurement\PurchaseOrderLinePriceResolver;
 use App\Services\Procurement\PurchaseOrderTotals;
 use App\Services\PurchaseOrderNumberGenerator;
@@ -54,6 +55,7 @@ class CreatePurchaseOrderFromProcurementRequirementsAction
         private readonly AuditLogger $audit,
         private readonly PurchaseOrderLinePriceResolver $prices,
         private readonly PurchaseOrderTotals $totals,
+        private readonly PurchaseOrderApproval $approval,
     ) {}
 
     /**
@@ -203,6 +205,18 @@ class CreatePurchaseOrderFromProcurementRequirementsAction
                 $poLine->save();
             }
             $this->totals->apply($purchaseOrder, $purchaseOrder->lines()->orderBy('position')->get());
+            // PUR-03 T03 (D-A4, Q-03-1): above the organisation threshold (or with an unpriced line while one is set) the
+            // order waits for approval: nothing is placed with the supplier and no requirement becomes ORDERED yet.
+            $purchaseOrder->setRelation('organization', $organization);
+            $pendingApproval = $this->approval->required($purchaseOrder);
+            if ($pendingApproval) {
+                $purchaseOrder->status = PurchaseOrderStatus::PendingApproval;
+                $purchaseOrder->ordered_at = null;
+                $purchaseOrder->ordered_by_user_id = null;
+                $purchaseOrder->submitted_at = now();
+                $purchaseOrder->submitted_by_user_id = $actor->getKey();
+                $purchaseOrder->save();
+            }
 
             $context = ['purchase_order_number' => $purchaseOrder->purchase_order_number, 'supplier_id' => $supplier->getKey(), 'supplier_name' => $supplier->name];
             $lines = array_map(fn (array $row) => [
@@ -215,8 +229,15 @@ class CreatePurchaseOrderFromProcurementRequirementsAction
                 $lines[$index]['price_source'] = $saved->price_source;
             }
             $this->audit->record('purchase_order.created', $actor, $organization, $store, $purchaseOrder, newValues: [
-                ...$context, 'status' => PurchaseOrderStatus::Ordered->value, 'expected_delivery_date' => $purchaseOrder->expected_delivery_date?->toDateString(), 'lines' => $lines,
+                ...$context, 'status' => $purchaseOrder->status->value, 'expected_delivery_date' => $purchaseOrder->expected_delivery_date?->toDateString(), 'lines' => $lines,
             ]);
+            if ($pendingApproval) {
+                $this->audit->record('purchase_order.submitted', $actor, $organization, $store, $purchaseOrder, newValues: [
+                    ...$context, 'status' => PurchaseOrderStatus::PendingApproval->value, 'total_ttc' => $purchaseOrder->total_ttc === null ? null : (string) $purchaseOrder->total_ttc,
+                ]);
+
+                return $purchaseOrder->load('lines');
+            }
             $this->audit->record('purchase_order.ordered', $actor, $organization, $store, $purchaseOrder, oldValues: ['status' => PurchaseOrderStatus::Draft->value], newValues: [
                 ...$context, 'status' => PurchaseOrderStatus::Ordered->value, 'ordered_at' => $purchaseOrder->ordered_at->toIso8601String(),
             ]);
