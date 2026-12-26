@@ -12,14 +12,17 @@ use App\Models\GoodsReceiptLine;
 use App\Models\PurchaseOrder;
 use App\Models\Warehouse;
 use App\Services\ActiveTenantContext;
+use App\Services\DocumentPdfService;
 use App\Services\Sandbox\SandboxContext;
 use App\Support\InventoryQuantity;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response as HttpResponse;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
+use Throwable;
 
 /** PUR-05 T02/T07: goods receipts (one delivery, several lines) of a purchase order. Live-only. */
 class GoodsReceiptController extends Controller
@@ -92,8 +95,26 @@ class GoodsReceiptController extends Controller
                 'reverse' => $posted && $member && $user->hasPermission($organization, 'procurement.receipts.reverse'),
                 'resolve_quarantine' => $posted && $member && $user->hasPermission($organization, 'procurement.receive'),
                 'write_off' => $posted && $member && $user->hasPermission($organization, 'procurement.receive') && $user->hasPermission($organization, 'inventory.adjust'),
-                'download_pdf' => false, // PUR-05 T07
+                'download_pdf' => true,
             ],
+        ]);
+    }
+
+    public function pdf(Request $request, ActiveTenantContext $context, int $goodsReceipt, DocumentPdfService $documents): HttpResponse
+    {
+        $receipt = $this->receiptOrFail($context, $goodsReceipt);
+        try {
+            $document = $documents->goodsReceipt($receipt);
+        } catch (Throwable $exception) {
+            report($exception);
+            abort(503, 'Document rendering is temporarily unavailable.');
+        }
+
+        return response($document['bytes'], 200, [
+            'Content-Type' => $document['mime'],
+            'Content-Disposition' => 'inline; filename="'.$document['filename'].'"',
+            'Cache-Control' => 'private, no-store, max-age=0',
+            'X-Content-Type-Options' => 'nosniff',
         ]);
     }
 

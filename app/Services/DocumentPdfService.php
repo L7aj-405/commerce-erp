@@ -7,6 +7,7 @@ use App\Enums\DeliveryNoteStatus;
 use App\Enums\InvoiceStatus;
 use App\Enums\QuotationStatus;
 use App\Models\DeliveryNote;
+use App\Models\GoodsReceipt;
 use App\Models\Invoice;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderRevision;
@@ -28,6 +29,7 @@ class DocumentPdfService
         private readonly CreditNoteDocumentRenderer $creditNotes,
         private readonly PurchaseOrderDocumentRenderer $purchaseOrders,
         private readonly SupplierConsultationDocumentRenderer $consultations,
+        private readonly GoodsReceiptDocumentRenderer $goodsReceipts,
     ) {}
 
     /** @return array{bytes:string, filename:string, mime:string} */
@@ -50,6 +52,14 @@ class DocumentPdfService
         $number = $purchaseOrder->purchase_order_number.($revision ? '-R'.$revision->revision_number : '');
 
         return ['bytes' => $this->pdf->generate($html, $this->paginationOptions($purchaseOrder->organization, true)), 'filename' => $this->filename('Bon-de-commande', $number), 'mime' => 'application/pdf'];
+    }
+
+    /** @return array{bytes:string, filename:string, mime:string} */
+    public function goodsReceipt(GoodsReceipt $receipt): array
+    {
+        $html = $this->goodsReceipts->html($receipt);
+
+        return ['bytes' => $this->pdf->generate($html, $this->paginationOptions($receipt->organization, true)), 'filename' => $this->filename('Bon-de-reception', $receipt->receipt_number), 'mime' => 'application/pdf'];
     }
 
     /** @return array{bytes:string, filename:string, mime:string} */

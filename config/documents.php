@@ -7,6 +7,7 @@ return [
     'quotation_template_version' => 'v1',
     'purchase_order_template_version' => 'v1',
     'supplier_consultation_template_version' => 'v1',
+    'goods_receipt_template_version' => 'v1',
     'email_recipient_limit' => 25,
 
     /*

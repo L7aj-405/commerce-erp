@@ -31,6 +31,16 @@ class DocumentTemplateRegistry
         return (string) config('documents.supplier_consultation_template_version', 'v1');
     }
 
+    public function currentGoodsReceiptVersion(): string
+    {
+        return (string) config('documents.goods_receipt_template_version', 'v1');
+    }
+
+    public function goodsReceiptView(string $version): string
+    {
+        return $this->view('goods-receipt', $version);
+    }
+
     public function purchaseOrderView(string $version): string
     {
         return $this->view('purchase-order', $version);
