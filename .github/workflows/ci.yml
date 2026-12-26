@@ -424,6 +424,12 @@ jobs:
       - name: Race - goods-receipt reversal vs stock consumption (PUR-05)
         run: php tests/Concurrency/goods_receipt_reversal_vs_consumption_race.php --rounds=2 --database=commerce_erp_race_test
 
+      - name: Race - first valuation of one article by two concurrent receipts (PUR-06)
+        run: php tests/Concurrency/inventory_cost_state_concurrent_receipts_race.php --rounds=2 --database=commerce_erp_race_test
+
+      - name: Race - invoice price matching vs goods receipts on one purchase-order line (PUR-06)
+        run: php tests/Concurrency/invoice_approval_vs_receipt_race.php --rounds=2 --database=commerce_erp_race_test
+
       - name: Race - orphan reservation release and duplicate customer return / reception
         run: php tests/Concurrency/inventory_integrity_race.php --sessions=4 --rounds=2 --database=commerce_erp_race_test
 
