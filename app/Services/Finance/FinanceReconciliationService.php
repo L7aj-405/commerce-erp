@@ -443,9 +443,17 @@ class FinanceReconciliationService
             ->select(['o.id as obligation_id', 'o.obligation_number'])->selectRaw('ROUND(o.planned_amount, 4) as planned_amount')
             ->selectRaw('ROUND(SUM(a.amount), 4) as allocated')->selectRaw("'posted_allocation_on_cancelled_obligation' as issue");
 
+        // PUR-07 R-3: an active supplier credit settles the obligation too - cash + credit <= planned, none on a cancelled one.
+        $cashSql = "COALESCE((SELECT SUM(a.amount) FROM finance_outgoing_payment_allocations a INNER JOIN finance_outgoing_payments p ON p.id = a.outgoing_payment_id AND p.organization_id = a.organization_id WHERE a.organization_id = o.organization_id AND a.obligation_id = o.id AND p.status = 'posted'), 0)";
+        $creditSql = FinanceObligationCalculator::creditedSql('o');
+        $credit = DB::table('finance_obligations as o')->where('o.organization_id', $id)->whereRaw("{$creditSql} > 0")
+            ->where(fn ($q) => $q->whereNotNull('o.cancelled_at')->orWhereRaw("ROUND({$cashSql} + {$creditSql} - o.planned_amount, 4) > 0"))
+            ->select(['o.id as obligation_id', 'o.obligation_number'])->selectRaw('ROUND(o.planned_amount, 4) as planned_amount')
+            ->selectRaw("ROUND({$cashSql} + {$creditSql}, 4) as allocated")->selectRaw("'credit_over_settles' as issue");
+
         $linked = (int) DB::table('finance_obligations')->where('organization_id', $id)->whereNotNull('supplier_invoice_installment_id')->count();
 
-        return $this->queriesResult('R-10', 'Supplier invoice obligations: Σ posted allocations <= planned', [$over, $cancelled], $sample, "Supplier invoice obligations checked: {$linked}");
+        return $this->queriesResult('R-10', 'Supplier invoice obligations: Σ posted allocations <= planned', [$over, $cancelled, $credit], $sample, "Supplier invoice obligations checked: {$linked}");
     }
 
     /** @param list<Builder> $queries Violation queries; the result counts every row and samples at most $sample. */

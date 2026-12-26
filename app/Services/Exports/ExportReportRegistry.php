@@ -24,6 +24,8 @@ final class ExportReportRegistry
         'inventory_valuation' => Reports\InventoryValuationReport::class,
         'inventory_valuation_entries' => Reports\InventoryValuationEntriesReport::class,
         'purchase_price_differences' => Reports\PurchasePriceDifferencesReport::class,
+        'supplier_returns' => Reports\SupplierReturnsReport::class,
+        'supplier_credit_notes' => Reports\SupplierCreditNotesReport::class,
     ];
 
     /** @return list<string> */

@@ -27,7 +27,8 @@ use Illuminate\Support\Facades\Schema;
  *  - customer payments, posted or reversed (a reversal is history of a
  *    posting, never a reason to forget it);
  *  - payment refunds;
- *  - outgoing (supplier / charge) payments, posted or reversed.
+ *  - outgoing (supplier / charge) payments, posted or reversed;
+ *  - supplier invoices and supplier credit notes that were approved.
  *
  * Their lines, allocations and the documents they depend on can then never
  * be deleted either: both reset engines refuse a plan that would remove a
@@ -58,6 +59,7 @@ class FiscalDocumentProtection
         'finance_outgoing_payments' => ['since' => 'created_at', 'issued_only' => false, 'number' => 'payment_number'],
         // Supplier invoices: protected from approval on (a draft carries no official existence; voided ones keep approved_at).
         'supplier_invoices' => ['since' => 'approved_at', 'issued_only' => true, 'number' => 'internal_number'],
+        'supplier_credit_notes' => ['since' => 'approved_at', 'issued_only' => true, 'number' => 'internal_number'],
     ];
 
     /** @return list<string> */

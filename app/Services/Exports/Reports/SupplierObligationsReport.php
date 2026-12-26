@@ -38,6 +38,7 @@ class SupplierObligationsReport extends MonthEndReport
             new ExportColumn('reference', 'Référence', width: 16, full: false),
             new ExportColumn('planned', 'Prévu', ExportColumn::MONEY, 15, summable: true),
             new ExportColumn('paid', 'Payé', ExportColumn::MONEY, 15, summable: true),
+            new ExportColumn('credited', 'Avoirs imputés', ExportColumn::MONEY, 15, summable: true),
             new ExportColumn('remaining', 'Reste', ExportColumn::MONEY, 15, simple: true, summable: true),
             new ExportColumn('status', 'Statut', width: 18, simple: true, groupable: true),
             new ExportColumn('store', 'Magasin', ExportColumn::WRAP, 18, full: false, groupable: true),
@@ -71,7 +72,7 @@ class SupplierObligationsReport extends MonthEndReport
             $this->within(count($records) + 1, $limit);
             $records[] = [
                 'currency' => $row['currency_code'],
-                'cells' => [...array_intersect_key($row, array_flip(['due_date', 'number', 'label', 'category', 'beneficiary', 'reference', 'planned', 'paid', 'remaining', 'status', 'store'])), 'currency' => $row['currency_code']],
+                'cells' => [...array_intersect_key($row, array_flip(['due_date', 'number', 'label', 'category', 'beneficiary', 'reference', 'planned', 'paid', 'credited', 'remaining', 'status', 'store'])), 'currency' => $row['currency_code']],
                 // A cancelled obligation is listed but owes nothing.
                 'counted' => $row['status'] !== 'Annulée',
             ];

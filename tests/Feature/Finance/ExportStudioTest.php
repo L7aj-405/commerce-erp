@@ -29,7 +29,8 @@ class ExportStudioTest extends InvoiceRegisterTestCase
         foreach (ExportReportRegistry::keys() as $key) {
             // PUR-06: needs an approved supplier invoice matched to a receipt; every template and format of this report is
             // exercised by ValuationExportsPur06Test.
-            if ($key !== 'purchase_price_differences') {
+            // PUR-07: the fixtures have no supplier return nor credit note; SupplierReturnExportsPur07Test covers both reports.
+            if (! in_array($key, ['purchase_price_differences', 'supplier_returns', 'supplier_credit_notes'], true)) {
                 $cases[$key] = [$key];
             }
         }

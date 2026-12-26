@@ -10,6 +10,18 @@ use Illuminate\Support\Facades\DB;
 
 class FinanceObligationCalculator
 {
+    /**
+     * PUR-07 P7-5: active supplier credit of one obligation row, as a correlated subquery for the set-based reports (the
+     * outer table or alias is `finance_obligations`). Same rule as credited().
+     */
+    public const CREDITED_SQL = 'COALESCE((SELECT SUM(sca.amount) FROM supplier_credit_allocations sca WHERE sca.organization_id = finance_obligations.organization_id AND sca.obligation_id = finance_obligations.id AND sca.reversed_at IS NULL), 0)';
+
+    /** CREDITED_SQL for a query that aliases finance_obligations. */
+    public static function creditedSql(string $alias): string
+    {
+        return str_replace('finance_obligations.', $alias.'.', self::CREDITED_SQL);
+    }
+
     public function paid(FinanceObligation $obligation, bool $lock = false): string
     {
         if ($lock) {

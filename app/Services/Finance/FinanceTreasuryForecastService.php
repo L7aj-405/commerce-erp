@@ -13,6 +13,9 @@ class FinanceTreasuryForecastService
 {
     private const OBLIGATION_PAID = "COALESCE((SELECT SUM(a.amount) FROM finance_outgoing_payment_allocations a INNER JOIN finance_outgoing_payments p ON p.id=a.outgoing_payment_id AND p.organization_id=a.organization_id WHERE a.obligation_id=finance_obligations.id AND a.organization_id=finance_obligations.organization_id AND p.status='posted'),0)";
 
+    /** PUR-07 P7-5: posted cash plus active supplier credit; an amount covered by credit is never forecast as a payment. */
+    private const OBLIGATION_SETTLED = '('.self::OBLIGATION_PAID.' + '.FinanceObligationCalculator::CREDITED_SQL.')';
+
     private const MATCHED = 'COALESCE((SELECT SUM(m.amount) FROM finance_expected_collection_matches m WHERE m.expected_collection_id=finance_expected_collections.id AND m.organization_id=finance_expected_collections.organization_id),0)';
 
     public function __construct(private readonly FinancialAccountBalanceService $balances) {}
@@ -63,10 +66,10 @@ class FinanceTreasuryForecastService
         $outflowQuery = FinanceObligation::query()->withoutGlobalScopes()->where('organization_id', $organization->id)
             ->where('currency_code', $currency)->whereNull('cancelled_at')->whereDate('due_date', '<=', $end)
             ->when($store, fn ($query) => $query->where('store_id', $store->id))
-            ->whereRaw(self::OBLIGATION_PAID.' < planned_amount');
-        $remaining = (clone $outflowQuery)->selectRaw('COALESCE(SUM(planned_amount - '.self::OBLIGATION_PAID.'),0) as amount')->value('amount');
+            ->whereRaw(self::OBLIGATION_SETTLED.' < planned_amount');
+        $remaining = (clone $outflowQuery)->selectRaw('COALESCE(SUM(planned_amount - '.self::OBLIGATION_SETTLED.'),0) as amount')->value('amount');
         $overdue = (clone $outflowQuery)->whereDate('due_date', '<', $start)
-            ->selectRaw('COALESCE(SUM(planned_amount - '.self::OBLIGATION_PAID.'),0) as amount')->value('amount');
+            ->selectRaw('COALESCE(SUM(planned_amount - '.self::OBLIGATION_SETTLED.'),0) as amount')->value('amount');
         $expected = Decimal::normalize((string) $expected);
         $remaining = Decimal::normalize((string) $remaining);
         $projected = $balance === null ? null : Decimal::subtract(Decimal::add($balance, $expected), $remaining);

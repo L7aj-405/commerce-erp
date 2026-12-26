@@ -40,6 +40,9 @@ final class SandboxInventoryGuard
         'goods_receipts', 'goods_receipt_lines', 'goods_receipt_sequences', 'purchase_substitutions',
         // PUR-06 - stock valuation and opening valuations (Production only).
         'inventory_cost_states', 'inventory_valuation_entries', 'inventory_opening_valuations', 'inventory_opening_valuation_lines', 'inventory_opening_valuation_sequences',
+        // PUR-07 - supplier returns, supplier credit notes and credit allocations (Production only).
+        'supplier_returns', 'supplier_return_lines', 'supplier_return_sequences',
+        'supplier_credit_notes', 'supplier_credit_note_lines', 'supplier_credit_note_sequences', 'supplier_credit_allocations',
     ];
 
     /**

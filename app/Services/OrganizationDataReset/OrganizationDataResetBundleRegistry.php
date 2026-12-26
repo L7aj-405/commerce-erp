@@ -59,6 +59,8 @@ class OrganizationDataResetBundleRegistry
                 'procurement_attachments', 'supplier_communications', 'purchase_order_revisions',
                 'supplier_quotation_lines', 'supplier_quotations', 'supplier_consultation_suppliers', 'supplier_consultation_lines', 'supplier_consultations',
                 'purchase_request_lines', 'purchase_requests', 'inventory_replenishment_rules',
+                // PUR-07: supplier returns go with the goods receipts (credit notes, like supplier invoices, do not).
+                'supplier_return_lines', 'supplier_returns',
                 'procurement_receipts', 'goods_receipt_lines', 'purchase_substitutions', 'goods_receipts', 'purchase_order_lines', 'purchase_orders',
                 'sales_order_procurements',
                 'fulfillment_customer_notifications', 'fulfillment_attachments', 'fulfillment_items', 'fulfillments',
@@ -97,6 +99,8 @@ class OrganizationDataResetBundleRegistry
                 'finance_expected_collections',
                 'finance_payment_instruments',
                 'finance_outgoing_payment_allocations',
+                // PUR-07: credit allocations before the obligations; credit notes before the supplier invoices they correct.
+                'supplier_credit_allocations', 'supplier_credit_note_lines', 'supplier_credit_notes',
                 'payments', 'finance_outgoing_payments',
                 'finance_obligations', 'finance_supplier_installment_plans',
                 // Supplier invoices: obligations (which will reference installments) are removed first;
@@ -107,6 +111,8 @@ class OrganizationDataResetBundleRegistry
             ], [
                 // PUR-06: valuation entries are kept with the stock ledger; they only lose their invoice line.
                 ['inventory_valuation_entries.unlink_supplier_invoice_line', 'inventory_valuation_entries', 'supplier_invoice_line_id'],
+                // PUR-07: and their credit-note line.
+                ['inventory_valuation_entries.unlink_supplier_credit_note_line', 'inventory_valuation_entries', 'supplier_credit_note_line_id'],
             ]),
             OrganizationDataResetScope::CatalogAndStock => $this->tables($scope, [
                 'woocommerce_stock_tasks', 'woocommerce_category_mappings',
@@ -141,6 +147,7 @@ class OrganizationDataResetBundleRegistry
                     'procurement_attachments', 'supplier_communications', 'purchase_order_revisions',
                     'supplier_quotation_lines', 'supplier_quotations', 'supplier_consultation_suppliers', 'supplier_consultation_lines', 'supplier_consultations',
                     'purchase_request_lines', 'purchase_requests', 'inventory_replenishment_rules',
+                    'supplier_return_lines', 'supplier_returns',
                     'procurement_receipts', 'goods_receipt_lines', 'purchase_substitutions', 'goods_receipts', 'purchase_order_lines', 'purchase_orders',
                     'sales_order_procurements',
                 ], [
@@ -150,6 +157,8 @@ class OrganizationDataResetBundleRegistry
                 [
                     // PUR-05: condition stock is kept by this scope (like the stock ledger); it only loses its goods-receipt line.
                     new OrganizationDataResetOperation('inventory_condition_movements.unlink_goods_receipt_line', $scope, 'inventory_condition_movements', OrganizationDataResetOperation::SET_NULL, 'goods_receipt_line_id'),
+                    // PUR-07: and its supplier-return line.
+                    new OrganizationDataResetOperation('inventory_condition_movements.unlink_supplier_return_line', $scope, 'inventory_condition_movements', OrganizationDataResetOperation::SET_NULL, 'supplier_return_line_id'),
                     // PUR-06: valuation is kept with the stock ledger; it only loses its purchase-order line.
                     new OrganizationDataResetOperation('inventory_valuation_entries.unlink_purchase_order_line', $scope, 'inventory_valuation_entries', OrganizationDataResetOperation::SET_NULL, 'purchase_order_line_id'),
                     new OrganizationDataResetOperation('contacts.unlink_supplier', $scope, 'organization_contacts', OrganizationDataResetOperation::SET_NULL, 'supplier_id'),
