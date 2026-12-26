@@ -20,6 +20,7 @@ final class ExportReportRegistry
         'account_movements' => Reports\AccountMovementsReport::class,
         'inventory_stock' => Reports\InventoryStockReport::class,
         'inventory_movements' => Reports\InventoryMovementsReport::class,
+        'inventory_condition_ledger' => Reports\InventoryConditionLedgerReport::class,
     ];
 
     /** @return list<string> */

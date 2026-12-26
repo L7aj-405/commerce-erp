@@ -606,6 +606,7 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::patch('/warehouses/{warehouse}', [WarehouseController::class, 'update'])->name('warehouses.update');
 
         Route::get('/movements', [InventoryMovementController::class, 'index'])->name('movements.index');
+        Route::get('/condition-ledger', [\App\Http\Controllers\Inventory\ConditionLedgerController::class, 'index'])->name('condition-ledger.index');
 
         Route::get('/transfers', [StockTransferController::class, 'index'])->name('transfers.index');
         Route::get('/transfers/create', [StockTransferController::class, 'create'])->name('transfers.create');
