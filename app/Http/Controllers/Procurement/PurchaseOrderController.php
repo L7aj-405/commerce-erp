@@ -26,6 +26,7 @@ use App\Models\QuotationSupplierAvailabilityRequest;
 use App\Models\SalesOrder;
 use App\Models\Supplier;
 use App\Models\Warehouse;
+use App\Policies\PurchaseOrderPolicy;
 use App\Services\ActiveTenantContext;
 use App\Services\Catalog\CatalogProductDataValidator;
 use App\Services\Procurement\PurchaseOrderLinePriceResolver;
@@ -53,8 +54,11 @@ class PurchaseOrderController extends Controller
             'status' => ['nullable', Rule::enum(PurchaseOrderStatus::class)],
         ]);
 
+        // PUR-03 T06 (D-A2): the user's stores unless organisation-wide purchasing access.
+        $visibleStores = PurchaseOrderPolicy::visibleStoreIds($request->user(), $organization);
         $orders = PurchaseOrder::query()
             ->where('organization_id', $organization->getKey())
+            ->when($visibleStores !== null, fn ($query) => $query->whereIn('store_id', $visibleStores))
             ->with(['supplier:id,name', 'store:id,name'])
             ->withCount('lines')
             ->when($filters['search'] ?? null, fn ($query, string $search) => $query->where(fn ($query) => $query
@@ -82,7 +86,9 @@ class PurchaseOrderController extends Controller
 
         return Inertia::render('Procurement/PurchaseOrders/Index', [
             'purchaseOrders' => $orders, 'filters' => $filters,
-            'pendingApprovalCount' => $canApprove ? PurchaseOrder::query()->where('organization_id', $organization->getKey())->where('status', PurchaseOrderStatus::PendingApproval->value)->count() : null,
+            'pendingApprovalCount' => $canApprove ? PurchaseOrder::query()->where('organization_id', $organization->getKey())
+                ->when($visibleStores !== null, fn ($query) => $query->whereIn('store_id', $visibleStores))
+                ->where('status', PurchaseOrderStatus::PendingApproval->value)->count() : null,
             'can' => ['create' => $request->user()->can('createIndependent', [PurchaseOrder::class, $organization]), 'approve' => $canApprove],
         ]);
     }

@@ -17,6 +17,7 @@ use App\Models\PurchaseRequest;
 use App\Models\PurchaseRequestLine;
 use App\Models\Supplier;
 use App\Models\Warehouse;
+use App\Policies\PurchaseOrderPolicy;
 use App\Services\ActiveTenantContext;
 use App\Services\Replenishment\ReplenishmentPlanner;
 use App\Services\Sandbox\SandboxContext;
@@ -90,9 +91,10 @@ class ReplenishmentController extends Controller
     {
         $organization = $this->organization($request, $context);
         $filters = $request->validate(['status' => ['nullable', Rule::enum(PurchaseRequestStatus::class)]]);
-        $storeIds = $request->user()->storeMemberships()->pluck('store_id')->all();
+        $storeIds = PurchaseOrderPolicy::visibleStoreIds($request->user(), $organization);
 
-        $requests = PurchaseRequest::query()->where('organization_id', $organization->getKey())->whereIn('store_id', $storeIds)
+        $requests = PurchaseRequest::query()->where('organization_id', $organization->getKey())
+            ->when($storeIds !== null, fn ($query) => $query->whereIn('store_id', $storeIds))
             ->when($filters['status'] ?? null, fn ($query, string $status) => $query->where('status', $status))
             ->with(['store:id,name', 'requestedBy:id,name'])->withCount('lines')->latest('id')->paginate(20)->withQueryString()
             ->through(fn (PurchaseRequest $pr) => [
@@ -107,8 +109,9 @@ class ReplenishmentController extends Controller
     public function showRequest(Request $request, ActiveTenantContext $context, PurchaseRequest $purchaseRequest): Response
     {
         $organization = $this->organization($request, $context);
+        $storeIds = PurchaseOrderPolicy::visibleStoreIds($request->user(), $organization);
         abort_unless((int) $purchaseRequest->organization_id === (int) $organization->getKey()
-            && $request->user()->storeMemberships()->where('store_id', $purchaseRequest->store_id)->exists(), 404);
+            && ($storeIds === null || in_array((int) $purchaseRequest->store_id, $storeIds, true)), 404);
         $purchaseRequest->load(['store:id,name', 'requestedBy:id,name', 'lines.productVariant:id,product_id,sku,label', 'lines.productVariant.product:id,name',
             'lines.warehouse:id,name,code', 'lines.suggestedSupplier:id,name', 'lines.purchaseOrderLine:id,purchase_order_id', 'lines.purchaseOrderLine.purchaseOrder:id,purchase_order_number,status']);
         $canConvert = $request->user()->hasPermission($organization, 'procurement.orders.create');

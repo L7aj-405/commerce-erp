@@ -17,9 +17,26 @@ class PurchaseOrderPolicy
         return $this->allowed($user, $organization->getKey(), 'procurement.view');
     }
 
+    /** PUR-03 T06 (D-A2): a purchase order of another store is visible only with organisation-wide purchasing access. */
     public function view(User $user, PurchaseOrder $purchaseOrder): bool
     {
-        return $this->allowed($user, $purchaseOrder->organization_id, 'procurement.view');
+        return $this->allowed($user, $purchaseOrder->organization_id, 'procurement.view')
+            && ($user->hasPermission($purchaseOrder->organization_id, 'procurement.all_stores')
+                || $user->storeMemberships()->where('store_id', $purchaseOrder->store_id)->exists());
+    }
+
+    /**
+     * Store ids whose purchasing documents the user may list; null = every store (organisation-wide access).
+     *
+     * @return list<int>|null
+     */
+    public static function visibleStoreIds(User $user, Organization $organization): ?array
+    {
+        if ($user->hasPermission($organization, 'procurement.all_stores')) {
+            return null;
+        }
+
+        return $user->storeMemberships()->where('organization_id', $organization->getKey())->pluck('store_id')->map(fn ($id) => (int) $id)->all();
     }
 
     /** Create from requirements, cancel. */
