@@ -2,8 +2,10 @@ import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
 import { SelectField, TextField } from '@/components/ui/form';
 import { useI18n } from '@/i18n';
+import type { TranslationKey } from '@/i18n/translations';
+import type { SharedPageProps } from '@/types/app';
 import { formatQuantity } from '@/utils/format';
-import { router } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
 import axios from 'axios';
 import { useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -60,6 +62,10 @@ export default function StockAdjustmentDialog({
 
 function Inner({ row, warehouses, canInitial, defaultWarehouseId, onClose }: { row: AdjustableRow; warehouses: Warehouse[]; canInitial: boolean; defaultWarehouseId?: string; onClose: () => void }) {
     const { t } = useI18n();
+    // PUR-06: declaring a cost on opening stock needs product_cost.manage (enforced by the action).
+    const canDeclareCost = usePage<SharedPageProps>().props.tenant.permissions.includes('product_cost.manage');
+    const [unitCost, setUnitCost] = useState('');
+    const [zeroDeclared, setZeroDeclared] = useState(false);
     const initialWarehouse = defaultWarehouseId ?? String(row.warehouses[0]?.id ?? warehouses[0]?.id ?? '');
     const [warehouseId, setWarehouseId] = useState(initialWarehouse);
     const initialEligible = (id: string) => canInitial && row.initial_warehouse_ids.includes(Number(id));
@@ -82,7 +88,10 @@ function Inner({ row, warehouses, canInitial, defaultWarehouseId, onClose }: { r
     const plan = useMemo(() => localPlan(effectiveMode, stock.on_hand, stock.reserved, quantity), [effectiveMode, stock.on_hand, stock.reserved, quantity]);
     const needsReason = effectiveMode !== 'initial';
     const issueText = plan?.issue ? t(`inventory.adjust.issue.${plan.issue}` as never) : null;
-    const canReview = plan !== null && plan.issue === null && (!needsReason || reason !== '') && warehouseId !== '';
+    const declaresCost = effectiveMode === 'initial' && canDeclareCost;
+    const declaredCost = zeroDeclared ? '0' : unitCost.trim().replace(',', '.');
+    const costInvalid = declaresCost && declaredCost !== '' && !/^\d+(\.\d{1,4})?$/.test(declaredCost);
+    const canReview = plan !== null && plan.issue === null && (!needsReason || reason !== '') && warehouseId !== '' && !costInvalid;
 
     const modes: Array<{ value: Mode; label: string }> = [
         ...(canUseInitial ? [{ value: 'initial' as Mode, label: t('inventory.adjust.mode.initial') }] : []),
@@ -128,7 +137,8 @@ function Inner({ row, warehouses, canInitial, defaultWarehouseId, onClose }: { r
         if (!preview) return;
         setBusy(true);
         const common = { preserveScroll: true, onSuccess: onClose, onError: (bag: Record<string, string>) => { setErrors(Object.values(bag)); setStep('form'); }, onFinish: () => setBusy(false) };
-        if (effectiveMode === 'initial') router.post('/inventory/opening-stock', payload(), common);
+        const cost = declaresCost && declaredCost !== '' ? { unit_cost: declaredCost, zero_declared: zeroDeclared } : {};
+        if (effectiveMode === 'initial') router.post('/inventory/opening-stock', { ...payload(), ...cost }, common);
         else router.post('/inventory/adjustments', { ...payload(), operation: effectiveMode, expected_on_hand: preview.on_hand_before }, common);
     }
 
@@ -199,6 +209,24 @@ function Inner({ row, warehouses, canInitial, defaultWarehouseId, onClose }: { r
                             </p>
                         )}
 
+                        {declaresCost && (
+                            <div className="space-y-2">
+                                <TextField
+                                    label={t('inventory.adjust.unitCost' as TranslationKey)}
+                                    hint={t('inventory.adjust.unitCostHint' as TranslationKey)}
+                                    inputMode="decimal"
+                                    value={zeroDeclared ? '0' : unitCost}
+                                    disabled={zeroDeclared}
+                                    onChange={(event) => setUnitCost(event.target.value)}
+                                    error={costInvalid ? t('inventory.adjust.unitCostInvalid' as TranslationKey) : undefined}
+                                />
+                                <label className="flex items-center gap-2 text-sm text-ink">
+                                    <input type="checkbox" checked={zeroDeclared} onChange={(event) => setZeroDeclared(event.target.checked)} />
+                                    {t('inventory.adjust.zeroDeclared' as TranslationKey)}
+                                </label>
+                            </div>
+                        )}
+
                         {needsReason && (
                             <>
                                 <SelectField label={t('inventory.stock.reason')} value={reasonChoice} onChange={(event) => setReasonChoice(event.target.value)} required hint={t('inventory.adjust.reasonHint')}>
@@ -220,6 +248,7 @@ function Inner({ row, warehouses, canInitial, defaultWarehouseId, onClose }: { r
                             <Line label={t('inventory.adjust.operation')} value={modes.find((option) => option.value === effectiveMode)?.label ?? ''} />
                             <Line label={t('inventory.adjust.variation')} value={signed(preview.delta)} />
                             <Line label={t('inventory.adjust.resulting')} value={`${formatQuantity(preview.on_hand_before)} → ${formatQuantity(preview.on_hand_after)}`} strong />
+                            {declaresCost && <Line label={t('inventory.adjust.unitCost' as TranslationKey)} value={declaredCost === '' ? t('inventory.movements.notValued' as TranslationKey) : declaredCost} />}
                             {reason && <Line label={t('inventory.stock.reason')} value={reason} />}
                             {reference.trim() && <Line label={t('inventory.stock.referenceOptional')} value={reference.trim()} />}
                         </dl>

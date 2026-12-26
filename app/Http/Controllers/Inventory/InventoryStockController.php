@@ -164,7 +164,8 @@ class InventoryStockController extends Controller
         $organization = $context->organizationOrFail();
         $this->authorize('opening', [InventoryBalance::class, $organization]);
         $data = $request->validate($this->openingRules($organization->getKey()));
-        $action->execute($request->user(), $organization, $this->warehouse($organization->getKey(), $data['warehouse_id']), $this->variant($organization->getKey(), $data['product_variant_id']), $data['quantity'], $data['reason'] ?? null, $data['reference'] ?? null);
+        $action->execute($request->user(), $organization, $this->warehouse($organization->getKey(), $data['warehouse_id']), $this->variant($organization->getKey(), $data['product_variant_id']), $data['quantity'], $data['reason'] ?? null, $data['reference'] ?? null,
+            isset($data['unit_cost']) ? (string) $data['unit_cost'] : null, (bool) ($data['zero_declared'] ?? false));
 
         return back();
     }
@@ -234,6 +235,9 @@ class InventoryStockController extends Controller
             'quantity' => ['required', 'decimal:0,4', 'gt:0'],
             'reason' => ['nullable', 'string', 'max:2000'],
             'reference' => ['nullable', 'string', 'max:255'],
+            // PUR-06 (D-C4): optional declared cost; empty = unvalued. The action requires product_cost.manage.
+            'unit_cost' => ['nullable', 'decimal:0,4', 'gte:0'],
+            'zero_declared' => ['nullable', 'boolean'],
         ];
     }
 

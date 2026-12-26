@@ -10,7 +10,7 @@ import { useQueryFilters } from '@/hooks/useQueryFilters';
 import InventoryLayout from '@/layouts/InventoryLayout';
 import { useI18n } from '@/i18n';
 import type { TranslationKey } from '@/i18n/translations';
-import { formatDate, formatQuantity, formatSignedQuantity } from '@/utils/format';
+import { formatDate, formatQuantity, formatRoundingDifference, formatSignedQuantity } from '@/utils/format';
 import { Head, Link } from '@inertiajs/react';
 
 type Warehouse = { id: number; name: string; code: string };
@@ -26,7 +26,12 @@ type Movement = {
     warehouse: Warehouse;
     product_variant: { label: string | null; sku: string; product: { name: string } };
     performed_by: { name: string } | null;
+    /** PUR-06: null without product_cost.view (no cost data is sent). */
+    valuation: Valuation | null;
 };
+type Valuation =
+    | { legacy: true }
+    | { legacy: false; unit_cost: string | null; value: string | null; cost_source: string | null; unvalued_quantity: string };
 type LinkData = { url: string | null; label: string; active: boolean };
 type Props = {
     movements: { data: Movement[]; links: LinkData[]; from?: number | null; to?: number | null; total?: number };
@@ -34,9 +39,11 @@ type Props = {
     types: string[];
     product: { id: number; name: string } | null;
     warehouses: Warehouse[];
+    can_view_costs: boolean;
+    base_currency: string;
 };
 
-export default function MovementIndex({ movements, filters, types, product, warehouses }: Props) {
+export default function MovementIndex({ movements, filters, types, product, warehouses, can_view_costs, base_currency }: Props) {
     const { t } = useI18n();
     const current = {
         search: filters.search,
@@ -118,7 +125,7 @@ export default function MovementIndex({ movements, filters, types, product, ware
                 className="hidden lg:block"
                 footer={movements.data.length === 0 ? undefined : pager}
             >
-                <table className="erp-table min-w-[1180px] text-sm">
+                <table className={`erp-table text-sm ${can_view_costs ? 'min-w-[1500px]' : 'min-w-[1180px]'}`}>
                     <thead>
                         <tr>
                             <th className="px-4 py-2.5">{t('common.date')}</th>
@@ -127,6 +134,13 @@ export default function MovementIndex({ movements, filters, types, product, ware
                             <th className="px-4 py-2.5">{t('inventory.type')}</th>
                             <th className="num px-4 py-2.5">{t('inventory.quantity')}</th>
                             <th className="num px-4 py-2.5">{t('inventory.movements.beforeAfter')}</th>
+                            {can_view_costs && (
+                                <>
+                                    <th className="num px-4 py-2.5">{t('inventory.movements.unitCost' as TranslationKey)}</th>
+                                    <th className="num px-4 py-2.5">{t('inventory.movements.value' as TranslationKey)}</th>
+                                    <th className="px-4 py-2.5">{t('inventory.movements.costSource' as TranslationKey)}</th>
+                                </>
+                            )}
                             <th className="px-4 py-2.5">{t('inventory.movements.source')}</th>
                             <th className="px-4 py-2.5">{t('inventory.movements.reason')}</th>
                             <th className="px-4 py-2.5">{t('inventory.user')}</th>
@@ -157,6 +171,19 @@ export default function MovementIndex({ movements, filters, types, product, ware
                                 <td className="num px-4 py-3 whitespace-nowrap text-ink-muted tabular-nums">
                                     <BeforeAfter movement={movement} />
                                 </td>
+                                {can_view_costs && (
+                                    <>
+                                        <td className="num px-4 py-3 whitespace-nowrap tabular-nums text-ink">
+                                            <UnitCost valuation={movement.valuation} currency={base_currency} />
+                                        </td>
+                                        <td className="num px-4 py-3 whitespace-nowrap tabular-nums text-ink">
+                                            <CostValue valuation={movement.valuation} currency={base_currency} />
+                                        </td>
+                                        <td className="max-w-56 px-4 py-3 text-ink-muted">
+                                            <CostSource valuation={movement.valuation} />
+                                        </td>
+                                    </>
+                                )}
                                 <td className="max-w-64 px-4 py-3">
                                     <Source source={movement.source} />
                                 </td>
@@ -209,6 +236,28 @@ export default function MovementIndex({ movements, filters, types, product, ware
                                             <Source source={movement.source} />
                                         </dd>
                                     </div>
+                                    {can_view_costs && (
+                                        <>
+                                            <div className="min-w-0">
+                                                <dt className="text-ink-muted">{t('inventory.movements.unitCost' as TranslationKey)}</dt>
+                                                <dd className="tabular-nums text-ink">
+                                                    <UnitCost valuation={movement.valuation} currency={base_currency} />
+                                                </dd>
+                                            </div>
+                                            <div className="min-w-0">
+                                                <dt className="text-ink-muted">{t('inventory.movements.value' as TranslationKey)}</dt>
+                                                <dd className="tabular-nums text-ink">
+                                                    <CostValue valuation={movement.valuation} currency={base_currency} />
+                                                </dd>
+                                            </div>
+                                            <div className="col-span-2 min-w-0">
+                                                <dt className="text-ink-muted">{t('inventory.movements.costSource' as TranslationKey)}</dt>
+                                                <dd className="text-ink">
+                                                    <CostSource valuation={movement.valuation} />
+                                                </dd>
+                                            </div>
+                                        </>
+                                    )}
                                     {movement.reason && (
                                         <div className="col-span-2 min-w-0">
                                             <dt className="text-ink-muted">{t('inventory.movements.reason')}</dt>
@@ -243,6 +292,36 @@ function BeforeAfter({ movement }: { movement: Movement }) {
             {formatQuantity(movement.quantity_before)} → {formatQuantity(movement.quantity_after)}
         </bdi>
     );
+}
+
+function UnitCost({ valuation, currency }: { valuation: Valuation | null; currency: string }) {
+    const { t } = useI18n();
+    if (!valuation || valuation.legacy) return <>—</>;
+    if (valuation.unit_cost === null) return <span className="text-ink-muted">{t('inventory.movements.notValued' as TranslationKey)}</span>;
+    return <bdi dir="ltr">{formatRoundingDifference(valuation.unit_cost, currency)}</bdi>;
+}
+
+/** An unvalued quantity is named, never shown as a zero amount. */
+function CostValue({ valuation, currency }: { valuation: Valuation | null; currency: string }) {
+    const { t } = useI18n();
+    if (!valuation || valuation.legacy) return <>—</>;
+    const unvalued = Number(valuation.unvalued_quantity) > 0;
+    return (
+        <>
+            {valuation.value !== null && <bdi dir="ltr">{formatRoundingDifference(valuation.value, currency)}</bdi>}
+            {unvalued && (
+                <span className="block text-xs text-ink-muted">
+                    <bdi dir="ltr">{formatQuantity(valuation.unvalued_quantity)}</bdi> {t('inventory.movements.notValued' as TranslationKey)}
+                </span>
+            )}
+        </>
+    );
+}
+
+function CostSource({ valuation }: { valuation: Valuation | null }) {
+    const { t } = useI18n();
+    if (valuation?.legacy) return <>{t('inventory.movements.notValuedLegacy' as TranslationKey)}</>;
+    return <>{valuation?.cost_source ? t(`inventory.costSource.${valuation.cost_source}` as TranslationKey) : '—'}</>;
 }
 
 function Source({ source }: { source: Movement['source'] }) {

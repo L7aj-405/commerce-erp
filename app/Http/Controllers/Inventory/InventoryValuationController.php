@@ -226,7 +226,8 @@ class InventoryValuationController extends Controller
         return [
             'declare' => $user->hasPermission($organization, 'inventory.valuation.declare'),
             'approve' => $user->hasPermission($organization, 'inventory.valuation.approve'),
-            'export' => $user->hasPermission($organization, 'finance.export') || $user->hasPermission($organization, 'product_cost.export'),
+            // Export Studio rule: an export needs the screen's own permissions (already checked by guard()).
+            'export' => true,
         ];
     }
 

@@ -21,6 +21,9 @@ final class ExportReportRegistry
         'inventory_stock' => Reports\InventoryStockReport::class,
         'inventory_movements' => Reports\InventoryMovementsReport::class,
         'inventory_condition_ledger' => Reports\InventoryConditionLedgerReport::class,
+        'inventory_valuation' => Reports\InventoryValuationReport::class,
+        'inventory_valuation_entries' => Reports\InventoryValuationEntriesReport::class,
+        'purchase_price_differences' => Reports\PurchasePriceDifferencesReport::class,
     ];
 
     /** @return list<string> */

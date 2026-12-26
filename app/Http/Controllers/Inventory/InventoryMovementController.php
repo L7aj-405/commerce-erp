@@ -10,6 +10,8 @@ use App\Models\Warehouse;
 use App\Services\ActiveTenantContext;
 use App\Services\Inventory\InventoryMovementQuery;
 use App\Services\Inventory\MovementSourceResolver;
+use App\Services\Inventory\Valuation\InventoryCostEngine;
+use App\Services\Sandbox\SandboxContext;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
@@ -46,12 +48,21 @@ class InventoryMovementController extends Controller
             ->latest('created_at')
             ->latest('id')
             ->paginate(25)
-            ->withQueryString()
-            ->through(fn (InventoryMovement $movement) => [...$movement->toArray(), 'source' => $sources->resolve($movement),
-                'effective_date' => $movement->occurred_at?->toDateString() ?? $movement->created_at?->toDateString()]);
+            ->withQueryString();
+
+        // PUR-06: cost figures only with product_cost.view, and only in Production (the valuation does not exist in Test Mode).
+        $canViewCosts = $request->user()->hasPermission($organization, 'product_cost.view') && ! app(SandboxContext::class)->isSandbox();
+        $valuations = $canViewCosts
+            ? app(InventoryMovementQuery::class)->valuations($organization, collect($movements->items())->map(fn (InventoryMovement $movement) => (int) $movement->getKey())->all())
+            : [];
+        $movements->through(fn (InventoryMovement $movement) => [...$movement->toArray(), 'source' => $sources->resolve($movement),
+            'effective_date' => $movement->occurred_at?->toDateString() ?? $movement->created_at?->toDateString(),
+            'valuation' => $canViewCosts ? $valuations[(int) $movement->getKey()] : null]);
 
         return Inertia::render('Inventory/Movements/Index', [
             'movements' => $movements,
+            'can_view_costs' => $canViewCosts,
+            'base_currency' => InventoryCostEngine::baseCurrency(),
             'filters' => $filters,
             'types' => array_column(InventoryMovementType::cases(), 'value'),
             'product' => isset($filters['product']) ? Product::query()->where('organization_id', $organization->getKey())->whereKey($filters['product'])->first(['id', 'name']) : null,

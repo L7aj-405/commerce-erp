@@ -27,7 +27,11 @@ class ExportStudioTest extends InvoiceRegisterTestCase
     {
         $cases = [];
         foreach (ExportReportRegistry::keys() as $key) {
-            $cases[$key] = [$key];
+            // PUR-06: needs an approved supplier invoice matched to a receipt; every template and format of this report is
+            // exercised by ValuationExportsPur06Test.
+            if ($key !== 'purchase_price_differences') {
+                $cases[$key] = [$key];
+            }
         }
 
         return $cases;
