@@ -89,7 +89,7 @@ class SaveSupplierCreditNoteDraftAction
             throw ValidationException::withMessages(['credit_note_number' => 'Indiquez le numéro de l’avoir du fournisseur (64 caractères au plus).']);
         }
         $dedupeKey = $this->duplicates->key($number, $date);
-        $lines = $this->lines($orgId, $supplier, $currency, $return, $purchaseOrder, is_array($input['lines'] ?? null) ? array_values($input['lines']) : []);
+        $lines = $this->lines($orgId, $supplier, $currency, (int) $store->getKey(), $return, $purchaseOrder, is_array($input['lines'] ?? null) ? array_values($input['lines']) : []);
         $totals = $this->calculator->calculate(array_map(fn (array $line) => ['quantity' => $line['quantity'], 'unit_price_ht' => $line['unit_price_ht'],
             'tax_rate_percent' => $line['tax_rate_percent']], $lines), '0', $this->settings->roundingTolerance());
         $notes = trim((string) ($input['notes'] ?? ''));
@@ -198,7 +198,7 @@ class SaveSupplierCreditNoteDraftAction
     }
 
     /** @return list<array<string, mixed>> */
-    private function lines(int $orgId, Supplier $supplier, string $currency, ?SupplierReturn $return, ?PurchaseOrder $purchaseOrder, array $input): array
+    private function lines(int $orgId, Supplier $supplier, string $currency, int $storeId, ?SupplierReturn $return, ?PurchaseOrder $purchaseOrder, array $input): array
     {
         if ($input === [] || count($input) > 200) {
             throw ValidationException::withMessages(['lines' => 'Ajoutez entre 1 et 200 lignes.']);
@@ -229,11 +229,13 @@ class SaveSupplierCreditNoteDraftAction
             $variantId = null;
             if ($kind === SupplierCreditNoteLineKind::Return) {
                 $returnLine = is_numeric($line['supplier_return_line_id'] ?? null)
-                    ? SupplierReturnLine::query()->where('organization_id', $orgId)->whereKey((int) $line['supplier_return_line_id'])->with(['supplierReturn', 'productVariant.product'])->first() : null;
+                    ? SupplierReturnLine::query()->where('organization_id', $orgId)->whereKey((int) $line['supplier_return_line_id'])->with(['supplierReturn', 'productVariant.product', 'purchaseOrderLine.purchaseOrder'])->first() : null;
                 if ($returnLine === null || (int) $returnLine->supplierReturn->supplier_id !== (int) $supplier->getKey()
+                    || (int) $returnLine->supplierReturn->store_id !== $storeId
+                    || strtoupper((string) $returnLine->purchaseOrderLine?->purchaseOrder?->currency_code) !== $currency
                     || $returnLine->supplierReturn->status !== SupplierReturnStatus::Shipped || $returnLine->resolution !== SupplierReturnResolution::Credit
                     || ($return !== null && (int) $returnLine->supplier_return_id !== (int) $return->getKey())) {
-                    throw ValidationException::withMessages(["{$key}.supplier_return_line_id" => 'Choisissez une ligne d’un retour expédié de ce fournisseur, à créditer.']);
+                    throw ValidationException::withMessages(["{$key}.supplier_return_line_id" => 'Choisissez une ligne d’un retour expédié de ce fournisseur, à créditer (même magasin, devise de la commande).']);
                 }
                 $open = Decimal::subtract((string) $returnLine->quantity, (string) $returnLine->credited_quantity);
                 if (Decimal::compare($quantity, $open) > 0) {
@@ -251,6 +253,22 @@ class SaveSupplierCreditNoteDraftAction
                     || strtoupper((string) $orderLine->purchaseOrder->currency_code) !== $currency
                     || ($purchaseOrder !== null && (int) $orderLine->purchase_order_id !== (int) $purchaseOrder->getKey())) {
                     throw ValidationException::withMessages(["{$key}.purchase_order_line_id" => 'Choisissez une ligne d’une commande de ce fournisseur, dans la devise de l’avoir.']);
+                }
+                if ((int) $orderLine->purchaseOrder->store_id !== $storeId) {
+                    throw ValidationException::withMessages(["{$key}.purchase_order_line_id" => 'Cette ligne de commande appartient à un autre magasin.']);
+                }
+                // P7-3: a rebate corrects an invoiced price: the PO line must carry an approved supplier invoice, and the
+                // quantity cannot exceed what the line received.
+                $invoiced = DB::table('supplier_invoice_lines as l')
+                    ->join('supplier_invoices as i', fn ($join) => $join->on('i.id', '=', 'l.supplier_invoice_id')->on('i.organization_id', '=', 'l.organization_id'))
+                    ->where('l.organization_id', $orgId)->where('l.purchase_order_line_id', $orderLine->getKey())
+                    ->where('i.status', SupplierInvoiceStatus::Approved->value)->exists();
+                if (! $invoiced) {
+                    throw ValidationException::withMessages(["{$key}.purchase_order_line_id" => 'Aucune facture fournisseur approuvée sur cette ligne de commande : une remise de prix corrige une facture.']);
+                }
+                if (Decimal::compare($quantity, (string) $orderLine->received_quantity) > 0) {
+                    $received = InventoryQuantity::normalize((string) $orderLine->received_quantity);
+                    throw ValidationException::withMessages(["{$key}.quantity" => "La quantité dépasse la quantité reçue sur la ligne de commande ({$received})."]);
                 }
                 $orderLineId = (int) $orderLine->getKey();
                 $variantId = is_numeric($line['product_variant_id'] ?? null) ? (int) $line['product_variant_id'] : (int) $orderLine->product_variant_id;

@@ -159,6 +159,7 @@ class DecideSupplierCreditNoteAction
             $note->voided_at = now();
             $note->voided_by_user_id = $actor->getKey();
             $note->void_reason = $reason;
+            $note->dedupe_key = null; // the supplier's number may be entered again (as for voided invoices)
             $note->row_version = (int) $note->row_version + 1;
             $note->save();
 

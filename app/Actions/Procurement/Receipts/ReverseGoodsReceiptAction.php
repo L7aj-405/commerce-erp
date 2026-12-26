@@ -6,6 +6,7 @@ use App\Actions\Concerns\MatchesActorTenant;
 use App\Enums\GoodsReceiptStatus;
 use App\Enums\InventoryMovementType;
 use App\Enums\PurchaseOrderStatus;
+use App\Enums\SupplierReturnStatus;
 use App\Models\GoodsReceipt;
 use App\Models\GoodsReceiptLine;
 use App\Models\InventoryMovement;
@@ -85,6 +86,15 @@ class ReverseGoodsReceiptAction
                 }
                 $id = (int) $orderLine->getKey();
                 $giveBack[$id] = Decimal::add($giveBack[$id] ?? '0', Decimal::add((string) $line->accepted_quantity, (string) $line->quarantine_quantity));
+            }
+            // PUR-07: goods already sent back to the supplier from this order line cannot leave stock a second time; returns are
+            // serialised with this reversal on the PO line locks, the share-locked read sees the latest shipped ones.
+            $returned = DB::table('supplier_return_lines as l')
+                ->join('supplier_returns as r', fn ($join) => $join->on('r.id', '=', 'l.supplier_return_id')->on('r.organization_id', '=', 'l.organization_id'))
+                ->where('l.organization_id', $orgId)->whereIn('l.purchase_order_line_id', array_keys($giveBack))
+                ->where('r.status', SupplierReturnStatus::Shipped->value)->sharedLock()->value('r.return_number');
+            if ($returned !== null) {
+                throw ValidationException::withMessages(['receipt' => "Le retour fournisseur {$returned} a été expédié sur cette commande : la réception ne peut plus être annulée. Corrigez par un retour ou un ajustement."]);
             }
             foreach ($giveBack as $id => $quantity) {
                 $remaining = Decimal::subtract((string) $orderLines->get($id)->received_quantity, $quantity);
