@@ -84,7 +84,7 @@ class InventoryConditionLedgerReport extends BaseReport
         return new ExportDataset($records, [['État', $filters['condition'] === null ? 'Tous' : self::CONDITION_LABELS[$filters['condition']]]], 'stock-hors-vente-'.now()->format('Y-m-d'));
     }
 
-    /** @return array{warehouse: ?int, condition: ?string, kind: ?string, search: ?string} */
+    /** @return array{warehouse: ?int, condition: ?string, kind: ?string, search: ?string, from: ?string, to: ?string} */
     private function validated(Organization $organization, array $input): array
     {
         $warehouse = $this->text($input, 'warehouse');
@@ -100,6 +100,14 @@ class InventoryConditionLedgerReport extends BaseReport
             $this->invalid('kind', 'Opération inconnue.');
         }
 
-        return ['warehouse' => $warehouse === null ? null : (int) $warehouse, 'condition' => $condition, 'kind' => $kind, 'search' => $this->text($input, 'search', 255)];
+        $dates = [];
+        foreach (['from', 'to'] as $key) {
+            $dates[$key] = $this->text($input, $key, 10);
+            if ($dates[$key] !== null && \DateTimeImmutable::createFromFormat('!Y-m-d', $dates[$key]) === false) {
+                $this->invalid($key, 'Date invalide (AAAA-MM-JJ).');
+            }
+        }
+
+        return ['warehouse' => $warehouse === null ? null : (int) $warehouse, 'condition' => $condition, 'kind' => $kind, 'search' => $this->text($input, 'search', 255)] + $dates;
     }
 }

@@ -5,6 +5,7 @@ namespace App\Services\Exports\Reports;
 use App\Enums\InventoryMovementType;
 use App\Models\InventoryMovement;
 use App\Models\Organization;
+use App\Models\Product;
 use App\Models\User;
 use App\Services\Exports\ExportColumn;
 use App\Services\Exports\ExportDataset;
@@ -108,7 +109,7 @@ class InventoryMovementsReport extends BaseReport
         return new ExportDataset($records, $facts, 'mouvements-stock-'.now()->format('Y-m-d'));
     }
 
-    /** @return array{warehouse: ?int, search: ?string, type: ?string, from: ?string, to: ?string} */
+    /** @return array{warehouse: ?int, search: ?string, type: ?string, product: ?int, from: ?string, to: ?string} */
     private function validated(Organization $organization, array $input): array
     {
         $warehouse = $this->text($input, 'warehouse');
@@ -128,6 +129,12 @@ class InventoryMovementsReport extends BaseReport
             }
         }
 
-        return ['warehouse' => $warehouse === null ? null : (int) $warehouse, 'search' => $this->text($input, 'search', 255), 'type' => $type] + $dates;
+        $product = $this->text($input, 'product');
+        if ($product !== null && (! ctype_digit($product) || ! Product::query()->where('organization_id', $organization->getKey())->whereKey((int) $product)->exists())) {
+            $this->invalid('product', 'Produit inconnu.');
+        }
+
+        return ['warehouse' => $warehouse === null ? null : (int) $warehouse, 'search' => $this->text($input, 'search', 255), 'type' => $type,
+            'product' => $product === null ? null : (int) $product] + $dates;
     }
 }
