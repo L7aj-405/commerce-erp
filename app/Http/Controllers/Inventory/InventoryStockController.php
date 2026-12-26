@@ -15,6 +15,7 @@ use App\Models\Warehouse;
 use App\Services\ActiveTenantContext;
 use App\Services\Inventory\InventoryStockQuery;
 use App\Services\Policies\PolicyResolver;
+use App\Services\Procurement\IncomingPurchaseQuantities;
 use App\Services\Sandbox\SandboxContext;
 use App\Services\ShowroomReplenishmentPlanner;
 use App\Support\InventoryQuantity;
@@ -77,7 +78,9 @@ class InventoryStockController extends Controller
                 });
         }
 
-        $balances = $variants->through(function (ProductVariant $variant) use ($stockByVariant, $selectedWarehouseId, $canOpen, $warehouseScope, $movedByVariant) {
+        // PUR-03 T09: open remainder on placed purchase orders, per article (a purchase-order line has no warehouse).
+        $incoming = app(IncomingPurchaseQuantities::class)->forVariants((int) $organization->getKey(), collect($variants->items())->pluck('id')->map(fn ($id) => (int) $id)->all());
+        $balances = $variants->through(function (ProductVariant $variant) use ($stockByVariant, $selectedWarehouseId, $canOpen, $warehouseScope, $movedByVariant, $incoming) {
             $warehouseStock = collect($stockByVariant[$variant->getKey()] ?? []);
             $summary = $warehouseStock->reduce(function (array $carry, array $warehouse) {
                 $carry['on_hand'] = InventoryQuantity::add($carry['on_hand'], $warehouse['on_hand']);
@@ -106,6 +109,7 @@ class InventoryStockController extends Controller
                     'category' => $variant->product->defaultCategory?->only(['id', 'name']),
                 ],
                 'warehouses' => $warehouseStock->values()->all(),
+                'incoming' => $incoming[$variant->getKey()] ?? InventoryQuantity::ZERO,
                 // Active warehouses with no physical movement yet: the only places the
                 // existing opening-stock rule accepts an initial quantity.
                 'initial_warehouse_ids' => $canOpen

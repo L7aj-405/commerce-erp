@@ -85,6 +85,12 @@ final class McpProcurementReceiptService
             $payload['purchase_order_line_id'] = (int) $open->first()->getKey();
         }
         $payload['purchase_order_line_id'] = (int) $payload['purchase_order_line_id'];
+        // PUR-03 T09: this tool receives lines reserved for a sales order; a stock / new-product line is received in the ERP.
+        $line = PurchaseOrderLine::query()->where('organization_id', $this->context->organization()->getKey())
+            ->where('purchase_order_id', $payload['purchase_order_id'])->whereKey($payload['purchase_order_line_id'])->first();
+        if ($line !== null && ! $line->isForSalesOrder()) {
+            throw ValidationException::withMessages(['purchase_order_line_id' => 'This is a stock / new-product purchase order line (no sales order): receive it from the purchase order page in the ERP.']);
+        }
         ksort($payload);
 
         return $payload;

@@ -128,7 +128,7 @@ final class PurchaseOrderReadService
     {
         $po->load([
             'supplier:id,name,phone,email', 'store:id,name', 'createdBy:id,name',
-            'lines.salesOrder:id,order_number,status', 'lines.salesOrderLine:id,product_name,variant_name,quantity', 'lines.productVariant:id,sku,reference',
+            'lines.salesOrder:id,order_number,status', 'lines.salesOrderLine:id,product_name,variant_name,quantity', 'lines.productVariant:id,product_id,sku,reference,label', 'lines.productVariant.product:id,name',
             'lines.procurement:id,procurement_number,status,quantity,received_quantity,source_quotation_id,source_supplier_request_id',
             'lines.procurement.sourceQuotation:id,quotation_number', 'lines.receipts.warehouse:id,name,code',
         ]);
@@ -151,15 +151,24 @@ final class PurchaseOrderReadService
             'ordered_at' => $po->ordered_at?->toIso8601String(),
             'created_by' => $po->createdBy?->name,
             'cancelled_at' => $po->cancelled_at?->toIso8601String(),
-            'sales_orders' => $po->lines->map(fn (PurchaseOrderLine $line) => ['id' => $line->sales_order_id, 'order_number' => $line->salesOrder?->order_number, 'status' => $line->salesOrder?->status?->value])->unique('id')->values()->all(),
+            'sales_orders' => $po->lines->filter(fn (PurchaseOrderLine $line) => $line->sales_order_id !== null)
+                ->map(fn (PurchaseOrderLine $line) => ['id' => $line->sales_order_id, 'order_number' => $line->salesOrder?->order_number, 'status' => $line->salesOrder?->status?->value])->unique('id')->values()->all(),
+            // PUR-03 (additive): header totals (null while a line is unpriced) and approval trail.
+            'total_ttc' => $po->total_ttc === null ? null : (string) $po->total_ttc,
+            'submitted_at' => $po->submitted_at?->toIso8601String(),
+            'approved_at' => $po->approved_at?->toIso8601String(),
             'totals' => ['ordered_quantity' => $ordered, 'received_quantity' => $received, 'remaining_quantity' => $po->lines->reduce(fn (string $sum, PurchaseOrderLine $line) => Decimal::add($sum, $line->openQuantity()), '0.0000')],
             'lines' => $po->lines->map(function (PurchaseOrderLine $line) use ($evidence) {
                 $source = $evidence->get($line->procurement?->source_supplier_request_id);
 
                 return [
                     'purchase_order_line_id' => $line->getKey(),
+                    // PUR-03 (additive): sales_order | stock | new_product; only sales_order lines reserve on receipt.
+                    'demand_type' => ($line->demand_type?->value) ?? 'sales_order',
                     'article' => [
-                        'name' => trim(($line->salesOrderLine?->product_name ?? '').($line->salesOrderLine?->variant_name ? ' — '.$line->salesOrderLine->variant_name : '')),
+                        'name' => $line->salesOrderLine
+                            ? trim(($line->salesOrderLine->product_name ?? '').($line->salesOrderLine->variant_name ? ' — '.$line->salesOrderLine->variant_name : ''))
+                            : trim(($line->productVariant?->product?->name ?? '').($line->productVariant?->label ? ' — '.$line->productVariant->label : '')),
                         'product_variant_id' => $line->product_variant_id,
                         'sku' => $line->productVariant?->sku,
                         'reference' => $line->productVariant?->reference,
@@ -168,7 +177,7 @@ final class PurchaseOrderReadService
                     'received_quantity' => Decimal::normalize((string) $line->received_quantity),
                     'remaining_quantity' => $line->openQuantity(),
                     'unit_price' => $line->unit_price === null ? null : (string) $line->unit_price,
-                    'sales_order' => ['id' => $line->sales_order_id, 'order_number' => $line->salesOrder?->order_number],
+                    'sales_order' => $line->sales_order_id === null ? null : ['id' => $line->sales_order_id, 'order_number' => $line->salesOrder?->order_number],
                     'sales_order_line_id' => $line->sales_order_line_id,
                     'requirement' => $line->procurement ? [
                         'id' => $line->procurement->id, 'number' => $line->procurement->procurement_number, 'status' => $line->procurement->status->value,
