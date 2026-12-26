@@ -93,7 +93,7 @@ const ARCHITECTURE: [string, string, [string, string[]][]][] = [
     ]],
     ['purchasing', 'Achats', [
         ['Approvisionnements', ['/procurement']],
-        ['Commandes fournisseurs', ['/procurement/purchase-orders']],
+        ['Commandes fournisseurs', ['/procurement/purchase-orders', '/procurement/archive']],
         ['Demandes d’achat', ['/procurement/purchase-requests']],
         ['Réapprovisionnement', ['/procurement/replenishment']],
         ['Consultations', ['/procurement/consultations', '/procurement/supplier-requests']],
@@ -162,6 +162,8 @@ const SURFACED: Record<string, string[]> = {
     '/procurement/replenishment': ['procurement.replenishment.manage', 'procurement.orders.create'],
     // PUR-04: supplier consultations (quotation requests), grouped with the availability requests under one tab.
     '/procurement/consultations': ['procurement.consultations.manage', 'procurement.orders.create'],
+    // PUR-04: archive of issued purchase-order revisions and sendings, grouped with the orders.
+    '/procurement/archive': ['procurement.view'],
     '/work/attention': ['quotations.view', 'invoices.view', 'sales_orders.view'],
     '/work/recurring': ['follow_ups.view'],
     '/work/templates': ['follow_ups.manage_all'],

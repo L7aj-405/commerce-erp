@@ -1,3 +1,5 @@
+import ProcurementAttachmentsPanel from '@/components/procurement/ProcurementAttachmentsPanel';
+import type { ProcurementAttachments } from '@/components/procurement/ProcurementAttachmentsPanel';
 import { Alert } from '@/components/ui/Alert';
 import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
@@ -35,9 +37,9 @@ type PurchaseRequest = {
     cancellation_reason: string | null;
     lines: Line[];
 };
-type Props = { purchaseRequest: PurchaseRequest; suppliers: Named[]; can: { convert: boolean; cancel: boolean } };
+type Props = { purchaseRequest: PurchaseRequest; suppliers: Named[]; attachments: ProcurementAttachments; can: { convert: boolean; cancel: boolean } };
 
-export default function PurchaseRequestShow({ purchaseRequest: request, suppliers, can }: Props) {
+export default function PurchaseRequestShow({ purchaseRequest: request, suppliers, attachments, can }: Props) {
     const { t } = useI18n();
     const [cancelling, setCancelling] = useState(false);
     const form = useForm({
@@ -208,6 +210,10 @@ export default function PurchaseRequestShow({ purchaseRequest: request, supplier
                     </div>
                 )}
             </form>
+
+            <div className="mt-6">
+                <ProcurementAttachmentsPanel attachments={attachments} />
+            </div>
 
             {cancelling && can.cancel && <CancelDialog requestId={request.id} onClose={() => setCancelling(false)} />}
         </ProcurementLayout>

@@ -140,7 +140,16 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
             icon: <IconCart />,
             items: [
                 { href: '/procurement', testMode: true, label: t('nav.ia.procurement'), permission: 'procurement.view', related: [SUPPLIER_INVOICES], icon: <IconCart /> },
-                { href: '/procurement/purchase-orders', testMode: true, label: t('nav.ia.purchaseOrders'), permission: 'procurement.view', related: [SUPPLIER_INVOICES], icon: <IconClipboard /> },
+                // PUR-04: the archive of issued revisions and sendings sits with the orders, within the six-tab maximum.
+                {
+                    key: 'purchasing-orders',
+                    label: t('nav.ia.purchaseOrders'),
+                    icon: <IconClipboard />,
+                    items: [
+                        { href: '/procurement/purchase-orders', testMode: true, label: t('nav.ia.purchaseOrders'), permission: 'procurement.view', related: [SUPPLIER_INVOICES], icon: <IconClipboard /> },
+                        { href: '/procurement/archive', label: t('nav.ia.purchaseArchive'), permission: 'procurement.view', icon: <IconFileText /> },
+                    ],
+                },
                 { href: '/procurement/purchase-requests', label: t('nav.ia.purchaseRequests'), permission: ['procurement.replenishment.manage', 'procurement.orders.create'], alsoRequires: 'procurement.view', icon: <IconList /> },
                 { href: '/procurement/replenishment', label: t('nav.ia.replenishment'), permission: ['procurement.replenishment.manage', 'procurement.orders.create'], alsoRequires: 'procurement.view', icon: <IconSync /> },
                 // PUR-04: the header is at its six-tab maximum, so supplier consultations and availability requests share one section.

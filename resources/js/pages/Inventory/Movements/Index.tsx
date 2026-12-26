@@ -183,7 +183,7 @@ export default function MovementIndex({ movements, filters, warehouses }: Props)
     );
 }
 
-const MOVEMENT_TYPES = ['opening', 'adjustment_in', 'adjustment_out', 'transfer_in', 'transfer_out', 'reservation_consumed', 'customer_return', 'supplier_receipt'] as const;
+const MOVEMENT_TYPES = ['opening', 'adjustment_in', 'adjustment_out', 'transfer_in', 'transfer_out', 'reservation_consumed', 'customer_return', 'supplier_receipt', 'supplier_receipt_reversal'] as const;
 
 /** Localised movement type; unknown future types fall back to the raw value. */
 function MovementType({ value }: { value: string }) {

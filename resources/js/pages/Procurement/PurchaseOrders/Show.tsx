@@ -1,3 +1,9 @@
+import ProcurementAttachmentsPanel from '@/components/procurement/ProcurementAttachmentsPanel';
+import type { ProcurementAttachments } from '@/components/procurement/ProcurementAttachmentsPanel';
+import PurchaseOrderDocuments from '@/components/procurement/PurchaseOrderDocuments';
+import type { PurchaseOrderRevision } from '@/components/procurement/PurchaseOrderDocuments';
+import PurchasingCommunicationsList from '@/components/procurement/PurchasingCommunicationsList';
+import type { PurchasingCommunication } from '@/components/procurement/PurchasingCommunicationsList';
 import { Alert } from '@/components/ui/Alert';
 import { Button, ButtonLink } from '@/components/ui/Button';
 import DatePicker from '@/components/ui/DatePicker';
@@ -79,7 +85,28 @@ type PurchaseOrder = {
     lines: Line[];
 };
 type Warehouse = { id: number; name: string; code: string | null };
-type Props = { purchaseOrder: PurchaseOrder; warehouses: Warehouse[]; today: string; can: { cancel: boolean; receive: boolean; edit_prices: boolean; close_remainder: boolean; edit_draft: boolean; submit: boolean; approve: boolean } };
+type Props = {
+    purchaseOrder: PurchaseOrder;
+    warehouses: Warehouse[];
+    today: string;
+    current_revision: number;
+    revisions: PurchaseOrderRevision[];
+    has_unissued_changes: boolean;
+    attachments: ProcurementAttachments;
+    communications: PurchasingCommunication[];
+    can: {
+        cancel: boolean;
+        receive: boolean;
+        edit_prices: boolean;
+        close_remainder: boolean;
+        edit_draft: boolean;
+        submit: boolean;
+        approve: boolean;
+        issue_revision: boolean;
+        download_pdf: boolean;
+        send_email: boolean;
+    };
+};
 
 const demandKey = {
     sales_order: 'po.demand.salesOrder',
@@ -90,7 +117,17 @@ const demandKey = {
 const fill = (text: string, params: Record<string, string | number>) =>
     Object.entries(params).reduce((out, [key, value]) => out.split(`{${key}}`).join(String(value)), text);
 
-export default function PurchaseOrderShow({ purchaseOrder: po, warehouses, today, can }: Props) {
+export default function PurchaseOrderShow({
+    purchaseOrder: po,
+    warehouses,
+    today,
+    current_revision: currentRevision,
+    revisions,
+    has_unissued_changes: hasUnissuedChanges,
+    attachments,
+    communications,
+    can,
+}: Props) {
     const { t } = useI18n();
     const [cancelling, setCancelling] = useState(false);
     const [submitting, setSubmitting] = useState(false);
@@ -241,6 +278,21 @@ export default function PurchaseOrderShow({ purchaseOrder: po, warehouses, today
                 </dl>
                 {po.total_ttc === null && <p className="mt-2 text-xs text-warning">{t('po.totals.missingPrice')}</p>}
             </section>
+
+            {/* Purchasing documents are live-only: Test Mode sends no right to read or write them. */}
+            {can.download_pdf && (
+                <>
+                    <PurchaseOrderDocuments
+                        order={{ id: po.id, number: po.purchase_order_number, supplierEmail: po.supplier?.email ?? null }}
+                        currentRevision={currentRevision}
+                        revisions={revisions}
+                        hasUnissuedChanges={hasUnissuedChanges}
+                        can={can}
+                    />
+                    <PurchasingCommunicationsList communications={communications} />
+                    <ProcurementAttachmentsPanel attachments={attachments} />
+                </>
+            )}
 
             {submitting && <SubmitDialog po={po} onClose={() => setSubmitting(false)} />}
             {rejecting && can.approve && <RejectDialog po={po} onClose={() => setRejecting(false)} />}

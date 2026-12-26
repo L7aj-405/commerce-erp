@@ -1,3 +1,9 @@
+import SendDocumentEmailModal from '@/components/documents/SendDocumentEmailModal';
+import ProcurementAttachmentsPanel from '@/components/procurement/ProcurementAttachmentsPanel';
+import type { ProcurementAttachments } from '@/components/procurement/ProcurementAttachmentsPanel';
+import PurchasingCommunicationsList from '@/components/procurement/PurchasingCommunicationsList';
+import type { PurchasingCommunication } from '@/components/procurement/PurchasingCommunicationsList';
+import WhatsAppLinkButton from '@/components/procurement/WhatsAppLinkButton';
 import { Alert } from '@/components/ui/Alert';
 import { Button, ButtonLink } from '@/components/ui/Button';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
@@ -79,7 +85,14 @@ type Can = {
     send_documents: boolean;
 };
 type Supplier = { id: number; name: string; default_currency_code: string | null };
-type Props = { consultation: Consultation; suppliers: Supplier[]; today: string; can: Can };
+type Props = {
+    consultation: Consultation;
+    suppliers: Supplier[];
+    today: string;
+    can: Can;
+    attachments: ProcurementAttachments;
+    communications: PurchasingCommunication[];
+};
 /** `post` of the page-level actions (no form of their own): errors are shown at the top of the page. */
 type PagePost = (url: string, data: Record<string, unknown>, done?: () => void) => void;
 
@@ -97,7 +110,8 @@ const toUnits = (value: string): bigint => {
 };
 const fromUnits = (value: bigint) => `${value / 10000n}.${String(value % 10000n).padStart(4, '0')}`;
 
-export default function ConsultationShow({ consultation, suppliers, today, can }: Props) {
+export default function ConsultationShow({ consultation, suppliers, today, can, attachments, communications }: Props) {
+    const [emailing, setEmailing] = useState<Invited | null>(null);
     const { t } = useI18n();
     const confirm = useConfirm();
     const [dialog, setDialog] = useState<'cancel' | 'record' | null>(null);
@@ -215,15 +229,30 @@ export default function ConsultationShow({ consultation, suppliers, today, can }
                                     </p>
                                     <p className="text-xs text-ink-faint">{supplier.sent_at ? `${t('cons.sentAt')} ${formatDateTime(supplier.sent_at)}` : t('cons.notSent')}</p>
                                 </div>
-                                <a
-                                    href={`${base}/pdf?supplier_id=${supplier.id}`}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    aria-label={`${t('cons.pdf')} ${supplier.name ?? ''}`}
-                                    className="font-semibold text-ink underline hover:text-accent"
-                                >
-                                    {t('cons.pdf')}
-                                </a>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <a
+                                        href={`${base}/pdf?supplier_id=${supplier.id}`}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        aria-label={`${t('cons.pdf')} ${supplier.name ?? ''}`}
+                                        className="font-semibold text-ink underline hover:text-accent"
+                                    >
+                                        {t('cons.pdf')}
+                                    </a>
+                                    {can.send_documents && (
+                                        <>
+                                            <Button type="button" size="sm" variant="secondary" onClick={() => setEmailing(supplier)} aria-label={`${t('pcomm.send')} ${supplier.name ?? ''}`}>
+                                                {t('pcomm.send')}
+                                            </Button>
+                                            <WhatsAppLinkButton
+                                                url={`${base}/whatsapp-link`}
+                                                data={{ supplier_id: supplier.id }}
+                                                label={t('pcomm.channel.whatsapp_short')}
+                                                ariaLabel={`${t('pcomm.channel.whatsapp_short')} ${supplier.name ?? ''}`}
+                                            />
+                                        </>
+                                    )}
+                                </div>
                             </li>
                         ))}
                     </ul>
@@ -289,6 +318,25 @@ export default function ConsultationShow({ consultation, suppliers, today, can }
 
             <ComparisonGrid consultation={consultation} today={today} can={can} busy={busy} post={post} />
 
+            <PurchasingCommunicationsList communications={communications} />
+            <ProcurementAttachmentsPanel attachments={attachments} />
+
+            {emailing && can.send_documents && (
+                <SendDocumentEmailModal
+                    open
+                    onClose={() => setEmailing(null)}
+                    postUrl={`${base}/email`}
+                    extraData={{ supplier_id: emailing.id }}
+                    title={`${t('pcomm.consultationEmailTitle')} — ${emailing.name ?? `#${emailing.id}`}`}
+                    defaultTo={emailing.email ?? ''}
+                    defaultSubject={t('pcomm.consultationSubject').replace('{number}', consultation.consultation_number)}
+                    defaultMessage={t('pcomm.consultationMessage').replace('{number}', consultation.consultation_number)}
+                    attachmentName={`${consultation.consultation_number}.pdf`}
+                    canSend={can.send_documents}
+                    mailConfigured
+                    canConfigureMail={false}
+                />
+            )}
             {dialog === 'cancel' && can.cancel && (
                 <ReasonDialog title={t('cons.cancel')} label={t('cons.cancelReason')} url={`${base}/cancel`} onClose={() => setDialog(null)} />
             )}
