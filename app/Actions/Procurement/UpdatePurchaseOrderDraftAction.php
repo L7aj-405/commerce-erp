@@ -90,7 +90,10 @@ class UpdatePurchaseOrderDraftAction
                 $poLine->supplier_sku = $line['supplier_sku'];
                 $poLine->position = ++$position;
                 $poLine->quantity = $line['quantity'];
-                if ($poLine->unit_price === null || $line['price_source'] === PurchaseOrderLinePriceResolver::SOURCE_MANUAL || $poLine->isDirty(['product_variant_id', 'quantity'])) {
+                if ($poLine->exists && $line['price_cleared']) {
+                    $poLine->unit_price = null;
+                    $poLine->price_source = null;
+                } elseif ($poLine->unit_price === null || $line['price_source'] === PurchaseOrderLinePriceResolver::SOURCE_MANUAL || $poLine->isDirty(['product_variant_id', 'quantity'])) {
                     $poLine->unit_price = $line['unit_price'];
                     $poLine->price_source = $line['price_source'];
                 }

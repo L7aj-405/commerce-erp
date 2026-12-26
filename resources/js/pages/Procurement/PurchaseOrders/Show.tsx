@@ -1,4 +1,5 @@
-import { Button } from '@/components/ui/Button';
+import { Alert } from '@/components/ui/Alert';
+import { Button, ButtonLink } from '@/components/ui/Button';
 import DatePicker from '@/components/ui/DatePicker';
 import { Dialog } from '@/components/ui/Dialog';
 import { TextAreaField, TextField } from '@/components/ui/form';
@@ -8,7 +9,7 @@ import StatusBadge, { Badge } from '@/components/ui/StatusBadge';
 import { useI18n } from '@/i18n';
 import type { TranslationKey } from '@/i18n/translations';
 import ProcurementLayout from '@/layouts/ProcurementLayout';
-import { formatDate, formatDateTime, formatQuantity, formatRoundingDifference } from '@/utils/format';
+import { formatDate, formatDateTime, formatMoney, formatQuantity, formatRoundingDifference } from '@/utils/format';
 import { editablePrice, isValidPriceInput, normalizePriceInput, priceSourceKey } from '@/utils/purchaseOrderPricing';
 import { Head, Link, useForm } from '@inertiajs/react';
 import { useState } from 'react';
@@ -25,6 +26,12 @@ type Receipt = {
 };
 type Line = {
     id: number;
+    demand_type: 'sales_order' | 'stock' | 'new_product';
+    discount_rate: string;
+    tax_rate: string | null;
+    line_total_ht: string | null;
+    supplier_sku: string | null;
+    article_active: boolean;
     article: string;
     reference: string | null;
     quantity: string;
@@ -59,10 +66,26 @@ type PurchaseOrder = {
     cancelled_by: string | null;
     cancellation_reason: string | null;
     closed_short_at: string | null;
+    subtotal_ht: string | null;
+    discount_total: string | null;
+    freight_ht: string | null;
+    tax_total: string | null;
+    total_ttc: string | null;
+    submitted_at: string | null;
+    approved_at: string | null;
+    rejected_at: string | null;
+    rejection_reason: string | null;
+    updated_at: string | null;
     lines: Line[];
 };
 type Warehouse = { id: number; name: string; code: string | null };
-type Props = { purchaseOrder: PurchaseOrder; warehouses: Warehouse[]; today: string; can: { cancel: boolean; receive: boolean; edit_prices: boolean; close_remainder: boolean } };
+type Props = { purchaseOrder: PurchaseOrder; warehouses: Warehouse[]; today: string; can: { cancel: boolean; receive: boolean; edit_prices: boolean; close_remainder: boolean; edit_draft: boolean; submit: boolean; approve: boolean } };
+
+const demandKey = {
+    sales_order: 'po.demand.salesOrder',
+    stock: 'po.demand.stock',
+    new_product: 'po.demand.newProduct',
+} as const;
 
 const fill = (text: string, params: Record<string, string | number>) =>
     Object.entries(params).reduce((out, [key, value]) => out.split(`{${key}}`).join(String(value)), text);
@@ -70,7 +93,16 @@ const fill = (text: string, params: Record<string, string | number>) =>
 export default function PurchaseOrderShow({ purchaseOrder: po, warehouses, today, can }: Props) {
     const { t } = useI18n();
     const [cancelling, setCancelling] = useState(false);
+    const [submitting, setSubmitting] = useState(false);
+    const [rejecting, setRejecting] = useState(false);
     const form = useForm({ reason: '' });
+    const approval = useForm({ expected_updated_at: po.updated_at });
+    const approvalErrors = Object.values(approval.errors as Record<string, string>);
+    const money = (value: string | null) => (value === null ? '—' : formatMoney(value, po.currency_code));
+    const approve = () => {
+        approval.transform(() => ({ expected_updated_at: po.updated_at }));
+        approval.post(`/procurement/purchase-orders/${po.id}/approve`, { preserveScroll: true });
+    };
 
     const fact = (label: string, value: string | null | undefined) => (
         <div className="min-w-0">
@@ -90,9 +122,53 @@ export default function PurchaseOrderShow({ purchaseOrder: po, warehouses, today
             <PageHeader
                 title={po.purchase_order_number}
                 description={po.supplier?.name ?? undefined}
-                actions={<StatusBadge status={po.status}>{t(`purchaseOrders.status.${po.status}` as TranslationKey)}</StatusBadge>}
+                actions={
+                    <>
+                        <StatusBadge status={po.status} variant={po.status === 'pending_approval' ? 'warning' : undefined}>
+                            {t(`purchaseOrders.status.${po.status}` as TranslationKey)}
+                        </StatusBadge>
+                        {can.edit_draft && (
+                            <ButtonLink href={`/procurement/purchase-orders/${po.id}/edit`} size="sm" variant="secondary">
+                                {t('common.edit')}
+                            </ButtonLink>
+                        )}
+                        {can.submit && (
+                            <Button type="button" size="sm" onClick={() => setSubmitting(true)}>
+                                {t('po.approval.submit')}
+                            </Button>
+                        )}
+                    </>
+                }
             />
             <SandboxProcurementBadge />
+
+            {po.status === 'pending_approval' && (
+                <Alert
+                    tone="warning"
+                    className="mb-4"
+                    title={t('po.approval.pendingTitle')}
+                    actions={
+                        can.approve ? (
+                            <>
+                                <Button type="button" size="sm" loading={approval.processing} onClick={approve}>
+                                    {t('po.approval.approve')}
+                                </Button>
+                                <Button type="button" size="sm" variant="danger" disabled={approval.processing} onClick={() => setRejecting(true)}>
+                                    {t('po.approval.reject')}
+                                </Button>
+                            </>
+                        ) : undefined
+                    }
+                >
+                    <p>{t('po.approval.pendingHint')}</p>
+                    {approvalErrors.length > 0 && <p className="text-danger">{approvalErrors.join(' ')}</p>}
+                </Alert>
+            )}
+            {po.status === 'draft' && po.rejection_reason && (
+                <Alert tone="warning" className="mb-4" title={t('po.approval.rejectedTitle')}>
+                    <span className="whitespace-pre-line">{po.rejection_reason}</span>
+                </Alert>
+            )}
 
             <section className="mb-6 surface-card p-5">
                 <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
@@ -101,6 +177,9 @@ export default function PurchaseOrderShow({ purchaseOrder: po, warehouses, today
                     {fact(t('purchaseOrders.orderDate'), po.order_date ? formatDate(po.order_date) : null)}
                     {fact(t('purchaseOrders.expectedDelivery'), po.expected_delivery_date ? formatDate(po.expected_delivery_date) : null)}
                     {fact(t('purchaseOrders.createdBy'), po.created_by ? `${po.created_by}${po.ordered_at ? ` · ${formatDateTime(po.ordered_at)}` : ''}` : null)}
+                    {po.submitted_at ? fact(t('po.approval.submittedAt'), formatDateTime(po.submitted_at)) : null}
+                    {po.approved_at ? fact(t('po.approval.approvedAt'), formatDateTime(po.approved_at)) : null}
+                    {po.rejected_at ? fact(t('po.approval.rejectedAt'), formatDateTime(po.rejected_at)) : null}
                     {po.supplier?.phone ? fact('Tél.', po.supplier.phone) : null}
                     {po.supplier?.email ? fact('E-mail', po.supplier.email) : null}
                 </dl>
@@ -131,8 +210,40 @@ export default function PurchaseOrderShow({ purchaseOrder: po, warehouses, today
                         <PurchaseOrderLineItem key={line.id} po={po} line={line} warehouses={warehouses} today={today} canReceive={can.receive} canEditPrices={can.edit_prices} canClose={can.close_remainder} />
                     ))}
                 </ul>
-                <p className="border-t border-line px-5 py-3 text-xs text-ink-faint">{t('purchaseOrders.receiveHint')}</p>
+                {po.lines.some((line) => line.demand_type === 'sales_order') && (
+                    <p className="border-t border-line px-5 py-3 text-xs text-ink-faint">{t('purchaseOrders.receiveHint')}</p>
+                )}
             </section>
+
+            <section className="surface-card mb-6 ms-auto w-full p-5 sm:max-w-sm">
+                <dl className="space-y-1.5 text-sm tabular-nums">
+                    {(
+                        [
+                            ['po.totals.subtotal', po.subtotal_ht],
+                            ['po.totals.discount', po.discount_total],
+                            ['po.totals.freight', po.freight_ht],
+                            ['po.totals.tax', po.tax_total],
+                        ] as const
+                    ).map(([label, value]) => (
+                        <div key={label} className="flex justify-between gap-4">
+                            <dt className="text-ink-muted">{t(label)}</dt>
+                            <dd className="text-ink">
+                                <bdi>{money(value)}</bdi>
+                            </dd>
+                        </div>
+                    ))}
+                    <div className="flex justify-between gap-4 border-t border-line pt-2 text-base font-semibold text-ink">
+                        <dt>{t('po.totals.total')}</dt>
+                        <dd>
+                            <bdi>{money(po.total_ttc)}</bdi>
+                        </dd>
+                    </div>
+                </dl>
+                {po.total_ttc === null && <p className="mt-2 text-xs text-warning">{t('po.totals.missingPrice')}</p>}
+            </section>
+
+            {submitting && <SubmitDialog po={po} onClose={() => setSubmitting(false)} />}
+            {rejecting && can.approve && <RejectDialog po={po} onClose={() => setRejecting(false)} />}
 
             {can.cancel &&
                 (cancelling ? (
@@ -195,12 +306,19 @@ function PurchaseOrderLineItem({ po, line, warehouses, today, canReceive, canEdi
     const open = Number(line.remaining_quantity) > 0;
     const closed = Number(line.closed_quantity) > 0;
     const sourceKey = priceSourceKey(line.unit_price, line.price_source);
+    // A stock or new-product line is received only once its article has been validated.
+    const blocked = line.demand_type !== 'sales_order' && !line.article_active;
 
     return (
         <li className="px-5 py-4 text-sm">
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0 flex-1">
-                    <p className="font-medium text-ink">{line.article || '—'}</p>
+                    <p className="flex flex-wrap items-center gap-2 font-medium text-ink">
+                        <span>{line.article || '—'}</span>
+                        <Badge size="sm" dot={false} variant={line.demand_type === 'new_product' ? 'accent' : line.demand_type === 'stock' ? 'info' : 'neutral'}>
+                            {t(demandKey[line.demand_type])}
+                        </Badge>
+                    </p>
                     <p className="mt-0.5 text-xs text-ink-muted">
                         {line.reference ? <bdi>{line.reference}</bdi> : null}
                         {line.sales_order && (
@@ -259,6 +377,20 @@ function PurchaseOrderLineItem({ po, line, warehouses, today, canReceive, canEdi
                             </button>
                         )}
                     </div>
+                    <p className="mt-1 text-xs text-ink-muted">
+                        {t('po.form.discount')} <bdi className="tabular-nums">{formatQuantity(line.discount_rate)}</bdi>
+                        {' · '}
+                        {t('po.form.vat')} <bdi className="tabular-nums">{line.tax_rate === null ? '—' : formatQuantity(line.tax_rate)}</bdi>
+                        {' · '}
+                        {t('po.form.lineTotal')}{' '}
+                        <bdi className="font-medium tabular-nums text-ink">{line.line_total_ht === null ? '—' : formatMoney(line.line_total_ht, po.currency_code)}</bdi>
+                        {line.supplier_sku ? (
+                            <>
+                                {' · '}
+                                {t('po.form.supplierSku')} <bdi>{line.supplier_sku}</bdi>
+                            </>
+                        ) : null}
+                    </p>
                     {closed && (
                         <p className="mt-1 text-xs text-ink-muted">
                             {fill(t('purchaseOrders.closedDetail'), {
@@ -307,14 +439,21 @@ function PurchaseOrderLineItem({ po, line, warehouses, today, canReceive, canEdi
                 </div>
             )}
 
-            {canReceive && open && line.requirement && (
+            {canReceive && open && (line.requirement || line.demand_type !== 'sales_order') && (
                 <div className="mt-3">
-                    {receiving ? (
+                    {receiving && !blocked ? (
                         <ReceiveForm po={po} line={line} warehouses={warehouses} today={today} onDone={() => setReceiving(false)} />
                     ) : (
-                        <Button type="button" size="sm" onClick={() => setReceiving(true)}>
-                            {t('purchaseOrders.receive')}
-                        </Button>
+                        <>
+                            <Button type="button" size="sm" disabled={blocked} aria-describedby={blocked ? `po-line-blocked-${line.id}` : undefined} onClick={() => setReceiving(true)}>
+                                {t('purchaseOrders.receive')}
+                            </Button>
+                            {blocked && (
+                                <p id={`po-line-blocked-${line.id}`} className="mt-1 text-xs text-ink-muted">
+                                    {t('po.receive.validateFirst')}
+                                </p>
+                            )}
+                        </>
                     )}
                 </div>
             )}
@@ -330,6 +469,97 @@ function PurchaseOrderLineItem({ po, line, warehouses, today, canReceive, canEdi
             {editingPrice && <PriceDialog po={po} line={line} onClose={() => setEditingPrice(false)} />}
             {closing && <CloseRemainderDialog po={po} line={line} onClose={() => setClosing(false)} />}
         </li>
+    );
+}
+
+function SubmitDialog({ po, onClose }: { po: PurchaseOrder; onClose: () => void }) {
+    const { t } = useI18n();
+    const form = useForm({});
+    const errors = Object.values(form.errors as Record<string, string>);
+
+    return (
+        <Dialog
+            open
+            onClose={onClose}
+            size="sm"
+            title={t('po.approval.submitTitle')}
+            description={t('po.approval.submitHint')}
+            dismissible={!form.processing}
+            footer={
+                <div className="flex justify-end gap-2">
+                    <Button type="button" variant="secondary" data-autofocus onClick={onClose} disabled={form.processing}>
+                        {t('common.cancel')}
+                    </Button>
+                    <Button
+                        type="button"
+                        loading={form.processing}
+                        onClick={() => form.post(`/procurement/purchase-orders/${po.id}/submit`, { preserveScroll: true, onSuccess: onClose })}
+                    >
+                        {t('po.approval.submit')}
+                    </Button>
+                </div>
+            }
+        >
+            {errors.length > 0 ? (
+                <p role="alert" className="px-4 py-4 text-sm text-danger sm:px-6">
+                    {errors.join(' ')}
+                </p>
+            ) : null}
+        </Dialog>
+    );
+}
+
+function RejectDialog({ po, onClose }: { po: PurchaseOrder; onClose: () => void }) {
+    const { t } = useI18n();
+    const form = useForm({ reason: '', expected_updated_at: po.updated_at });
+    const errors = form.errors as Record<string, string>;
+    const formId = `po-reject-${po.id}`;
+    const ready = form.data.reason.trim().length > 0;
+
+    return (
+        <Dialog
+            open
+            onClose={onClose}
+            size="md"
+            title={t('po.approval.rejectTitle')}
+            description={po.purchase_order_number}
+            dismissible={!form.processing}
+            footer={
+                <div className="flex justify-end gap-2">
+                    <Button type="button" variant="secondary" onClick={onClose} disabled={form.processing}>
+                        {t('common.cancel')}
+                    </Button>
+                    <Button type="submit" form={formId} variant="danger-solid" disabled={!ready} loading={form.processing}>
+                        {t('po.approval.reject')}
+                    </Button>
+                </div>
+            }
+        >
+            <form
+                id={formId}
+                className="space-y-3 px-4 py-4 sm:px-6"
+                onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!ready) return;
+                    form.post(`/procurement/purchase-orders/${po.id}/reject`, { preserveScroll: true, onSuccess: onClose });
+                }}
+            >
+                <TextAreaField
+                    label={t('po.approval.reason')}
+                    required
+                    maxLength={1000}
+                    autoFocus
+                    value={form.data.reason}
+                    onChange={(e) => form.setData('reason', e.target.value)}
+                    error={errors.reason}
+                />
+                {errors.status && (
+                    <p role="alert" className="text-sm text-danger">
+                        {errors.status}
+                    </p>
+                )}
+            </form>
+        </Dialog>
     );
 }
 
@@ -450,7 +680,8 @@ function ReceiveForm({ po, line, warehouses, today, onDone }: { po: PurchaseOrde
         supplier_delivery_reference: '',
         notes: '',
         client_operation_id: newOperationId(),
-        expected_received_quantity: line.requirement?.received_quantity ?? '0',
+        // Stale-page guard: the requirement's figure for a sales-order line, else the line's own.
+        expected_received_quantity: line.requirement?.received_quantity ?? line.received_quantity,
     });
     const errors = form.errors as Record<string, string>;
 
@@ -508,7 +739,7 @@ function ReceiveForm({ po, line, warehouses, today, onDone }: { po: PurchaseOrde
                 </label>
             </div>
             {Object.values(errors).length > 0 && <p className="mt-2 text-xs text-danger">{Object.values(errors)[0]}</p>}
-            <p className="mt-2 text-xs text-ink-muted">{t('purchaseOrders.receiveHint')}</p>
+            <p className="mt-2 text-xs text-ink-muted">{t(line.demand_type === 'sales_order' ? 'purchaseOrders.receiveHint' : 'po.receive.stockHint')}</p>
             <div className="mt-3 flex flex-wrap gap-2">
                 <Button type="submit" size="sm" loading={form.processing}>
                     {t('purchaseOrders.receiveSubmit')}

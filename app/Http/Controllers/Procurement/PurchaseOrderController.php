@@ -231,18 +231,19 @@ class PurchaseOrderController extends Controller
         if (! $purchaseOrder->status->isEditable()) {
             return redirect()->route('procurement.purchase-orders.show', $purchaseOrder)->withErrors(['status' => 'Seule une commande fournisseur en brouillon peut être modifiée.']);
         }
-        $purchaseOrder->load(['supplier:id,name', 'lines.productVariant:id,product_id,sku,label', 'lines.productVariant.product:id,name']);
+        $purchaseOrder->load(['supplier:id,name', 'lines.productVariant:id,product_id,sku,label,tax_rate_id', 'lines.productVariant.product:id,name', 'lines.productVariant.taxRate:id,rate']);
 
         return Inertia::render('Procurement/PurchaseOrders/Form', $this->formProps($purchaseOrder->organization_id, $purchaseOrder->store_id) + ['purchaseOrder' => [
             'id' => $purchaseOrder->id, 'purchase_order_number' => $purchaseOrder->purchase_order_number,
-            'supplier_id' => $purchaseOrder->supplier_id, 'currency_code' => $purchaseOrder->currency_code,
+            'supplier_id' => $purchaseOrder->supplier_id, 'supplier' => $purchaseOrder->supplier?->only(['id', 'name']), 'currency_code' => $purchaseOrder->currency_code,
             'expected_delivery_date' => $purchaseOrder->expected_delivery_date?->toDateString(), 'notes' => $purchaseOrder->notes,
             'freight_ht' => (string) $purchaseOrder->freight_ht, 'updated_at' => $purchaseOrder->updated_at?->toIso8601String(),
             'rejection_reason' => $purchaseOrder->rejection_reason,
             'lines' => $purchaseOrder->lines->sortBy('position')->values()->map(fn (PurchaseOrderLine $line) => [
                 'id' => $line->id, 'demand_type' => ($line->demand_type ?? PurchaseOrderLineDemandType::SalesOrder)->value,
                 'locked' => $line->isForSalesOrder(), 'product_variant_id' => $line->product_variant_id,
-                'variant' => ['id' => $line->productVariant?->id, 'sku' => $line->productVariant?->sku, 'label' => $line->productVariant?->label, 'product_name' => $line->productVariant?->product?->name],
+                'variant' => ['id' => $line->productVariant?->id, 'sku' => $line->productVariant?->sku, 'label' => $line->productVariant?->label, 'product_name' => $line->productVariant?->product?->name,
+                    'tax_rate' => $line->productVariant?->taxRate ? Decimal::normalize((string) $line->productVariant->taxRate->rate) : null],
                 'quantity' => (string) $line->quantity, 'unit_price' => $line->unit_price === null ? null : (string) $line->unit_price,
                 'price_source' => $line->price_source, 'discount_rate' => (string) $line->discount_rate,
                 'tax_rate' => $line->tax_rate === null ? null : (string) $line->tax_rate, 'supplier_sku' => $line->supplier_sku,
@@ -265,7 +266,8 @@ class PurchaseOrderController extends Controller
     {
         $organization = $context->organizationOrFail();
         $this->authorize('createIndependent', [PurchaseOrder::class, $organization]);
-        $data = $request->validate(['q' => ['nullable', 'string', 'max:100'], 'supplier_id' => ['nullable', 'integer'], 'currency_code' => ['nullable', 'string', 'size:3'], 'include_inactive' => ['nullable', 'boolean']]);
+        $data = $request->validate(['q' => ['nullable', 'string', 'max:100'], 'supplier_id' => ['nullable', 'integer'], 'currency_code' => ['nullable', 'string', 'size:3'], 'include_inactive' => ['nullable', 'boolean'],
+            'quantity' => ['nullable', 'numeric', 'gt:0', 'max:999999999999999']]);
         $term = trim((string) ($data['q'] ?? ''));
         if (mb_strlen($term) < 2) {
             return response()->json(['data' => []]);
@@ -289,7 +291,7 @@ class PurchaseOrderController extends Controller
             'status' => $variant->status->value, 'tax_rate' => $variant->taxRate ? Decimal::normalize((string) $variant->taxRate->rate) : null,
             // D-A5: the catalogue price is proposed only when the term is compatible (currency, MOQ, multiple); else a hint.
             'catalog' => $supplierId === null ? null : $prices->proposal((int) $organization->getKey(), $supplierId, (int) $variant->id,
-                strtoupper((string) ($data['currency_code'] ?? config('platform.currency_code', 'MAD'))), '1'),
+                strtoupper((string) ($data['currency_code'] ?? config('platform.currency_code', 'MAD'))), Decimal::normalize((string) ($data['quantity'] ?? '1'))),
         ])->values()->all()]);
     }
 

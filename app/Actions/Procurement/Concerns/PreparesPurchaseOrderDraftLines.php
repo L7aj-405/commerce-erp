@@ -39,7 +39,7 @@ trait PreparesPurchaseOrderDraftLines
 
     /**
      * @param  list<array<string, mixed>>  $lines
-     * @return list<array{variant: ProductVariant, demand_type: PurchaseOrderLineDemandType, quantity: string, unit_price: ?string, price_source: ?string, discount_rate: string, tax_rate: ?string, supplier_sku: ?string, id: ?int}>
+     * @return list<array{variant: ProductVariant, demand_type: PurchaseOrderLineDemandType, quantity: string, unit_price: ?string, price_source: ?string, discount_rate: string, tax_rate: ?string, supplier_sku: ?string, id: ?int, price_cleared: bool}>
      */
     private function prepareDraftLines(Organization $organization, Supplier $supplier, string $currency, array $lines, PurchaseOrderLinePriceResolver $prices): array
     {
@@ -91,6 +91,8 @@ trait PreparesPurchaseOrderDraftLines
                 'discount_rate' => $discount,
                 'tax_rate' => $tax,
                 'supplier_sku' => $sku === '' ? null : mb_substr($sku, 0, 100),
+                // The buyer emptied the price field (key sent, no value): an existing line loses its price.
+                'price_cleared' => array_key_exists('unit_price', $line) && ($line['unit_price'] === null || $line['unit_price'] === ''),
             ];
         }
 
