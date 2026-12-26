@@ -48,11 +48,13 @@ type Draft = {
     expected_delivery_date: string | null;
     notes: string | null;
     freight_ht: string;
+    exchange_rate: string | null;
+    exchange_rate_date: string | null;
     updated_at: string | null;
     rejection_reason: string | null;
     lines: ExistingLine[];
 };
-type Props = { suppliers: Supplier[]; store_id: number | null; demand_types: DemandType[]; purchaseOrder: Draft | null };
+type Props = { suppliers: Supplier[]; store_id: number | null; demand_types: DemandType[]; base_currency: string; purchaseOrder: Draft | null };
 
 type Row = {
     key: string;
@@ -132,7 +134,7 @@ function lineAmounts(row: Row): { gross: bigint; net: bigint; tax: bigint } | nu
     return { gross, net, tax };
 }
 
-export default function PurchaseOrderForm({ suppliers, store_id, demand_types, purchaseOrder }: Props) {
+export default function PurchaseOrderForm({ suppliers, store_id, demand_types, base_currency: baseCurrency, purchaseOrder }: Props) {
     const { t } = useI18n();
     const [operationId] = useState(newOperationId);
     const [newProductRow, setNewProductRow] = useState<string | null>(null);
@@ -141,6 +143,8 @@ export default function PurchaseOrderForm({ suppliers, store_id, demand_types, p
         expected_delivery_date: purchaseOrder?.expected_delivery_date ?? '',
         notes: purchaseOrder?.notes ?? '',
         freight_ht: purchaseOrder && Number(purchaseOrder.freight_ht) > 0 ? editablePrice(purchaseOrder.freight_ht) : '',
+        exchange_rate: editablePrice(purchaseOrder?.exchange_rate ?? null),
+        exchange_rate_date: purchaseOrder?.exchange_rate_date ?? '',
         lines: purchaseOrder ? purchaseOrder.lines.map(existingRow) : [emptyRow()],
     });
     const errors = form.errors as Record<string, string>;
@@ -149,6 +153,7 @@ export default function PurchaseOrderForm({ suppliers, store_id, demand_types, p
     const supplierPinned = rows.some((row) => row.locked);
     const supplierUnchanged = purchaseOrder !== null && String(purchaseOrder.supplier_id) === form.data.supplier_id;
     const currency = supplierUnchanged ? purchaseOrder.currency_code : (supplier?.currency_code ?? null);
+    const foreignCurrency = currency !== null && currency !== baseCurrency;
     const backUrl = purchaseOrder ? `/procurement/purchase-orders/${purchaseOrder.id}` : '/procurement/purchase-orders';
     const title = purchaseOrder ? t('po.form.editTitle') : t('po.form.newTitle');
 
@@ -160,6 +165,9 @@ export default function PurchaseOrderForm({ suppliers, store_id, demand_types, p
         form.setData((data) => ({
             ...data,
             supplier_id: supplierId,
+            // A rate belongs to one currency: another supplier may trade in another one.
+            exchange_rate: '',
+            exchange_rate_date: '',
             lines: data.lines.map((row: Row) => (row.locked ? row : { ...row, unit_price: row.from_catalog ? '' : row.unit_price, from_catalog: false, hint: null })),
         }));
     };
@@ -211,6 +219,8 @@ export default function PurchaseOrderForm({ suppliers, store_id, demand_types, p
             expected_delivery_date: data.expected_delivery_date || null,
             notes: data.notes || null,
             freight_ht: data.freight_ht ? normalizePriceInput(data.freight_ht) : null,
+            exchange_rate: foreignCurrency && data.exchange_rate ? normalizePriceInput(data.exchange_rate) : null,
+            exchange_rate_date: foreignCurrency && data.exchange_rate_date ? data.exchange_rate_date : null,
             ...(purchaseOrder ? { expected_updated_at: purchaseOrder.updated_at } : { client_operation_id: operationId }),
             lines: data.lines
                 .filter((row: Row) => !row.locked)
@@ -283,6 +293,26 @@ export default function PurchaseOrderForm({ suppliers, store_id, demand_types, p
                             ))}
                         </SelectField>
                         <TextField label={t('po.form.currency')} value={currency ?? '—'} readOnly />
+                        {foreignCurrency && (
+                            <>
+                                <TextField
+                                    label={t('exchangeRate.label').replace('{base}', baseCurrency)}
+                                    inputMode="decimal"
+                                    dir="ltr"
+                                    hint={t('exchangeRate.hint.order').replace('{currency}', currency).replace('{base}', baseCurrency)}
+                                    value={form.data.exchange_rate}
+                                    onChange={(e) => form.setData('exchange_rate', e.target.value)}
+                                    error={errors.exchange_rate}
+                                />
+                                <DateField
+                                    label={t('exchangeRate.date')}
+                                    max={new Date().toISOString().slice(0, 10)}
+                                    value={form.data.exchange_rate_date}
+                                    onChange={(value) => form.setData('exchange_rate_date', value)}
+                                    error={errors.exchange_rate_date}
+                                />
+                            </>
+                        )}
                         <DateField
                             label={t('purchaseOrders.expectedDelivery')}
                             value={form.data.expected_delivery_date}

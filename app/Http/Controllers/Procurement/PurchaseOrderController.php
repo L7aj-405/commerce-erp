@@ -34,6 +34,7 @@ use App\Models\Warehouse;
 use App\Policies\PurchaseOrderPolicy;
 use App\Services\ActiveTenantContext;
 use App\Services\Catalog\CatalogProductDataValidator;
+use App\Services\Inventory\Valuation\InventoryCostEngine;
 use App\Services\Procurement\ProcurementAttachmentLister;
 use App\Services\Procurement\PurchaseOrderLinePriceResolver;
 use App\Services\Procurement\PurchaseOrderSnapshot;
@@ -133,6 +134,7 @@ class PurchaseOrderController extends Controller
                 'supplier' => $purchaseOrder->supplier?->only(['id', 'name', 'phone', 'email']),
                 'store' => $purchaseOrder->store?->only(['id', 'name']),
                 'currency_code' => $purchaseOrder->currency_code,
+                ...$this->exchangeRateProps($purchaseOrder),
                 'order_date' => $purchaseOrder->order_date?->toDateString(),
                 'expected_delivery_date' => $purchaseOrder->expected_delivery_date?->toDateString(),
                 'notes' => $purchaseOrder->notes,
@@ -307,6 +309,7 @@ class PurchaseOrderController extends Controller
         return Inertia::render('Procurement/PurchaseOrders/Form', $this->formProps($purchaseOrder->organization_id, $purchaseOrder->store_id) + ['purchaseOrder' => [
             'id' => $purchaseOrder->id, 'purchase_order_number' => $purchaseOrder->purchase_order_number,
             'supplier_id' => $purchaseOrder->supplier_id, 'supplier' => $purchaseOrder->supplier?->only(['id', 'name']), 'currency_code' => $purchaseOrder->currency_code,
+            ...$this->exchangeRateProps($purchaseOrder),
             'expected_delivery_date' => $purchaseOrder->expected_delivery_date?->toDateString(), 'notes' => $purchaseOrder->notes,
             'freight_ht' => (string) $purchaseOrder->freight_ht, 'updated_at' => $purchaseOrder->updated_at?->toIso8601String(),
             'rejection_reason' => $purchaseOrder->rejection_reason,
@@ -400,7 +403,21 @@ class PurchaseOrderController extends Controller
                     'id' => $s->id, 'name' => $s->name, 'currency_code' => strtoupper((string) ($s->default_currency_code ?: config('platform.currency_code', 'MAD'))),
                 ])->all(),
             'store_id' => $storeId,
+            'base_currency' => InventoryCostEngine::baseCurrency(),
             'demand_types' => [PurchaseOrderLineDemandType::Stock->value, PurchaseOrderLineDemandType::NewProduct->value],
+        ];
+    }
+
+    /** PUR-06 (D-C5): the rate snapshot, and whether a foreign-currency order still lacks it. @return array<string, mixed> */
+    private function exchangeRateProps(PurchaseOrder $purchaseOrder): array
+    {
+        $base = InventoryCostEngine::baseCurrency();
+
+        return [
+            'exchange_rate' => $purchaseOrder->exchange_rate === null ? null : (string) $purchaseOrder->exchange_rate,
+            'exchange_rate_date' => $purchaseOrder->exchange_rate_date?->toDateString(),
+            'base_currency' => $base,
+            'valuation_rate_missing' => strtoupper((string) $purchaseOrder->currency_code) !== $base && $purchaseOrder->exchange_rate === null,
         ];
     }
 
@@ -415,6 +432,8 @@ class PurchaseOrderController extends Controller
             'expected_delivery_date' => ['nullable', 'date_format:Y-m-d'],
             'notes' => ['nullable', 'string', 'max:2000'],
             'freight_ht' => $amount,
+            'exchange_rate' => ['nullable', 'numeric', 'gt:0', 'regex:/^\d{1,11}(\.\d{1,8})?$/'],
+            'exchange_rate_date' => ['nullable', 'date_format:Y-m-d'],
             'lines' => ['present', 'array', 'max:200'],
             'lines.*.product_variant_id' => ['required', 'integer'],
             'lines.*.demand_type' => ['required', Rule::in([PurchaseOrderLineDemandType::Stock->value, PurchaseOrderLineDemandType::NewProduct->value])],

@@ -20,6 +20,7 @@ use App\Models\Supplier;
 use App\Models\SupplierInvoice;
 use App\Models\TaxRate;
 use App\Services\ActiveTenantContext;
+use App\Services\Inventory\Valuation\InventoryCostEngine;
 use App\Services\Sandbox\SandboxContext;
 use App\Services\SupplierInvoices\SupplierInvoicePresenter;
 use App\Services\SupplierInvoices\SupplierInvoiceSettings;
@@ -178,6 +179,7 @@ class SupplierInvoiceController extends Controller implements HasMiddleware
 
         return Inertia::render('Finance/SupplierInvoices/Form', [
             'invoice' => $invoice ? $this->presenter->detail($invoice) : null,
+            'base_currency' => InventoryCostEngine::baseCurrency(),
             'suppliers' => Supplier::query()->where('organization_id', $orgId)->where('active', true)->orderBy('name')
                 ->get(['id', 'name', 'ice', 'default_payment_term_days', 'default_currency_code']),
             'stores' => $this->storeOptions($organization, $visible, true),

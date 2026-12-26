@@ -8499,6 +8499,11 @@ export const fr = {
     "psub.status.rejected": "Refusée",
     "psub.use": "Article substitué reçu",
     "psub.useNone": "Article commandé (sans substitution)",
+    "exchangeRate.label": "Taux de change vers {base}",
+    "exchangeRate.date": "Date du taux",
+    "exchangeRate.hint.order": "Valeur de 1 {currency} en {base}. Sans taux, les réceptions ne seront pas valorisées.",
+    "exchangeRate.hint.invoice": "Valeur de 1 {currency} en {base}. Obligatoire pour approuver la facture.",
+    "exchangeRate.missing": "Taux de change manquant : les réceptions de cette commande ne seront pas valorisées.",
 } as const;
 
 export type TranslationKey = keyof typeof fr;
@@ -16852,4 +16857,9 @@ export const ar: Record<TranslationKey, string> = {
     "psub.status.rejected": "مرفوض",
     "psub.use": "المادة البديلة المستلمة",
     "psub.useNone": "المادة المطلوبة (بدون استبدال)",
+    "exchangeRate.label": "سعر الصرف إلى {base}",
+    "exchangeRate.date": "تاريخ سعر الصرف",
+    "exchangeRate.hint.order": "قيمة 1 {currency} بعملة {base}. بدون سعر الصرف لن يتم تقييم الاستلامات.",
+    "exchangeRate.hint.invoice": "قيمة 1 {currency} بعملة {base}. إلزامي لاعتماد الفاتورة.",
+    "exchangeRate.missing": "سعر الصرف غير مُدخل: لن يتم تقييم استلامات هذه الطلبية.",
 };

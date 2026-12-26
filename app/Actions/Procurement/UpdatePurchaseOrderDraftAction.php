@@ -14,6 +14,7 @@ use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Procurement\PurchaseOrderLinePriceResolver;
 use App\Services\Procurement\PurchaseOrderTotals;
+use App\Support\ExchangeRateSnapshot;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -38,7 +39,7 @@ class UpdatePurchaseOrderDraftAction
     ) {}
 
     /**
-     * @param  array{supplier_id: int, expected_delivery_date?: ?string, notes?: ?string, freight_ht?: string|int|float|null, lines: list<array<string, mixed>>, expected_updated_at?: ?string}  $data
+     * @param  array{supplier_id: int, expected_delivery_date?: ?string, notes?: ?string, freight_ht?: string|int|float|null, exchange_rate?: ?string, exchange_rate_date?: ?string, lines: list<array<string, mixed>>, expected_updated_at?: ?string}  $data
      */
     public function execute(User $actor, PurchaseOrder $purchaseOrder, array $data): PurchaseOrder
     {
@@ -78,6 +79,8 @@ class UpdatePurchaseOrderDraftAction
                 throw ValidationException::withMessages(['supplier_id' => 'Fournisseur introuvable ou inactif.']);
             }
             $currency = $supplierId === (int) $purchaseOrder->supplier_id ? (string) $purchaseOrder->currency_code : $this->purchaseCurrency($supplier);
+
+            $exchange = ExchangeRateSnapshot::from($organization, $currency, $data['exchange_rate'] ?? null, $data['exchange_rate_date'] ?? null);
 
             $payload = $data['lines'] ?? [];
             foreach ($payload as $index => $line) {
@@ -145,6 +148,8 @@ class UpdatePurchaseOrderDraftAction
 
             $purchaseOrder->supplier_id = $supplier->getKey();
             $purchaseOrder->currency_code = $currency;
+            $purchaseOrder->exchange_rate = $exchange['exchange_rate'];
+            $purchaseOrder->exchange_rate_date = $exchange['exchange_rate_date'];
             $purchaseOrder->expected_delivery_date = ($data['expected_delivery_date'] ?? null) ?: null;
             $purchaseOrder->notes = ($data['notes'] ?? null) ?: null;
             $purchaseOrder->freight_ht = $this->freight($data['freight_ht'] ?? null);
@@ -166,6 +171,8 @@ class UpdatePurchaseOrderDraftAction
     {
         return [
             'supplier_id' => (int) $purchaseOrder->supplier_id, 'currency_code' => (string) $purchaseOrder->currency_code,
+            'exchange_rate' => $purchaseOrder->exchange_rate === null ? null : (string) $purchaseOrder->exchange_rate,
+            'exchange_rate_date' => $purchaseOrder->exchange_rate_date?->toDateString(),
             'expected_delivery_date' => $purchaseOrder->expected_delivery_date?->toDateString(), 'notes' => $purchaseOrder->notes,
             'freight_ht' => (string) $purchaseOrder->freight_ht, 'total_ttc' => $purchaseOrder->total_ttc === null ? null : (string) $purchaseOrder->total_ttc,
             'lines' => $lines->sortBy('id')->map(fn (PurchaseOrderLine $l) => [

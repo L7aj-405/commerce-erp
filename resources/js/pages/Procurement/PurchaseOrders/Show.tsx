@@ -67,6 +67,10 @@ type PurchaseOrder = {
     supplier: { id: number; name: string; phone: string | null; email: string | null } | null;
     store: { id: number; name: string } | null;
     currency_code: string;
+    exchange_rate: string | null;
+    exchange_rate_date: string | null;
+    base_currency: string;
+    valuation_rate_missing: boolean;
     order_date: string | null;
     expected_delivery_date: string | null;
     notes: string | null;
@@ -199,6 +203,12 @@ export default function PurchaseOrderShow({
             />
             <SandboxProcurementBadge />
 
+            {po.valuation_rate_missing && (
+                <Alert tone="warning" className="mb-4">
+                    {t('exchangeRate.missing')}
+                </Alert>
+            )}
+
             {po.status === 'pending_approval' && (
                 <Alert
                     tone="warning"
@@ -233,6 +243,8 @@ export default function PurchaseOrderShow({
                     {fact(t('purchaseOrders.store'), po.store?.name)}
                     {fact(t('purchaseOrders.orderDate'), po.order_date ? formatDate(po.order_date) : null)}
                     {fact(t('purchaseOrders.expectedDelivery'), po.expected_delivery_date ? formatDate(po.expected_delivery_date) : null)}
+                    {po.exchange_rate ? fact(fill(t('exchangeRate.label'), { base: po.base_currency }), editablePrice(po.exchange_rate)) : null}
+                    {po.exchange_rate_date ? fact(t('exchangeRate.date'), formatDate(po.exchange_rate_date)) : null}
                     {fact(t('purchaseOrders.createdBy'), po.created_by ? `${po.created_by}${po.ordered_at ? ` · ${formatDateTime(po.ordered_at)}` : ''}` : null)}
                     {po.submitted_at ? fact(t('po.approval.submittedAt'), formatDateTime(po.submitted_at)) : null}
                     {po.approved_at ? fact(t('po.approval.approvedAt'), formatDateTime(po.approved_at)) : null}

@@ -16,6 +16,7 @@ use App\Services\Procurement\PurchaseOrderLinePriceResolver;
 use App\Services\Procurement\PurchaseOrderTotals;
 use App\Services\PurchaseOrderNumberGenerator;
 use App\Support\BusinessTime;
+use App\Support\ExchangeRateSnapshot;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -41,7 +42,7 @@ class CreatePurchaseOrderAction
     ) {}
 
     /**
-     * @param  array{store_id: int, supplier_id: int, expected_delivery_date?: ?string, notes?: ?string, freight_ht?: string|int|float|null, lines: list<array<string, mixed>>}  $data
+     * @param  array{store_id: int, supplier_id: int, expected_delivery_date?: ?string, notes?: ?string, freight_ht?: string|int|float|null, exchange_rate?: ?string, exchange_rate_date?: ?string, lines: list<array<string, mixed>>}  $data
      */
     /**
      * @param  array<int, array{supplier_quotation_line_id: int, unit_price: string}>  $quotationSources  internal (PUR-04 conversion), keyed
@@ -70,6 +71,7 @@ class CreatePurchaseOrderAction
                 throw ValidationException::withMessages(['supplier_id' => 'Ce fournisseur est inactif.']);
             }
             $currency = $this->purchaseCurrency($supplier);
+            $exchange = ExchangeRateSnapshot::from($organization, $currency, $data['exchange_rate'] ?? null, $data['exchange_rate_date'] ?? null);
             $prepared = $this->prepareDraftLines($organization, $supplier, $currency, $data['lines'] ?? [], $this->prices);
 
             $purchaseOrder = new PurchaseOrder;
@@ -79,6 +81,8 @@ class CreatePurchaseOrderAction
             $purchaseOrder->purchase_order_number = $this->numbers->next($organization);
             $purchaseOrder->status = PurchaseOrderStatus::Draft;
             $purchaseOrder->currency_code = $currency;
+            $purchaseOrder->exchange_rate = $exchange['exchange_rate'];
+            $purchaseOrder->exchange_rate_date = $exchange['exchange_rate_date'];
             $purchaseOrder->order_date = BusinessTime::today($organization);
             $purchaseOrder->expected_delivery_date = ($data['expected_delivery_date'] ?? null) ?: null;
             $purchaseOrder->notes = ($data['notes'] ?? null) ?: null;
@@ -114,6 +118,7 @@ class CreatePurchaseOrderAction
             $this->audit->record('purchase_order.created', $actor, $organization, $store, $purchaseOrder, newValues: [
                 'purchase_order_number' => $purchaseOrder->purchase_order_number, 'supplier_id' => $supplier->getKey(), 'supplier_name' => $supplier->name,
                 'status' => PurchaseOrderStatus::Draft->value, 'currency_code' => $currency, 'freight_ht' => (string) $purchaseOrder->freight_ht,
+                'exchange_rate' => $exchange['exchange_rate'], 'exchange_rate_date' => $exchange['exchange_rate_date'],
                 'total_ttc' => $purchaseOrder->total_ttc === null ? null : (string) $purchaseOrder->total_ttc,
                 'lines' => $lines->map(fn (PurchaseOrderLine $l) => [
                     'demand_type' => $l->demand_type->value, 'product_variant_id' => $l->product_variant_id, 'quantity' => (string) $l->quantity,

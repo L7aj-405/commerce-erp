@@ -35,6 +35,8 @@ type FormState = {
     invoice_number: string;
     invoice_date: string;
     currency_code: string;
+    exchange_rate: string;
+    exchange_rate_date: string;
     notes: string;
     rounding_adjustment: string;
     control_total_ttc: string;
@@ -53,7 +55,7 @@ const trimDecimal = (value: string) => (value.includes('.') ? value.replace(/0+$
 export default function SupplierInvoiceForm(props: Partial<SupplierInvoiceFormProps>) {
     const { t } = useI18n();
     const page = usePage<{ sandbox?: { active: boolean } }>();
-    const { invoice = null, suppliers = [], stores = [], taxRates = [], purchaseOrders = [], settings } = props;
+    const { invoice = null, suppliers = [], stores = [], taxRates = [], purchaseOrders = [], settings, base_currency: baseCurrency = 'MAD' } = props;
     const editing = invoice !== null;
     const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
     const operationId = useRef(newUuid());
@@ -65,6 +67,8 @@ export default function SupplierInvoiceForm(props: Partial<SupplierInvoiceFormPr
         invoice_number: invoice?.invoice_number ?? '',
         invoice_date: invoice?.invoice_date ?? today,
         currency_code: invoice?.currency_code ?? 'MAD',
+        exchange_rate: trimDecimal(invoice?.exchange_rate ?? ''),
+        exchange_rate_date: invoice?.exchange_rate_date ?? '',
         notes: invoice?.notes ?? '',
         rounding_adjustment: invoice ? trimDecimal(invoice.rounding_adjustment) : '',
         control_total_ttc: invoice?.control_total_ttc ? trimDecimal(invoice.control_total_ttc) : '',
@@ -92,6 +96,7 @@ export default function SupplierInvoiceForm(props: Partial<SupplierInvoiceFormPr
     const { data, errors } = form;
     const err = (key: string) => (errors as Record<string, string | undefined>)[key];
 
+    const foreignCurrency = data.currency_code.trim().length === 3 && data.currency_code.trim().toUpperCase() !== baseCurrency;
     const rateOf = (id: string) => taxRates.find((rate) => String(rate.id) === id)?.rate ?? '';
     const calculated = data.lines.map((line) => calculateLine(line.quantity, line.unit_price_ht, rateOf(line.tax_rate_id)));
     const totals = calculateTotals(calculated, data.rounding_adjustment);
@@ -108,10 +113,15 @@ export default function SupplierInvoiceForm(props: Partial<SupplierInvoiceFormPr
         ]);
     const removeLine = (index: number) => form.setData('lines', data.lines.filter((_, i) => i !== index));
 
+    /** A rate belongs to one currency: it is cleared when the currency changes. */
+    const rateFor = (current: FormState, currency: string) =>
+        currency === current.currency_code ? {} : { exchange_rate: '', exchange_rate_date: '' };
+
     const onSupplier = (value: string) => {
         const chosen = suppliers.find((s) => String(s.id) === value);
         form.setData((current) => ({
             ...current,
+            ...rateFor(current, !editing && chosen?.default_currency_code ? chosen.default_currency_code : current.currency_code),
             supplier_id: value,
             purchase_order_id: '',
             currency_code: !editing && chosen?.default_currency_code ? chosen.default_currency_code : current.currency_code,
@@ -123,6 +133,7 @@ export default function SupplierInvoiceForm(props: Partial<SupplierInvoiceFormPr
         const po = purchaseOrders.find((p) => String(p.id) === value);
         form.setData((current) => ({
             ...current,
+            ...rateFor(current, po ? po.currency_code : current.currency_code),
             purchase_order_id: value,
             currency_code: po ? po.currency_code : current.currency_code,
             lines: current.lines.map((line) => (po?.lines.some((l) => l.id === line.purchase_order_line_id) ? line : { ...line, purchase_order_line_id: null })),
@@ -152,6 +163,8 @@ export default function SupplierInvoiceForm(props: Partial<SupplierInvoiceFormPr
             invoice_number: state.invoice_number.trim(),
             invoice_date: state.invoice_date,
             currency_code: state.currency_code.trim().toUpperCase(),
+            exchange_rate: foreignCurrency && state.exchange_rate.trim() !== '' ? state.exchange_rate.trim().replace(',', '.') : null,
+            exchange_rate_date: foreignCurrency && state.exchange_rate_date !== '' ? state.exchange_rate_date : null,
             notes: state.notes.trim() === '' ? null : state.notes,
             rounding_adjustment: state.rounding_adjustment.trim() === '' ? '0' : state.rounding_adjustment.trim().replace(',', '.'),
             control_total_ttc: state.control_total_ttc.trim() === '' ? null : state.control_total_ttc.trim().replace(',', '.'),
@@ -262,7 +275,13 @@ export default function SupplierInvoiceForm(props: Partial<SupplierInvoiceFormPr
                         </SelectField>
                         <TextField label={t('supplierInvoice.form.invoiceNumber')} required dir="ltr" maxLength={64} value={data.invoice_number} onChange={(e) => form.setData('invoice_number', e.target.value)} error={err('invoice_number')} />
                         <DateField label={t('supplierInvoice.form.invoiceDate')} required value={data.invoice_date} onChange={(value: string) => form.setData('invoice_date', value)} error={err('invoice_date')} />
-                        <TextField label={t('supplierInvoice.form.currency')} required dir="ltr" maxLength={3} value={data.currency_code} onChange={(e) => form.setData('currency_code', e.target.value.toUpperCase())} error={err('currency_code')} />
+                        <TextField label={t('supplierInvoice.form.currency')} required dir="ltr" maxLength={3} value={data.currency_code} onChange={(e) => form.setData((current) => ({ ...current, ...rateFor(current, e.target.value.toUpperCase()), currency_code: e.target.value.toUpperCase() }))} error={err('currency_code')} />
+                        {foreignCurrency && (
+                            <>
+                                <TextField label={interpolate(t('exchangeRate.label'), { base: baseCurrency })} inputMode="decimal" dir="ltr" value={data.exchange_rate} onChange={(e) => form.setData('exchange_rate', e.target.value)} error={err('exchange_rate')} hint={interpolate(t('exchangeRate.hint.invoice'), { currency: data.currency_code, base: baseCurrency })} />
+                                <DateField label={t('exchangeRate.date')} max={today} value={data.exchange_rate_date} onChange={(value: string) => form.setData('exchange_rate_date', value)} error={err('exchange_rate_date')} />
+                            </>
+                        )}
                     </div>
                     <TextAreaField className="mt-4" label={t('supplierInvoice.form.notes')} value={data.notes} onChange={(e) => form.setData('notes', e.target.value)} error={err('notes')} />
                 </section>

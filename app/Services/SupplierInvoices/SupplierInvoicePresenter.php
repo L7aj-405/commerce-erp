@@ -7,6 +7,7 @@ use App\Models\FinanceObligation;
 use App\Models\SupplierInvoice;
 use App\Models\User;
 use App\Services\Finance\FinanceObligationCalculator;
+use App\Services\Inventory\Valuation\InventoryCostEngine;
 use Illuminate\Support\Carbon;
 
 /**
@@ -65,6 +66,10 @@ final class SupplierInvoicePresenter
             // PUR-05 T08 (R-10): the deliveries behind the invoiced purchase-order lines (information; matching stays on the lines).
             'goods_receipts' => $this->goodsReceipts($invoice),
             'currency_code' => $invoice->currency_code,
+            'exchange_rate' => $invoice->exchange_rate === null ? null : (string) $invoice->exchange_rate,
+            'exchange_rate_date' => $invoice->exchange_rate_date?->toDateString(),
+            'base_currency' => InventoryCostEngine::baseCurrency(),
+            'valuation_rate_missing' => strtoupper((string) $invoice->currency_code) !== InventoryCostEngine::baseCurrency() && $invoice->exchange_rate === null,
             'subtotal_ht' => (string) $invoice->subtotal_ht,
             'total_tva' => (string) $invoice->total_tva,
             'rounding_adjustment' => (string) $invoice->rounding_adjustment,

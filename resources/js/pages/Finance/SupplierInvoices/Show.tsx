@@ -9,6 +9,7 @@ import StatusBadge, { Badge } from '@/components/ui/StatusBadge';
 import { useI18n } from '@/i18n';
 import ApplicationShell from '@/layouts/ApplicationShell';
 import { formatDate, formatDateTime, formatMoney, formatQuantity } from '@/utils/format';
+import { editablePrice } from '@/utils/purchaseOrderPricing';
 import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useRef, useState } from 'react';
 
@@ -117,6 +118,8 @@ export default function SupplierInvoiceShow(props: Partial<SupplierInvoiceShowPr
                     {fact(t('supplierInvoice.col.invoiceNumber'), <bdi>{invoice.invoice_number}</bdi>)}
                     {fact(t('supplierInvoice.show.invoiceDate'), formatDate(invoice.invoice_date))}
                     {fact(t('supplierInvoice.show.store'), invoice.store.name)}
+                    {invoice.exchange_rate && fact(interpolate(t('exchangeRate.label'), { base: invoice.base_currency }), <bdi>{editablePrice(invoice.exchange_rate)}</bdi>)}
+                    {invoice.exchange_rate_date && fact(t('exchangeRate.date'), formatDate(invoice.exchange_rate_date))}
                     {invoice.notes && <div className="sm:col-span-2 lg:col-span-4">{fact(t('supplierInvoice.show.notes'), invoice.notes)}</div>}
                 </dl>
             </section>

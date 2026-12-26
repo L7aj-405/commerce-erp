@@ -26,6 +26,7 @@ use App\Services\SupplierInvoices\SupplierInvoiceScheduleBuilder;
 use App\Services\SupplierInvoices\SupplierInvoiceSettings;
 use App\Services\SupplierInvoices\SupplierInvoiceWarnings;
 use App\Support\Decimal;
+use App\Support\ExchangeRateSnapshot;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -51,7 +52,7 @@ class SaveSupplierInvoiceDraftAction
 
     /**
      * @param  array<string, mixed>  $data  store_id, supplier_id, purchase_order_id?, invoice_number, invoice_date (Y-m-d), currency_code,
-     *                                      notes?, rounding_adjustment?, control_total_ttc?, client_operation_id? (create), row_version (update),
+     *                                      exchange_rate?, exchange_rate_date?, notes?, rounding_adjustment?, control_total_ttc?, client_operation_id? (create), row_version (update),
      *                                      lines[], installments[]?
      * @return array{invoice: SupplierInvoice, warnings: list<array{code: string, message: string}>, created: bool}
      */
@@ -115,6 +116,7 @@ class SaveSupplierInvoiceDraftAction
         }
 
         $currency = strtoupper((string) ($data['currency_code'] ?? ''));
+        $exchange = ExchangeRateSnapshot::from($organization, $currency, $data['exchange_rate'] ?? null, $data['exchange_rate_date'] ?? null);
         $purchaseOrder = $this->purchaseOrder($organization, $supplier, $store, $currency, $data['purchase_order_id'] ?? null);
         $lines = $this->lines($organization, $purchaseOrder, $data['lines'] ?? []);
 
@@ -162,6 +164,8 @@ class SaveSupplierInvoiceDraftAction
         $invoice->dedupe_key = $dedupeKey;
         $invoice->invoice_date = $invoiceDate;
         $invoice->currency_code = $currency;
+        $invoice->exchange_rate = $exchange['exchange_rate'];
+        $invoice->exchange_rate_date = $exchange['exchange_rate_date'];
         $invoice->subtotal_ht = $totals['subtotal_ht'];
         $invoice->total_tva = $totals['total_tva'];
         $invoice->rounding_adjustment = $totals['rounding_adjustment'];
@@ -346,6 +350,8 @@ class SaveSupplierInvoiceDraftAction
             'purchase_order_id' => $invoice->purchase_order_id,
             'invoice_date' => $invoice->invoice_date?->toDateString(),
             'currency_code' => $invoice->currency_code,
+            'exchange_rate' => $invoice->exchange_rate === null ? null : (string) $invoice->exchange_rate,
+            'exchange_rate_date' => $invoice->exchange_rate_date?->toDateString(),
             'subtotal_ht' => (string) $invoice->subtotal_ht,
             'total_tva' => (string) $invoice->total_tva,
             'rounding_adjustment' => (string) $invoice->rounding_adjustment,
