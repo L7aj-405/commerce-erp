@@ -60,6 +60,8 @@ class ManageSupplierAdvanceAction
         $orgId = (int) $organization->getKey();
 
         return DB::transaction(function () use ($actor, $organization, $orgId, $payment, $rows, $effectiveDate) {
+            // House lock order (as ReverseFinanceOutgoingPaymentAction): obligations ascending, then the payment.
+            $obligations = FinanceObligation::query()->where('organization_id', $orgId)->whereKey(array_keys($rows))->orderBy('id')->lockForUpdate()->get()->keyBy('id');
             $payment = $this->lockedAdvance($orgId, (int) $payment->getKey());
             $today = BusinessTime::today($organization);
             $effective = $effectiveDate ?: $today;
@@ -68,7 +70,6 @@ class ManageSupplierAdvanceAction
                 throw ValidationException::withMessages(['effective_date' => 'La date d’effet doit être comprise entre la date de l’avance et aujourd’hui.']);
             }
             $this->periods->assertOpen($orgId, $effective, 'effective_date');
-            $obligations = FinanceObligation::query()->where('organization_id', $orgId)->whereKey(array_keys($rows))->orderBy('id')->lockForUpdate()->get()->keyBy('id');
             if ($obligations->count() !== count($rows)) {
                 throw ValidationException::withMessages(['allocations' => 'Une échéance sélectionnée est invalide pour cette organisation.']);
             }
@@ -134,8 +135,8 @@ class ManageSupplierAdvanceAction
         $orgId = (int) $organization->getKey();
 
         return DB::transaction(function () use ($actor, $organization, $orgId, $payment, $allocation, $reason) {
-            $payment = $this->lockedAdvance($orgId, (int) $payment->getKey());
             FinanceObligation::query()->where('organization_id', $orgId)->whereKey($allocation->obligation_id)->lockForUpdate()->firstOrFail();
+            $payment = $this->lockedAdvance($orgId, (int) $payment->getKey());
             $allocation = FinanceOutgoingPaymentAllocation::query()->where('organization_id', $orgId)->whereKey($allocation->getKey())
                 ->where('outgoing_payment_id', $payment->getKey())->lockForUpdate()->first();
             if ($allocation === null) {
