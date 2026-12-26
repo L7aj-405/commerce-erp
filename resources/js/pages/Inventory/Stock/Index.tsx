@@ -28,6 +28,8 @@ type StockRow = {
     product: { id: number; name: string; image_url: string | null; brand: { id: number; name: string } | null; category: { id: number; name: string } | null };
     warehouses: Array<{ id: number; name: string; code: string; on_hand: string; reserved: string; available: string }>;
     initial_warehouse_ids: number[];
+    /** PUR-03: open remainder on placed purchase orders, per article (all warehouses). */
+    incoming: string;
     summary: { id?: number; name?: string; code?: string; on_hand: string; reserved: string; available: string };
 };
 type LinkData = { url: string | null; label: string; active: boolean };
@@ -177,6 +179,7 @@ export default function StockIndex({ balances, filters, warehouses, brands, cate
                                                 <th className="num px-4 py-3">{t('inventory.stock.onHand')}</th>
                                                 <th className="num px-4 py-3">{t('inventory.stock.reserved')}</th>
                                                 <th className="num px-4 py-3">{t('inventory.stock.available')}</th>
+                                                <th className="num px-4 py-3" title={t('inventory.stock.incomingHint')}>{t('inventory.stock.incoming')}</th>
                                                 <th className="px-4 py-3">{t('inventory.stock.state')}</th>
                                                 <th className="px-4 py-3"><span className="sr-only">{t('common.actions')}</span></th>
                                             </tr>
@@ -218,6 +221,7 @@ export default function StockIndex({ balances, filters, warehouses, brands, cate
                                                         <td className="num px-4 py-3 font-medium text-ink">{formatQuantity(row.summary.on_hand)}</td>
                                                         <td className="num px-4 py-3 text-ink-muted">{formatQuantity(row.summary.reserved)}</td>
                                                         <td className="num px-4 py-3 font-semibold text-ink">{formatQuantity(row.summary.available)}</td>
+                                                        <td className="num px-4 py-3 text-ink-muted">{Number(row.incoming) > 0 ? formatQuantity(row.incoming) : '—'}</td>
                                                         <td className="px-4 py-3"><span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${state.className}`}>{state.label}</span></td>
                                                         <td className="px-4 py-3 text-end">
                                                             <div className="flex justify-end gap-2">
@@ -249,7 +253,7 @@ export default function StockIndex({ balances, filters, warehouses, brands, cate
                                                     </div>
                                                     <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${state.className}`}>{state.label}</span>
                                                 </div>
-                                                <dl className="mt-4 grid grid-cols-3 gap-3 rounded-field bg-raised p-3 text-sm">
+                                                <dl className="mt-4 grid grid-cols-2 gap-3 rounded-field bg-raised p-3 text-sm sm:grid-cols-4">
                                                     <div>
                                                         <dt className="text-xs text-ink-muted">{t('inventory.stock.onHand')}</dt>
                                                         <dd className="mt-1 font-semibold tabular-nums text-ink">{formatQuantity(row.summary.on_hand)}</dd>
@@ -261,6 +265,10 @@ export default function StockIndex({ balances, filters, warehouses, brands, cate
                                                     <div>
                                                         <dt className="text-xs text-ink-muted">{t('inventory.stock.available')}</dt>
                                                         <dd className="mt-1 font-semibold tabular-nums text-ink">{formatQuantity(row.summary.available)}</dd>
+                                                    </div>
+                                                    <div>
+                                                        <dt className="text-xs text-ink-muted" title={t('inventory.stock.incomingHint')}>{t('inventory.stock.incoming')}</dt>
+                                                        <dd className="mt-1 font-semibold tabular-nums text-ink">{Number(row.incoming) > 0 ? formatQuantity(row.incoming) : '—'}</dd>
                                                     </div>
                                                 </dl>
                                                 <div className="mt-3 space-y-1 text-sm text-ink-muted">

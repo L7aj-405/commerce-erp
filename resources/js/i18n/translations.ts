@@ -3066,6 +3066,8 @@ export const fr = {
     "inventory.stock.addWarehouse": "+ Ajouter un entrepôt",
     "inventory.stock.productsVariants": "Produits / Variantes",
     "inventory.stock.available": "Disponible",
+    "inventory.stock.incoming": "À recevoir",
+    "inventory.stock.incomingHint": "Reste à recevoir sur les commandes fournisseurs passées (tous entrepôts)",
     "inventory.stock.reserved": "Réservé",
     "inventory.stock.visibleOutages": "Ruptures visibles",
     "inventory.stock.searchPlaceholder":
@@ -11279,6 +11281,8 @@ export const ar: Record<TranslationKey, string> = {
     "inventory.stock.addWarehouse": "+ إضافة مستودع",
     "inventory.stock.productsVariants": "المنتجات / المتغيرات",
     "inventory.stock.available": "المتاح",
+    "inventory.stock.incoming": "قيد الاستلام",
+    "inventory.stock.incomingHint": "الكمية المتبقية للاستلام من طلبيات الموردين المرسلة (جميع المستودعات)",
     "inventory.stock.reserved": "المحجوز",
     "inventory.stock.visibleOutages": "النواقص الظاهرة",
     "inventory.stock.searchPlaceholder": "منتج، SKU، مرجع، باركود أو علامة",
