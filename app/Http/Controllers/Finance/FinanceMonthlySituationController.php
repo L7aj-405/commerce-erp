@@ -186,6 +186,8 @@ class FinanceMonthlySituationController extends Controller
             'planned_payment_method' => ['nullable', Rule::enum(PaymentMethod::class)],
             'preferred_financial_account_id' => ['nullable', 'integer'],
             'notes' => ['nullable', 'string', 'max:5000'],
+            // PUR-08 P8-8: records a manual obligation although it looks like an approved supplier invoice.
+            'confirm_duplicate' => ['nullable', 'boolean'],
         ];
     }
 }

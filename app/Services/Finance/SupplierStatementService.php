@@ -78,11 +78,11 @@ class SupplierStatementService
         foreach ($invoices as $invoice) {
             $date = substr((string) $invoice->invoice_date, 0, 10);
             if ($date <= $to) {
-                $out[] = $this->row($date, 'invoice', $invoice->internal_number, "Facture {$invoice->invoice_number}", (string) $invoice->total_ttc, '0', "/finance/supplier-invoices/{$invoice->id}", (int) $invoice->id);
+                $out[] = $this->row($date, 'invoice', $invoice->internal_number, "Facture {$invoice->invoice_number}", (string) $invoice->total_ttc, '0', "/finance/factures-fournisseurs/{$invoice->id}", (int) $invoice->id);
             }
             $void = $day($invoice->voided_at);
             if ($void !== null && $void <= $to) {
-                $out[] = $this->row($void, 'invoice_void', $invoice->internal_number, "Annulation de la facture {$invoice->invoice_number}", '0', (string) $invoice->total_ttc, "/finance/supplier-invoices/{$invoice->id}", (int) $invoice->id);
+                $out[] = $this->row($void, 'invoice_void', $invoice->internal_number, "Annulation de la facture {$invoice->invoice_number}", '0', (string) $invoice->total_ttc, "/finance/factures-fournisseurs/{$invoice->id}", (int) $invoice->id);
             }
         }
 

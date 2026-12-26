@@ -51,6 +51,16 @@ class DocumentTemplateRegistry
         return $this->view('supplier-return', $version);
     }
 
+    public function currentSupplierInvoiceVersion(): string
+    {
+        return (string) config('documents.supplier_invoice_template_version', 'v1');
+    }
+
+    public function supplierInvoiceView(string $version): string
+    {
+        return $this->view('supplier-invoice', $version);
+    }
+
     public function purchaseOrderView(string $version): string
     {
         return $this->view('purchase-order', $version);

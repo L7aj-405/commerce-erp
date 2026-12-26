@@ -1058,6 +1058,10 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
             ->middleware('throttle:20,1')->name('monthly-situation.payments.store');
         Route::post('/situation-fin-de-mois/outgoing-payments/{outgoingPayment}/reverse', [FinanceMonthlySituationController::class, 'reverse'])
             ->middleware('throttle:10,1')->name('monthly-situation.payments.reverse');
+        // PUR-08: supplier advances (live only, same permission as the outgoing payments above).
+        Route::post('/supplier-advances', [\App\Http\Controllers\Finance\SupplierAdvanceController::class, 'store'])->middleware('throttle:20,1')->name('supplier-advances.store');
+        Route::post('/supplier-advances/{payment}/allocations', [\App\Http\Controllers\Finance\SupplierAdvanceController::class, 'allocate'])->whereNumber('payment')->middleware('throttle:20,1')->name('supplier-advances.allocate');
+        Route::post('/supplier-advances/{payment}/allocations/{allocation}/deallocate', [\App\Http\Controllers\Finance\SupplierAdvanceController::class, 'deallocate'])->whereNumber(['payment', 'allocation'])->middleware('throttle:10,1')->name('supplier-advances.deallocate');
         // Supplier invoices (Phase 2 Sprint 1). Kill switch + Test Mode answer 404 in the controller middleware; Test Mode
         // also denies these routes through the sandbox route allowlist (not listed there).
         Route::get('/factures-fournisseurs', [SupplierInvoiceController::class, 'index'])->name('supplier-invoices.index');
@@ -1065,6 +1069,7 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::post('/factures-fournisseurs', [SupplierInvoiceController::class, 'store'])->middleware('throttle:30,1')->name('supplier-invoices.store');
         Route::get('/factures-fournisseurs/variant-search', SupplierInvoiceVariantSearchController::class)->middleware('throttle:60,1')->name('supplier-invoices.variant-search');
         Route::get('/factures-fournisseurs/{supplierInvoice}', [SupplierInvoiceController::class, 'show'])->whereNumber('supplierInvoice')->name('supplier-invoices.show');
+        Route::get('/factures-fournisseurs/{supplierInvoice}/pdf', [SupplierInvoiceController::class, 'pdf'])->whereNumber('supplierInvoice')->middleware('throttle:30,1')->name('supplier-invoices.pdf');
         Route::get('/factures-fournisseurs/{supplierInvoice}/modifier', [SupplierInvoiceController::class, 'edit'])->whereNumber('supplierInvoice')->name('supplier-invoices.edit');
         Route::put('/factures-fournisseurs/{supplierInvoice}', [SupplierInvoiceController::class, 'update'])->whereNumber('supplierInvoice')->middleware('throttle:30,1')->name('supplier-invoices.update');
         Route::post('/factures-fournisseurs/{supplierInvoice}/attachments', [SupplierInvoiceAttachmentController::class, 'store'])->whereNumber('supplierInvoice')->middleware('throttle:20,1')->name('supplier-invoices.attachments.store');

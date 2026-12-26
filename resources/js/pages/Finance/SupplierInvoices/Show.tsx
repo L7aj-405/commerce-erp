@@ -112,6 +112,9 @@ export default function SupplierInvoiceShow(props: Partial<SupplierInvoiceShowPr
                                 {t('supplierCreditNotes.createFrom')}
                             </ButtonLink>
                         )}
+                        <a href={`${BASE}/${invoice.id}/pdf`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-9 items-center justify-center rounded-field border border-line-strong bg-surface px-3 text-[13px] font-semibold text-ink shadow-xs transition-soft hover:bg-sage focus-visible:outline-2 focus-visible:outline-offset-2">
+                            {t('supplierFiche.invoicePdf')}
+                        </a>
                         {back}
                     </>
                 }

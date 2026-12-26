@@ -526,6 +526,8 @@ export default function MonthlySituation(props: Props) {
 
     const submitObligation = (event: FormEvent) => {
         event.preventDefault();
+        // A normal submit never carries an earlier duplicate confirmation.
+        obligationForm.transform((data) => data);
         if (editing)
             obligationForm.patch(
                 `/finance/situation-fin-de-mois/obligations/${editing.id}`,
@@ -536,6 +538,14 @@ export default function MonthlySituation(props: Props) {
                 preserveScroll: true,
                 onSuccess: () => setCreating(false),
             });
+    };
+    // PUR-08 P8-8: the server warns once about a debt already recorded by a supplier invoice.
+    const confirmDuplicate = () => {
+        obligationForm.transform((data) => ({ ...data, confirm_duplicate: true }));
+        obligationForm.post("/finance/situation-fin-de-mois/obligations", {
+            preserveScroll: true,
+            onSuccess: () => setCreating(false),
+        });
     };
     const paymentSummary = paying
         ? summarizePaymentAmount(paying, paymentForm.data.amount)
@@ -1529,6 +1539,15 @@ export default function MonthlySituation(props: Props) {
                     </div>
                 }
             >
+                {(obligationForm.errors as Record<string, string>).duplicate_warning && (
+                    <div role="alert" className="mx-5 mt-5 rounded-field border border-warning/40 bg-warning-soft p-3 text-sm text-ink">
+                        <p className="font-semibold">{t("supplierFiche.duplicateTitle")}</p>
+                        <p className="mt-1">{(obligationForm.errors as Record<string, string>).duplicate_warning}</p>
+                        <Button type="button" size="sm" variant="secondary" className="mt-2" loading={obligationForm.processing} onClick={confirmDuplicate}>
+                            {t("supplierFiche.saveAnyway")}
+                        </Button>
+                    </div>
+                )}
                 <ObligationForm
                     form={obligationForm}
                     stores={stores}

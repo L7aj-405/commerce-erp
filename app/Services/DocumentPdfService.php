@@ -13,6 +13,7 @@ use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderRevision;
 use App\Models\Supplier;
 use App\Models\SupplierConsultation;
+use App\Models\SupplierInvoice;
 use App\Models\SupplierReturn;
 use App\Models\Quotation;
 use App\Models\TransferRequest;
@@ -32,6 +33,7 @@ class DocumentPdfService
         private readonly SupplierConsultationDocumentRenderer $consultations,
         private readonly GoodsReceiptDocumentRenderer $goodsReceipts,
         private readonly SupplierReturnDocumentRenderer $supplierReturns,
+        private readonly SupplierInvoiceDocumentRenderer $supplierInvoices,
     ) {}
 
     /** @return array{bytes:string, filename:string, mime:string} */
@@ -70,6 +72,14 @@ class DocumentPdfService
         $html = $this->supplierReturns->html($return);
 
         return ['bytes' => $this->pdf->generate($html, $this->paginationOptions($return->organization, true)), 'filename' => $this->filename('Bon-de-retour', $return->return_number), 'mime' => 'application/pdf'];
+    }
+
+    /** @return array{bytes:string, filename:string, mime:string} */
+    public function supplierInvoice(SupplierInvoice $invoice): array
+    {
+        $html = $this->supplierInvoices->html($invoice);
+
+        return ['bytes' => $this->pdf->generate($html, $this->paginationOptions($invoice->organization, true)), 'filename' => $this->filename('Fiche-facture-fournisseur', $invoice->internal_number), 'mime' => 'application/pdf'];
     }
 
     /** @return array{bytes:string, filename:string, mime:string} */

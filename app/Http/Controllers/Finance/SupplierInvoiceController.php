@@ -20,6 +20,7 @@ use App\Models\Supplier;
 use App\Models\SupplierInvoice;
 use App\Models\TaxRate;
 use App\Services\ActiveTenantContext;
+use App\Services\DocumentPdfService;
 use App\Services\Inventory\Valuation\InventoryCostEngine;
 use App\Services\Sandbox\SandboxContext;
 use App\Services\SupplierInvoices\SupplierInvoicePresenter;
@@ -30,10 +31,12 @@ use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response as HttpResponse;
 use Illuminate\Routing\Controllers\HasMiddleware;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
+use Throwable;
 
 class SupplierInvoiceController extends Controller implements HasMiddleware
 {
@@ -119,6 +122,25 @@ class SupplierInvoiceController extends Controller implements HasMiddleware
                     && $user->storeMemberships()->where('store_id', $invoice->store_id)->exists()
                     && $user->hasPermission($invoice->organization_id, 'supplier_credit_notes.manage'),
             ],
+        ]);
+    }
+
+    /** PUR-08 P8-9: the internal record ("fiche") of a received invoice, never a reissue of the supplier's document. */
+    public function pdf(SupplierInvoice $supplierInvoice, DocumentPdfService $documents): HttpResponse
+    {
+        $this->authorize('view', $supplierInvoice);
+        try {
+            $document = $documents->supplierInvoice($supplierInvoice);
+        } catch (Throwable $exception) {
+            report($exception);
+            abort(503, 'Document rendering is temporarily unavailable.');
+        }
+
+        return response($document['bytes'], 200, [
+            'Content-Type' => $document['mime'],
+            'Content-Disposition' => 'inline; filename="'.$document['filename'].'"',
+            'Cache-Control' => 'private, no-store, max-age=0',
+            'X-Content-Type-Options' => 'nosniff',
         ]);
     }
 
