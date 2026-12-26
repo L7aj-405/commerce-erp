@@ -54,6 +54,10 @@ return [
         'inventory.transfer' => 'Transfer inventory',
         'inventory.reserve' => 'Reserve inventory',
         'inventory.release' => 'Release inventory reservations',
+        // PUR-06: weighted-average valuation (cost figures stay gated by product_cost.view).
+        'inventory.valuation.view' => 'View stock valuation and unvalued stock',
+        'inventory.valuation.declare' => 'Prepare and reverse opening stock valuations',
+        'inventory.valuation.approve' => 'Approve opening stock valuations (never the preparer)',
         // Inventory Integrity Center. Owner only by default: no operational role
         // receives these without an explicit grant in the role editor.
         'inventory.integrity.view' => 'View inventory integrity diagnostics',
@@ -254,6 +258,9 @@ return [
                 'inventory.reserve',
                 'inventory.release',
                 'inventory.consume',
+                'inventory.valuation.view',
+                'inventory.valuation.declare',
+                'inventory.valuation.approve',
                 'inventory.transfer_requests.view',
                 'inventory.transfer_requests.manage',
                 'inventory.transfer_requests.receive',
@@ -524,6 +531,9 @@ return [
                 'inventory.reserve',
                 'inventory.release',
                 'inventory.consume',
+                'inventory.valuation.view',
+                'inventory.valuation.declare',
+                'inventory.valuation.approve',
                 'inventory.transfer_requests.view',
                 'inventory.transfer_requests.manage',
                 'inventory.transfer_requests.receive',

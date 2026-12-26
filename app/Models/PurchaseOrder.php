@@ -26,6 +26,8 @@ class PurchaseOrder extends Model
         return [
             'status' => PurchaseOrderStatus::class,
             'order_date' => 'date',
+            'exchange_rate' => 'decimal:8',
+            'exchange_rate_date' => 'date',
             'expected_delivery_date' => 'date',
             'ordered_at' => 'datetime',
             'cancelled_at' => 'datetime',
