@@ -95,3 +95,17 @@ transfers are all covered.
 See `PUR-INV-TEST-REGISTER.md` §INV-01.
 
 ## 7. Implementation notes (filled as tasks land)
+- T01/T02 (`9f68bc3`, lead): schema, freeze guard in `InventoryBalanceLocker::lock()` (`InventoryCountFreeze`, scoped
+  binding), `AdjustInventoryAction::record()` shared with manual adjustments, actions `SaveInventoryCountDraft`,
+  `StartInventoryCount`, `RecordInventoryCountEntry` (record / void / found variant), `SubmitInventoryCount`,
+  `ReviewInventoryCount` (recount / approve), `PostInventoryCount`, `CancelInventoryCount`; `InventoryCountApprovalPolicy`.
+- Start sets `count_date` to the snapshot day (the draft date is the planned date, kept in the audit). Posting dates the
+  movements on it, so INV-02 as-of queries place variances on the count day.
+- Frozen mode guards the balance lock itself: reservations, transit holds, POS sales and receipts on frozen balances are
+  refused. Scheduled POS draft cleanup catches the refusal per draft and retries the next night.
+- T04 review fixes (`c3b7089`): a session sent back for a partial recount keeps its already-approved lines on resubmission;
+  entries are re-summed with a locking read (REPEATABLE READ snapshot can predate the line-lock wait).
+- Residual window (documented, not fixed): `in_transit_at_entry` is a plain read; a transfer shipped from the warehouse in
+  the same instant as an entry may be missed by that entry (a locking read would deadlock with shipping, which locks the
+  request before the balance). The value is shown on the line; a recount resolves it; frozen mode blocks shipping.
+- Expected quantity of a multi-zone line is the capture of its last entry (C1-4): use frozen mode for long multi-zone counts.

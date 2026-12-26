@@ -107,6 +107,18 @@ const FLASH_KEYS: Record<string, TranslationKey> = {
     "Facture déjà approuvée.": 'flash.supplierInvoiceAlreadyApproved',
     "Facture fournisseur annulée.": 'flash.supplierInvoiceVoided',
     "Facture déjà annulée.": 'flash.supplierInvoiceAlreadyVoided',
+    "Inventaire enregistré.": 'flash.inventoryCountSaved',
+    "Inventaire mis à jour.": 'flash.inventoryCountUpdated',
+    "Comptage démarré.": 'flash.inventoryCountStarted',
+    "Comptage enregistré.": 'flash.inventoryCountEntryRecorded',
+    "Comptage annulé.": 'flash.inventoryCountEntryVoided',
+    "Article ajouté à l’inventaire.": 'flash.inventoryCountLineAdded',
+    "Comptage soumis pour revue.": 'flash.inventoryCountSubmitted',
+    "Recomptage demandé.": 'flash.inventoryCountRecount',
+    "Écarts approuvés.": 'flash.inventoryCountApproved',
+    "Inventaire comptabilisé.": 'flash.inventoryCountPosted',
+    "Inventaire annulé.": 'flash.inventoryCountCancelled',
+    "Inventaire clôturé et archivé.": 'flash.inventoryCountClosed',
 };
 
 /** Confirmations carrying a figure (CustomerReturnController::inspect): the quantity is kept, the sentence is translated. */

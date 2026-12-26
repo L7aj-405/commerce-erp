@@ -8,6 +8,7 @@ use App\Enums\InvoiceStatus;
 use App\Enums\QuotationStatus;
 use App\Models\DeliveryNote;
 use App\Models\GoodsReceipt;
+use App\Models\InventoryCountSession;
 use App\Models\Invoice;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderRevision;
@@ -36,6 +37,7 @@ class DocumentPdfService
         private readonly SupplierReturnDocumentRenderer $supplierReturns,
         private readonly SupplierInvoiceDocumentRenderer $supplierInvoices,
         private readonly SupplierCreditNoteDocumentRenderer $supplierCreditNotes,
+        private readonly InventoryCountDocumentRenderer $inventoryCounts,
     ) {}
 
     /** @return array{bytes:string, filename:string, mime:string} */
@@ -90,6 +92,32 @@ class DocumentPdfService
         $html = $this->supplierCreditNotes->html($note);
 
         return ['bytes' => $this->pdf->generate($html, $this->paginationOptions($note->organization, true)), 'filename' => $this->filename('Fiche-avoir-fournisseur', $note->internal_number), 'mime' => 'application/pdf'];
+    }
+
+    /** INV-01: blank counting sheet (no quantity at all for a blind session). @return array{bytes:string, filename:string, mime:string} */
+    public function inventoryCountSheet(InventoryCountSession $session): array
+    {
+        return $this->inventoryCountPdf($session, $this->inventoryCounts->sheetHtml($session), 'Feuille-comptage');
+    }
+
+    /** @return array{bytes:string, filename:string, mime:string} */
+    public function inventoryCountVarianceReport(InventoryCountSession $session, bool $costs): array
+    {
+        return $this->inventoryCountPdf($session, $this->inventoryCounts->varianceHtml($session, $costs), 'Ecarts-inventaire');
+    }
+
+    /** @return array{bytes:string, filename:string, mime:string} */
+    public function inventoryCountFinalReport(InventoryCountSession $session): array
+    {
+        return $this->inventoryCountPdf($session, $this->inventoryCounts->finalHtml($session), 'Rapport-inventaire');
+    }
+
+    /** @return array{bytes:string, filename:string, mime:string} */
+    private function inventoryCountPdf(InventoryCountSession $session, string $html, string $stem): array
+    {
+        $options = $this->paginationOptions($session->organization, true) + ['orientation' => 'landscape'];
+
+        return ['bytes' => $this->pdf->generate($html, $options), 'filename' => $this->filename($stem, $session->session_number), 'mime' => 'application/pdf'];
     }
 
     /** @return array{bytes:string, filename:string, mime:string} */

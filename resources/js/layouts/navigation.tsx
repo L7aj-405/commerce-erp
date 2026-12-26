@@ -173,7 +173,17 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
             shortLabel: t('nav.ia.stockShort'),
             icon: <IconWarehouse />,
             items: [
-                { href: '/inventory/stock', testMode: true, label: t('nav.stockState'), permission: 'inventory.view', related: [INVENTORY_INTEGRITY], icon: <IconWarehouse /> },
+                // The header is at its six-tab maximum: the stock state and the physical counts share one section.
+                {
+                    key: 'inventory-stock',
+                    label: t('nav.stockState'),
+                    icon: <IconWarehouse />,
+                    items: [
+                        { href: '/inventory/stock', testMode: true, label: t('nav.stockState'), permission: 'inventory.view', related: [INVENTORY_INTEGRITY], icon: <IconWarehouse /> },
+                        // INV-01: live only (not in the Test Mode allowlist).
+                        { href: '/inventory/counts', label: t('nav.ia.inventoryCounts'), permission: 'inventory.counts.view', icon: <IconChecklist /> },
+                    ],
+                },
                 // PUR-05: the movement journal and the condition ledger (stock outside sale) share one tab.
                 {
                     key: 'inventory-journals',

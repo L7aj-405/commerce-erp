@@ -620,6 +620,30 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::post('/valuation/openings/{valuation}/cancel', [\App\Http\Controllers\Inventory\InventoryValuationController::class, 'cancelOpening'])->name('valuation.openings.cancel');
         Route::post('/valuation/openings/{valuation}/reverse', [\App\Http\Controllers\Inventory\InventoryValuationController::class, 'reverseOpening'])->name('valuation.openings.reverse');
 
+        // INV-01: physical inventory count sessions (live only).
+        Route::prefix('counts')->name('counts.')->group(function () {
+            Route::get('/', [\App\Http\Controllers\Inventory\InventoryCountController::class, 'index'])->name('index');
+            Route::get('/create', [\App\Http\Controllers\Inventory\InventoryCountController::class, 'create'])->name('create');
+            Route::post('/', [\App\Http\Controllers\Inventory\InventoryCountController::class, 'store'])->middleware('throttle:30,1')->name('store');
+            Route::get('/{session}', [\App\Http\Controllers\Inventory\InventoryCountController::class, 'show'])->whereNumber('session')->name('show');
+            Route::get('/{session}/edit', [\App\Http\Controllers\Inventory\InventoryCountController::class, 'edit'])->whereNumber('session')->name('edit');
+            Route::put('/{session}', [\App\Http\Controllers\Inventory\InventoryCountController::class, 'update'])->whereNumber('session')->middleware('throttle:30,1')->name('update');
+            Route::post('/{session}/start', [\App\Http\Controllers\Inventory\InventoryCountController::class, 'start'])->whereNumber('session')->middleware('throttle:30,1')->name('start');
+            // Counting with a barcode scanner: a higher limit than the other mutations.
+            Route::post('/{session}/entries', [\App\Http\Controllers\Inventory\InventoryCountController::class, 'storeEntry'])->whereNumber('session')->middleware('throttle:120,1')->name('entries.store');
+            Route::post('/{session}/entries/{entry}/void', [\App\Http\Controllers\Inventory\InventoryCountController::class, 'voidEntry'])->whereNumber(['session', 'entry'])->middleware('throttle:60,1')->name('entries.void');
+            Route::post('/{session}/found', [\App\Http\Controllers\Inventory\InventoryCountController::class, 'addFound'])->whereNumber('session')->middleware('throttle:60,1')->name('found.store');
+            Route::post('/{session}/submit', [\App\Http\Controllers\Inventory\InventoryCountController::class, 'submit'])->whereNumber('session')->middleware('throttle:30,1')->name('submit');
+            Route::post('/{session}/recount', [\App\Http\Controllers\Inventory\InventoryCountController::class, 'recount'])->whereNumber('session')->middleware('throttle:30,1')->name('recount');
+            Route::post('/{session}/approve', [\App\Http\Controllers\Inventory\InventoryCountController::class, 'approve'])->whereNumber('session')->middleware('throttle:30,1')->name('approve');
+            Route::post('/{session}/post', [\App\Http\Controllers\Inventory\InventoryCountController::class, 'post'])->whereNumber('session')->middleware('throttle:30,1')->name('post');
+            Route::post('/{session}/cancel', [\App\Http\Controllers\Inventory\InventoryCountController::class, 'cancel'])->whereNumber('session')->middleware('throttle:30,1')->name('cancel');
+            Route::post('/{session}/close', [\App\Http\Controllers\Inventory\InventoryCountController::class, 'close'])->whereNumber('session')->middleware('throttle:30,1')->name('close');
+            Route::get('/{session}/archive', [\App\Http\Controllers\Inventory\InventoryCountController::class, 'archive'])->whereNumber('session')->middleware('throttle:30,1')->name('archive');
+            Route::get('/{session}/sheet/{format}', [\App\Http\Controllers\Inventory\InventoryCountController::class, 'sheet'])->whereNumber('session')->whereIn('format', ['pdf', 'xlsx'])->middleware('throttle:30,1')->name('sheet');
+            Route::get('/{session}/variance/{format}', [\App\Http\Controllers\Inventory\InventoryCountController::class, 'variance'])->whereNumber('session')->whereIn('format', ['pdf', 'xlsx'])->middleware('throttle:30,1')->name('variance');
+        });
+
         Route::get('/transfers', [StockTransferController::class, 'index'])->name('transfers.index');
         Route::get('/transfers/create', [StockTransferController::class, 'create'])->name('transfers.create');
         Route::post('/transfers', [StockTransferController::class, 'store'])->name('transfers.store');

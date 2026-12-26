@@ -71,6 +71,26 @@ class DocumentTemplateRegistry
         return $this->view('supplier-credit-note', $version);
     }
 
+    public function currentInventoryCountSheetVersion(): string
+    {
+        return (string) config('documents.inventory_count_sheet_template_version', 'v1');
+    }
+
+    public function inventoryCountSheetView(string $version): string
+    {
+        return $this->view('inventory-count-sheet', $version);
+    }
+
+    public function currentInventoryCountReportVersion(): string
+    {
+        return (string) config('documents.inventory_count_report_template_version', 'v1');
+    }
+
+    public function inventoryCountReportView(string $version): string
+    {
+        return $this->view('inventory-count-report', $version);
+    }
+
     public function purchaseOrderView(string $version): string
     {
         return $this->view('purchase-order', $version);

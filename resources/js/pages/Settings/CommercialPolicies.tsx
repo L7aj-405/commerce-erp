@@ -10,7 +10,7 @@ import type { FormEvent, ReactNode } from 'react';
 
 type Effective<T> = { value: T; source: string; inherited_value?: T };
 type Option = { value: string; label: string };
-type Purchasing = { supplier_invoices: boolean | null; supplier_invoices_effective: boolean; approval_threshold: string | null; currency: string };
+type Purchasing = { supplier_invoices: boolean | null; supplier_invoices_effective: boolean; approval_threshold: string | null; count_quantity_threshold: string | null; count_value_threshold: string | null; currency: string };
 type Props = {
     organization: { id: number; name: string };
     policies: {
@@ -107,6 +107,36 @@ function PurchasingForms({ purchasing }: { purchasing: Purchasing }) {
                 <Button type="submit">{t('common.save')}</Button>
             </form>
         </>
+    );
+}
+
+/** INV-01 (D-C7c): second-approval thresholds of physical inventory variances, saved together with their audited reason. */
+function CountThresholdForm({ purchasing }: { purchasing: Purchasing }) {
+    const { t } = useI18n();
+    const errors = usePage<{ errors?: Record<string, string> }>().props.errors ?? {};
+    const [quantity, setQuantity] = useState(purchasing.count_quantity_threshold ?? '');
+    const [value, setValue] = useState(purchasing.count_value_threshold ?? '');
+    const [reason, setReason] = useState('');
+    const [sent, setSent] = useState(false);
+    const submit = (e: FormEvent) => {
+        e.preventDefault();
+        setSent(true);
+        router.put(
+            '/settings/commercial-policies/purchasing',
+            { inventory_count_quantity_threshold: quantity.trim() === '' ? null : quantity.trim(), inventory_count_value_threshold: value.trim() === '' ? null : value.trim(), reason },
+            { preserveScroll: true, onSuccess: () => setReason('') },
+        );
+    };
+    return (
+        <form onSubmit={submit} className="space-y-3">
+            <TextField label={t('cp.counts.quantityThreshold')} inputMode="decimal" value={quantity} error={errors.inventory_count_quantity_threshold}
+                placeholder={t('cp.counts.none')} onChange={(e) => setQuantity(e.target.value)} />
+            <TextField label={`${t('cp.counts.valueThreshold')} (${purchasing.currency})`} inputMode="decimal" value={value} error={errors.inventory_count_value_threshold}
+                placeholder={t('cp.counts.none')} onChange={(e) => setValue(e.target.value)} />
+            <p className="text-[12px] text-ink-muted">{t('cp.counts.help')}</p>
+            <TextField label={t('cp.reason')} value={reason} error={sent ? errors.reason : undefined} required onChange={(e) => setReason(e.target.value)} />
+            <Button type="submit">{t('common.save')}</Button>
+        </form>
     );
 }
 
@@ -263,9 +293,14 @@ export default function CommercialPolicies({ organization, policies, stored, opt
                         </Card>
                     )}
                     {section === 'purchasing' && purchasing && (
-                        <Card title={t('cp.section.purchasing')}>
-                            <PurchasingForms purchasing={purchasing} />
-                        </Card>
+                        <>
+                            <Card title={t('cp.section.purchasing')}>
+                                <PurchasingForms purchasing={purchasing} />
+                            </Card>
+                            <Card title={t('cp.counts.title')}>
+                                <CountThresholdForm purchasing={purchasing} />
+                            </Card>
+                        </>
                     )}
                     {section === 'returns' && (
                         <Card title={t('cp.section.returns')}>

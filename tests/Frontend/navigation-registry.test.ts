@@ -100,7 +100,7 @@ const ARCHITECTURE: [string, string, [string, string[]][]][] = [
         ['Articles à traiter', ['/procurement/out-of-stock-articles']],
     ]],
     ['inventory', 'Stock & Logistique', [
-        ['État du stock', ['/inventory/stock']],
+        ['État du stock', ['/inventory/stock', '/inventory/counts']],
         ['Mouvements', ['/inventory/movements', '/inventory/condition-ledger']],
         ['Transferts', ['/inventory/transfers']],
         ['Demandes de transfert', ['/inventory/transfer-requests']],
@@ -167,6 +167,8 @@ const SURFACED: Record<string, string[]> = {
     '/procurement/archive': ['procurement.view'],
     // PUR-05: condition ledger (quarantine, damaged), grouped with the stock movements.
     '/inventory/condition-ledger': ['inventory.view'],
+    // INV-01: physical inventory counts (live only), grouped with the stock state.
+    '/inventory/counts': ['inventory.counts.view'],
     // PUR-06: valuation pages need inventory.valuation.view and product_cost.view (live only).
     '/inventory/valuation': ['inventory.valuation.view', 'product_cost.view'],
     '/inventory/valuation/unvalued': ['inventory.valuation.view', 'product_cost.view'],

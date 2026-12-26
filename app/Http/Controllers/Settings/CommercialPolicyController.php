@@ -71,7 +71,7 @@ class CommercialPolicyController extends Controller
         ]);
     }
 
-    /** @return array{supplier_invoices: bool|null, supplier_invoices_effective: bool, approval_threshold: string|null, currency: string} */
+    /** @return array{supplier_invoices: bool|null, supplier_invoices_effective: bool, approval_threshold: string|null, count_quantity_threshold: string|null, count_value_threshold: string|null, currency: string} */
     private function purchasing(Organization $organization): array
     {
         $resolver = app(PolicyResolver::class);
@@ -81,6 +81,8 @@ class CommercialPolicyController extends Controller
             'supplier_invoices' => $stored === null ? null : (bool) $stored,
             'supplier_invoices_effective' => $resolver->supplierInvoicesEnabled($organization),
             'approval_threshold' => $resolver->purchaseApprovalThreshold($organization),
+            'count_quantity_threshold' => $resolver->inventoryCountQuantityThreshold($organization),
+            'count_value_threshold' => $resolver->inventoryCountValueThreshold($organization),
             'currency' => (string) config('platform.currency_code', 'MAD'),
         ];
     }
@@ -91,7 +93,7 @@ class CommercialPolicyController extends Controller
         $organization = $context->organizationOrFail();
         $this->authorize('updateSettings', $organization);
         $data = $request->validate(['reason' => ['required', 'string']]);
-        $changes = $request->only(['supplier_invoices_enabled', 'purchase_approval_threshold']);
+        $changes = $request->only(['supplier_invoices_enabled', 'purchase_approval_threshold', 'inventory_count_quantity_threshold', 'inventory_count_value_threshold']);
         if ($changes === [] || ! $action->execute($request->user(), $organization, $changes, $data['reason'])->wasChanged()) {
             return back()->withErrors(['reason' => 'Aucune modification à enregistrer.']);
         }

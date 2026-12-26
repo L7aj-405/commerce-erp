@@ -25,7 +25,8 @@ use Illuminate\Validation\Rule;
  *
  * Accepted $changes keys: invoice_issuance, credit_limit_enforcement, sales_order_payment_term_days, invoice_payment_term_days,
  * inventory_low_stock_threshold (PUR-02; 4-decimal quantity, null = platform default), purchase_approval_threshold (PUR-03;
- * 4-decimal amount, null = no approval), supplier_invoices_enabled (PUR-03; boolean, null = follow the env flag).
+ * 4-decimal amount, null = no approval), supplier_invoices_enabled (PUR-03; boolean, null = follow the env flag),
+ * inventory_count_quantity_threshold / inventory_count_value_threshold (INV-01; 4-decimal, null = rule off).
  */
 class UpdateOrganizationPoliciesAction
 {
@@ -42,9 +43,14 @@ class UpdateOrganizationPoliciesAction
         // PUR-03 (D-A4, D-A7): organisation settings, not something a buyer or approver sets for themselves.
         'purchase_approval_threshold' => 'settings.update',
         'supplier_invoices_enabled' => 'settings.update',
+        // INV-01 (D-C7c): second-approval thresholds of physical inventory variances; null = rule off.
+        'inventory_count_quantity_threshold' => 'settings.update',
+        'inventory_count_value_threshold' => 'settings.update',
     ];
 
     private const DAY_KEYS = ['sales_order_payment_term_days', 'invoice_payment_term_days'];
+
+    private const DECIMAL_KEYS = ['inventory_low_stock_threshold', 'purchase_approval_threshold', 'inventory_count_quantity_threshold', 'inventory_count_value_threshold'];
 
     public function __construct(private readonly PolicyAudit $audit) {}
 
@@ -67,6 +73,8 @@ class UpdateOrganizationPoliciesAction
             'inventory_low_stock_threshold' => ['nullable', 'numeric', 'min:0', 'max:'.PolicyResolver::MAX_LOW_STOCK_THRESHOLD, 'regex:/^\d+(\.\d{1,4})?$/'],
             'purchase_approval_threshold' => ['nullable', 'numeric', 'min:0', 'max:'.PolicyResolver::MAX_PURCHASE_APPROVAL_THRESHOLD, 'regex:/^\d+(\.\d{1,4})?$/'],
             'supplier_invoices_enabled' => ['nullable', 'boolean'],
+            'inventory_count_quantity_threshold' => ['nullable', 'numeric', 'min:0', 'max:'.PolicyResolver::MAX_PURCHASE_APPROVAL_THRESHOLD, 'regex:/^\d+(\.\d{1,4})?$/'],
+            'inventory_count_value_threshold' => ['nullable', 'numeric', 'min:0', 'max:'.PolicyResolver::MAX_PURCHASE_APPROVAL_THRESHOLD, 'regex:/^\d+(\.\d{1,4})?$/'],
         ];
         Validator::make($changes + ['reason' => $reason], ['reason' => ['required', 'string', 'min:5', 'max:500']] + array_intersect_key($rules, $changes))->validate();
 
@@ -76,14 +84,14 @@ class UpdateOrganizationPoliciesAction
                 if (in_array($key, self::DAY_KEYS, true) && $value !== null) {
                     $value = (int) $value;
                 }
-                if (in_array($key, ['inventory_low_stock_threshold', 'purchase_approval_threshold'], true)) {
+                if (in_array($key, self::DECIMAL_KEYS, true)) {
                     $value = $value === null || $value === '' ? null : InventoryQuantity::normalize((string) $value);
                 }
                 if ($key === 'supplier_invoices_enabled') {
                     $value = $value === null || $value === '' ? null : (bool) filter_var($value, FILTER_VALIDATE_BOOLEAN);
                 }
                 $old = $locked->getAttribute($key);
-                if (in_array($key, ['inventory_low_stock_threshold', 'purchase_approval_threshold'], true) && $old !== null) {
+                if (in_array($key, self::DECIMAL_KEYS, true) && $old !== null) {
                     $old = InventoryQuantity::normalize((string) $old);
                 }
                 if ($key === 'supplier_invoices_enabled' && $old !== null) {
