@@ -43,6 +43,9 @@ final class SandboxInventoryGuard
         // PUR-07 - supplier returns, supplier credit notes and credit allocations (Production only).
         'supplier_returns', 'supplier_return_lines', 'supplier_return_sequences',
         'supplier_credit_notes', 'supplier_credit_note_lines', 'supplier_credit_note_sequences', 'supplier_credit_allocations',
+        // INV-01 / INV-02 - physical counts, period closings and snapshots (Production only).
+        'inventory_count_sessions', 'inventory_count_lines', 'inventory_count_entries', 'inventory_count_approvals', 'inventory_count_sequences',
+        'inventory_period_locks', 'inventory_period_closures', 'inventory_period_snapshots',
     ];
 
     /**

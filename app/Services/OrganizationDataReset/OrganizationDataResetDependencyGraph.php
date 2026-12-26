@@ -29,6 +29,9 @@ class OrganizationDataResetDependencyGraph
         'sales_order_inventory_allocations',
         'product_import_rows', 'product_cost_import_rows',
         'product_channel_identifiers', 'woocommerce_stock_tasks', 'woocommerce_category_mappings', 'woocommerce_sync_runs',
+        // INV-01/INV-02: children of movements, variants and warehouses.
+        'inventory_count_approvals', 'inventory_count_entries', 'inventory_count_lines', 'inventory_count_sessions', 'inventory_count_sequences',
+        'inventory_period_snapshots', 'inventory_period_closures', 'inventory_period_locks',
         'inventory_valuation_entries', 'inventory_cost_states', 'inventory_opening_valuation_lines', 'inventory_opening_valuations',
         'inventory_movements', 'inventory_reservations', 'inventory_balances',
         'supplier_credit_note_lines', 'supplier_credit_notes',

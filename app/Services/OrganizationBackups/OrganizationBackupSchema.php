@@ -43,6 +43,9 @@ class OrganizationBackupSchema
         'supplier_credit_note_sequences', 'supplier_credit_notes', 'supplier_credit_note_lines', 'supplier_credit_allocations',
         // PUR-06: valuation after the movements, purchase-order lines and invoice lines its entries point at.
         'inventory_opening_valuation_sequences', 'inventory_opening_valuations', 'inventory_opening_valuation_lines', 'inventory_cost_states', 'inventory_valuation_entries',
+        // INV-01: count sessions after the movements their posted lines point at; INV-02: closings and their snapshots.
+        'inventory_count_sequences', 'inventory_count_sessions', 'inventory_count_lines', 'inventory_count_entries', 'inventory_count_approvals',
+        'inventory_period_locks', 'inventory_period_closures', 'inventory_period_snapshots',
         'finance_month_reviews',
         'product_imports', 'product_import_rows',
         'woocommerce_sync_runs', 'woocommerce_category_mappings', 'woocommerce_stock_tasks',

@@ -44,6 +44,9 @@ class OrganizationDataResetBundleRegistry
                 'finance_expected_collection_matches',
                 'document_stamp_appositions',
                 // PUR-06: entries reference the movements this scope removes.
+                // INV-01/INV-02: count lines point at movements; period snapshots at variants and warehouses.
+                'inventory_count_approvals', 'inventory_count_entries', 'inventory_count_lines', 'inventory_count_sessions', 'inventory_count_sequences',
+                'inventory_period_snapshots', 'inventory_period_closures', 'inventory_period_locks',
                 'inventory_valuation_entries', 'inventory_cost_states', 'inventory_opening_valuation_lines', 'inventory_opening_valuations',
                 'invoice_settlements', 'invoice_line_sources', 'inventory_condition_movements',
                 'payment_corrections', 'payment_refunds', 'payment_allocations',
@@ -123,6 +126,9 @@ class OrganizationDataResetBundleRegistry
                 'stock_transfer_lines',
                 'out_of_stock_articles',
                 'sales_order_inventory_allocations',
+                // INV-01/INV-02: count lines point at movements; period snapshots at variants and warehouses.
+                'inventory_count_approvals', 'inventory_count_entries', 'inventory_count_lines', 'inventory_count_sessions', 'inventory_count_sequences',
+                'inventory_period_snapshots', 'inventory_period_closures', 'inventory_period_locks',
                 'inventory_valuation_entries', 'inventory_cost_states', 'inventory_opening_valuation_lines', 'inventory_opening_valuations',
                 'inventory_reservations', 'inventory_movements',
                 'stock_transfers', 'inventory_balances',
