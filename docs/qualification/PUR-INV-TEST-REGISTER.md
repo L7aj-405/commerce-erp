@@ -116,6 +116,19 @@ Consultations / Archive sections; review the manifest diff and commit), then `np
 | races | `php tests/Concurrency/supplier_return_vs_reservation_race.php --rounds=4 --database=commerce_erp_dev_test`, `php tests/Concurrency/supplier_credit_allocation_vs_payment_race.php --rounds=4 --database=commerce_erp_dev_test` | exit 0, deadlocks +0 |
 | reconciliation | per credit note: Σ active `supplier_credit_allocations.amount` ≤ `total_ttc`; per obligation: cash posted + active credit ≤ planned; per return line `credited_quantity` ≤ `quantity` | 0 rows over |
 
+## PUR-08 (Block B — supplier advances, statements, aging, financial exports)
+| Task | Command | Expected |
+|---|---|---|
+| T01 | `php artisan migrate --pretend` then (after DB backup) `php artisan migrate` | `2027_01_02_000001`, additive (`is_advance`, allocation `effective_date` / `allocated_by_user_id`) |
+| T01/T02 | `php vendor/bin/phpunit tests/Feature/Finance/SupplierAdvancePur08Test.php tests/Unit/Architecture/SupplierAdvanceLockOrderPur08Test.php` | green except `..._bug_probe` tests: they must pass after `c2b0994` |
+| T02 | `php vendor/bin/phpunit tests/Feature/Finance/SupplierStatementAgingPur08Test.php` | green (F-2 continuity, F-3 aging = calculator) |
+| T03/P8-10 | `php vendor/bin/phpunit tests/Feature/Finance/PurchaseReportsPur08Test.php tests/Feature/Finance/ExportStudioTest.php tests/Feature/Finance/FinanceMonthlyAccountingPackageTest.php` | green (package iterates every part, supplier parts included) |
+| T04/T05 | `php vendor/bin/phpunit tests/Feature/Finance/SupplierFicheHttpPur08Test.php tests/Feature/Finance/FinanceOutgoingPaymentHttpTest.php tests/Feature/Finance/FinanceMonthlySituationPageTest.php` | green |
+| regression | `php vendor/bin/phpunit tests/Feature/Finance tests/Feature/Procurement tests/Unit/Architecture` | green (duplicate warning: older tests creating a manual supplier obligation that matches an approved invoice installment now need `confirm_duplicate`) |
+| full PUR-08 MySQL | `php -d memory_limit=2G vendor/bin/phpunit -c phpunit.mysql.xml --filter Pur08` | green |
+| race | `php tests/Concurrency/supplier_advance_double_allocation_race.php --rounds=4 --database=commerce_erp_dev_test` | exit 0, deadlocks +0 |
+| reconciliation | per advance: Σ allocations ≤ amount; per obligation: posted cash + active credit ≤ planned; per supplier and currency: statement closing at today = Σ open obligations − unallocated advances − unallocated credits (aging `net`) | 0 mismatches |
+
 ## Frontend
 ```powershell
 npx tsc --noEmit

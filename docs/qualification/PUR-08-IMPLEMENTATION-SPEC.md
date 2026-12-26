@@ -67,3 +67,34 @@ allocated to two invoices concurrently (Σ ≤ amount).
 Additive columns with defaults; legacy manual obligations duplicating invoices are listed by the duplicate warning only.
 
 ## 8. Implementation notes (filled as tasks land)
+
+Commits: `dbb1778` T01/T02 · `e93ab3b` duplicate payable warning (P8-8, server side) · `c1f063c` advance race ·
+`b29446f` advance lock order · `8e3ec08` aging fixes · `cbd0b4c` T03 exports · `c2b0994` fixes + tests · `4883614` P8-10 ·
+T04/T05 UI commit. Nothing executed: all validation pending (see `PUR-INV-TEST-REGISTER.md`).
+
+- **Advance = flag on an existing payment row** (`is_advance`); no new payment type, no change to existing rows. Legacy
+  allocations keep `effective_date` null and take effect on their payment date.
+- **Lock order**: allocation and de-allocation lock obligations ascending, then the advance payment, then the closed-period
+  guard — the same order as payment reversal (a first draft had the payment first: deadlock risk, fixed in `b29446f`).
+- **Reversal of an advance** with later allocations reverses the whole payment: every allocation of it stops counting as
+  paid (status `reversed`), the obligations reopen. De-allocate first to keep part of the settlement. Accepted behavior.
+- **HTTP**: the existing payment endpoint keeps `allocations min:1`; advances have their own endpoint (T04).
+- **Duplicate payable warning** compares a manual supplier obligation with approved-invoice installments only (same
+  supplier and currency; amount ± 0.01 in the same month, or the invoice number as reference). `confirm_duplicate` records it.
+- **Statement** dates timestamp-based movements (voids, reversals, cancellations) by their business day in the organization
+  time zone; originals stay on their own date (F-2 continuity).
+- **Aging as of D** uses the as-of rules of P8-6; a backdated payment changes past figures like any as-of report.
+- **Aging fixes (`8e3ec08`)**: the as-of bound is the start of the next local day (half-open); documents are dated exactly as
+  on the statement (invoice date, creation day, credit-note date); an advance allocation cannot predate its debt.
+- **Advance balance** locks only the advance being allocated (locking all of the supplier's advances could deadlock two
+  allocations from two advances); an idempotent replay compares only the allocations recorded with the payment.
+- **Export permissions**: journal, VAT and the invoice register need `supplier_invoices.view`; ledger, installment
+  schedule and aging show outgoing money and also need the month-end disbursement export pair. Live only; rows limited to
+  the member's stores; currencies never summed. The generic `ExportStudioTest` provider skips the six keys (no supplier
+  fixture data); `PurchaseReportsPur08Test` covers every template.
+- **Accountant dossier (P8-10)**: four optional parts (journal, VAT, supplier-invoice register, attachments of the month's
+  approved invoices — at most 300 files / 100 MB, the rest listed in `A_TELECHARGER_SEPAREMENT.txt`).
+- **Known limitations**: a manual obligation appears on the statement at its creation day with its current planned amount
+  (an edit before any payment changes past statements; edits after a payment are blocked); a statement restricted to some
+  stores leaves out payments recorded without a store; a backdated cash payment can predate its obligation.
+
