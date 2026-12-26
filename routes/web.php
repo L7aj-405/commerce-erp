@@ -844,10 +844,7 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::get('/supplier-catalog/variant-options', [SupplierCatalogController::class, 'variantOptions'])->name('supplier-catalog.variant-options');
         Route::post('/supplier-catalog', [SupplierCatalogController::class, 'store'])->name('supplier-catalog.store');
         Route::patch('/supplier-catalog/{productVariantSupplier}', [SupplierCatalogController::class, 'update'])->whereNumber('productVariantSupplier')->name('supplier-catalog.update');
-        Route::patch('/{procurement}/availability', [ProcurementController::class, 'availability'])->name('availability');
         Route::patch('/{procurement}/supplier', [ProcurementController::class, 'changeSupplier'])->name('supplier');
-        Route::post('/{procurement}/order', [ProcurementController::class, 'order'])->name('order');
-        Route::post('/{procurement}/receive', [ProcurementController::class, 'receive'])->name('receive');
         Route::post('/{procurement}/cancel', [ProcurementController::class, 'cancel'])->name('cancel');
     });
 

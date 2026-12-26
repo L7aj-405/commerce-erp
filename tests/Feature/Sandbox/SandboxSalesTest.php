@@ -40,13 +40,13 @@ class SandboxSalesTest extends QuotationTestCase
         $this->assertStringStartsWith('TEST-', $quote->quotation_number);
         // Production lifecycle parity: a Test quotation is issued and accepted before conversion
         // (Test stock covers the line so no supplier attestation is needed).
-        $this->post('/inventory/adjustments', ['warehouse_id' => $warehouse->id, 'product_variant_id' => $variant->id, 'type' => 'adjustment_in', 'quantity' => '5', 'reason' => 'Stock test'])->assertRedirect();
+        $this->post('/inventory/adjustments', ['warehouse_id' => $warehouse->id, 'product_variant_id' => $variant->id, 'operation' => 'increase', 'expected_on_hand' => '0.0000', 'quantity' => '5', 'reason' => 'Stock test'])->assertRedirect();
         $this->post('/quotations/'.$quote->id.'/issue')->assertRedirect()->assertSessionHasNoErrors();
         $this->post('/quotations/'.$quote->id.'/accept')->assertRedirect()->assertSessionHasNoErrors();
         $quote = Quotation::findOrFail($quote->id);
         $this->assertStringStartsWith('TEST-DEV-', $quote->quotation_number);
         $result = app(ConvertQuotationToSalesOrderAction::class)->execute($owner, $quote, ['warehouse_id' => $warehouse->id]);
-        $this->post('/inventory/adjustments', ['warehouse_id' => $warehouse->id, 'product_variant_id' => $variant->id, 'type' => 'adjustment_out', 'quantity' => '5', 'reason' => 'Retrait stock test'])->assertRedirect();
+        $this->post('/inventory/adjustments', ['warehouse_id' => $warehouse->id, 'product_variant_id' => $variant->id, 'operation' => 'decrease', 'expected_on_hand' => '5.0000', 'quantity' => '5', 'reason' => 'Retrait stock test'])->assertRedirect();
         $order = $result['order'];
         $this->assertSame('draft', $order->status->value);
         $this->assertSame($quote->sandbox_id, $order->sandbox_id);

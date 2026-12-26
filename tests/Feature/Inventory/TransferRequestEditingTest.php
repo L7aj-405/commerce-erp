@@ -502,7 +502,7 @@ class TransferRequestEditingTest extends PosTestCase
 
         $this->actingAs($this->owner)->post(route('inventory.adjustments.store'), [
             'warehouse_id' => $this->depot->id, 'product_variant_id' => $variant->id,
-            'type' => 'adjustment_out', 'quantity' => '4', 'reason' => 'Casse',
+            'operation' => 'decrease', 'expected_on_hand' => '10.0000', 'quantity' => '4', 'reason' => 'Casse',
         ])->assertRedirect()->assertSessionHas('success', fn ($message) => str_contains($message, $request->request_number) && str_contains($message, 'manque 2'));
 
         $this->assertSame('6.0000', $this->balance($this->org, $this->depot, $variant)->on_hand); // accounting unchanged
