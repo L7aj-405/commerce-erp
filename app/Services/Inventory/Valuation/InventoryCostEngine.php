@@ -662,21 +662,41 @@ class InventoryCostEngine
         return $state;
     }
 
-    /** @param array<int, string> $unvaluedByVariant */
+    /**
+     * Create missing states; each state actually created with stock records an `initialisation` entry (L1 legacy stock,
+     * unvalued) so that the state stays the sum of its entries (V-2).
+     *
+     * @param  array<int, string>  $unvaluedByVariant
+     */
     private function insertStates(int $organizationId, array $unvaluedByVariant): void
     {
         $now = now();
-        DB::table('inventory_cost_states')->insertOrIgnore(collect($unvaluedByVariant)->map(fn (string $quantity, int $variantId) => [
-            'organization_id' => $organizationId,
-            'product_variant_id' => $variantId,
-            'valued_quantity' => ValuationMath::ZERO,
-            'unvalued_quantity' => $quantity,
-            'total_value' => ValuationMath::ZERO,
-            'average_cost' => null,
-            'row_version' => 0,
-            'created_at' => $now,
-            'updated_at' => $now,
-        ])->values()->all());
+        foreach ($unvaluedByVariant as $variantId => $quantity) {
+            $inserted = DB::table('inventory_cost_states')->insertOrIgnore([
+                'organization_id' => $organizationId,
+                'product_variant_id' => $variantId,
+                'valued_quantity' => ValuationMath::ZERO,
+                'unvalued_quantity' => ValuationMath::ZERO,
+                'total_value' => ValuationMath::ZERO,
+                'average_cost' => null,
+                'row_version' => 0,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+            if ($inserted !== 1 || ValuationMath::isZero($quantity)) {
+                continue;
+            }
+            $state = $this->lockedState($organizationId, (int) $variantId);
+            if (ValuationMath::cmp($quantity, '0') < 0) {
+                throw new LogicException("Variant {$variantId} has a negative stock ({$quantity}): its valuation cannot start.");
+            }
+            $this->write($state, [
+                'entry_type' => InventoryValuationEntryType::Initialisation,
+                'cost_source' => InventoryCostSource::Unvalued,
+                'unvalued_reason' => 'legacy',
+                'effective_date' => $now->toDateString(),
+            ], ValuationMath::ZERO, $quantity, ValuationMath::ZERO);
+        }
     }
 
     /** @return array<int, string> */

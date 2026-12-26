@@ -106,7 +106,7 @@ return new class extends Migration
             $table->unsignedBigInteger('organization_id');
             $table->unsignedBigInteger('product_variant_id');
             $table->unsignedBigInteger('warehouse_id')->nullable();
-            // movement | opening_declaration | opening_reversal | price_adjustment | price_adjustment_reversal
+            // initialisation | movement | opening_declaration | opening_reversal | price_adjustment | price_adjustment_reversal
             $table->string('entry_type', 32);
             $table->unsignedBigInteger('inventory_movement_id')->nullable();
             $table->date('effective_date');
