@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Enums\InventoryCostSource;
 use App\Enums\InventoryValuationEntryType;
 use App\Models\Concerns\ScopesToActiveOrganization;
+use App\Services\Inventory\History\InventoryClosedPeriodGuard;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use LogicException;
@@ -23,6 +24,11 @@ class InventoryValuationEntry extends Model
 
     protected static function booted(): void
     {
+        // INV-02: no valuation entry may be dated inside a closed inventory period.
+        static::creating(function (self $entry) {
+            $date = $entry->effective_date?->toDateString() ?? now()->toDateString();
+            app(InventoryClosedPeriodGuard::class)->assertOpen((int) $entry->organization_id, $date, 'effective_date');
+        });
         static::updating(fn () => throw new LogicException('Inventory valuation entries are immutable.'));
         static::deleting(fn () => throw new LogicException('Inventory valuation entries are immutable.'));
     }
