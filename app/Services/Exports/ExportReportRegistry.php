@@ -26,6 +26,12 @@ final class ExportReportRegistry
         'purchase_price_differences' => Reports\PurchasePriceDifferencesReport::class,
         'supplier_returns' => Reports\SupplierReturnsReport::class,
         'supplier_credit_notes' => Reports\SupplierCreditNotesReport::class,
+        'purchase_journal' => Reports\PurchaseJournalReport::class,
+        'purchase_vat' => Reports\PurchaseVatReport::class,
+        'supplier_ledger' => Reports\SupplierLedgerReport::class,
+        'supplier_invoices' => Reports\SupplierInvoicesReport::class,
+        'supplier_installment_plans' => Reports\SupplierInstallmentPlansReport::class,
+        'supplier_aging' => Reports\SupplierAgingExportReport::class,
     ];
 
     /** @return list<string> */

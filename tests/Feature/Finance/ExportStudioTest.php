@@ -30,7 +30,9 @@ class ExportStudioTest extends InvoiceRegisterTestCase
             // PUR-06: needs an approved supplier invoice matched to a receipt; every template and format of this report is
             // exercised by ValuationExportsPur06Test.
             // PUR-07: the fixtures have no supplier return nor credit note; SupplierReturnExportsPur07Test covers both reports.
-            if (! in_array($key, ['purchase_price_differences', 'supplier_returns', 'supplier_credit_notes'], true)) {
+            // PUR-08: nor any supplier invoice, installment or supplier-linked payment; PurchaseReportsPur08Test covers the six.
+            if (! in_array($key, ['purchase_price_differences', 'supplier_returns', 'supplier_credit_notes', 'purchase_journal', 'purchase_vat',
+                'supplier_ledger', 'supplier_invoices', 'supplier_installment_plans', 'supplier_aging'], true)) {
                 $cases[$key] = [$key];
             }
         }
