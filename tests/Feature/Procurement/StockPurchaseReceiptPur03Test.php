@@ -155,6 +155,21 @@ class StockPurchaseReceiptPur03Test extends QuotationTestCase
         $this->assertSame('2.0000', (string) $this->onHand());
     }
 
+    public function test_the_new_product_dialog_creates_an_inactive_article_that_cannot_be_received_before_validation(): void
+    {
+        $response = $this->actingAs($this->owner)->postJson(route('procurement.purchase-orders.new-product'), [
+            'name' => 'Pied de micro', 'variant' => ['sku' => 'PDM-01', 'public_price_ttc' => '120'],
+        ])->assertCreated();
+        $variant = ProductVariant::query()->findOrFail($response->json('data.id'));
+        $this->assertSame('inactive', $variant->status->value);
+        $this->assertSame('inactive', $variant->product->status->value);
+
+        $this->variant = $variant;
+        $po = $this->orderedPurchaseOrder('new_product', '1');
+        $this->expectException(ValidationException::class);
+        $this->receive($po, $po->lines->sole()->id);
+    }
+
     private function draft(string $type, string $quantity): PurchaseOrder
     {
         return app(CreatePurchaseOrderAction::class)->execute($this->owner, $this->organization, [

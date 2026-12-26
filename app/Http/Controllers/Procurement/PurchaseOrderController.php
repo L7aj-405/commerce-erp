@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Procurement;
 
+use App\Actions\Catalog\CreateProductAction;
 use App\Actions\Procurement\CancelPurchaseOrderAction;
 use App\Actions\Procurement\ClosePurchaseOrderLineRemainderAction;
 use App\Actions\Procurement\CreatePurchaseOrderAction;
@@ -26,6 +27,7 @@ use App\Models\SalesOrder;
 use App\Models\Supplier;
 use App\Models\Warehouse;
 use App\Services\ActiveTenantContext;
+use App\Services\Catalog\CatalogProductDataValidator;
 use App\Services\Procurement\PurchaseOrderLinePriceResolver;
 use App\Support\BusinessTime;
 use App\Support\Decimal;
@@ -293,6 +295,28 @@ class PurchaseOrderController extends Controller
             'catalog' => $supplierId === null ? null : $prices->proposal((int) $organization->getKey(), $supplierId, (int) $variant->id,
                 strtoupper((string) ($data['currency_code'] ?? config('platform.currency_code', 'MAD'))), Decimal::normalize((string) ($data['quantity'] ?? '1'))),
         ])->values()->all()]);
+    }
+
+    /**
+     * PUR-03 T08: "Nouvel article" from the purchase-order form. The product and its variant are created INACTIVE (to be
+     * validated in the catalogue before receipt, T04); same validation and audit as the catalogue (products.create).
+     */
+    public function newProduct(Request $request, ActiveTenantContext $context, CreateProductAction $action, CatalogProductDataValidator $validator): JsonResponse
+    {
+        $organization = $context->organizationOrFail();
+        $this->authorize('createIndependent', [PurchaseOrder::class, $organization]);
+        abort_unless($request->user()->hasPermission($organization, 'products.create'), 403);
+        $input = $request->only(['name', 'description', 'brand_id', 'category_id', 'unit_id', 'variant']);
+        $input['status'] = CatalogStatus::Inactive->value;
+        $input['variant'] = [...(is_array($input['variant'] ?? null) ? $input['variant'] : []), 'status' => CatalogStatus::Inactive->value];
+        unset($input['variant']['purchase_price']);
+        $product = $action->execute($request->user(), $organization, $validator->product($input, (int) $organization->getKey(), true, false));
+        $variant = $product->variants->firstOrFail()->load('taxRate');
+
+        return response()->json(['data' => [
+            'id' => $variant->id, 'sku' => $variant->sku, 'label' => $variant->label, 'product_name' => $product->name,
+            'status' => $variant->status->value, 'tax_rate' => $variant->taxRate ? Decimal::normalize((string) $variant->taxRate->rate) : null, 'catalog' => null,
+        ]], 201);
     }
 
     /** @return array<string, mixed> */
