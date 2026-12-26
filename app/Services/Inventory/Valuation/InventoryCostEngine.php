@@ -4,6 +4,7 @@ namespace App\Services\Inventory\Valuation;
 
 use App\Enums\InventoryCostSource;
 use App\Enums\InventoryValuationEntryType;
+use App\Enums\SupplierCreditNoteLineKind;
 use App\Enums\SupplierInvoiceCostNature;
 use App\Enums\SupplierInvoiceStatus;
 use App\Models\InventoryCostState;
@@ -14,6 +15,8 @@ use App\Models\InventoryValuationEntry;
 use App\Models\Organization;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
+use App\Models\SupplierCreditNote;
+use App\Models\SupplierCreditNoteLine;
 use App\Models\SupplierInvoice;
 use App\Models\User;
 use App\Services\Finance\FinanceClosedPeriodGuard;
@@ -342,6 +345,111 @@ class InventoryCostEngine
     }
 
     /**
+     * Variants whose cost state an approved credit note's price lines touch (lock them first, ascending).
+     *
+     * @return list<int>
+     */
+    public function variantsForCreditNote(SupplierCreditNote $note): array
+    {
+        return DB::table('supplier_credit_note_lines')->where('organization_id', $note->organization_id)->where('supplier_credit_note_id', $note->getKey())
+            ->where('kind', SupplierCreditNoteLineKind::Price->value)->whereNotNull('product_variant_id')
+            ->distinct()->pluck('product_variant_id')->map(fn ($id) => (int) $id)->sort()->values()->all();
+    }
+
+    /**
+     * PUR-07 P7-3: approved credit note — each `price` line is a negative price difference on its PO line, split between
+     * stock and expense by the coverage rule (D-C2). Return lines are not valued here (the goods left at the average when
+     * the return shipped); `other` lines never touch stock. The caller locked the states (variantsForCreditNote).
+     *
+     * @return list<InventoryValuationEntry>
+     */
+    public function recordCreditNote(SupplierCreditNote $note, ?User $actor = null): array
+    {
+        if (! $this->active()) {
+            return [];
+        }
+        $this->assertTransaction();
+        $organizationId = (int) $note->organization_id;
+        $lines = SupplierCreditNoteLine::query()->where('organization_id', $organizationId)->where('supplier_credit_note_id', $note->getKey())
+            ->where('kind', SupplierCreditNoteLineKind::Price->value)->whereNotNull('product_variant_id')->orderBy('position')->get();
+        if ($lines->isEmpty()) {
+            return [];
+        }
+        $this->periods->assertOpen($organizationId, now()->toDateString(), 'invoice');
+        $rate = $note->exchange_rate === null ? null : (string) $note->exchange_rate;
+
+        $written = [];
+        foreach ($lines as $line) {
+            $quantity = $this->normalized($line->quantity);
+            $unit = $this->toBase($this->normalized($line->unit_price_ht), (string) $note->currency_code, $rate);
+            if ($unit === null) {
+                throw new LogicException("Credit note {$note->internal_number} in {$note->currency_code} has no exchange rate: approval must refuse it (P7-7).");
+            }
+            $state = $this->lockedState($organizationId, (int) $line->product_variant_id);
+            $written[] = $this->splitDifference($state, $quantity, ValuationMath::neg(ValuationMath::mul($quantity, $unit)), [
+                'entry_type' => InventoryValuationEntryType::CreditAdjustment,
+                'cost_source' => InventoryCostSource::InvoicePrice,
+                'effective_date' => now()->toDateString(),
+                'unit_cost' => ValuationMath::neg($unit),
+                'matched_quantity' => $quantity,
+                'purchase_order_line_id' => $line->purchase_order_line_id,
+                'supplier_credit_note_line_id' => $line->getKey(),
+                'currency_code' => strtoupper((string) $note->currency_code),
+                'original_unit_cost' => $this->normalized($line->unit_price_ht),
+                'exchange_rate' => $note->exchange_rate,
+                'exchange_rate_date' => $note->exchange_rate_date,
+                'created_by_user_id' => $actor?->getKey(),
+            ]);
+        }
+
+        return $written;
+    }
+
+    /**
+     * Void of an approved credit note (P7-6): compensate each credit adjustment, coverage recomputed now.
+     *
+     * @return list<InventoryValuationEntry>
+     */
+    public function reverseCreditNote(SupplierCreditNote $note, ?User $actor = null): array
+    {
+        if (! $this->active()) {
+            return [];
+        }
+        $this->assertTransaction();
+        $organizationId = (int) $note->organization_id;
+        $lineIds = DB::table('supplier_credit_note_lines')->where('organization_id', $organizationId)->where('supplier_credit_note_id', $note->getKey())->pluck('id');
+        $adjustments = InventoryValuationEntry::query()->where('organization_id', $organizationId)
+            ->where('entry_type', InventoryValuationEntryType::CreditAdjustment->value)->whereIn('supplier_credit_note_line_id', $lineIds)
+            ->whereNotExists(fn ($query) => $query->from('inventory_valuation_entries as r')->whereColumn('r.reverses_entry_id', 'inventory_valuation_entries.id')->whereColumn('r.organization_id', 'inventory_valuation_entries.organization_id'))
+            ->orderBy('id')->sharedLock()->get();
+        if ($adjustments->isNotEmpty()) {
+            $this->periods->assertOpen($organizationId, now()->toDateString(), 'invoice');
+        }
+
+        $written = [];
+        foreach ($adjustments as $adjustment) {
+            $state = $this->lockedState($organizationId, (int) $adjustment->product_variant_id);
+            $written[] = $this->splitDifference($state, (string) $adjustment->matched_quantity, ValuationMath::neg(ValuationMath::add((string) $adjustment->value_delta, (string) $adjustment->expense_amount)), [
+                'entry_type' => InventoryValuationEntryType::CreditAdjustmentReversal,
+                'cost_source' => InventoryCostSource::InvoicePrice,
+                'effective_date' => now()->toDateString(),
+                'unit_cost' => $adjustment->unit_cost,
+                'matched_quantity' => ValuationMath::neg((string) $adjustment->matched_quantity),
+                'purchase_order_line_id' => $adjustment->purchase_order_line_id,
+                'supplier_credit_note_line_id' => $adjustment->supplier_credit_note_line_id,
+                'currency_code' => $adjustment->currency_code,
+                'original_unit_cost' => $adjustment->original_unit_cost,
+                'exchange_rate' => $adjustment->exchange_rate,
+                'exchange_rate_date' => $adjustment->exchange_rate_date,
+                'reverses_entry_id' => $adjustment->getKey(),
+                'created_by_user_id' => $actor?->getKey(),
+            ]);
+        }
+
+        return $written;
+    }
+
+    /**
      * L2 opening declaration (D-C4, P6-3): converts unvalued quantity into valued quantity at the declared unit cost.
      * The caller locked the valuation header; states are locked here, ascending.
      *
@@ -627,7 +735,7 @@ class InventoryCostEngine
         $entry->base_currency_code = self::baseCurrency();
         foreach (['warehouse_id', 'inventory_movement_id', 'cost_source', 'unit_cost', 'currency_code', 'original_unit_cost', 'exchange_rate', 'exchange_rate_date',
             'unvalued_reason', 'matched_quantity', 'received_unit_cost', 'purchase_order_line_id', 'supplier_invoice_line_id',
-            'inventory_opening_valuation_line_id', 'reverses_entry_id', 'created_by_user_id'] as $key) {
+            'inventory_opening_valuation_line_id', 'supplier_credit_note_line_id', 'reverses_entry_id', 'created_by_user_id'] as $key) {
             if (array_key_exists($key, $attributes)) {
                 $entry->{$key} = $attributes[$key];
             }

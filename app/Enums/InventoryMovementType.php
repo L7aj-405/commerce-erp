@@ -17,4 +17,7 @@ enum InventoryMovementType: string
 
     /** PUR-05: compensating outbound movement of a reversed supplier receipt. */
     case SupplierReceiptReversal = 'supplier_receipt_reversal';
+
+    /** PUR-07: goods sent back to the supplier from sellable stock (valued at the average, D-C3). */
+    case SupplierReturn = 'supplier_return';
 }

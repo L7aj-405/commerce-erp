@@ -9,6 +9,7 @@ use App\Models\InventoryReservation;
 use App\Models\PurchaseOrder;
 use App\Models\SalesOrderInventoryAllocation;
 use App\Models\SalesOrderProcurement;
+use App\Models\SupplierReturn;
 
 /**
  * PUR-05 T06 (P-34): the business document behind a stock movement, for the journal and its export.
@@ -26,6 +27,7 @@ class MovementSourceResolver
 
         return match ($type) {
             GoodsReceipt::class => ['label' => 'Réception fournisseur', 'number' => $movement->reference, 'url' => $id ? "/procurement/goods-receipts/{$id}" : null],
+            SupplierReturn::class => ['label' => 'Retour fournisseur', 'number' => $movement->reference, 'url' => $id ? "/procurement/supplier-returns/{$id}" : null],
             PurchaseOrder::class => ['label' => 'Commande fournisseur', 'number' => $movement->reference, 'url' => $id ? "/procurement/purchase-orders/{$id}" : null],
             SalesOrderProcurement::class, SalesOrderInventoryAllocation::class, InventoryReservation::class => [
                 'label' => $type === SalesOrderProcurement::class ? 'Réception pour commande client' : 'Commande client',

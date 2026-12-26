@@ -32,12 +32,27 @@ class FinanceObligationCalculator
             ->sum('amount'));
     }
 
-    /** @return array{planned:string,paid:string,remaining:string,status:string,status_label:string} */
+    /**
+     * PUR-07 P7-5: supplier credit (approved credit notes) allocated to the obligation and not reversed. A credit is not cash:
+     * it reduces what is still owed, never the disbursements. Locking read with $lock (same rule as paid()).
+     */
+    public function credited(FinanceObligation $obligation, bool $lock = false): string
+    {
+        return Decimal::normalize((string) DB::table('supplier_credit_allocations')
+            ->where('organization_id', $obligation->organization_id)
+            ->where('obligation_id', $obligation->getKey())
+            ->whereNull('reversed_at')
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->sum('amount'));
+    }
+
+    /** @return array{planned:string,paid:string,credited:string,remaining:string,status:string,status_label:string} */
     public function values(FinanceObligation $obligation, Carbon $cutoff, bool $lock = false): array
     {
         $planned = Decimal::normalize((string) $obligation->planned_amount);
         $paid = $this->paid($obligation, $lock);
-        $remaining = Decimal::subtract($planned, $paid);
+        $credited = $this->credited($obligation, $lock);
+        $remaining = Decimal::subtract(Decimal::subtract($planned, $paid), $credited);
         // P-27: a cancelled obligation owes nothing. Presentation only: the stored amounts are untouched.
         if ($obligation->cancelled_at || Decimal::compare($remaining, '0.0000') < 0) {
             $remaining = '0.0000';
@@ -51,12 +66,12 @@ class FinanceObligationCalculator
             // Overdue takes display precedence over "partial" so a partially
             // paid September obligation remains visibly overdue in October.
             [$status, $label] = ['overdue', 'En retard'];
-        } elseif (Decimal::compare($paid, '0.0000') > 0) {
+        } elseif (Decimal::compare(Decimal::add($paid, $credited), '0.0000') > 0) {
             [$status, $label] = ['partial', 'Partiellement payée'];
         } else {
             [$status, $label] = ['upcoming', 'À venir'];
         }
 
-        return compact('planned', 'paid', 'remaining', 'status') + ['status_label' => $label];
+        return compact('planned', 'paid', 'credited', 'remaining', 'status') + ['status_label' => $label];
     }
 }

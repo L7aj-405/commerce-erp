@@ -21,6 +21,7 @@ class InventoryMovementsReport extends BaseReport
         'transfer_in' => 'Transfert reçu', 'transfer_out' => 'Transfert expédié', 'reservation_consumed' => 'Sortie sur vente',
         'customer_return' => 'Retour client', 'supplier_receipt' => 'Réception fournisseur',
         'supplier_receipt_reversal' => 'Annulation de réception fournisseur',
+        'supplier_return' => 'Retour fournisseur',
     ];
 
     public function __construct(private readonly InventoryMovementQuery $query, private readonly MovementSourceResolver $sources) {}

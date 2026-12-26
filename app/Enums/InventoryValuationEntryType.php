@@ -12,4 +12,8 @@ enum InventoryValuationEntryType: string
     case OpeningReversal = 'opening_reversal';
     case PriceAdjustment = 'price_adjustment';
     case PriceAdjustmentReversal = 'price_adjustment_reversal';
+
+    /** PUR-07: rebate of an approved supplier credit note on a PO line (negative price difference, D-C2). */
+    case CreditAdjustment = 'credit_adjustment';
+    case CreditAdjustmentReversal = 'credit_adjustment_reversal';
 }
