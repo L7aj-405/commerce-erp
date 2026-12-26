@@ -6,6 +6,7 @@ use App\Actions\Concerns\MatchesActorTenant;
 use App\Actions\Procurement\Concerns\RefreshesPurchaseOrderReceiptStatus;
 use App\Actions\Procurement\ReceiveProcurementAction;
 use App\Actions\Procurement\ReceivePurchaseOrderStockLineAction;
+use App\Enums\CatalogStatus;
 use App\Enums\GoodsReceiptStatus;
 use App\Enums\WarehouseStatus;
 use App\Models\GoodsReceipt;
@@ -104,6 +105,10 @@ class PostGoodsReceiptAction
             $operationId = $data['client_operation_id'] ?? null;
             if ($operationId !== null && ($done = GoodsReceipt::query()->where('organization_id', $orgId)
                 ->where('client_operation_id', $operationId)->lockForUpdate()->first()) !== null) {
+                if ((int) $done->purchase_order_id !== (int) $purchaseOrder->getKey()) {
+                    throw ValidationException::withMessages(['client_operation_id' => 'Cet identifiant d’opération a déjà servi pour une autre commande.']);
+                }
+
                 return $done; // retried submit
             }
             if (! $purchaseOrder->status->isReceivable()) {
@@ -118,6 +123,15 @@ class PostGoodsReceiptAction
                 throw ValidationException::withMessages(['received_on' => 'La date de réception ne peut pas être dans le futur.']);
             }
             $this->validateLines($input, $lines, $requirements);
+            // Quarantine does not go through the per-line receipt: same article check (a new article is validated first).
+            foreach ($input as $lineId => $row) {
+                if (Decimal::compare($row['quarantine'], '0') > 0) {
+                    $article = ProductVariant::query()->where('organization_id', $orgId)->whereKey($lines->get($lineId)->product_variant_id)->with('product')->firstOrFail();
+                    if ($article->status !== CatalogStatus::Active || ($article->product !== null && $article->product->status !== CatalogStatus::Active)) {
+                        throw ValidationException::withMessages(["lines.{$row['index']}.quarantine_quantity" => 'Validez d’abord l’article (fiche produit active) avant de réceptionner cette ligne.']);
+                    }
+                }
+            }
 
             $receipt = new GoodsReceipt;
             $receipt->organization_id = $orgId;
@@ -188,7 +202,10 @@ class PostGoodsReceiptAction
                 $summary[] = ['line_id' => (int) $line->getKey(), 'position' => (int) $line->position, 'product_variant_id' => (int) $line->product_variant_id,
                     'accepted' => $row['accepted'], 'quarantine' => $row['quarantine'], 'rejected' => $row['rejected'], 'rejection_reason' => $row['rejection_reason']];
             }
-            $this->refreshPurchaseOrderStatus($actor, $orgId, (int) $purchaseOrder->getKey());
+            // A delivery made only of refused goods receives nothing: the order keeps its status.
+            if (collect($input)->contains(fn (array $row) => Decimal::compare(Decimal::add($row['accepted'], $row['quarantine']), '0') > 0)) {
+                $this->refreshPurchaseOrderStatus($actor, $orgId, (int) $purchaseOrder->getKey());
+            }
 
             $receipt->receipt_number = $this->numbers->next($organization);
             $receipt->status = GoodsReceiptStatus::Posted;
