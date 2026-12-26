@@ -61,6 +61,16 @@ class DocumentTemplateRegistry
         return $this->view('supplier-invoice', $version);
     }
 
+    public function currentSupplierCreditNoteVersion(): string
+    {
+        return (string) config('documents.supplier_credit_note_template_version', 'v1');
+    }
+
+    public function supplierCreditNoteView(string $version): string
+    {
+        return $this->view('supplier-credit-note', $version);
+    }
+
     public function purchaseOrderView(string $version): string
     {
         return $this->view('purchase-order', $version);

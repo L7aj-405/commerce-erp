@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Finance;
 
+use App\Actions\Finance\SendSupplierCreditNoteDocumentAction;
 use App\Actions\Procurement\Returns\AllocateSupplierCreditAction;
 use App\Actions\Procurement\Returns\DecideSupplierCreditNoteAction;
 use App\Actions\Procurement\Returns\SaveSupplierCreditNoteDraftAction;
@@ -11,6 +12,7 @@ use App\Enums\SupplierInvoiceStatus;
 use App\Enums\SupplierReturnResolution;
 use App\Enums\SupplierReturnStatus;
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\Finance\Concerns\SendsSupplierDocumentEmail;
 use App\Models\FinanceObligation;
 use App\Models\Organization;
 use App\Models\PurchaseOrder;
@@ -26,9 +28,11 @@ use App\Models\SupplierReturnLine;
 use App\Models\TaxRate;
 use App\Models\User;
 use App\Services\ActiveTenantContext;
+use App\Services\DocumentPdfService;
 use App\Services\Finance\FinanceInstrumentCommitmentService;
 use App\Services\Finance\FinanceObligationCalculator;
 use App\Services\Inventory\Valuation\InventoryCostEngine;
+use App\Services\OrganizationOutboundMailService;
 use App\Services\Sandbox\SandboxContext;
 use App\Services\SupplierInvoices\SupplierInvoiceSettings;
 use App\Services\SupplierInvoices\SupplierInvoiceStoreAccess;
@@ -39,6 +43,7 @@ use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response as HttpResponse;
 use Illuminate\Routing\Controllers\HasMiddleware;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -46,10 +51,13 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
+use Throwable;
 
 /** PUR-07 T05/T06: supplier credit notes (AVF-). Live only; reading needs supplier_invoices.view and membership of the store. */
 class SupplierCreditNoteController extends Controller implements HasMiddleware
 {
+    use SendsSupplierDocumentEmail;
+
     /** Σ active allocations of the outer credit note. */
     private const ALLOCATED_SQL = '(select coalesce(sum(a.amount), 0) from supplier_credit_allocations a where a.organization_id = supplier_credit_notes.organization_id and a.supplier_credit_note_id = supplier_credit_notes.id and a.reversed_at is null)';
 
@@ -191,6 +199,33 @@ class SupplierCreditNoteController extends Controller implements HasMiddleware
         return back()->with('success', 'Imputation annulée.');
     }
 
+    /** Historical access: stays available when supplier invoices are disabled. */
+    public function pdf(Request $request, int $supplierCreditNote, DocumentPdfService $documents): HttpResponse
+    {
+        $note = $this->find($request, $supplierCreditNote);
+        try {
+            $document = $documents->supplierCreditNote($note);
+        } catch (Throwable $exception) {
+            report($exception);
+            abort(503, 'Document rendering is temporarily unavailable.');
+        }
+
+        return response($document['bytes'], 200, [
+            'Content-Type' => $document['mime'],
+            'Content-Disposition' => 'inline; filename="'.$document['filename'].'"',
+            'Cache-Control' => 'private, no-store, max-age=0',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
+    }
+
+    public function send(Request $request, int $supplierCreditNote, SendSupplierCreditNoteDocumentAction $action): RedirectResponse
+    {
+        $note = $this->find($request, $supplierCreditNote);
+        $data = $request->validate($this->emailRules());
+
+        return $this->sendDocumentEmail(fn () => $action->execute($request->user(), $note, $data, $data['subject'] ?? null, $data['message'] ?? null));
+    }
+
     public function show(
         Request $request,
         int $supplierCreditNote,
@@ -200,7 +235,7 @@ class SupplierCreditNoteController extends Controller implements HasMiddleware
         SupplierInvoiceSettings $settings,
     ): Response {
         $note = $this->find($request, $supplierCreditNote);
-        $note->load(['supplier:id,name', 'store', 'purchaseOrder:id,purchase_order_number', 'supplierReturn:id,return_number', 'supplierInvoice:id,internal_number',
+        $note->load(['supplier:id,name,email', 'store', 'purchaseOrder:id,purchase_order_number', 'supplierReturn:id,return_number', 'supplierInvoice:id,internal_number',
             'createdBy:id,name', 'approvedBy:id,name', 'lines.productVariant:id,product_id,sku,label', 'lines.productVariant.product:id,name',
             'allocations.obligation:id,obligation_number,due_date,store_id']);
         $user = $request->user();
@@ -259,12 +294,18 @@ class SupplierCreditNoteController extends Controller implements HasMiddleware
                 'available' => Decimal::compare($available, '0') > 0 ? $available : '0.0000',
             ],
             'obligations' => $open,
+            'email' => [
+                'to' => $note->supplier?->email,
+                'mail_configured' => app(OrganizationOutboundMailService::class)->isConfigured($organization),
+            ],
             'can' => [
                 'edit' => $note->status === SupplierCreditNoteStatus::Draft && $act && $user->hasPermission($organization, 'supplier_credit_notes.manage') && $settings->enabledFor($organization),
                 'approve' => $mayApprove && ! $ownEntry && $settings->enabledFor($organization),
                 'approve_blocked_four_eyes' => $mayApprove && $ownEntry,
                 'void' => $note->status !== SupplierCreditNoteStatus::Void && $act && $user->hasPermission($organization, 'supplier_credit_notes.manage'),
                 'allocate' => $approved && $canAllocate,
+                'send' => $note->approved_at !== null && $user->hasPermission($organization, 'supplier_credit_notes.manage')
+                    && $user->storeMemberships()->where('store_id', $note->store_id)->exists(),
             ],
         ]);
     }

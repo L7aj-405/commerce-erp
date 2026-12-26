@@ -13,6 +13,7 @@ use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderRevision;
 use App\Models\Supplier;
 use App\Models\SupplierConsultation;
+use App\Models\SupplierCreditNote;
 use App\Models\SupplierInvoice;
 use App\Models\SupplierReturn;
 use App\Models\Quotation;
@@ -34,6 +35,7 @@ class DocumentPdfService
         private readonly GoodsReceiptDocumentRenderer $goodsReceipts,
         private readonly SupplierReturnDocumentRenderer $supplierReturns,
         private readonly SupplierInvoiceDocumentRenderer $supplierInvoices,
+        private readonly SupplierCreditNoteDocumentRenderer $supplierCreditNotes,
     ) {}
 
     /** @return array{bytes:string, filename:string, mime:string} */
@@ -80,6 +82,14 @@ class DocumentPdfService
         $html = $this->supplierInvoices->html($invoice);
 
         return ['bytes' => $this->pdf->generate($html, $this->paginationOptions($invoice->organization, true)), 'filename' => $this->filename('Fiche-facture-fournisseur', $invoice->internal_number), 'mime' => 'application/pdf'];
+    }
+
+    /** @return array{bytes:string, filename:string, mime:string} */
+    public function supplierCreditNote(SupplierCreditNote $note): array
+    {
+        $html = $this->supplierCreditNotes->html($note);
+
+        return ['bytes' => $this->pdf->generate($html, $this->paginationOptions($note->organization, true)), 'filename' => $this->filename('Fiche-avoir-fournisseur', $note->internal_number), 'mime' => 'application/pdf'];
     }
 
     /** @return array{bytes:string, filename:string, mime:string} */

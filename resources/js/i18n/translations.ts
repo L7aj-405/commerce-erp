@@ -8865,6 +8865,14 @@ export const fr = {
     "supplierFiche.invoicePdf": "Fiche PDF",
     "supplierFiche.duplicateTitle": "Doublon possible",
     "supplierFiche.saveAnyway": "Enregistrer quand même",
+    "supplierDocs.send": "Envoyer au fournisseur",
+    "supplierDocs.pdf": "Fiche PDF",
+    "supplierDocs.emailTitle": "Envoyer la fiche au fournisseur",
+    "supplierDocs.invoiceSubject": "Fiche facture fournisseur {number}",
+    "supplierDocs.invoiceMessage": "Bonjour, veuillez trouver ci-joint notre fiche d’enregistrement {number} de votre facture.",
+    "supplierDocs.creditSubject": "Fiche avoir fournisseur {number}",
+    "supplierDocs.creditMessage": "Bonjour, veuillez trouver ci-joint notre fiche d’enregistrement {number} de votre avoir.",
+    "flash.documentSentByEmail": "Document envoyé par e-mail.",
 } as const;
 
 export type TranslationKey = keyof typeof fr;
@@ -17584,4 +17592,12 @@ export const ar: Record<TranslationKey, string> = {
     "supplierFiche.invoicePdf": "بطاقة PDF",
     "supplierFiche.duplicateTitle": "تكرار محتمل",
     "supplierFiche.saveAnyway": "تسجيل على أي حال",
+    "supplierDocs.send": "إرسال إلى المورد",
+    "supplierDocs.pdf": "بطاقة PDF",
+    "supplierDocs.emailTitle": "إرسال البطاقة إلى المورد",
+    "supplierDocs.invoiceSubject": "بطاقة فاتورة المورد {number}",
+    "supplierDocs.invoiceMessage": "مرحباً، تجدون رفقته بطاقة التسجيل {number} الخاصة بفاتورتكم.",
+    "supplierDocs.creditSubject": "بطاقة الإشعار الدائن للمورد {number}",
+    "supplierDocs.creditMessage": "مرحباً، تجدون رفقته بطاقة التسجيل {number} الخاصة بإشعاركم الدائن.",
+    "flash.documentSentByEmail": "تم إرسال المستند عبر البريد الإلكتروني.",
 };

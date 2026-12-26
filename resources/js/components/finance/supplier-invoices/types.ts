@@ -132,7 +132,8 @@ export type SupplierInvoiceShowProps = {
     invoice: SupplierInvoiceHeader;
     matching: SupplierInvoiceMatching;
     warnings: SupplierInvoiceWarning[];
-    can: { edit: boolean; approve: boolean; void: boolean; attach: boolean; create_credit_note?: boolean };
+    email: { to: string | null; mail_configured: boolean };
+    can: { edit: boolean; approve: boolean; void: boolean; attach: boolean; create_credit_note?: boolean; send?: boolean };
 };
 
 export type SupplierInvoiceFormProps = {

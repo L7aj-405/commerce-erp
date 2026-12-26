@@ -10,6 +10,7 @@ return [
     'goods_receipt_template_version' => 'v1',
     'supplier_return_template_version' => 'v1',
     'supplier_invoice_template_version' => 'v1',
+    'supplier_credit_note_template_version' => 'v1',
     'email_recipient_limit' => 25,
 
     /*

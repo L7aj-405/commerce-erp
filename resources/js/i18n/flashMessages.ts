@@ -10,6 +10,7 @@ const FLASH_KEYS: Record<string, TranslationKey> = {
     "Avance affectée au solde d’ouverture.": 'flash.avanceAffecteeAuSoldeDouverture',
     "Avance affectée.": 'flash.avanceAffectee',
     "Bon de livraison envoyé par e-mail.": 'flash.bonDeLivraisonEnvoyeParE',
+    "Document envoyé par e-mail.": 'flash.documentSentByEmail',
     "Brouillon archivé.": 'flash.brouillonArchive',
     "Brouillon mis à jour.": 'flash.brouillonMisAJour',
     "Cachet apposé sur la facture.": 'flash.cachetApposeSurLaFacture',

@@ -2,12 +2,14 @@
 
 namespace App\Http\Controllers\Finance;
 
+use App\Actions\Finance\SendSupplierInvoiceDocumentAction;
 use App\Actions\SupplierInvoices\ApproveSupplierInvoiceAction;
 use App\Actions\SupplierInvoices\SaveSupplierInvoiceDraftAction;
 use App\Actions\SupplierInvoices\VoidSupplierInvoiceAction;
 use App\Enums\PurchaseOrderStatus;
 use App\Enums\SupplierInvoiceStatus;
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\Finance\Concerns\SendsSupplierDocumentEmail;
 use App\Http\Requests\Finance\ApproveSupplierInvoiceRequest;
 use App\Http\Requests\Finance\StoreSupplierInvoiceRequest;
 use App\Http\Requests\Finance\UpdateSupplierInvoiceRequest;
@@ -22,6 +24,7 @@ use App\Models\TaxRate;
 use App\Services\ActiveTenantContext;
 use App\Services\DocumentPdfService;
 use App\Services\Inventory\Valuation\InventoryCostEngine;
+use App\Services\OrganizationOutboundMailService;
 use App\Services\Sandbox\SandboxContext;
 use App\Services\SupplierInvoices\SupplierInvoicePresenter;
 use App\Services\SupplierInvoices\SupplierInvoiceSettings;
@@ -40,6 +43,8 @@ use Throwable;
 
 class SupplierInvoiceController extends Controller implements HasMiddleware
 {
+    use SendsSupplierDocumentEmail;
+
     /** Kill switch: the whole feature answers 404 until enabled (and always in Test Mode). */
     public static function middleware(): array
     {
@@ -112,11 +117,17 @@ class SupplierInvoiceController extends Controller implements HasMiddleware
             'invoice' => $this->presenter->detail($invoice),
             'matching' => $this->presenter->matching($invoice),
             'warnings' => $this->warnings->forInvoice($invoice),
+            'email' => [
+                'to' => $invoice->supplier->email,
+                'mail_configured' => app(OrganizationOutboundMailService::class)->isConfigured($invoice->organization),
+            ],
             'can' => [
                 'edit' => $user->can('update', $invoice),
                 'approve' => $user->can('approve', $invoice),
                 'void' => $user->can('void', $invoice),
                 'attach' => $this->presenter->canAttach($user, $invoice),
+                'send' => $invoice->approved_at !== null && $user->hasPermission($invoice->organization_id, 'supplier_invoices.manage')
+                    && $user->storeMemberships()->where('store_id', $invoice->store_id)->exists(),
                 'create_credit_note' => $invoice->status === SupplierInvoiceStatus::Approved
                     && (int) $user->active_store_id === (int) $invoice->store_id
                     && $user->storeMemberships()->where('store_id', $invoice->store_id)->exists()
@@ -142,6 +153,14 @@ class SupplierInvoiceController extends Controller implements HasMiddleware
             'Cache-Control' => 'private, no-store, max-age=0',
             'X-Content-Type-Options' => 'nosniff',
         ]);
+    }
+
+    public function send(Request $request, SupplierInvoice $supplierInvoice, SendSupplierInvoiceDocumentAction $action): RedirectResponse
+    {
+        $this->authorize('view', $supplierInvoice);
+        $data = $request->validate($this->emailRules());
+
+        return $this->sendDocumentEmail(fn () => $action->execute($request->user(), $supplierInvoice, $data, $data['subject'] ?? null, $data['message'] ?? null));
     }
 
     public function create(Request $request): Response

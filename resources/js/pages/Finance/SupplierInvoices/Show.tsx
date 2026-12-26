@@ -1,3 +1,4 @@
+import SendDocumentEmailModal from '@/components/documents/SendDocumentEmailModal';
 import { ApproveDialog, InvoiceTotalsPanel, MatchingStatusBadge, VoidDialog, MatchingWarnings, SoftWarningList, SupplierInvoiceStatusBadge, TestModeRestrictionNotice } from '@/components/finance/supplier-invoices';
 import type { ApprovePayload, SupplierInvoiceShowProps, VoidPayload } from '@/components/finance/supplier-invoices';
 import { interpolate } from '@/components/finance/supplier-invoices/math';
@@ -20,7 +21,8 @@ const formatSize = (bytes: number) => (bytes >= 1048576 ? `${(bytes / 1048576).t
 export default function SupplierInvoiceShow(props: Partial<SupplierInvoiceShowProps>) {
     const { t } = useI18n();
     const page = usePage<{ sandbox?: { active: boolean } }>();
-    const { invoice, matching, warnings = [], can } = props;
+    const { invoice, matching, warnings = [], can, email } = props;
+    const [sending, setSending] = useState(false);
     const [dialog, setDialog] = useState<'approve' | 'void' | null>(null);
     const [processing, setProcessing] = useState(false);
     const [dialogErrors, setDialogErrors] = useState<Record<string, string>>({});
@@ -115,6 +117,11 @@ export default function SupplierInvoiceShow(props: Partial<SupplierInvoiceShowPr
                         <a href={`${BASE}/${invoice.id}/pdf`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-9 items-center justify-center rounded-field border border-line-strong bg-surface px-3 text-[13px] font-semibold text-ink shadow-xs transition-soft hover:bg-sage focus-visible:outline-2 focus-visible:outline-offset-2">
                             {t('supplierFiche.invoicePdf')}
                         </a>
+                        {can?.send && (
+                            <Button variant="secondary" onClick={() => setSending(true)}>
+                                {t('supplierDocs.send')}
+                            </Button>
+                        )}
                         {back}
                     </>
                 }
@@ -313,6 +320,21 @@ export default function SupplierInvoiceShow(props: Partial<SupplierInvoiceShowPr
                         {fact(t('supplierInvoice.show.voidReason'), <>{t(`supplierInvoice.void.reason.${invoice.void.reason_code}`)}{invoice.void.reason && <span className="block text-ink-muted">{invoice.void.reason}</span>}</>)}
                     </dl>
                 </section>
+            )}
+            {sending && can?.send && (
+                <SendDocumentEmailModal
+                    open
+                    onClose={() => setSending(false)}
+                    postUrl={`${BASE}/${invoice.id}/send`}
+                    title={t('supplierDocs.emailTitle')}
+                    defaultTo={email?.to ?? ''}
+                    defaultSubject={t('supplierDocs.invoiceSubject').replace('{number}', invoice.internal_number)}
+                    defaultMessage={t('supplierDocs.invoiceMessage').replace('{number}', invoice.internal_number)}
+                    attachmentName={`${invoice.internal_number}.pdf`}
+                    canSend={can.send}
+                    mailConfigured={email?.mail_configured ?? false}
+                    canConfigureMail={false}
+                />
             )}
             {dialog === 'approve' && (
                 <ApproveDialog

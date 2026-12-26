@@ -1,3 +1,4 @@
+import SendDocumentEmailModal from '@/components/documents/SendDocumentEmailModal';
 import { formatScaled, interpolate, parseScaled } from '@/components/finance/supplier-invoices/math';
 import { ErrorsAlert, ReasonDialog } from '@/components/procurement/SupplierDocumentDialogs';
 import { Alert } from '@/components/ui/Alert';
@@ -51,10 +52,11 @@ type Note = {
 type Props = {
     creditNote: Note;
     obligations: Obligation[];
-    can: { edit: boolean; approve: boolean; approve_blocked_four_eyes: boolean; void: boolean; allocate: boolean };
+    email: { to: string | null; mail_configured: boolean };
+    can: { edit: boolean; approve: boolean; approve_blocked_four_eyes: boolean; void: boolean; allocate: boolean; send: boolean };
 };
 
-export default function SupplierCreditNoteShow({ creditNote: note, obligations, can }: Props) {
+export default function SupplierCreditNoteShow({ creditNote: note, obligations, email, can }: Props) {
     const { t } = useI18n();
     const confirm = useConfirm();
     const errors = usePage().props.errors as Record<string, string>;
@@ -62,6 +64,7 @@ export default function SupplierCreditNoteShow({ creditNote: note, obligations, 
     const [voiding, setVoiding] = useState(false);
     const [reversing, setReversing] = useState<Allocation | null>(null);
     const [approving, setApproving] = useState(false);
+    const [sending, setSending] = useState(false);
     const c = note.currency_code;
     const hasCredit = (parseScaled(note.available) ?? 0n) > 0n;
 
@@ -117,6 +120,14 @@ export default function SupplierCreditNoteShow({ creditNote: note, obligations, 
                         {can.void && (
                             <Button type="button" size="sm" variant="danger" onClick={() => setVoiding(true)}>
                                 {t('supplierCreditNotes.void')}
+                            </Button>
+                        )}
+                        <a href={`${BASE}/${note.id}/pdf`} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-9 items-center justify-center rounded-field border border-line-strong bg-surface px-3 text-[13px] font-semibold text-ink shadow-xs transition-soft hover:bg-sage focus-visible:outline-2 focus-visible:outline-offset-2">
+                            {t('supplierDocs.pdf')}
+                        </a>
+                        {can.send && (
+                            <Button type="button" size="sm" variant="secondary" onClick={() => setSending(true)}>
+                                {t('supplierDocs.send')}
                             </Button>
                         )}
                     </>
@@ -217,6 +228,21 @@ export default function SupplierCreditNoteShow({ creditNote: note, obligations, 
                 )}
             </section>
 
+            {sending && can.send && (
+                <SendDocumentEmailModal
+                    open
+                    onClose={() => setSending(false)}
+                    postUrl={`${BASE}/${note.id}/send`}
+                    title={t('supplierDocs.emailTitle')}
+                    defaultTo={email.to ?? ''}
+                    defaultSubject={t('supplierDocs.creditSubject').replace('{number}', note.internal_number)}
+                    defaultMessage={t('supplierDocs.creditMessage').replace('{number}', note.internal_number)}
+                    attachmentName={`${note.internal_number}.pdf`}
+                    canSend={can.send}
+                    mailConfigured={email.mail_configured}
+                    canConfigureMail={false}
+                />
+            )}
             {allocating && can.allocate && <AllocationDialog note={note} obligations={obligations} onClose={() => setAllocating(false)} />}
             {voiding && <ReasonDialog url={`${BASE}/${note.id}/void`} title={t('supplierCreditNotes.void')} description={note.internal_number} confirmLabel={t('supplierCreditNotes.void')} onClose={() => setVoiding(false)} />}
             {reversing && <ReasonDialog url={`${BASE}/${note.id}/allocations/${reversing.id}/reverse`} title={t('supplierCreditNotes.reverse')} description={reversing.obligation_number ?? undefined} confirmLabel={t('supplierCreditNotes.reverse')} onClose={() => setReversing(null)} />}
