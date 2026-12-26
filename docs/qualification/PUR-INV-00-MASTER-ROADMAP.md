@@ -576,7 +576,7 @@ PUR-02 is specified in full in the companion document; its summary is below. Eve
 | ID | Default | Applies to |
 |---|---|---|
 | D-A1 | PUR-02 starts from staging after PR #107 merge | PUR-02 |
-| D-A2 ● | Suppliers organisation-level. Purchasing, inventory and financial operations store-scoped with explicit permissions. List/detail reads filtered to the user's stores unless the role holds organisation-wide access | PUR-03 (P-15) |
+| D-A2 (confirmed by the owner 2026-12-26) | Suppliers organisation-level. Purchasing, inventory and financial operations store-scoped with explicit permissions. List/detail reads filtered to the user's stores unless the role holds organisation-wide access | PUR-03 (P-15) |
 | D-A3 | PUR-03 is prioritised after PUR-02 | roadmap |
 | D-A4 | Approval thresholds configurable (organisation policy), never hardcoded | PUR-03 |
 | D-A5 | Catalogue price is proposed only when active, same currency, quantity ≥ MOQ and a multiple of `order_multiple`; authorised override with audit | PUR-02 |

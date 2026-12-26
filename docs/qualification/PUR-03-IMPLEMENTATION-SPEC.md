@@ -1,6 +1,7 @@
 # PUR-03 — Independent purchases and stock replenishment: implementation specification
 
-Status: **draft for owner review** (written 2026-12-26 after PUR-02 implementation, before any PUR-03 code).
+Status: **approved** — the owner confirmed D-A2 and the proposed defaults Q-03-1 and Q-03-2 on 2026-12-26 ("Start PUR-03 with
+the spec's store scoping and proposed defaults").
 Source scope: `PUR-INV-00-MASTER-ROADMAP.md` §4 "PUR-03". Branch: `feat/procurement-inventory-lifecycle` (same
 consolidated branch). Baseline: PUR-02 commits on top of staging `90ff7c7`.
 
@@ -8,12 +9,12 @@ consolidated branch). Baseline: PUR-02 commits on top of staging `90ff7c7`.
 | Gate | Status | Blocks |
 |---|---|---|
 | PUR-02 implemented and committed | done (see `PUR-INV-PROGRESS.md`) | — |
-| **D-A2** store scoping of purchasing / inventory / supplier finance (● pending owner confirmation) | **open** | T06 (store-scope alignment) and every list/detail read filter; T01–T05 can start without it |
+| **D-A2** store scoping of purchasing / inventory / supplier finance | **confirmed 2026-12-26** | T06 |
 | D-A4 approval threshold is an organisation policy | approved default | T03 |
 | D-A7 organisation-level supplier-invoice activation, NULL = global env flag | approved default | T07 |
 | D-B1 / D-B2 planning vs commitment; multi-supplier split | approved | T02, T08 |
-| Q-03-1 Does approval apply to sales-driven POs too, or only to stock / new-product POs? Proposed: **all POs above the threshold**, since the threshold is NULL (= no approval) by default | open (proposed default) | T03 |
-| Q-03-2 Reorder rule level: per (variant, warehouse) (proposed) or per variant organisation-wide | open (proposed default) | T05 |
+| Q-03-1 Does approval apply to sales-driven POs too, or only to stock / new-product POs? Proposed: **all POs above the threshold**, since the threshold is NULL (= no approval) by default | **approved 2026-12-26** | T03 |
+| Q-03-2 Reorder rule level: per (variant, warehouse) (proposed) or per variant organisation-wide | **approved 2026-12-26** | T05 |
 
 ## 1. Current state (verified in code on the branch)
 - `purchase_orders`: store_id, supplier_id, currency_code, order_date, expected_delivery_date, statuses
@@ -39,16 +40,17 @@ Rules: a `stock` / `new_product` line never reserves; a NULL link never reserves
 ## 3. Database (additive migrations, sandbox mirrors included)
 1. `purchase_order_lines`: `demand_type` varchar(16) default `sales_order`; `sales_order_procurement_id`, `sales_order_id`,
    `sales_order_line_id` → nullable (one-way once stock lines exist; documented in the migration `down()` refusal);
-   `purchase_request_line_id` nullable FK; `discount_rate` DECIMAL(9,4) default 0, `tax_rate` DECIMAL(9,4) nullable,
+   `discount_rate` DECIMAL(9,4) default 0, `tax_rate` DECIMAL(9,4) nullable,
    `line_total_ht` DECIMAL(19,4) nullable, `supplier_sku` varchar(100) nullable. CHECK-equivalent validated in actions:
    demand_type = sales_order ⇔ the three SO links are non-null.
 2. `purchase_orders`: `subtotal_ht`, `discount_total`, `freight_ht`, `tax_total`, `total_ttc` DECIMAL(19,4) nullable
    (computed on save from priced lines; NULL while any line is unpriced); `status` gains `pending_approval`;
    `submitted_at/by`, `approved_at/by`, `rejected_at/by`, `rejection_reason`.
 3. `procurement_receipts`: `sales_order_procurement_id`, `inventory_reservation_id` → nullable; `demand_type` copied.
-4. New `purchase_requests` (organisation, store, number `DA-000001` via the sequence service, source
+4. New `purchase_requests` (live-only, like supplier invoices; organisation, store, number `DA-000001` via the sequence service, source
    manual | reorder | out_of_stock, status open | converted | cancelled, requested_by, notes) and `purchase_request_lines`
-   (variant, warehouse, quantity, suggested supplier, converted PO line id).
+   (variant, warehouse, quantity, suggested supplier, rule, converted PO line id — the ONLY link between a request and a
+   PO line: one direction, so no foreign-key cycle blocks the organisation data reset).
 5. New `inventory_replenishment_rules` (organisation, warehouse, variant, `min_quantity`, `max_quantity`, preferred
    supplier nullable, active) — unique (organisation, warehouse, variant).
 6. Organisation policies (`PolicyResolver` + audited `UpdateOrganizationPoliciesAction`):
@@ -102,3 +104,9 @@ store refused (after D-A2); new-product line cannot be received before the varia
 ## 9. Migration notes
 Existing rows get `demand_type = sales_order` by column default (no data rewrite). Making the SO links nullable is
 one-way once stock lines exist; `down()` refuses when any non-sales line exists.
+
+## 10. Implementation notes (filled as tasks land)
+- T01: new permissions provisioned by migration `2026_12_27_000003`: Owner gets all three, Admin (system role) gets create +
+  replenishment; `procurement.approve` is otherwise granted explicitly. Both policies are changed with `settings.update`
+  through the audited `UpdateOrganizationPoliciesAction`. Purchase requests and replenishment rules join the organisation
+  data-reset registries (child before parent); the selective planner unlinks the optional request → PO line link.
