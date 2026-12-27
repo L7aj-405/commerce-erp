@@ -18,6 +18,7 @@ use App\Models\User;
 use App\Models\Warehouse;
 use App\Services\AuditLogger;
 use App\Services\Procurement\Returns\SupplierDocumentNumberGenerator;
+use App\Services\Sandbox\SandboxContext;
 use App\Support\BusinessTime;
 use App\Support\Decimal;
 use App\Support\InventoryQuantity;
@@ -44,6 +45,8 @@ class SaveSupplierReturnDraftAction
      */
     public function execute(User $actor, Organization $organization, array $input, ?SupplierReturn $existing = null): SupplierReturn
     {
+        abort_if(app(SandboxContext::class)->isSandbox(), 404);
+
         $orgId = (int) $organization->getKey();
         if ($existing !== null && (int) $existing->organization_id !== $orgId) {
             abort(404);
@@ -106,7 +109,7 @@ class SaveSupplierReturnDraftAction
             }
 
             $this->audit->record($old === null ? 'supplier_return.created' : 'supplier_return.updated', $actor, $organization, $purchaseOrder->store, $return,
-                oldValues: $old, newValues: ['return_number' => $return->return_number, 'purchase_order_number' => $purchaseOrder->purchase_order_number,
+                oldValues: $old ?? [], newValues: ['return_number' => $return->return_number, 'purchase_order_number' => $purchaseOrder->purchase_order_number,
                     'warehouse_id' => $data['warehouse_id'], 'lines' => $data['lines']]);
 
             return $return->refresh();

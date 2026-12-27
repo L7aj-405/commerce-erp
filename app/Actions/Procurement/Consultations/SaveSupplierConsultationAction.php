@@ -155,7 +155,7 @@ class SaveSupplierConsultationAction
             $consultation->touch();
             $new = $this->state($consultation->refresh());
             $this->audit->record($isNew ? 'supplier_consultation.created' : 'supplier_consultation.updated', $actor, $organization,
-                $consultation->store()->first(), $consultation, oldValues: $old, newValues: $new);
+                $consultation->store()->first(), $consultation, oldValues: $old ?? [], newValues: $new);
 
             return $consultation->load(['lines', 'suppliers']);
         });

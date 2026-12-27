@@ -163,7 +163,7 @@ class SaveSupplierCreditNoteDraftAction
             }
 
             $this->audit->record($old === null ? 'supplier_credit_note.created' : 'supplier_credit_note.updated', $actor, $organization, $store, $note,
-                oldValues: $old, newValues: ['internal_number' => $note->internal_number, 'credit_note_number' => $number, 'supplier_id' => (int) $supplier->getKey(),
+                oldValues: $old ?? [], newValues: ['internal_number' => $note->internal_number, 'credit_note_number' => $number, 'supplier_id' => (int) $supplier->getKey(),
                     'currency_code' => $currency, 'exchange_rate' => $exchange['exchange_rate'], 'total_ttc' => $totals['total_ttc'],
                     'lines' => array_map(fn (array $line) => ['kind' => $line['kind']->value] + array_diff_key($line, ['kind' => true]), $lines)]);
 

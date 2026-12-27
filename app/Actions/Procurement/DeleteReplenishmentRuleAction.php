@@ -28,11 +28,11 @@ class DeleteReplenishmentRuleAction
                 $rule->active = false;
                 $rule->updated_by_user_id = $actor->getKey();
                 $rule->save();
-                $this->audit->record('replenishment_rule.updated', $actor, $organization, auditable: $rule, oldValues: $old, newValues: [...$old, 'active' => false]);
+                $this->audit->record('replenishment_rule.updated', $actor, $organization, auditable: $rule, oldValues: $old ?? [], newValues: [...$old, 'active' => false]);
 
                 return false;
             }
-            $this->audit->record('replenishment_rule.deleted', $actor, $organization, auditable: $rule, oldValues: $old);
+            $this->audit->record('replenishment_rule.deleted', $actor, $organization, auditable: $rule, oldValues: $old ?? []);
             $rule->delete();
 
             return true;

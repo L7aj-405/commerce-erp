@@ -278,6 +278,7 @@ class SupplierReturnPur07Test extends Pur07TestCase
         $return = $this->draftReturn($po, [$this->returnLine($po, '1')]);
         $this->actingAs($this->owner)->post('/test-mode/policy', ['enabled' => true])->assertRedirect();
         $this->post('/test-mode/enter')->assertRedirect();
+        $this->get('/test-mode')->assertOk();
         $this->assertTrue(app(SandboxContext::class)->isSandbox());
 
         $this->assertStatus(404, fn () => app(ShipSupplierReturnAction::class)->execute($this->owner, $return));

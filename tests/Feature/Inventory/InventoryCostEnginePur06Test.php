@@ -250,8 +250,10 @@ class InventoryCostEnginePur06Test extends QuotationTestCase
         $this->assertDatabaseCount('inventory_valuation_entries', 0);
 
         $lineId = (int) DB::table('goods_receipt_lines')->value('id');
-        $this->actingAs($this->owner)->post(route('procurement.goods-receipts.lines.quarantine', [$receipt->id, $lineId]),
-            ['decision' => 'release', 'quantity' => '2', 'operation_key' => (string) Str::uuid()])->assertSessionHasNoErrors();
+        $this->actingAs($this->owner)->post(
+            route('procurement.goods-receipts.lines.quarantine', [$receipt->id, $lineId]),
+            ['decision' => 'release', 'quantity' => '2', 'operation_key' => (string) Str::uuid()]
+        )->assertSessionHasNoErrors();
 
         $this->assertState('2.0000', '0.0000', '160.0000');
         $this->assertValuationInvariants();
@@ -491,11 +493,19 @@ class InventoryCostEnginePur06Test extends QuotationTestCase
         $this->post('/test-mode/enter')->assertRedirect();
 
         $this->post(route('inventory.adjustments.store'), [
-            'warehouse_id' => $this->warehouse->id, 'product_variant_id' => $this->cable->id, 'operation' => 'increase',
-            'quantity' => '2', 'reason' => 'Essai', 'expected_on_hand' => '0',
+            'warehouse_id' => $this->warehouse->id,
+            'product_variant_id' => $this->cable->id,
+            'operation' => 'increase',
+            'quantity' => '2',
+            'reason' => 'Essai',
+            'expected_on_hand' => '0',
         ])->assertSessionHasNoErrors();
 
         $this->assertSame(1, DB::table('sandbox_inventory_movements')->count());
+
+        $this->post('/test-mode/leave')->assertRedirect();
+        $this->get('/test-mode')->assertOk();
+
         $this->assertDatabaseCount('inventory_valuation_entries', 0);
         $this->assertDatabaseCount('inventory_cost_states', 0);
     }
@@ -537,7 +547,8 @@ class InventoryCostEnginePur06Test extends QuotationTestCase
     private function order(string $quantity, string $price, array $line = [], ?Supplier $supplier = null, array $header = []): PurchaseOrder
     {
         $draft = app(CreatePurchaseOrderAction::class)->execute($this->owner, $this->organization, $header + [
-            'store_id' => $this->store->id, 'supplier_id' => ($supplier ?? $this->supplier)->id,
+            'store_id' => $this->store->id,
+            'supplier_id' => ($supplier ?? $this->supplier)->id,
             'lines' => [$line + ['product_variant_id' => $this->cable->id, 'demand_type' => 'stock', 'quantity' => $quantity, 'unit_price' => $price, 'tax_rate' => '20']],
         ]);
 
@@ -552,14 +563,27 @@ class InventoryCostEnginePur06Test extends QuotationTestCase
     private function approvedInvoice(PurchaseOrder $po, PurchaseOrderLine $line, string $quantity, string $price): SupplierInvoice
     {
         $invoice = app(SaveSupplierInvoiceDraftAction::class)->execute($this->owner, $this->organization, [
-            'store_id' => $this->store->id, 'supplier_id' => $po->supplier_id, 'purchase_order_id' => $po->id,
-            'invoice_number' => 'F-'.++$this->invoiceNumber, 'invoice_date' => '2026-12-27', 'currency_code' => $po->currency_code,
-            'lines' => [['cost_nature' => 'inventory', 'description' => 'Câble', 'quantity' => $quantity, 'unit_price_ht' => $price,
-                'tax_rate_id' => $this->tax->id, 'purchase_order_line_id' => $line->id]],
+            'store_id' => $this->store->id,
+            'supplier_id' => $po->supplier_id,
+            'purchase_order_id' => $po->id,
+            'invoice_number' => 'F-'.++$this->invoiceNumber,
+            'invoice_date' => '2026-12-27',
+            'currency_code' => $po->currency_code,
+            'lines' => [[
+                'cost_nature' => 'inventory',
+                'description' => 'Câble',
+                'quantity' => $quantity,
+                'unit_price_ht' => $price,
+                'tax_rate_id' => $this->tax->id,
+                'purchase_order_line_id' => $line->id,
+            ]],
         ])['invoice'];
         $codes = array_values(array_unique(array_column(app(SupplierInvoiceWarnings::class)->forInvoice($invoice->fresh(['installments'])), 'code')));
         app(ApproveSupplierInvoiceAction::class)->execute($this->owner, $invoice->fresh(), [
-            'control_total_ttc' => (string) $invoice->total_ttc, 'acknowledge_unmatched' => true, 'match_note' => 'Test', 'acknowledged_warnings' => $codes,
+            'control_total_ttc' => (string) $invoice->total_ttc,
+            'acknowledge_unmatched' => true,
+            'match_note' => 'Test',
+            'acknowledged_warnings' => $codes,
         ]);
 
         return $invoice->fresh();
@@ -583,7 +607,8 @@ class InventoryCostEnginePur06Test extends QuotationTestCase
     private function draftOpening(string $quantity, string $unitCost, bool $zero = false): InventoryOpeningValuation
     {
         return app(SaveOpeningValuationDraftAction::class)->execute($this->owner, $this->organization, [
-            'cut_off_date' => '2026-12-26', 'reason' => 'Inventaire physique',
+            'cut_off_date' => '2026-12-26',
+            'reason' => 'Inventaire physique',
             'lines' => [['product_variant_id' => $this->cable->id, 'quantity' => $quantity, 'unit_cost' => $unitCost, 'zero_declared' => $zero]],
         ]);
     }
@@ -652,8 +677,11 @@ class InventoryCostEnginePur06Test extends QuotationTestCase
     {
         $state = $this->state();
         $this->assertNotNull($state, 'No cost state.');
-        $this->assertSame([$valued, $unvalued, $value], [$this->decimal($state->valued_quantity), $this->decimal($state->unvalued_quantity), $this->decimal($state->total_value)],
-            'valued quantity, unvalued quantity, value');
+        $this->assertSame(
+            [$valued, $unvalued, $value],
+            [$this->decimal($state->valued_quantity), $this->decimal($state->unvalued_quantity), $this->decimal($state->total_value)],
+            'valued quantity, unvalued quantity, value'
+        );
     }
 
     /** Spec §6 V-1..V-6. */

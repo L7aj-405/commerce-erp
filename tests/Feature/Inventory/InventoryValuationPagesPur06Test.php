@@ -75,7 +75,7 @@ class InventoryValuationPagesPur06Test extends QuotationTestCase
         $this->post('/test-mode/enter')->assertRedirect();
 
         foreach (['index', 'unvalued', 'entries', 'openings.index', 'openings.create'] as $name) {
-            $this->get(route('inventory.valuation.'.$name))->assertNotFound();
+            $this->get(route('inventory.valuation.'.$name))->assertRedirect('/test-mode');
         }
     }
 

@@ -79,7 +79,7 @@ class SaveOpeningValuationDraftAction
             }
 
             $this->audit->record($old === null ? 'inventory_cost.opening_declared' : 'inventory_cost.opening_updated', $actor, $organization, auditable: $valuation,
-                oldValues: $old, newValues: ['valuation_number' => $valuation->valuation_number, 'cut_off_date' => $cutOff, 'reason' => $reason, 'lines' => $lines]);
+                oldValues: $old ?? [], newValues: ['valuation_number' => $valuation->valuation_number, 'cut_off_date' => $cutOff, 'reason' => $reason, 'lines' => $lines]);
 
             return $valuation->refresh();
         });

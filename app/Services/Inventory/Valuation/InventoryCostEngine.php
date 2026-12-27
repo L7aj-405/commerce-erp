@@ -283,7 +283,10 @@ class InventoryCostEngine
             return [];
         }
         $this->assertTransaction();
-        DB::table('supplier_invoices')->where('organization_id', $invoice->organization_id)->whereKey($invoice->getKey())->update(['valuation_tracked_at' => now()]);
+        DB::table('supplier_invoices')
+            ->where('organization_id', $invoice->organization_id)
+            ->where('id', $invoice->getKey())
+            ->update(['valuation_tracked_at' => now()]);
 
         $written = [];
         foreach ($this->purchaseOrderLinesOf($invoice) as $line) {
@@ -337,6 +340,7 @@ class InventoryCostEngine
             ]);
         }
         DB::table('supplier_invoices')->where('organization_id', $organizationId)->whereKey($invoice->getKey())->update(['valuation_tracked_at' => null]);
+        DB::table('supplier_invoices')->where('organization_id', $organizationId)->where('id', $invoice->getKey())->update(['valuation_tracked_at' => null]);
         foreach ($this->purchaseOrderLinesOf($invoice) as $line) {
             array_push($written, ...$this->matchPurchaseLine($line, $actor));
         }
