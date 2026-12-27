@@ -68,6 +68,20 @@ unreviewed tenant queries); POS and sales green with unchanged checkout behaviou
 no deadlock. Command change: `procurement:restore-requirement` now needs `--organization=<id>`. Review:
 `ARCH-FIX-01-REVIEW.md`.
 
+### Batch 2c — REGRESSION-FIX-01 retest (the 52 tests of the full SQLite run, then the run itself)
+```powershell
+& $php vendor/bin/phpunit --display-phpunit-notices --display-skipped tests/Feature/Settings/OrganizationDataResetInventoryLedgerRegressionFix01Test.php tests/Feature/Settings/OrganizationDataResetEngineTest.php tests/Feature/Settings/OrganizationDataResetApiTest.php tests/Feature/Settings/SelectiveDataResetTest.php tests/Feature/Finance/FiscalDataProtectionTest.php tests/Feature/Sandbox/SandboxHardeningTest.php tests/Feature/Attention/InvoiceAttentionTest.php tests/Feature/Attention/QuotationAttentionTest.php tests/Feature/Attention/SalesOrderAttentionTest.php tests/Feature/FollowUps/FollowUpRecurringTest.php tests/Feature/Integrations/WooCommerce/StockSyncTest.php tests/Feature/Inventory/ReservedBalanceResetRegressionTest.php tests/Feature/Procurement/SalesOrderProcurementReceiptTest.php
+& $php vendor/bin/phpunit --display-phpunit-notices tests/Feature/Finance/SupplierCreditPayablesPur07Test.php tests/Feature/Procurement/SupplierReturnExportsPur07Test.php tests/Feature/Finance/SupplierDocumentsBlockCTest.php tests/Feature/Procurement/SupplierCreditAllocationPur07Test.php tests/Feature/Procurement/SupplierCreditNotePur07Test.php tests/Feature/Finance/SupplierInvoiceApprovalPur02Test.php tests/Feature/Finance/FinanceOutgoingPaymentPur02Test.php tests/Unit/MoroccoLegalTimeTest.php tests/Feature/Finance/SupplierInvoiceAttachmentTest.php
+& $php vendor/bin/phpunit --display-phpunit-notices tests/Feature/Procurement/ReplenishmentPur03Test.php tests/Feature/Procurement/StockPurchaseReceiptPur03Test.php tests/Feature/Settings/PurchasingPoliciesPur03Test.php tests/Feature/Procurement/PurchaseOrderApprovalPur03Test.php tests/Feature/Procurement/PurchaseOrderCloseAndCancelPur02Test.php tests/Feature/Procurement/PurchasingStoreScopePur03Test.php tests/Feature/Procurement/GoodsReceiptPostingPur05Test.php tests/Feature/Inventory/InventoryStockQueryTest.php
+& $php vendor/bin/phpunit --display-phpunit-notices tests/Feature/Inventory/CompletedTransfersVisibilityTest.php tests/Feature/Inventory/InventoryIntegrityPur02Test.php tests/Feature/Inventory/InventoryCostEnginePur06Test.php tests/Feature/Finance/ExportStudioTest.php tests/Feature/Finance/FinanceMonthlyAccountingPackageTest.php tests/Feature/Inventory/ValuationExportsPur06Test.php
+& $php vendor/bin/phpunit tests/Unit/Architecture
+& $php vendor/bin/phpunit --display-phpunit-notices --display-skipped
+```
+Expected: the first five commands green; the last (complete SQLite suite, ~33 min) 0 errors, 0 failures, 6 skipped
+(`LockOrderPur02Test`, MySQL only), 0 PHPUnit notices. Then on MySQL:
+`& $php -d memory_limit=2G vendor/bin/phpunit -c phpunit.mysql.xml tests/Feature/Settings/OrganizationDataResetInventoryLedgerRegressionFix01Test.php tests/Feature/Settings/OrganizationDataResetEngineTest.php tests/Feature/Procurement/PurchaseOrderApprovalPur03Test.php tests/Feature/Inventory/InventoryCostEnginePur06Test.php tests/Feature/Procurement/LockOrderPur02Test.php`.
+Review: `PUR-INV-REGRESSION-FIX-01.md`.
+
 ### Batch 3 — targeted new-feature tests, Block C (SQLite)
 ```powershell
 & $php vendor/bin/phpunit tests/Feature/Finance/SupplierDocumentsBlockCTest.php
