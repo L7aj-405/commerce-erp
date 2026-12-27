@@ -71,7 +71,7 @@ class SaveReplenishmentRuleAction
             $rule->save();
             $new = $this->snapshot($rule);
             if ($old !== $new) {
-                $this->audit->record($old === null ? 'replenishment_rule.created' : 'replenishment_rule.updated', $actor, $organization, auditable: $rule, oldValues: $old, newValues: $new);
+                $this->audit->record($old === null ? 'replenishment_rule.created' : 'replenishment_rule.updated', $actor, $organization, auditable: $rule, oldValues: $old ?? [], newValues: $new);
             }
 
             return $rule;
