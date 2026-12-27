@@ -52,6 +52,22 @@ Expected: same scope as the CI job `pint-changed` (every PHP file changed agains
 `{"result":"passed"}`; architecture and security suites green. If `origin/staging` is not reachable, use the baseline commit:
 `git diff --name-only --diff-filter=ACMR 90ff7c7 -- "*.php"`.
 
+### Batch 2b — ARCH-FIX-01 retest (architecture guards, POS lock order, tenant isolation)
+```powershell
+& $php vendor/bin/phpunit tests/Unit/Architecture/AuditCoverageTest.php tests/Unit/Architecture/InventoryBalanceLockOrderTest.php tests/Unit/Architecture/TenantScopingTest.php
+& $php vendor/bin/phpunit tests/Unit/Architecture
+& $php vendor/bin/phpunit tests/Feature/Pos/PosCheckoutLockOrderArchFix01Test.php tests/Feature/Pos/PosStockConflictRecoveryTest.php tests/Feature/Pos/PosOrganizationStockSourcingTest.php
+& $php vendor/bin/phpunit tests/Feature/Pos tests/Feature/Sales
+& $php vendor/bin/phpunit tests/Feature/Inventory/InventoryCountTenantIsolationArchFix01Test.php tests/Feature/Procurement/PurchasingDocumentTenantIsolationArchFix01Test.php tests/Feature/Procurement/ProcurementSupplierChangePur02Test.php
+& $php vendor/bin/phpunit tests/Feature/Inventory tests/Feature/Procurement tests/Feature/Finance/PurchaseReportsPur08Test.php
+& $php -d memory_limit=2G vendor/bin/phpunit -c phpunit.mysql.xml tests/Feature/Pos tests/Feature/Inventory/InventoryCountTenantIsolationArchFix01Test.php
+& $php tests/Concurrency/pos_checkout_vs_order_confirmation_race.php --rounds=4 --credit-probe --database=commerce_erp_race_test
+```
+Expected: the three architecture tests green (0 unreviewed audit concerns, no direct balance lock outside the locker, 0
+unreviewed tenant queries); POS and sales green with unchanged checkout behaviour; isolation tests green; race exits 0 with
+no deadlock. Command change: `procurement:restore-requirement` now needs `--organization=<id>`. Review:
+`ARCH-FIX-01-REVIEW.md`.
+
 ### Batch 3 — targeted new-feature tests, Block C (SQLite)
 ```powershell
 & $php vendor/bin/phpunit tests/Feature/Finance/SupplierDocumentsBlockCTest.php
@@ -128,7 +144,8 @@ $races = @(
   "supplier_advance_double_allocation_race.php --rounds=4", "inventory_count_double_post_race.php --rounds=3",
   "inventory_count_post_vs_sale_race.php --rounds=4", "inventory_count_two_counters_race.php --rounds=5",
   "inventory_period_close_vs_backdated_write_race.php --rounds=4", "inventory_count_post_vs_period_close_race.php --rounds=4",
-  "inventory_integrity_race.php --sessions=4 --rounds=2", "reserved_balance_reconciliation_race.php --rounds=3"
+  "inventory_integrity_race.php --sessions=4 --rounds=2", "reserved_balance_reconciliation_race.php --rounds=3",
+  "pos_checkout_vs_order_confirmation_race.php --rounds=4 --credit-probe"
 )
 foreach ($race in $races) {
   $parts = $race -split " "
