@@ -127,8 +127,17 @@ class PurchaseOrderCloseAndCancelPur02Test extends QuotationTestCase
         $line = $po->lines->sole();
         $this->receive($requirement, $line->id, '1');
         app(ClosePurchaseOrderLineRemainderAction::class)->execute($this->owner, $po->fresh(), $line->id, 'Reliquat');
+        $this->assertSame(PurchaseOrderStatus::Received, $po->fresh()->status);
+        $receipts = DB::table('procurement_receipts')->count();
+        $movements = DB::table('inventory_movements')->count();
+        $received = (string) $line->fresh()->received_quantity;
 
-        $this->assertRefused(fn () => $this->receive($requirement->fresh(), $line->id, '1'), 'quantity');
+        // REGRESSION-FIX-01: closing the last remainder settles the order (Received). Since PUR-03 T03 only an order
+        // still placed with the supplier is receivable, so the refusal comes from the line guard, before the quantity check.
+        $this->assertRefused(fn () => $this->receive($requirement->fresh(), $line->id, '1'), 'purchase_order_line_id');
+        $this->assertSame([$receipts, $movements, $received], [
+            DB::table('procurement_receipts')->count(), DB::table('inventory_movements')->count(), (string) $line->fresh()->received_quantity,
+        ]);
     }
 
     public function test_the_sales_order_can_be_cancelled_once_the_remainder_is_closed(): void

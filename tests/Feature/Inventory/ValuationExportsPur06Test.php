@@ -106,6 +106,7 @@ class ValuationExportsPur06Test extends QuotationTestCase
     public function test_every_valuation_report_previews_and_downloads_with_every_template(): void
     {
         foreach (self::REPORTS as $report) {
+            $this->travel(61)->seconds(); // downloads are limited to 10/minute: each report gets its own window
             $options = $this->getJson("/exports/{$report}/options")->assertOk();
             foreach (['xlsx', 'pdf'] as $format) {
                 foreach ($options->json("formats.{$format}.templates") as $template) {

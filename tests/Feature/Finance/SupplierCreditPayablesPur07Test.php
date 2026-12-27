@@ -49,7 +49,7 @@ class SupplierCreditPayablesPur07Test extends PaymentTestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['supplier_invoices.require_distinct_approver' => false, 'platform.currency_code' => 'MAD']);
+        config(['supplier_invoices.enabled' => true, 'supplier_invoices.require_distinct_approver' => false, 'platform.currency_code' => 'MAD']);
         $this->travelTo(Carbon::parse('2026-11-25 10:00:00', 'UTC'));
         $this->owner = User::factory()->create();
         $this->organization = $this->createOrganization($this->owner);

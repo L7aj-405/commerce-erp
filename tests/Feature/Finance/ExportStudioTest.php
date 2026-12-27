@@ -4,6 +4,8 @@ namespace Tests\Feature\Finance;
 
 use App\Actions\Finance\ManageFinanceObligationAction;
 use App\Actions\Finance\RecordFinanceOutgoingPaymentAction;
+use App\Actions\Returns\CreateCustomerReturnAction;
+use App\Actions\Returns\ReceiveCustomerReturnAction;
 use App\Actions\Sales\ConfirmSalesOrderAction;
 use App\Models\AuditLog;
 use App\Models\Supplier;
@@ -176,7 +178,8 @@ class ExportStudioTest extends InvoiceRegisterTestCase
         $expected = [
             'finance' => ['collections', 'collection_movements', 'invoices', 'unbilled_orders', 'receivables_aging'],
             'month_end' => ['supplier_balances', 'supplier_obligations', 'disbursements'],
-            'inventory' => ['inventory_stock', 'inventory_movements'],
+            // PUR-05: the condition ledger holds quantities only (no cost) and its export needs what its page needs.
+            'inventory' => ['inventory_stock', 'inventory_movements', 'inventory_condition_ledger'],
         ];
         $members = [
             'finance' => $this->member(['finance.view', 'finance.export']),
@@ -415,7 +418,12 @@ class ExportStudioTest extends InvoiceRegisterTestCase
     {
         $invoice = $this->invoice();
         $this->pay($invoice, '40.0000');
-        $this->returnableInvoice('FAC-2026-9000');
+        $returnable = $this->returnableInvoice('FAC-2026-9000')->salesOrder->fresh();
+        // A real return held in quarantine: the source of the condition-ledger rows.
+        $return = app(CreateCustomerReturnAction::class)->execute($this->owner, $returnable, [[
+            'sales_order_line_id' => $returnable->lines()->firstOrFail()->getKey(), 'quantity' => '1', 'disposition' => 'quarantine',
+        ]], 'Contrôle qualité', 'restock', (string) Str::uuid());
+        app(ReceiveCustomerReturnAction::class)->execute($this->owner, $return);
         $order = $this->createDraftOrder($this->owner, $this->org, $this->store, null, ['sale_date' => '2026-11-12']);
         $this->addCustomLine($this->owner, $order, ['unit_price_excl_tax' => '55.0000']);
         app(ConfirmSalesOrderAction::class)->execute($this->owner, $order);

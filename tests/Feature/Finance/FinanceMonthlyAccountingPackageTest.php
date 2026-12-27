@@ -354,9 +354,11 @@ class FinanceMonthlyAccountingPackageTest extends DocumentTestCase
     public function test_every_personalized_part_succeeds_on_a_completely_empty_month_and_documents_the_empty_register(): void
     {
         foreach (FinanceCaEncaisseFullPackageExport::PARTS as $part) {
+            $this->travel(61)->seconds(); // one export per throttle window: there are more parts than the 10/minute limit
             $names = $this->zipEntries($this->get(route('finance.accounting-package.export', ['month' => '2027-02', 'parts' => [$part]]))->assertOk());
             $this->assertContains('Package_CA_2027-02/Perimetre.json', $names, $part);
         }
+        $this->travel(61)->seconds();
         $all = $this->zipEntries($this->get(route('finance.accounting-package.export', ['month' => '2027-02', 'parts' => FinanceCaEncaisseFullPackageExport::PARTS]))->assertOk());
         $this->assertContains('Package_CA_2027-02/Registre_factures_2027-02_VIDE.txt', $all);
         $this->assertContains('Package_CA_2027-02/Dossier_Comptable_2027-02.xlsx', $all);

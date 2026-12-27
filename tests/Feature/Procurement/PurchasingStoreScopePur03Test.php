@@ -74,7 +74,7 @@ class PurchasingStoreScopePur03Test extends QuotationTestCase
     private function member(array $permissions): User
     {
         $user = User::factory()->create();
-        $this->addOrganizationMember($this->organization, $user, $permissions, 'Acheteur '.count($permissions));
+        $this->addOrganizationMember($this->organization, $user, $permissions, roleName: 'Acheteur '.count($permissions));
         $this->addStoreMember($this->main, $user);
         $this->activate($user, $this->organization, $this->main);
 

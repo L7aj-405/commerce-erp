@@ -81,7 +81,13 @@ class InventoryIntegrityPur02Test extends CommercialFlowTestCase
         }
         $this->assertSame([], $this->scan('return_without_movement'));
 
-        DB::table('inventory_movements')->where('movement_type', 'customer_return')->where('reference_id', $returns['resalable']->id)->delete();
+        // Synthetic corruption, test only: the reception movement is lost. Its valuation entries (immutable in the
+        // application, restrict foreign key) are removed first for exactly that movement; the scanner does not read them.
+        $lost = DB::table('inventory_movements')->where('organization_id', $this->organization->id)
+            ->where('movement_type', 'customer_return')->where('reference_id', $returns['resalable']->id)->pluck('id');
+        $this->assertCount(1, $lost);
+        DB::table('inventory_valuation_entries')->where('organization_id', $this->organization->id)->whereIn('inventory_movement_id', $lost)->delete();
+        DB::table('inventory_movements')->whereIn('id', $lost)->delete();
 
         $anomalies = $this->scan('return_without_movement');
         $this->assertSame([$returns['resalable']->id], array_column($anomalies, 'return_id'));

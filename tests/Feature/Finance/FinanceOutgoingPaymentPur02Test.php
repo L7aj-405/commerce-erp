@@ -106,11 +106,14 @@ class FinanceOutgoingPaymentPur02Test extends PaymentTestCase
 
     public function test_future_payment_date_is_refused_and_the_business_today_is_accepted(): void
     {
-        // 23:30 UTC on 15 November is already 16 November in Casablanca (UTC+1).
-        $this->organization->settings = [...($this->organization->settings ?? []), 'timezone' => 'Africa/Casablanca'];
+        // 23:30 UTC on 15 November is already 16 November in a business timezone ahead of UTC. REGRESSION-FIX-01: the
+        // zone was Africa/Casablanca, whose offset on that date depends on the installed tz database (2026.x puts it at
+        // UTC+0); Asia/Tokyo has had no daylight-saving rule since 1951, so the business day is the 16th everywhere.
+        $this->organization->settings = [...($this->organization->settings ?? []), 'timezone' => 'Asia/Tokyo'];
         $this->organization->save();
         $this->organization = $this->organization->fresh();
         $this->travelTo(Carbon::parse('2026-11-15 23:30:00', 'UTC'));
+        $this->assertSame('2026-11-16', Carbon::now('Asia/Tokyo')->toDateString());
         $obligation = $this->obligation();
 
         $this->assertRefused(fn () => $this->pay([$obligation], ['payment_date' => '2026-11-17']), 'payment_date');

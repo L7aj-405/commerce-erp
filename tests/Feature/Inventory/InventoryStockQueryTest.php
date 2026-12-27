@@ -79,6 +79,7 @@ class InventoryStockQueryTest extends InventoryTestCase
     {
         $adjuster = User::factory()->create();
         $this->addOrganizationMember($this->organization, $adjuster, ['inventory.view', 'inventory.adjust']);
+        $this->activate($adjuster, $this->organization);
 
         $this->actingAs($adjuster)->post(route('inventory.stock.low-stock-threshold'), [
             'inventory_low_stock_threshold' => '12', 'reason' => 'Seasonal demand',
@@ -92,6 +93,7 @@ class InventoryStockQueryTest extends InventoryTestCase
     {
         $viewer = User::factory()->create();
         $this->addOrganizationMember($this->organization, $viewer, ['inventory.view']);
+        $this->activate($viewer, $this->organization);
 
         $this->actingAs($viewer)->postJson(route('inventory.stock.low-stock-threshold'), [
             'inventory_low_stock_threshold' => '12', 'reason' => 'Seasonal demand',

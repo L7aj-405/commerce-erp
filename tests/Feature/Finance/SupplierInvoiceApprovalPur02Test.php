@@ -61,6 +61,7 @@ class SupplierInvoiceApprovalPur02Test extends QuotationTestCase
         $this->supplier = new Supplier;
         $this->supplier->organization_id = $this->org->id;
         $this->supplier->name = 'MIFA';
+        $this->supplier->default_payment_term_days = 30; // approval needs a due date: drafts here give no installments
         $this->supplier->active = true;
         $this->supplier->save();
 

@@ -40,7 +40,7 @@ class SupplierReturnExportsPur07Test extends QuotationTestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['supplier_invoices.require_distinct_approver' => false, 'platform.currency_code' => 'MAD']);
+        config(['supplier_invoices.enabled' => true, 'supplier_invoices.require_distinct_approver' => false, 'platform.currency_code' => 'MAD']);
         $this->travelTo(CarbonImmutable::parse('2026-12-27 10:00:00'));
         $this->owner = User::factory()->create();
         $this->organization = $this->createOrganization($this->owner);

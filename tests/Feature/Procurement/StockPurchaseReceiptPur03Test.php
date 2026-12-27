@@ -15,6 +15,7 @@ use App\Models\Store;
 use App\Models\Supplier;
 use App\Models\User;
 use App\Models\Warehouse;
+use App\Support\InventoryQuantity;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -191,7 +192,8 @@ class StockPurchaseReceiptPur03Test extends QuotationTestCase
 
     private function onHand(): string
     {
-        return (string) (DB::table('inventory_balances')->where('organization_id', $this->organization->id)
-            ->where('warehouse_id', $this->warehouse->id)->where('product_variant_id', $this->variant->id)->value('on_hand') ?? '0.0000');
+        // Raw column read: SQLite drops the decimal padding MySQL keeps, so normalize to the exact 4-decimal string.
+        return InventoryQuantity::normalize((string) (DB::table('inventory_balances')->where('organization_id', $this->organization->id)
+            ->where('warehouse_id', $this->warehouse->id)->where('product_variant_id', $this->variant->id)->value('on_hand') ?? '0'));
     }
 }
