@@ -132,16 +132,28 @@ return new class extends Migration
     /** @param  array<string, array{0: list<string>, 1: list<string>, 2: string}>  $keys */
     private function relink(string $table, array $keys, array $columns, bool $nullable): void
     {
+        if (DB::connection()->getDriverName() === 'sqlite') {
+            Schema::table($table, function (Blueprint $blueprint) use ($columns, $nullable) {
+                foreach ($columns as $column) {
+                    $blueprint->unsignedBigInteger($column)->nullable($nullable)->change();
+                }
+            });
+
+            return;
+        }
+
         Schema::table($table, function (Blueprint $blueprint) use ($keys) {
             foreach (array_keys($keys) as $name) {
                 $blueprint->dropForeign($name);
             }
         });
+
         Schema::table($table, function (Blueprint $blueprint) use ($columns, $nullable) {
             foreach ($columns as $column) {
                 $blueprint->unsignedBigInteger($column)->nullable($nullable)->change();
             }
         });
+
         Schema::table($table, function (Blueprint $blueprint) use ($keys) {
             foreach ($keys as $name => [$local, $remote, $on]) {
                 $blueprint->foreign($local, $name)->references($remote)->on($on)->restrictOnDelete();
