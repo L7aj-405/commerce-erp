@@ -42,6 +42,7 @@ class CreatePosSaleAction
         private readonly PosCartStockGuard $stockGuard,
         private readonly SalespersonEligibilityService $salespersons,
         private readonly AuditLogger $audit,
+        private readonly CustomerCreditGuard $credit,
     ) {}
 
     /** @param array<string, mixed> $data */
@@ -66,8 +67,11 @@ class CreatePosSaleAction
                     ->where('source', SalesOrderSource::Pos->value)
                     ->whereKey($data['order_id'])
                     ->lockForUpdate()
-                    ->with(['lines.allocations', 'lines.productVariant', 'lines.procurements', 'store', 'customer', 'organization'])
                     ->firstOrFail();
+                // Credit control (as ConfirmSalesOrderAction): the customer lock comes BEFORE the first consistent read, so
+                // the exposure read later is never an InnoDB snapshot older than a concurrent confirmation's commit.
+                $this->credit->lockCustomer($draft);
+                $draft->load(['lines.allocations', 'lines.productVariant', 'lines.procurements', 'store', 'customer', 'organization']);
 
                 if ($draft->status !== SalesOrderStatus::Draft) {
                     throw ValidationException::withMessages([
