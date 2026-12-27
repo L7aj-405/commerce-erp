@@ -39,7 +39,7 @@ class CancelInventoryCountAction
 
         return $this->freeze->within($sessionId, fn () => DB::transaction(function () use ($actor, $organization, $session, $reason, $sessionId) {
             if ($session->mode === InventoryCountMode::Frozen) {
-                $variantIds = InventoryCountLine::query()->withoutGlobalScopes()->where('inventory_count_session_id', $sessionId)->pluck('product_variant_id')->all();
+                $variantIds = InventoryCountLine::query()->withoutGlobalScopes()->where('organization_id', $organization->getKey())->where('inventory_count_session_id', $sessionId)->pluck('product_variant_id')->all();
                 $variants = ProductVariant::query()->withoutGlobalScopes()->where('organization_id', $organization->getKey())->whereIn('id', $variantIds)->get();
                 $this->balances->lockMany($organization, $variants->map(fn (ProductVariant $variant) => [$session->warehouse, $variant])->all());
             }

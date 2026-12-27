@@ -41,7 +41,7 @@ class SubmitInventoryCountAction
             $session = $this->lockSession($organization, (int) $session->getKey());
             $this->assertStatus($session, [InventoryCountStatus::Counting], 'Seul un inventaire en cours de comptage peut être soumis.');
             $this->assertVersion($session, $rowVersion);
-            $lines = InventoryCountLine::query()->withoutGlobalScopes()->where('inventory_count_session_id', $session->getKey())->orderBy('id')->lockForUpdate()->get();
+            $lines = InventoryCountLine::query()->withoutGlobalScopes()->where('organization_id', $organization->getKey())->where('inventory_count_session_id', $session->getKey())->orderBy('id')->lockForUpdate()->get();
             // Lines approved before a partial recount keep their variance and approvals; every other line must be counted.
             $uncounted = $lines->filter(fn (InventoryCountLine $line) => $line->status !== InventoryCountLineStatus::Approved
                 && ($line->status !== InventoryCountLineStatus::Counted || $line->counted_quantity === null));

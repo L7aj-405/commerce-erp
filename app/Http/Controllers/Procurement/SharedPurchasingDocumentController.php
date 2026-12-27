@@ -33,7 +33,7 @@ class SharedPurchasingDocumentController extends Controller
         return $this->stream(function () use ($documents, $order, $issued) {
             $document = $documents->purchaseOrder($order, $issued);
             if ($issued->pdf_sha256 === null) {
-                PurchaseOrderRevision::query()->whereKey($issued->getKey())->whereNull('pdf_sha256')->update(['pdf_sha256' => hash('sha256', $document['bytes'])]);
+                PurchaseOrderRevision::query()->where('organization_id', $order->organization_id)->whereKey($issued->getKey())->whereNull('pdf_sha256')->update(['pdf_sha256' => hash('sha256', $document['bytes'])]);
             }
 
             return $document;

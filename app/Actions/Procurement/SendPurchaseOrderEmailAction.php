@@ -70,7 +70,7 @@ class SendPurchaseOrderEmailAction
                 $document = $this->pdf->purchaseOrder($po, $revision);
                 // Write-once, as for the download of a revision issued automatically at placement.
                 if ($revision->pdf_sha256 === null) {
-                    PurchaseOrderRevision::query()->whereKey($revision->getKey())->whereNull('pdf_sha256')->update(['pdf_sha256' => hash('sha256', $document['bytes'])]);
+                    PurchaseOrderRevision::query()->where('organization_id', $po->organization_id)->whereKey($revision->getKey())->whereNull('pdf_sha256')->update(['pdf_sha256' => hash('sha256', $document['bytes'])]);
                 }
 
                 return [new PurchaseOrderDocumentMail($this->renderer->payload($po, $revision), $document['bytes'], $document['filename'], $subject, $message), $document['filename']];

@@ -101,11 +101,12 @@ class StartInventoryCountAction
                 ];
             }
             foreach (array_chunk($rows, 500) as $chunk) {
-                InventoryCountLine::query()->insert($chunk);
+                // Every row is forced into the session's organisation (defence in depth on the bulk insert).
+                InventoryCountLine::query()->insert(array_map(fn (array $row) => ['organization_id' => $orgId] + $row, $chunk));
             }
             if ($session->mode === InventoryCountMode::Frozen) {
                 foreach (array_chunk($locked->map(fn (InventoryBalance $balance) => (int) $balance->getKey())->values()->all(), 500) as $ids) {
-                    DB::table('inventory_balances')->whereIn('id', $ids)->update(['count_freeze_session_id' => $session->getKey()]);
+                    DB::table('inventory_balances')->where('organization_id', $orgId)->whereIn('id', $ids)->update(['count_freeze_session_id' => $session->getKey()]);
                 }
             }
 

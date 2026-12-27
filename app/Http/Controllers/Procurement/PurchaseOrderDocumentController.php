@@ -53,7 +53,7 @@ class PurchaseOrderDocumentController extends Controller
         });
         // A revision issued automatically at placement gets its PDF hash from its first generation (write-once).
         if ($issued->pdf_sha256 === null && $bytes !== null) {
-            PurchaseOrderRevision::query()->whereKey($issued->getKey())->whereNull('pdf_sha256')->update(['pdf_sha256' => hash('sha256', $bytes)]);
+            PurchaseOrderRevision::query()->where('organization_id', $purchaseOrder->organization_id)->whereKey($issued->getKey())->whereNull('pdf_sha256')->update(['pdf_sha256' => hash('sha256', $bytes)]);
         }
 
         (new SupplierCommunication)->forceFill([

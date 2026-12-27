@@ -57,7 +57,7 @@ class PostInventoryCountAction
 
         return $this->freeze->within($sessionId, fn () => DB::transaction(function () use ($actor, $organization, $session, $rowVersion, $orgId, $sessionId) {
             // Unlocked read only to know which rows to lock; everything is re-checked under the locks.
-            $all = InventoryCountLine::query()->withoutGlobalScopes()->where('inventory_count_session_id', $sessionId)->get(['id', 'product_variant_id', 'variance_quantity']);
+            $all = InventoryCountLine::query()->withoutGlobalScopes()->where('organization_id', $orgId)->where('inventory_count_session_id', $sessionId)->get(['id', 'product_variant_id', 'variance_quantity']);
             $variance = $all->filter(fn (InventoryCountLine $line) => $line->variance_quantity !== null && InventoryQuantity::compare($line->variance_quantity, InventoryQuantity::ZERO) !== 0);
             $lockLines = $session->mode === InventoryCountMode::Frozen ? $all : $variance;
             $variants = ProductVariant::query()->withoutGlobalScopes()->where('organization_id', $orgId)
@@ -72,7 +72,7 @@ class PostInventoryCountAction
             }
             $this->assertStatus($session, [InventoryCountStatus::Approved], 'Seul un inventaire approuvé peut être comptabilisé.');
             $this->assertVersion($session, $rowVersion);
-            $lines = InventoryCountLine::query()->withoutGlobalScopes()->where('inventory_count_session_id', $sessionId)->orderBy('id')->lockForUpdate()->get();
+            $lines = InventoryCountLine::query()->withoutGlobalScopes()->where('organization_id', $orgId)->where('inventory_count_session_id', $sessionId)->orderBy('id')->lockForUpdate()->get();
 
             $blocked = [];
             $toPost = [];

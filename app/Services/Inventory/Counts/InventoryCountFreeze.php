@@ -39,7 +39,7 @@ class InventoryCountFreeze
         if ($sessionId === null || (int) $sessionId === $this->allowedSessionId) {
             return;
         }
-        $number = InventoryCountSession::query()->withoutGlobalScopes()->whereKey((int) $sessionId)->value('session_number');
+        $number = InventoryCountSession::query()->withoutGlobalScopes()->where('organization_id', $balance->organization_id)->whereKey((int) $sessionId)->value('session_number');
 
         throw ValidationException::withMessages(['quantity' => sprintf(
             'Stock gelé par l’inventaire physique %s en cours dans cet entrepôt : aucune opération n’est possible sur cet article avant sa comptabilisation ou son annulation.',

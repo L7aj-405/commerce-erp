@@ -135,7 +135,7 @@ class RecordInventoryCountEntryAction
             $balance = $this->freeze->within((int) $session->getKey(), fn () => $this->balances->lock($organization, $session->warehouse, $variant));
             $session = $this->lockSession($organization, (int) $session->getKey());
             $this->assertStatus($session, [InventoryCountStatus::Counting], 'Le comptage de cet inventaire n’est pas ouvert.');
-            $existing = InventoryCountLine::query()->withoutGlobalScopes()->where('inventory_count_session_id', $session->getKey())->where('product_variant_id', $variant->getKey())->first();
+            $existing = InventoryCountLine::query()->withoutGlobalScopes()->where('organization_id', $organization->getKey())->where('inventory_count_session_id', $session->getKey())->where('product_variant_id', $variant->getKey())->first();
             if ($existing !== null) {
                 return $existing;
             }
@@ -143,7 +143,7 @@ class RecordInventoryCountEntryAction
                 if ($balance->count_freeze_session_id !== null && (int) $balance->count_freeze_session_id !== (int) $session->getKey()) {
                     throw ValidationException::withMessages(['product_variant_id' => 'Cet article est gelé par un autre inventaire.']);
                 }
-                DB::table('inventory_balances')->where('id', $balance->getKey())->update(['count_freeze_session_id' => $session->getKey()]);
+                DB::table('inventory_balances')->where('organization_id', $organization->getKey())->where('id', $balance->getKey())->update(['count_freeze_session_id' => $session->getKey()]);
             }
             $orgId = (int) $organization->getKey();
             $variantId = (int) $variant->getKey();
@@ -199,7 +199,7 @@ class RecordInventoryCountEntryAction
     {
         // Locking (current) read: the transaction's snapshot may predate the line lock wait (REPEATABLE READ), and a plain
         // read would then miss another counter's committed entry (lost update).
-        $entries = InventoryCountEntry::query()->withoutGlobalScopes()->where('inventory_count_line_id', $line->getKey())->where('round', $line->round)->orderBy('id')->lockForUpdate()->get();
+        $entries = InventoryCountEntry::query()->withoutGlobalScopes()->where('organization_id', $line->organization_id)->where('inventory_count_line_id', $line->getKey())->where('round', $line->round)->orderBy('id')->lockForUpdate()->get();
         $voided = $entries->whereNotNull('voids_entry_id')->pluck('voids_entry_id')->map(fn ($id) => (int) $id)->all();
         $live = $entries->whereNull('voids_entry_id')->reject(fn (InventoryCountEntry $entry) => in_array((int) $entry->getKey(), $voided, true))->values();
         if ($live->isEmpty()) {

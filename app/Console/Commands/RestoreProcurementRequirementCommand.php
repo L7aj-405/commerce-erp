@@ -23,6 +23,7 @@ class RestoreProcurementRequirementCommand extends Command
 
     protected $signature = 'procurement:restore-requirement
         {id : Procurement requirement id}
+        {--organization= : Id of the organization that owns the requirement (required: no cross-organization lookup)}
         {--reason= : Why it is restored (required with --apply, recorded in the audit log)}
         {--actor= : E-mail of the organization member performing the restore (recorded in the audit log)}
         {--apply : Commit the restore (default: preview only)}';
@@ -44,8 +45,16 @@ class RestoreProcurementRequirementCommand extends Command
 
             return self::INVALID;
         }
+        // Explicit organization selection: the requirement is looked up inside that organization only, so an id of
+        // another organization is "not found" and nothing outside the named organization can be read or restored.
+        $organizationId = (string) $this->option('organization');
+        if (! ctype_digit($organizationId)) {
+            $this->error('--organization (id of the organization owning the requirement) is required.');
+
+            return self::INVALID;
+        }
         $id = (string) $this->argument('id');
-        $requirement = ctype_digit($id) ? SalesOrderProcurement::query()->whereKey((int) $id)->first() : null;
+        $requirement = ctype_digit($id) ? SalesOrderProcurement::query()->where('organization_id', (int) $organizationId)->whereKey((int) $id)->first() : null;
         if (! $requirement) {
             $this->error('Requirement not found.');
 

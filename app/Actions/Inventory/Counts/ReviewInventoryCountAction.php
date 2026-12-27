@@ -87,7 +87,7 @@ class ReviewInventoryCountAction
             $this->assertStatus($session, [InventoryCountStatus::Review], 'Cet inventaire n’est pas en revue des écarts.');
             $this->assertVersion($session, $rowVersion);
             $lines = $this->lockLines($session, $lineIds)->filter(fn (InventoryCountLine $line) => $line->approvals_required > 0 && $line->status === InventoryCountLineStatus::Counted);
-            $approvals = InventoryCountApproval::query()->withoutGlobalScopes()->whereIn('inventory_count_line_id', $lines->modelKeys())->orderBy('level')->get()->groupBy('inventory_count_line_id');
+            $approvals = InventoryCountApproval::query()->withoutGlobalScopes()->where('organization_id', $organization->getKey())->whereIn('inventory_count_line_id', $lines->modelKeys())->orderBy('level')->get()->groupBy('inventory_count_line_id');
             $approved = [];
             $refused = [];
             foreach ($lines as $line) {
@@ -120,7 +120,7 @@ class ReviewInventoryCountAction
             if ($lineIds !== null && $approved === [] && $refused !== []) {
                 throw ValidationException::withMessages(['lines' => 'Vous ne pouvez approuver aucune de ces lignes (vous les avez comptées, déjà approuvées, ou elles n’ont pas d’écart).']);
             }
-            $pending = InventoryCountLine::query()->withoutGlobalScopes()->where('inventory_count_session_id', $session->getKey())
+            $pending = InventoryCountLine::query()->withoutGlobalScopes()->where('organization_id', $organization->getKey())->where('inventory_count_session_id', $session->getKey())
                 ->where('approvals_required', '>', 0)->where('status', '!=', InventoryCountLineStatus::Approved->value)->exists();
             if (! $pending) {
                 $session->status = InventoryCountStatus::Approved;

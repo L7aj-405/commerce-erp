@@ -67,7 +67,7 @@ P-17 (movement order, scanner chain), P-21, P-26, P-27, P-30, P-33, P-36; A-06, 
   `supplier_reference` and sets `confirmed_by_user_id`.
 - No bulk repair (D-A6):
   - `procurement:diagnose-stranded-requirements {--organization=}` is read-only;
-  - `procurement:restore-requirement {id} --reason=` restores one requirement in a transaction, with audit
+  - `procurement:restore-requirement {id} --organization= --reason= --actor=` (organization explicit since ARCH-FIX-01) restores one requirement in a transaction, with audit
     `procurement.requirement_restored`;
   - the owner decides per id (D-B7).
 

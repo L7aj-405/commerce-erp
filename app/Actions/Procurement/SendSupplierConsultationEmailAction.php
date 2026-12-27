@@ -68,7 +68,7 @@ class SendSupplierConsultationEmailAction
                 return [new SupplierConsultationDocumentMail($this->renderer->payload($consultation, $supplier), $document['bytes'], $document['filename'], $subject, $message), $document['filename']];
             },
         );
-        SupplierConsultationSupplier::query()->whereKey($invitation->getKey())->whereNull('sent_at')->update(['sent_at' => now()]);
+        SupplierConsultationSupplier::query()->where('organization_id', $consultation->organization_id)->whereKey($invitation->getKey())->whereNull('sent_at')->update(['sent_at' => now()]);
 
         return $communication;
     }

@@ -32,7 +32,7 @@ abstract class PurchaseDocumentsReport extends SupplierReport
         $start = BusinessTime::localToUtc($organization, $from);
         $end = BusinessTime::localToUtc($organization, CarbonImmutable::parse($to)->addDay()->toDateString());
         $scope = fn (Builder $query, string $dateColumn) => $query
-            ->where('d.organization_id', $orgId)->whereNotNull('d.approved_at')
+            ->whereNotNull('d.approved_at')
             ->when($storeIds !== null, fn (Builder $query) => $query->whereIn('d.store_id', $storeIds === [] ? [0] : $storeIds))
             ->when($supplierId !== null, fn (Builder $query) => $query->where('d.supplier_id', $supplierId))
             ->where(fn (Builder $query) => $query
@@ -40,8 +40,8 @@ abstract class PurchaseDocumentsReport extends SupplierReport
                 ->orWhere(fn (Builder $query) => $query->where('d.voided_at', '>=', $start)->where('d.voided_at', '<', $end)));
         $join = fn (Builder $query) => $query->join('suppliers as s', fn ($join) => $join->on('s.id', '=', 'd.supplier_id')->on('s.organization_id', '=', 'd.organization_id'));
 
-        $invoices = $scope($join(DB::table('supplier_invoices as d')), 'd.invoice_date');
-        $notes = $scope($join(DB::table('supplier_credit_notes as d')), 'd.credit_note_date')
+        $invoices = $scope($join(DB::table('supplier_invoices as d')->where('d.organization_id', $orgId)), 'd.invoice_date');
+        $notes = $scope($join(DB::table('supplier_credit_notes as d')->where('d.organization_id', $orgId)), 'd.credit_note_date')
             ->whereIn('d.status', [SupplierCreditNoteStatus::Approved->value, SupplierCreditNoteStatus::Void->value]);
         $this->within((clone $invoices)->count() + (clone $notes)->count(), $limit);
 

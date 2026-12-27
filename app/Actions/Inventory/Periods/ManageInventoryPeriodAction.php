@@ -102,10 +102,11 @@ class ManageInventoryPeriodAction
                 $totals['value'] = ValuationMath::add($totals['value'], $v['value'] ?? '0.0000');
             }
             foreach (array_chunk($rows, 500) as $chunk) {
-                DB::table('inventory_period_snapshots')->insert($chunk);
+                // Every row is forced into the closing's organisation (defence in depth on the bulk insert).
+                DB::table('inventory_period_snapshots')->insert(array_map(fn (array $row) => ['organization_id' => $orgId] + $row, $chunk));
             }
             // Snapshot totals are written once, through the query builder: the model only allows a reopening afterwards.
-            DB::table('inventory_period_closures')->where('id', $closure->getKey())->update([
+            DB::table('inventory_period_closures')->where('organization_id', $orgId)->where('id', $closure->getKey())->update([
                 'total_quantity' => $totals['qty'], 'valued_quantity' => $totals['valued'], 'unvalued_quantity' => $totals['unvalued'],
                 'untracked_quantity' => $totals['untracked'], 'total_value' => $totals['value'], 'snapshot_rows' => count($rows),
             ]);

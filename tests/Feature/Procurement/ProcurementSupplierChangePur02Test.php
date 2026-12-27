@@ -85,7 +85,7 @@ class ProcurementSupplierChangePur02Test extends QuotationTestCase
         $this->strand();
         $audits = AuditLog::query()->count();
 
-        $this->artisan('procurement:restore-requirement', ['id' => $this->requirement->id])->assertExitCode(0);
+        $this->artisan('procurement:restore-requirement', ['id' => $this->requirement->id, '--organization' => $this->organization->id])->assertExitCode(0);
 
         $this->assertSame(SupplierProcurementStatus::PendingSupplier, $this->requirement->fresh()->status);
         $this->assertSame($audits, AuditLog::query()->count());
@@ -95,7 +95,7 @@ class ProcurementSupplierChangePur02Test extends QuotationTestCase
     {
         $this->strand();
 
-        $this->artisan('procurement:restore-requirement', ['id' => $this->requirement->id, '--apply' => true])->assertExitCode(2);
+        $this->artisan('procurement:restore-requirement', ['id' => $this->requirement->id, '--organization' => $this->organization->id, '--apply' => true])->assertExitCode(2);
 
         $this->assertSame(SupplierProcurementStatus::PendingSupplier, $this->requirement->fresh()->status);
         $this->assertSame(0, $this->restoreAudits());
@@ -104,7 +104,7 @@ class ProcurementSupplierChangePur02Test extends QuotationTestCase
     public function test_apply_restores_the_single_requirement_once_and_audits_it(): void
     {
         $this->strand();
-        $arguments = ['id' => $this->requirement->id, '--apply' => true, '--reason' => 'Validé par le propriétaire', '--actor' => $this->owner->email];
+        $arguments = ['id' => $this->requirement->id, '--organization' => $this->organization->id, '--apply' => true, '--reason' => 'Validé par le propriétaire', '--actor' => $this->owner->email];
 
         $this->artisan('procurement:restore-requirement', $arguments)->assertExitCode(0);
         $this->artisan('procurement:restore-requirement', $arguments)->assertExitCode(0);
@@ -116,13 +116,37 @@ class ProcurementSupplierChangePur02Test extends QuotationTestCase
         $this->assertSame(0, PurchaseOrder::query()->count());
     }
 
+    public function test_the_restore_requires_an_explicit_organization(): void
+    {
+        $this->strand();
+
+        $this->artisan('procurement:restore-requirement', ['id' => $this->requirement->id, '--apply' => true, '--reason' => 'test', '--actor' => $this->owner->email])->assertExitCode(2);
+
+        $this->assertSame(SupplierProcurementStatus::PendingSupplier, $this->requirement->fresh()->status);
+        $this->assertSame(0, $this->restoreAudits());
+    }
+
+    public function test_the_restore_cannot_reach_a_requirement_of_another_organization(): void
+    {
+        $this->strand();
+        $intruder = User::factory()->create();
+        $other = $this->createOrganization($intruder, 'Other organization');
+
+        // Preview and apply through the other organization: the requirement is not found there, nothing changes.
+        $this->artisan('procurement:restore-requirement', ['id' => $this->requirement->id, '--organization' => $other->id])->assertExitCode(1);
+        $this->artisan('procurement:restore-requirement', ['id' => $this->requirement->id, '--organization' => $other->id, '--apply' => true, '--reason' => 'test', '--actor' => $intruder->email])->assertExitCode(1);
+
+        $this->assertSame(SupplierProcurementStatus::PendingSupplier, $this->requirement->fresh()->status);
+        $this->assertSame(0, $this->restoreAudits());
+    }
+
     public function test_apply_is_refused_when_the_supplier_is_inactive(): void
     {
         $this->strand();
         $this->mifa->active = false;
         $this->mifa->save();
 
-        $this->artisan('procurement:restore-requirement', ['id' => $this->requirement->id, '--apply' => true, '--reason' => 'test', '--actor' => $this->owner->email])->assertExitCode(1);
+        $this->artisan('procurement:restore-requirement', ['id' => $this->requirement->id, '--organization' => $this->organization->id, '--apply' => true, '--reason' => 'test', '--actor' => $this->owner->email])->assertExitCode(1);
 
         $this->assertSame(SupplierProcurementStatus::PendingSupplier, $this->requirement->fresh()->status);
         $this->assertSame(0, $this->restoreAudits());
