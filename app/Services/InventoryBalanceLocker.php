@@ -9,6 +9,7 @@ use App\Models\Warehouse;
 use App\Services\Inventory\Counts\InventoryCountFreeze;
 use App\Services\Sandbox\SandboxContext;
 use App\Support\LockedRow;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use LogicException;
 
@@ -43,6 +44,36 @@ class InventoryBalanceLocker
         }
 
         return $balances;
+    }
+
+    /**
+     * Lock the EXISTING balances of some variants in some warehouses, in the canonical order, without creating
+     * missing rows. For read-side checks taken under lock before a write that will itself go through lock() /
+     * lockMany() (e.g. POS checkout coverage). One ordered locking read on the identity index
+     * (organization_id, warehouse_id, product_variant_id), so rows are locked ascending (warehouse, variant).
+     * No freeze check here: the write that follows locks its balances through lock(), which refuses frozen rows.
+     *
+     * @param  list<int>  $variantIds
+     * @param  iterable<int>  $warehouseIds
+     * @return Collection<int, InventoryBalance> in lock order
+     */
+    public function lockExisting(Organization $organization, array $variantIds, iterable $warehouseIds): Collection
+    {
+        if (DB::transactionLevel() < 1) {
+            throw new LogicException('Inventory balances may only be locked inside a database transaction.');
+        }
+        $warehouseIds = collect($warehouseIds)->map(fn ($id) => (int) $id)->unique()->values()->all();
+        if ($variantIds === [] || $warehouseIds === []) {
+            return new Collection;
+        }
+
+        return InventoryBalance::query()
+            ->where('organization_id', $organization->getKey())
+            ->whereIn('product_variant_id', $variantIds)
+            ->whereIn('warehouse_id', $warehouseIds)
+            ->orderBy('warehouse_id')->orderBy('product_variant_id')
+            ->lockForUpdate()
+            ->get();
     }
 
     public function lock(Organization $organization, Warehouse $warehouse, ProductVariant $variant): InventoryBalance

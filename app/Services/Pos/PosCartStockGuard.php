@@ -6,11 +6,14 @@ use App\Enums\SalesOrderLineType;
 use App\Enums\WarehouseStatus;
 use App\Exceptions\Pos\PosStockConflictException;
 use App\Models\InventoryBalance;
+use App\Models\Organization;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderInventoryAllocation;
 use App\Models\SalesOrderLine;
 use App\Models\SalesOrderProcurement;
 use App\Models\Warehouse;
+use App\Services\Finance\CustomerCreditGuard;
+use App\Services\InventoryBalanceLocker;
 use App\Services\PosStockAllocator;
 use App\Support\Decimal;
 use Illuminate\Support\Collection;
@@ -22,7 +25,7 @@ use LogicException;
  *
  * Runs inside the checkout transaction, after the cart row lock. Every
  * inventory balance of the cart's articles (active warehouses of the
- * organisation) is locked FOR UPDATE first, so a concurrent checkout of the
+ * organisation) is locked FOR UPDATE first, through InventoryBalanceLocker (customer credit row and cart lines before), so a concurrent checkout of the
  * same units waits for this one and then sees its reservations. The cart's own
  * stock snapshot (the entry-time allocations) is never trusted:
  *
@@ -38,7 +41,11 @@ use LogicException;
  */
 final class PosCartStockGuard
 {
-    public function __construct(private readonly PosStockAllocator $allocator) {}
+    public function __construct(
+        private readonly PosStockAllocator $allocator,
+        private readonly InventoryBalanceLocker $locker,
+        private readonly CustomerCreditGuard $credit,
+    ) {}
 
     public function assertCovered(SalesOrder $cart): void
     {
@@ -46,6 +53,10 @@ final class PosCartStockGuard
             throw new LogicException('The POS cart stock guard runs inside the checkout transaction.');
         }
 
+        // Canonical order (as ConfirmSalesOrderAction, which runs next in the same transaction): sales order (held by
+        // the caller) -> customer credit row -> sales order lines -> balances. Taking the balances before the customer
+        // and line locks could deadlock against a confirmation of another order of the same customer.
+        $this->credit->lockCustomer($cart);
         $lines = SalesOrderLine::query()
             ->where('organization_id', $cart->organization_id)
             ->where('sales_order_id', $cart->getKey())
@@ -53,12 +64,13 @@ final class PosCartStockGuard
             ->whereNotNull('product_variant_id')
             ->with(['allocations', 'procurements', 'productVariant'])
             ->orderBy('position')->orderBy('id')
+            ->lockForUpdate()
             ->get();
         if ($lines->isEmpty()) {
             return;
         }
 
-        $balances = $this->lockBalances((int) $cart->organization_id, $lines->pluck('product_variant_id')->unique()->all());
+        $balances = $this->lockBalances($cart, $lines->pluck('product_variant_id')->map(fn ($id) => (int) $id)->unique()->values()->all());
 
         $free = $balances->groupBy('product_variant_id')->map(fn (Collection $rows) => $rows->reduce(
             fn (string $sum, InventoryBalance $balance) => Decimal::compare($balance->available, '0') > 0 ? Decimal::add($sum, $balance->available) : $sum,
@@ -103,22 +115,22 @@ final class PosCartStockGuard
         }
     }
 
-    /** @return Collection<int, InventoryBalance> */
-    private function lockBalances(int $organizationId, array $variantIds): Collection
+    /**
+     * Every existing balance of the cart's articles in the organisation's active warehouses, locked through the
+     * single lock owner in the canonical (warehouse, variant) order; missing rows are not created (no stock there).
+     *
+     * @param  list<int>  $variantIds
+     * @return Collection<int, InventoryBalance>
+     */
+    private function lockBalances(SalesOrder $cart, array $variantIds): Collection
     {
+        $organization = $cart->organization ?? Organization::query()->findOrFail($cart->organization_id);
         $activeWarehouses = Warehouse::query()
-            ->where('organization_id', $organizationId)
+            ->where('organization_id', $organization->getKey())
             ->where('status', WarehouseStatus::Active->value)
             ->pluck('id');
 
-        // Same (warehouse, variant) order as the reservation step that follows.
-        return InventoryBalance::query()
-            ->where('organization_id', $organizationId)
-            ->whereIn('product_variant_id', $variantIds)
-            ->whereIn('warehouse_id', $activeWarehouses)
-            ->orderBy('warehouse_id')->orderBy('product_variant_id')
-            ->lockForUpdate()
-            ->get();
+        return $this->locker->lockExisting($organization, $variantIds, $activeWarehouses);
     }
 
     /**
