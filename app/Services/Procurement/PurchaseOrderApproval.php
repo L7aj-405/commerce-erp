@@ -2,6 +2,7 @@
 
 namespace App\Services\Procurement;
 
+use App\Models\Organization;
 use App\Models\PurchaseOrder;
 use App\Services\Policies\PolicyResolver;
 use App\Support\Decimal;
@@ -16,7 +17,10 @@ class PurchaseOrderApproval
 
     public function required(PurchaseOrder $purchaseOrder): bool
     {
-        $threshold = $this->policies->purchaseApprovalThreshold($purchaseOrder->organization);
+        // REGRESSION-FIX-01: the threshold is read from the stored organisation row, never from an Organization model the
+        // caller loaded earlier (a sales-driven order used to inherit a stale in-memory model and skip approval).
+        $organization = Organization::query()->whereKey($purchaseOrder->organization_id)->firstOrFail();
+        $threshold = $this->policies->purchaseApprovalThreshold($organization);
         if ($threshold === null) {
             return false;
         }

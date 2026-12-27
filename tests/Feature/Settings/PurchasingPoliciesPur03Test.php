@@ -7,6 +7,7 @@ use App\Models\Organization;
 use App\Models\User;
 use App\Services\Policies\PolicyAudit;
 use App\Services\SupplierInvoices\SupplierInvoiceSettings;
+use App\Support\InventoryQuantity;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\Support\SupplierInvoiceTestCase;
 
@@ -78,7 +79,7 @@ class PurchasingPoliciesPur03Test extends SupplierInvoiceTestCase
 
         $organization->refresh();
         $this->assertTrue((bool) $organization->supplier_invoices_enabled);
-        $this->assertSame('1500.5000', (string) $organization->purchase_approval_threshold);
+        $this->assertSame('1500.5000', InventoryQuantity::normalize((string) $organization->purchase_approval_threshold));
         $this->assertSame(2, AuditLog::query()->where('organization_id', $organization->id)->where('event', PolicyAudit::EVENT)->count());
 
         $this->get(route('settings.commercial-policies.show'))->assertOk()->assertInertia(fn (Assert $page) => $page
