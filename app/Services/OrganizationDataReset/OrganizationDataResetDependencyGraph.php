@@ -93,6 +93,11 @@ class OrganizationDataResetDependencyGraph
                 if ($this->references(self::tablesDeletedBy($childOp), self::tablesDeletedBy($parentOp), $cleared)) {
                     $must[$i][$j] = true;
                 }
+                // REGRESSION-FIX-R02: an operation that SELECTS its rows through other tables runs while those tables
+                // are still intact, or it would affect fewer rows than the preview counted (drift guard).
+                if (array_intersect(self::tablesSelectedThrough($childOp), self::tablesDeletedBy($parentOp)) !== []) {
+                    $must[$i][$j] = true;
+                }
             }
         }
 
@@ -115,6 +120,30 @@ class OrganizationDataResetDependencyGraph
         }
 
         return array_merge($updates, $ordered);
+    }
+
+    /**
+     * Tables, other than the ones it deletes, that an operation's row selection reads
+     * (OrganizationDataResetOperationQuery). Keep in step with the selection queries.
+     *
+     * @return list<string>
+     */
+    public static function tablesSelectedThrough(OrganizationDataResetOperation $operation): array
+    {
+        // salesInventoryMovements(): reservation, customer-return, procurement and transfer movements.
+        $movementSources = [
+            'inventory_reservations', 'sales_order_inventory_allocations', 'customer_returns',
+            'sales_order_procurements', 'transfer_requests', 'stock_transfers',
+        ];
+
+        return match ($operation->action) {
+            OrganizationDataResetOperation::DELETE_SALES_INVENTORY_MOVEMENTS,
+            OrganizationDataResetOperation::UNLINK_SALES_VALUATION_MOVEMENTS => $movementSources,
+            OrganizationDataResetOperation::DELETE_SALES_WOOCOMMERCE_STOCK_TASKS => ['inventory_movements', ...$movementSources],
+            OrganizationDataResetOperation::DELETE_SALES_TRANSFER_REQUEST_LINES,
+            OrganizationDataResetOperation::DELETE_SALES_STOCK_TRANSFER_LINES => ['transfer_requests'],
+            default => [],
+        };
     }
 
     /** Tables whose rows an operation removes (graph operations touch two). @return list<string> */

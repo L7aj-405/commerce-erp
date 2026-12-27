@@ -9,6 +9,7 @@ use App\Models\Store;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Services\OrganizationDataReset\OrganizationDataResetBlockedException;
+use App\Services\OrganizationDataReset\OrganizationDataResetDependencyGraph;
 use App\Services\OrganizationDataReset\OrganizationDataResetException;
 use App\Services\OrganizationDataReset\OrganizationDataResetExecutor;
 use App\Services\OrganizationDataReset\OrganizationDataResetOperation;
@@ -179,6 +180,56 @@ class OrganizationDataResetInventoryLedgerRegressionFix01Test extends DocumentTe
             $this->assertContains('sales.closed_inventory_period', array_column($exception->blockers, 'code'));
         }
         $this->assertDatabaseHas('inventory_movements', ['id' => $movementId, 'organization_id' => $organization->id]);
+    }
+
+    /**
+     * REGRESSION-FIX-R02: supplier_return_lines (restrict FK to inventory_movements, late in the preferred order) held the
+     * movement delete back; meanwhile the reservation graph and customer returns ran, so the movement selection, which
+     * recognises sales movements through those rows, affected fewer rows than previewed ("Affected count drifted").
+     */
+    public function test_the_sales_movement_selection_runs_before_the_rows_it_selects_through(): void
+    {
+        $owner = User::factory()->create();
+        $organization = $this->createOrganization($owner, 'Selection order reset');
+
+        $keys = array_column(app(OrganizationDataResetPreviewService::class)
+            ->preview($organization, OrganizationDataResetScope::SalesAndDocuments)->operations, 'key');
+        $at = fn (string $key) => array_search($key, $keys, true);
+
+        $movements = $at('sales_and_documents.inventory_movements');
+        $this->assertIsInt($movements);
+        $this->assertLessThan($movements, $at('sales_and_documents.supplier_return_lines'), 'FK child first');
+        $this->assertLessThan($movements, $at('sales_and_documents.stock_transfer_lines'), 'FK child first');
+        foreach ([
+            'sales_and_documents.inventory_reservations', 'sales_and_documents.customer_returns',
+            'sales_and_documents.sales_order_procurements', 'sales_and_documents.transfer_graph',
+        ] as $source) {
+            $this->assertIsInt($at($source), $source);
+            $this->assertGreaterThan($movements, $at($source), $source.' ran before the movement selection.');
+        }
+        $this->assertLessThan($movements, $at('sales_and_documents.woocommerce_stock_tasks'));
+    }
+
+    public function test_no_reset_scope_deletes_a_table_before_an_operation_that_selects_through_it(): void
+    {
+        $owner = User::factory()->create();
+        $organization = $this->createOrganization($owner, 'Selection order all scopes');
+
+        foreach (OrganizationDataResetScope::cases() as $scope) {
+            $operations = array_map(fn (array $row) => new OrganizationDataResetOperation(
+                $row['key'], OrganizationDataResetScope::from($row['scope']), $row['table'], $row['action'], $row['column'],
+            ), app(OrganizationDataResetPreviewService::class)->preview($organization, $scope)->operations);
+
+            foreach ($operations as $selectorIndex => $selector) {
+                $through = OrganizationDataResetDependencyGraph::tablesSelectedThrough($selector);
+                foreach ($operations as $index => $operation) {
+                    if ($index < $selectorIndex && array_intersect($through, OrganizationDataResetDependencyGraph::tablesDeletedBy($operation)) !== []) {
+                        $this->fail("[{$scope->value}] {$operation->key} deletes rows {$selector->key} selects through, before it runs.");
+                    }
+                }
+            }
+        }
+        $this->addToAssertionCount(1);
     }
 
     public function test_count_numbering_is_a_protected_sequence(): void
