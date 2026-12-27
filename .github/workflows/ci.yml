@@ -454,6 +454,9 @@ jobs:
       - name: Race - inventory count posting vs period closing (INV-01 / INV-02)
         run: php tests/Concurrency/inventory_count_post_vs_period_close_race.php --rounds=4 --database=commerce_erp_race_test
 
+      - name: Race - POS checkout vs order confirmation of the same customer (ARCH-FIX-01)
+        run: php tests/Concurrency/pos_checkout_vs_order_confirmation_race.php --rounds=4 --credit-probe --database=commerce_erp_race_test
+
       - name: Race - orphan reservation release and duplicate customer return / reception
         run: php tests/Concurrency/inventory_integrity_race.php --sessions=4 --rounds=2 --database=commerce_erp_race_test
 
