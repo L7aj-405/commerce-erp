@@ -35,7 +35,11 @@ class SendSupplierCreditNoteDocumentAction
     {
         abort_if(app(SandboxContext::class)->isSandbox(), 404);
         $note->loadMissing(['organization', 'store']);
-        $this->assertActorTenant($actor, (int) $note->organization_id);
+        abort_unless($this->actorTenantMatches($actor, $note->organization, $note->store)
+    && $actor->organizationMemberships()
+        ->where('organization_id', $note->organization_id)
+        ->where('status', 'active')
+        ->exists(), 403);
         abort_unless($actor->hasPermission($note->organization, 'supplier_credit_notes.manage'), 403);
         abort_unless($actor->storeMemberships()->where('store_id', $note->store_id)->exists(), 403);
         if ($note->approved_at === null) {

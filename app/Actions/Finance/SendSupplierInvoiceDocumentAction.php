@@ -35,7 +35,11 @@ class SendSupplierInvoiceDocumentAction
     {
         abort_if(app(SandboxContext::class)->isSandbox(), 404);
         $invoice->loadMissing(['organization', 'store']);
-        $this->assertActorTenant($actor, (int) $invoice->organization_id);
+        abort_unless($this->actorTenantMatches($actor, $invoice->organization, $invoice->store)
+    && $actor->organizationMemberships()
+        ->where('organization_id', $invoice->organization_id)
+        ->where('status', 'active')
+        ->exists(), 403);
         abort_unless($actor->hasPermission($invoice->organization, 'supplier_invoices.manage'), 403);
         abort_unless($actor->storeMemberships()->where('store_id', $invoice->store_id)->exists(), 403);
         if ($invoice->approved_at === null) {
