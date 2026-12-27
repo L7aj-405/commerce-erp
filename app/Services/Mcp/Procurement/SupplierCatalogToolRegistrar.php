@@ -5,6 +5,7 @@ namespace App\Services\Mcp\Procurement;
 use App\Actions\Procurement\SaveProductVariantSupplierAction;
 use App\Services\Mcp\McpExecutionContext;
 use Mcp\Schema\ToolAnnotations;
+use Mcp\Server\Builder;
 
 /**
  * B1 supplier catalog registration. Listed only with the scope AND the mapped
@@ -17,10 +18,12 @@ final class SupplierCatalogToolRegistrar
         private readonly SupplierCatalogTools $tools,
     ) {}
 
-    /** @param \Mcp\Server\Builder $builder @param array<string, mixed> $outputSchema */
+    /** @param Builder $builder @param array<string, mixed> $outputSchema */
     public function register($builder, ToolAnnotations $readOnly, array $outputSchema): void
     {
-        if (! $this->context->allows('supplier_catalog.view')) return;
+        if (! $this->context->allows('supplier_catalog.view')) {
+            return;
+        }
 
         $id = ['type' => 'integer', 'minimum' => 1];
         $schema = fn (array $properties, array $required = []) => ['type' => 'object', ...($required === [] ? [] : ['required' => $required]),
@@ -53,7 +56,9 @@ final class SupplierCatalogToolRegistrar
                 inputSchema: $schema(['quotation_id' => $id, 'quotation_line_id' => $id], ['quotation_id', 'quotation_line_id']));
         }
 
-        if (! $this->context->allows('supplier_catalog.manage')) return;
+        if (! $this->context->allows('supplier_catalog.manage')) {
+            return;
+        }
 
         $relationFields = $schema([
             'supplier_sku' => $nullableString(255), 'supplier_reference' => $nullableString(255), 'supplier_product_name' => $nullableString(255),

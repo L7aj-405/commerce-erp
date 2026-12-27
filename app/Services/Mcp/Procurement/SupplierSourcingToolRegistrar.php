@@ -4,6 +4,7 @@ namespace App\Services\Mcp\Procurement;
 
 use App\Services\Mcp\McpExecutionContext;
 use Mcp\Schema\ToolAnnotations;
+use Mcp\Server\Builder;
 
 /**
  * MCP-W7 registration: suppliers, non-stock articles, quotation sourcing. A
@@ -19,7 +20,7 @@ final class SupplierSourcingToolRegistrar
         private readonly SupplierSourcingTools $tools,
     ) {}
 
-    /** @param \Mcp\Server\Builder $builder @param array<string, mixed> $outputSchema */
+    /** @param Builder $builder @param array<string, mixed> $outputSchema */
     public function register($builder, ToolAnnotations $readOnly, array $outputSchema): void
     {
         $id = ['type' => 'integer', 'minimum' => 1];

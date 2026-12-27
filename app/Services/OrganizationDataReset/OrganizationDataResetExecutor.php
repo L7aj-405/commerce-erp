@@ -2,8 +2,8 @@
 
 namespace App\Services\OrganizationDataReset;
 
-use App\Models\Organization;
 use App\Models\AuditLog;
+use App\Models\Organization;
 use App\Models\User;
 use App\Services\AuditLogger;
 use Illuminate\Support\Facades\DB;
@@ -115,6 +115,7 @@ class OrganizationDataResetExecutor
      * logged with the real cause.
      *
      * @template T
+     *
      * @param  callable(): T  $run
      * @return T
      */

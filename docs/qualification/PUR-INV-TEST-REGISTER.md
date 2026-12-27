@@ -41,12 +41,16 @@ add statements only, no drop); afterwards all ran. Never `migrate:fresh` here. R
 
 ### Batch 2 — changed-file formatting and architecture guards (SQLite)
 ```powershell
-$changed = git diff --name-only 9d9f469 HEAD -- "*.php" | Where-Object { (Test-Path $_) -and $_ -notin @("routes/web.php", "app/Services/DocumentPdfService.php", "app/Services/SupplierInvoices/SupplierInvoicePresenter.php") }
+git fetch origin staging
+$changed = git diff --name-only --diff-filter=ACMR origin/staging -- "*.php"
+$changed.Count
 & $php vendor/bin/pint --test $changed
 & $php vendor/bin/phpunit tests/Unit/Architecture
 & $php vendor/bin/phpunit tests/Feature/Security tests/Feature/Tenancy
 ```
-Expected: Pint passed (the three excluded files predate Pint and are edited minimally); all green.
+Expected: same scope as the CI job `pint-changed` (every PHP file changed against staging, 459 at `90ff7c7`),
+`{"result":"passed"}`; architecture and security suites green. If `origin/staging` is not reachable, use the baseline commit:
+`git diff --name-only --diff-filter=ACMR 90ff7c7 -- "*.php"`.
 
 ### Batch 3 — targeted new-feature tests, Block C (SQLite)
 ```powershell

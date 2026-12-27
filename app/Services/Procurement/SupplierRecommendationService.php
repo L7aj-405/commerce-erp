@@ -70,11 +70,15 @@ final class SupplierRecommendationService
     public function forQuotation(Quotation $quotation, bool $withPrices, ?int $lineId = null): array
     {
         $evaluation = $this->sourcing->evaluate($quotation);
-        if ($lineId !== null) $evaluation = array_intersect_key($evaluation, [$lineId => true]);
+        if ($lineId !== null) {
+            $evaluation = array_intersect_key($evaluation, [$lineId => true]);
+        }
 
         $items = [];
         foreach ($evaluation as $id => $line) {
-            if (! $line['requires_sourcing'] || $line['line_type'] !== QuotationLineType::Catalog->value || ! $line['product_variant_id']) continue;
+            if (! $line['requires_sourcing'] || $line['line_type'] !== QuotationLineType::Catalog->value || ! $line['product_variant_id']) {
+                continue;
+            }
             $items[$id] = [
                 'product_variant_id' => (int) $line['product_variant_id'],
                 'requested_quantity' => $this->rules->defaultQuantity($line['shortage'], $line['covered_quantity']),
@@ -108,12 +112,14 @@ final class SupplierRecommendationService
     }
 
     /**
-     * @param array<array-key, array{product_variant_id: int, requested_quantity: string, pending_supplier_ids?: list<int>}> $items
+     * @param  array<array-key, array{product_variant_id: int, requested_quantity: string, pending_supplier_ids?: list<int>}>  $items
      * @return array<array-key, array<string, mixed>>
      */
     public function recommendForVariants(int $organizationId, array $items, bool $withPrices): array
     {
-        if ($items === []) return [];
+        if ($items === []) {
+            return [];
+        }
         $variantIds = array_values(array_unique(array_map(fn (array $item) => (int) $item['product_variant_id'], $items)));
         // Without price visibility the relations carry no price at all: nothing downstream can rank or explain by cost.
         $relations = $this->catalog->forVariants($organizationId, $variantIds, $withPrices, includeInactive: false);
@@ -128,7 +134,9 @@ final class SupplierRecommendationService
             $pending = array_flip($item['pending_supplier_ids'] ?? []);
             $candidates = [];
             foreach ($relations[$variantId] ?? [] as $relation) {
-                if (! $relation['supplier']['active']) continue;
+                if (! $relation['supplier']['active']) {
+                    continue;
+                }
                 $candidates[] = $this->candidate($relation, $quantity, $availability[$relation['supplier']['id'].':'.$variantId] ?? null, isset($pending[$relation['supplier']['id']]), $now, $withPrices);
             }
             foreach ($legacy[$variantId] ?? [] as $supplier) {
@@ -190,7 +198,7 @@ final class SupplierRecommendationService
     /**
      * Deterministic order; every step is explainable to the user.
      *
-     * @param array<string, mixed> $a @param array<string, mixed> $b
+     * @param  array<string, mixed>  $a  @param array<string, mixed> $b
      */
     private function compare(array $a, array $b): int
     {
@@ -219,7 +227,9 @@ final class SupplierRecommendationService
         ];
         foreach ($steps as $step) {
             $result = $step();
-            if ($result !== 0) return $result;
+            if ($result !== 0) {
+                return $result;
+            }
         }
 
         return 0;
@@ -239,7 +249,9 @@ final class SupplierRecommendationService
             $relation = $c['relation'];
             [$reasons, $warnings] = $this->explain($c, $fastest, $cheapest, $withPrices);
             $lastPurchase = $relation['last_purchase'] ?? null;
-            if ($lastPurchase !== null && ! $withPrices) $lastPurchase['unit_price'] = null;
+            if ($lastPurchase !== null && ! $withPrices) {
+                $lastPurchase['unit_price'] = null;
+            }
             $eligible = ! $c['pending_for_line'];
 
             $out[] = [
@@ -279,14 +291,20 @@ final class SupplierRecommendationService
         $relation = $c['relation'];
         $reasons = [];
         $warnings = [];
-        $add = function (array &$list, string $code, array $params = []) { $list[] = ['code' => $code, 'params' => $params]; };
+        $add = function (array &$list, string $code, array $params = []) {
+            $list[] = ['code' => $code, 'params' => $params];
+        };
         $availability = $c['availability'];
 
         if ($relation === null) {
             $add($warnings, 'legacy_suggestion');
         } else {
-            if ($relation['is_preferred']) $add($reasons, 'preferred_supplier');
-            if ($relation['priority'] !== null) $add($reasons, 'explicit_priority', ['priority' => $relation['priority']]);
+            if ($relation['is_preferred']) {
+                $add($reasons, 'preferred_supplier');
+            }
+            if ($relation['priority'] !== null) {
+                $add($reasons, 'explicit_priority', ['priority' => $relation['priority']]);
+            }
             if ($relation['lead_time_days'] !== null) {
                 $fastest !== null && $relation['lead_time_days'] === $fastest
                     ? $add($reasons, 'fastest_lead_time', ['days' => $relation['lead_time_days']])
@@ -304,8 +322,12 @@ final class SupplierRecommendationService
                     $add($reasons, 'best_known_price', ['price' => $c['comparable_price'], 'currency' => $relation['currency_code']]);
                 }
             }
-            if (($relation['reliability_rating'] ?? 0) >= self::HIGH_RATING) $add($reasons, 'high_reliability', ['rating' => $relation['reliability_rating']]);
-            if (($relation['quality_rating'] ?? 0) >= self::HIGH_RATING) $add($reasons, 'high_quality', ['rating' => $relation['quality_rating']]);
+            if (($relation['reliability_rating'] ?? 0) >= self::HIGH_RATING) {
+                $add($reasons, 'high_reliability', ['rating' => $relation['reliability_rating']]);
+            }
+            if (($relation['quality_rating'] ?? 0) >= self::HIGH_RATING) {
+                $add($reasons, 'high_quality', ['rating' => $relation['quality_rating']]);
+            }
             if ($c['recent_purchase']) {
                 $add($reasons, 'recently_purchased', ['date' => $relation['last_purchase']['order_date'], 'purchase_order_number' => $relation['last_purchase']['purchase_order_number']]);
             }
@@ -324,7 +346,9 @@ final class SupplierRecommendationService
         }
 
         $quantity = $c['quantity'];
-        if (! $quantity['moq_compatible']) $add($warnings, 'moq_not_met', ['minimum' => $quantity['minimum_order_quantity'], 'requested' => $quantity['requested_quantity']]);
+        if (! $quantity['moq_compatible']) {
+            $add($warnings, 'moq_not_met', ['minimum' => $quantity['minimum_order_quantity'], 'requested' => $quantity['requested_quantity']]);
+        }
         if ($quantity['suggested_order_quantity'] !== null) {
             $add($warnings, 'order_multiple_adjustment', ['suggested' => $quantity['suggested_order_quantity'], 'multiple' => $quantity['order_multiple']]);
         }
@@ -345,7 +369,9 @@ final class SupplierRecommendationService
         $multipleOk = true;
         if ($multiple !== null && Decimal::compare($multiple, '0') > 0) {
             $steps = bcdiv($target, $multiple, 0);
-            if (bccomp(bcmul($steps, $multiple, 4), $target, 4) < 0) $steps = bcadd($steps, '1', 0);
+            if (bccomp(bcmul($steps, $multiple, 4), $target, 4) < 0) {
+                $steps = bcadd($steps, '1', 0);
+            }
             $rounded = Decimal::normalize(bcmul($steps, $multiple, 4));
             $multipleOk = bccomp(bcmod($requested, $multiple, 4), '0', 4) === 0;
             $target = $rounded;
@@ -366,7 +392,7 @@ final class SupplierRecommendationService
      * Supplier answers per "supplier:variant" within the lookback window: the
      * latest answer, counts per outcome and pending requests. One query.
      *
-     * @param list<int> $variantIds
+     * @param  list<int>  $variantIds
      * @return array<string, array<string, mixed>>
      */
     private function availability(int $organizationId, array $variantIds): array
@@ -384,7 +410,9 @@ final class SupplierRecommendationService
             $key = $row->supplier_id.':'.$row->product_variant_id;
             $history[$key] ??= ['latest' => null, 'counts' => ['available' => 0, 'partial' => 0, 'unavailable' => 0, 'pending' => 0]];
             $history[$key]['counts'][$row->status->value]++;
-            if ($row->status === Availability::Pending) continue;
+            if ($row->status === Availability::Pending) {
+                continue;
+            }
             $at = $row->resolved_at ?? $row->requested_at;
             $latest = $history[$key]['latest'];
             if ($latest === null || $at->greaterThan($latest['at']) || ($at->equalTo($latest['at']) && $row->id > $latest['id'])) {
@@ -412,7 +440,7 @@ final class SupplierRecommendationService
     /**
      * Legacy product-level suppliers with no variant relation, per variant.
      *
-     * @param list<int> $variantIds @param array<int, list<array<string, mixed>>> $relations
+     * @param  list<int>  $variantIds  @param array<int, list<array<string, mixed>>> $relations
      * @return array<int, list<array{id: int, name: string}>>
      */
     private function legacySuppliers(int $organizationId, array $variantIds, array $relations): array
@@ -429,7 +457,9 @@ final class SupplierRecommendationService
             $linked = array_flip(array_map(fn ($relation) => $relation['supplier']['id'], $relations[$variantId] ?? []));
             foreach ($legacy[$productId] ?? [] as $row) {
                 $supplier = $suppliers[$row->supplier_id] ?? null;
-                if ($supplier === null || isset($linked[$supplier->id])) continue;
+                if ($supplier === null || isset($linked[$supplier->id])) {
+                    continue;
+                }
                 $result[(int) $variantId][] = ['id' => (int) $supplier->id, 'name' => $supplier->name];
             }
         }
@@ -440,7 +470,7 @@ final class SupplierRecommendationService
     /**
      * One English sentence for AI clients, built only from the reason codes.
      *
-     * @param array<string, mixed> $c @param list<array<string, mixed>> $reasons @param list<array<string, mixed>> $warnings
+     * @param  array<string, mixed>  $c  @param list<array<string, mixed>> $reasons @param list<array<string, mixed>> $warnings
      */
     private function sentence(array $c, array $reasons, array $warnings): string
     {
@@ -471,7 +501,9 @@ final class SupplierRecommendationService
 
         $text = "{$c['supplier']['name']} (tier {$c['tier']})";
         $text .= $because === [] ? ' is a linked supplier' : ' is recommended because '.implode(', ', $because);
-        if ($cautions !== []) $text .= '; note: '.implode(', ', $cautions);
+        if ($cautions !== []) {
+            $text .= '; note: '.implode(', ', $cautions);
+        }
 
         return $text.'.';
     }

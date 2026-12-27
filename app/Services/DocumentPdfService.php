@@ -6,20 +6,21 @@ use App\Contracts\PdfGenerator;
 use App\Enums\DeliveryNoteStatus;
 use App\Enums\InvoiceStatus;
 use App\Enums\QuotationStatus;
+use App\Models\CreditNote;
 use App\Models\DeliveryNote;
 use App\Models\GoodsReceipt;
 use App\Models\InventoryCountSession;
 use App\Models\Invoice;
+use App\Models\Organization;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderRevision;
+use App\Models\Quotation;
 use App\Models\Supplier;
 use App\Models\SupplierConsultation;
 use App\Models\SupplierCreditNote;
 use App\Models\SupplierInvoice;
 use App\Models\SupplierReturn;
-use App\Models\Quotation;
 use App\Models\TransferRequest;
-use App\Models\CreditNote;
 use Illuminate\Validation\ValidationException;
 
 class DocumentPdfService
@@ -46,6 +47,7 @@ class DocumentPdfService
         if ($note->status !== 'issued') {
             throw ValidationException::withMessages(['credit_note' => 'Only an issued Credit Note has an official PDF.']);
         }
+
         return ['bytes' => $this->pdf->generate($this->creditNotes->html($note), $this->snapshotPaginationOptions($note->seller_snapshot ?? [], true)), 'filename' => $this->filename('Avoir', $note->credit_note_number), 'mime' => 'application/pdf'];
     }
 
@@ -197,7 +199,7 @@ class DocumentPdfService
         return ['bytes' => $this->pdf->generate($this->deliveryNotes->html($note), $this->snapshotPaginationOptions($note->seller_snapshot, false)), 'filename' => $this->filename('Bon-de-Livraison', $note->delivery_note_number), 'mime' => 'application/pdf'];
     }
 
-    private function pageNumbersEnabled(\App\Models\Organization $organization, bool $default): bool
+    private function pageNumbersEnabled(Organization $organization, bool $default): bool
     {
         $profile = data_get($organization->settings, 'document_profile', []);
         $templateValue = data_get($profile, 'pdf_template.published.pagination.visible');
@@ -213,7 +215,7 @@ class DocumentPdfService
     }
 
     /** @return array{pageNumbers:bool,pagination:array<string,mixed>} */
-    private function paginationOptions(\App\Models\Organization $organization, bool $default): array
+    private function paginationOptions(Organization $organization, bool $default): array
     {
         $profile = data_get($organization->settings, 'document_profile', []);
         $pagination = data_get($profile, 'pdf_template.published.pagination', []);

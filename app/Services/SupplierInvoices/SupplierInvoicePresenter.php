@@ -4,10 +4,13 @@ namespace App\Services\SupplierInvoices;
 
 use App\Enums\SupplierInvoiceStatus;
 use App\Models\FinanceObligation;
+use App\Models\GoodsReceipt;
 use App\Models\SupplierInvoice;
 use App\Models\User;
 use App\Services\Finance\FinanceObligationCalculator;
 use App\Services\Inventory\Valuation\InventoryCostEngine;
+use App\Services\Sandbox\SandboxContext;
+use App\Support\InventoryQuantity;
 use Illuminate\Support\Carbon;
 
 /**
@@ -135,11 +138,11 @@ final class SupplierInvoicePresenter
     private function goodsReceipts(SupplierInvoice $invoice): array
     {
         $lineIds = $invoice->lines->pluck('purchase_order_line_id')->filter()->map(fn ($id) => (int) $id)->unique()->values()->all();
-        if ($lineIds === [] || app(\App\Services\Sandbox\SandboxContext::class)->isSandbox()) {
+        if ($lineIds === [] || app(SandboxContext::class)->isSandbox()) {
             return [];
         }
 
-        return \App\Models\GoodsReceipt::query()->where('organization_id', $invoice->organization_id)
+        return GoodsReceipt::query()->where('organization_id', $invoice->organization_id)
             ->whereHas('lines', fn ($query) => $query->whereIn('purchase_order_line_id', $lineIds))
             ->with(['lines' => fn ($query) => $query->whereIn('purchase_order_line_id', $lineIds)])
             ->orderBy('received_on')->orderBy('id')->limit(100)->get()
@@ -147,9 +150,9 @@ final class SupplierInvoicePresenter
                 'id' => (int) $receipt->id, 'receipt_number' => $receipt->receipt_number, 'status' => $receipt->status->value,
                 'received_on' => $receipt->received_on?->toDateString(), 'url' => '/procurement/goods-receipts/'.$receipt->id,
                 'lines' => $receipt->lines->map(fn ($line) => ['purchase_order_line_id' => (int) $line->purchase_order_line_id,
-                    'accepted' => \App\Support\InventoryQuantity::normalize((string) $line->accepted_quantity),
-                    'quarantine' => \App\Support\InventoryQuantity::normalize((string) $line->quarantine_quantity),
-                    'rejected' => \App\Support\InventoryQuantity::normalize((string) $line->rejected_quantity)])->values()->all(),
+                    'accepted' => InventoryQuantity::normalize((string) $line->accepted_quantity),
+                    'quarantine' => InventoryQuantity::normalize((string) $line->quarantine_quantity),
+                    'rejected' => InventoryQuantity::normalize((string) $line->rejected_quantity)])->values()->all(),
             ])->values()->all();
     }
 

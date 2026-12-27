@@ -2,9 +2,11 @@
 
 namespace Tests\Feature\Inventory;
 
+use App\Actions\Inventory\AdjustInventoryAction;
 use App\Actions\Inventory\CancelTransferRequestAction;
 use App\Actions\Inventory\CreateManualTransferRequestAction;
 use App\Actions\Inventory\CreateOrderTransferRequestsAction;
+use App\Actions\Inventory\CreateStockTransferAction;
 use App\Actions\Inventory\PlanShowroomReplenishmentAction;
 use App\Actions\Inventory\PrepareTransferRequestAction;
 use App\Actions\Inventory\ReceiveTransferRequestAction;
@@ -12,8 +14,9 @@ use App\Actions\Inventory\RestoreTransferRequestAction;
 use App\Actions\Inventory\ShipTransferRequestAction;
 use App\Actions\Inventory\UpdateTransferRequestLinesAction;
 use App\Actions\Sales\ConfirmSalesOrderAction;
-use App\Enums\TransferRequestReason;
+use App\Enums\InventoryMovementType;
 use App\Enums\TransferRequestStatus;
+use App\Models\AuditLog;
 use App\Models\Organization;
 use App\Models\ProductVariant;
 use App\Models\SalesOrder;
@@ -22,6 +25,7 @@ use App\Models\TransferRequest;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Models\WarehouseReplenishmentSetting;
+use App\Services\ShowroomReplenishmentPlanner;
 use Illuminate\Validation\ValidationException;
 use Inertia\Testing\AssertableInertia;
 use Tests\Support\PosTestCase;
@@ -461,13 +465,13 @@ class TransferRequestEditingTest extends PosTestCase
         $this->manual([['product_variant_id' => $variant->id, 'quantity' => '7']]);
         $other = $this->createWarehouse($this->org, 'Autre');
 
-        $exception = $this->assertValidationFails(fn () => app(\App\Actions\Inventory\CreateStockTransferAction::class)
+        $exception = $this->assertValidationFails(fn () => app(CreateStockTransferAction::class)
             ->execute($this->owner, $this->org, $this->depot, $other, [['variant' => $variant, 'quantity' => '4']], 'Direct'), 'lines.0.quantity');
         $this->assertStringContainsString('3', $exception->errors()['lines.0.quantity'][0]);
         $this->assertSame('10.0000', $this->balance($this->org, $this->depot, $variant)->on_hand); // rolled back
         $this->assertDatabaseCount('stock_transfers', 0);
 
-        app(\App\Actions\Inventory\CreateStockTransferAction::class)
+        app(CreateStockTransferAction::class)
             ->execute($this->owner, $this->org, $this->depot, $other, [['variant' => $variant, 'quantity' => '3']], 'Direct');
         $this->assertSame('7.0000', $this->balance($this->org, $this->depot, $variant)->on_hand);
 
@@ -487,7 +491,7 @@ class TransferRequestEditingTest extends PosTestCase
         app(PrepareTransferRequestAction::class)->execute($this->owner, $a->fresh());
         app(ShipTransferRequestAction::class)->execute($this->owner, $a->fresh());
         // physical loss after shipping: remaining 7 no longer covers both promises (6 + 4)
-        app(\App\Actions\Inventory\AdjustInventoryAction::class)->execute($this->owner, $this->org, $this->depot, $variant, \App\Enums\InventoryMovementType::AdjustmentOut, '3.0000', 'Casse');
+        app(AdjustInventoryAction::class)->execute($this->owner, $this->org, $this->depot, $variant, InventoryMovementType::AdjustmentOut, '3.0000', 'Casse');
 
         app(ReceiveTransferRequestAction::class)->execute($this->owner, $a->fresh());
         $this->assertSame(TransferRequestStatus::Received, $a->fresh()->status);
@@ -561,7 +565,7 @@ class TransferRequestEditingTest extends PosTestCase
         $this->assertSame(TransferRequestStatus::Cancelled, $request->status);
         $this->assertSame('Doublon', $request->cancellation_reason);
         $this->assertSame(1, $request->lines()->count());
-        $this->assertSame(1, \App\Models\AuditLog::query()->where('event', 'transfer_request.cancelled')->where('auditable_id', $request->id)->count());
+        $this->assertSame(1, AuditLog::query()->where('event', 'transfer_request.cancelled')->where('auditable_id', $request->id)->count());
     }
 
     public function test_restore_succeeds_when_nothing_changed(): void
@@ -664,7 +668,7 @@ class TransferRequestEditingTest extends PosTestCase
         $this->assertSame('2.0000', $byReason['minimum_replenishment']);
 
         // depot: 30 on hand − 5 reserved for the order = 25 available; 2 promised to replenishment
-        $stock = app(\App\Services\ShowroomReplenishmentPlanner::class)->transferableMap($this->org->id, $this->depot->id, [$variant->id]);
+        $stock = app(ShowroomReplenishmentPlanner::class)->transferableMap($this->org->id, $this->depot->id, [$variant->id]);
         $this->assertSame('25.0000', $stock[$variant->id]['available']);
         $this->assertSame('2.0000', $stock[$variant->id]['committed']);
         $this->assertSame('23.0000', $stock[$variant->id]['transferable']);
@@ -706,13 +710,13 @@ class TransferRequestEditingTest extends PosTestCase
 
         app(RestoreTransferRequestAction::class)->execute($this->owner, $request->fresh());
         app(RestoreTransferRequestAction::class)->execute($this->owner, $request->fresh());
-        $this->assertSame(1, \App\Models\AuditLog::query()->where('event', 'transfer_request.restored')->where('auditable_id', $request->id)->count());
+        $this->assertSame(1, AuditLog::query()->where('event', 'transfer_request.restored')->where('auditable_id', $request->id)->count());
 
         app(PrepareTransferRequestAction::class)->execute($this->owner, $request->fresh());
         $version = (int) $request->fresh()->lock_version;
         app(ShipTransferRequestAction::class)->execute($this->owner, $request->fresh(), [], [$line->id => '2'], $version);
         app(ShipTransferRequestAction::class)->execute($this->owner, $request->fresh(), [], [$line->id => '2'], $version); // retried POST
-        $this->assertSame(1, \App\Models\AuditLog::query()->where('event', 'transfer_request.shipped')->where('auditable_id', $request->id)->count());
+        $this->assertSame(1, AuditLog::query()->where('event', 'transfer_request.shipped')->where('auditable_id', $request->id)->count());
     }
 
     public function test_concurrent_stock_change_is_caught_at_edit_and_review_time(): void
@@ -734,7 +738,7 @@ class TransferRequestEditingTest extends PosTestCase
         ]);
 
         // and at review time the depot physically lost stock (adjustment) → shipping 6 is refused
-        app(\App\Actions\Inventory\AdjustInventoryAction::class)->execute($this->owner, $this->org, $this->depot, $variant, \App\Enums\InventoryMovementType::AdjustmentOut, '3.0000', 'Casse');
+        app(AdjustInventoryAction::class)->execute($this->owner, $this->org, $this->depot, $variant, InventoryMovementType::AdjustmentOut, '3.0000', 'Casse');
         app(PrepareTransferRequestAction::class)->execute($this->owner, $request->fresh());
         $this->assertValidationFails(fn () => app(ShipTransferRequestAction::class)->execute($this->owner, $request->fresh(), [], [$line->id => '6'], (int) $request->fresh()->lock_version));
         app(ShipTransferRequestAction::class)->execute($this->owner, $request->fresh(), [], [$line->id => '3'], (int) $request->fresh()->lock_version);
