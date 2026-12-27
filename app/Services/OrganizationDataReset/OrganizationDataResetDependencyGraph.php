@@ -30,7 +30,7 @@ class OrganizationDataResetDependencyGraph
         'product_import_rows', 'product_cost_import_rows',
         'product_channel_identifiers', 'woocommerce_stock_tasks', 'woocommerce_category_mappings', 'woocommerce_sync_runs',
         // INV-01/INV-02: children of movements, variants and warehouses.
-        'inventory_count_approvals', 'inventory_count_entries', 'inventory_count_lines', 'inventory_count_sessions', 'inventory_count_sequences',
+        'inventory_count_approvals', 'inventory_count_entries', 'inventory_count_lines', 'inventory_count_sessions',
         'inventory_period_snapshots', 'inventory_period_closures', 'inventory_period_locks',
         'inventory_valuation_entries', 'inventory_cost_states', 'inventory_opening_valuation_lines', 'inventory_opening_valuations',
         'inventory_movements', 'inventory_reservations', 'inventory_balances',
@@ -71,12 +71,17 @@ class OrganizationDataResetDependencyGraph
             return $tableOrder !== 0 ? $tableOrder : $left->key <=> $right->key;
         };
 
-        $updates = array_values(array_filter($operations, fn ($op) => $op->action === OrganizationDataResetOperation::SET_NULL));
-        $others = array_values(array_filter($operations, fn ($op) => $op->action !== OrganizationDataResetOperation::SET_NULL));
+        $clearsLink = fn ($op) => in_array($op->action, OrganizationDataResetOperation::LINK_CLEARING_ACTIONS, true);
+        $updates = array_values(array_filter($operations, $clearsLink));
+        $others = array_values(array_filter($operations, fn ($op) => ! $clearsLink($op)));
         usort($updates, $preferred);
         usort($others, $preferred);
-        // Links the plan clears before deleting anything never constrain the order.
-        $cleared = array_fill_keys(array_map(fn ($op) => $op->table.'.'.$op->column, $updates), true);
+        // Links the plan clears entirely before deleting anything never constrain the order. A targeted unlink
+        // (UNLINK_SALES_VALUATION_MOVEMENTS) clears the column on some rows only, so it keeps its edge.
+        $cleared = array_fill_keys(array_map(
+            fn ($op) => $op->table.'.'.$op->column,
+            array_filter($updates, fn ($op) => $op->action === OrganizationDataResetOperation::SET_NULL),
+        ), true);
 
         // must[i] = indexes of operations that have to run before operation i.
         $must = array_fill(0, count($others), []);
@@ -117,6 +122,7 @@ class OrganizationDataResetDependencyGraph
     {
         return match ($operation->action) {
             OrganizationDataResetOperation::SET_NULL,
+            OrganizationDataResetOperation::UNLINK_SALES_VALUATION_MOVEMENTS,
             OrganizationDataResetOperation::CLEAR_NON_OWNER_ACTIVE_CONTEXT,
             OrganizationDataResetOperation::UNASSIGN_NON_OWNER_FOLLOW_UPS,
             OrganizationDataResetOperation::UNASSIGN_NON_OWNER_RECURRING_RULES,

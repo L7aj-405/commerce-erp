@@ -43,11 +43,10 @@ class OrganizationDataResetBundleRegistry
             OrganizationDataResetScope::SalesAndDocuments => array_merge($this->tables($scope, [
                 'finance_expected_collection_matches',
                 'document_stamp_appositions',
-                // PUR-06: entries reference the movements this scope removes.
-                // INV-01/INV-02: count lines point at movements; period snapshots at variants and warehouses.
-                'inventory_count_approvals', 'inventory_count_entries', 'inventory_count_lines', 'inventory_count_sessions', 'inventory_count_sequences',
-                'inventory_period_snapshots', 'inventory_period_closures', 'inventory_period_locks',
-                'inventory_valuation_entries', 'inventory_cost_states', 'inventory_opening_valuation_lines', 'inventory_opening_valuations',
+                // REGRESSION-FIX-01: the valuation ledger, cost states, counts, periods and opening valuations are
+                // inventory records, not sales documents: this scope keeps them (like the balances it keeps) and only
+                // unlinks the movements and purchase-order lines it removes (operations below). Movements inside a
+                // closed inventory period block the plan (OrganizationDataResetPlanner).
                 'invoice_settlements', 'invoice_line_sources', 'inventory_condition_movements',
                 'payment_corrections', 'payment_refunds', 'payment_allocations',
                 'credit_note_lines', 'credit_notes',
@@ -84,8 +83,12 @@ class OrganizationDataResetBundleRegistry
                 // PUR-04: quotation lines are deleted before the purchase-order lines that reference them.
                 ['purchase_order_lines.unlink_supplier_quotation_line', 'purchase_order_lines', 'supplier_quotation_line_id'],
                 ['supplier_quotations.unlink_supersedes', 'supplier_quotations', 'supersedes_quotation_id'],
-                ['inventory_valuation_entries.unlink_reverses', 'inventory_valuation_entries', 'reverses_entry_id'],
+                // REGRESSION-FIX-01: valuation is kept with the stock ledger (as in Suppliers & Purchasing); it only
+                // loses its purchase-order line. Its reversal links are untouched: no valuation entry is deleted here.
+                ['inventory_valuation_entries.unlink_purchase_order_line', 'inventory_valuation_entries', 'purchase_order_line_id'],
             ]), [
+                // REGRESSION-FIX-01: only the entries whose movement this scope removes lose that movement link.
+                new OrganizationDataResetOperation('sales_and_documents.unlink_valuation_movements', $scope, 'inventory_valuation_entries', OrganizationDataResetOperation::UNLINK_SALES_VALUATION_MOVEMENTS, 'inventory_movement_id'),
                 // Attention about deleted quotations / orders / invoices is meaningless history: removed with them.
                 new OrganizationDataResetOperation('attention.document_items', $scope, 'attention_items', OrganizationDataResetOperation::DELETE_DOCUMENT_ATTENTION),
                 new OrganizationDataResetOperation('sales_and_documents.woocommerce_stock_tasks', $scope, 'woocommerce_stock_tasks', OrganizationDataResetOperation::DELETE_SALES_WOOCOMMERCE_STOCK_TASKS),
@@ -127,7 +130,8 @@ class OrganizationDataResetBundleRegistry
                 'out_of_stock_articles',
                 'sales_order_inventory_allocations',
                 // INV-01/INV-02: count lines point at movements; period snapshots at variants and warehouses.
-                'inventory_count_approvals', 'inventory_count_entries', 'inventory_count_lines', 'inventory_count_sessions', 'inventory_count_sequences',
+                // Count numbering (inventory_count_sequences) is preserved and verified like every other sequence.
+                'inventory_count_approvals', 'inventory_count_entries', 'inventory_count_lines', 'inventory_count_sessions',
                 'inventory_period_snapshots', 'inventory_period_closures', 'inventory_period_locks',
                 'inventory_valuation_entries', 'inventory_cost_states', 'inventory_opening_valuation_lines', 'inventory_opening_valuations',
                 'inventory_reservations', 'inventory_movements',

@@ -19,6 +19,7 @@ class OrganizationDataResetSequenceGuard
         'finance_instrument_sequences', 'supplier_invoice_sequences', 'purchase_request_sequences',
         'supplier_consultation_sequences', 'goods_receipt_sequences',
         'inventory_opening_valuation_sequences', 'supplier_return_sequences', 'supplier_credit_note_sequences',
+        'inventory_count_sequences',
     ];
 
     /** @var list<string> */
