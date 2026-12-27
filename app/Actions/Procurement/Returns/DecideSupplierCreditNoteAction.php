@@ -13,6 +13,7 @@ use App\Models\SupplierReturnLine;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Inventory\Valuation\InventoryCostEngine;
+use App\Services\Inventory\Valuation\ValuationMath;
 use App\Services\SupplierInvoices\SupplierInvoiceSettings;
 use App\Support\Decimal;
 use App\Support\InventoryQuantity;
@@ -67,7 +68,7 @@ class DecideSupplierCreditNoteAction
                 throw ValidationException::withMessages(['credit_note' => 'L’approbation doit être faite par une personne différente de celle qui a saisi l’avoir.']);
             }
             if (strtoupper((string) $note->currency_code) !== InventoryCostEngine::baseCurrency()
-                && ($note->exchange_rate === null || Decimal::compare((string) $note->exchange_rate, '0') <= 0)) {
+                && ($note->exchange_rate === null || ValuationMath::cmp((string) $note->exchange_rate, '0') <= 0)) {
                 throw ValidationException::withMessages(['exchange_rate' => 'Indiquez le taux de change de l’avoir avant de l’approuver.']);
             }
             if (Decimal::compare((string) $note->total_ttc, '0') <= 0) {
