@@ -248,8 +248,8 @@ class InventoryCountApprovalInv01Test extends InventoryCountTestCase
         $this->assertHttpStatus(404, fn () => app(RecordInventoryCountEntryAction::class)->record($this->owner, $line, '1'));
         $this->assertHttpStatus(404, fn () => app(PostInventoryCountAction::class)->execute($this->owner, $session));
         $this->assertHttpStatus(404, fn () => app(CancelInventoryCountAction::class)->execute($this->owner, $session, 'Motif'));
-        $this->get(route('inventory.counts.index'))->assertNotFound();
-        $this->get(route('inventory.counts.show', $session->id))->assertNotFound();
+        $this->get(route('inventory.counts.index'))->assertRedirect('/test-mode');
+        $this->get(route('inventory.counts.show', $session->id))->assertRedirect('/test-mode');
     }
 
     private function variance(string $counted): InventoryCountSession

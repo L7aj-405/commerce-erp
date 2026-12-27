@@ -17,6 +17,7 @@ use App\Services\AuditLogger;
 use App\Services\Inventory\Counts\InventoryCountFreeze;
 use App\Services\Inventory\Counts\InventoryCountQuantities;
 use App\Services\InventoryBalanceLocker;
+use App\Services\Sandbox\SandboxContext;
 use App\Support\InventoryQuantity;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -41,6 +42,8 @@ class RecordInventoryCountEntryAction
 
     public function record(User $actor, InventoryCountLine $line, int|float|string $quantity, ?string $note = null): InventoryCountEntry
     {
+        abort_if(app(SandboxContext::class)->isSandbox(), 404);
+
         [$organization, $session] = $this->context($actor, $line);
         try {
             $quantity = InventoryQuantity::normalize($quantity);
@@ -80,6 +83,8 @@ class RecordInventoryCountEntryAction
     /** A counter voids one of their own entries of the current round (a void row; the entry itself never changes). */
     public function void(User $actor, InventoryCountEntry $entry, string $reason): InventoryCountEntry
     {
+        abort_if(app(SandboxContext::class)->isSandbox(), 404);
+
         $entry->loadMissing('line');
         $line = $entry->line;
         [$organization, $session] = $this->context($actor, $line);
@@ -123,6 +128,8 @@ class RecordInventoryCountEntryAction
     /** A variant found on the shelf that is not in the session: new line with a snapshot taken now (C1-5). */
     public function addFoundVariant(User $actor, InventoryCountSession $session, int $variantId): InventoryCountLine
     {
+        abort_if(app(SandboxContext::class)->isSandbox(), 404);
+
         $session->loadMissing(['organization', 'warehouse']);
         $organization = $session->organization;
         $this->authorizeCount($actor, $organization, 'inventory.counts.count');
