@@ -42,9 +42,14 @@ class InventoryPeriodClosureInv02Test extends InventoryHistoryTestCase
             $this->assertTrue($row->valuation_available);
             $this->assertQuantity($valuation[$variantId]['valued'], $row->valued_quantity);
             $this->assertQuantity($valuation[$variantId]['unvalued'], $row->unvalued_quantity);
-            $this->assertQuantity($valuation[$variantId]['value'], $row->value);
+            if ($valuation[$variantId]['value'] === null) {
+                $this->assertNull($row->value);
+            } else {
+                $this->assertQuantity($valuation[$variantId]['value'], $row->value);
+            }
             $this->assertQuantity('0', $row->untracked_quantity);
         }
+        $this->assertNull($variantRows[$this->stand->id]->value);
         $this->assertNull($variantRows[$this->stand->id]->average_cost);
         $this->assertQuantity('28', $closure->total_quantity); // cable 20, stand 5, plug 3
         $this->assertQuantity('306', $closure->total_value); // 300 + 6

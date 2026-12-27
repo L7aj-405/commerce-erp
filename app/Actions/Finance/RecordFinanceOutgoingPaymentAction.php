@@ -60,7 +60,7 @@ class RecordFinanceOutgoingPaymentAction
         $data['allocations'] ??= [];
 
         try {
-            return DB::transaction(function () use ($actor, $organization, $data, $amount, $isAdvance) {
+            return DB::transaction(function () use ($actor, $organization, $data, $amount, $isAdvance, $method) {
                 $existing = FinanceOutgoingPayment::query()
                     ->where('organization_id', $organization->getKey())
                     ->where('idempotency_key', $data['idempotency_key'])
@@ -85,7 +85,9 @@ class RecordFinanceOutgoingPaymentAction
                     throw ValidationException::withMessages(['currency_code' => 'La devise doit correspondre à celle du compte financier.']);
                 }
                 if (! $account->acceptsMethod($method->accountMethod())) {
-                    throw ValidationException::withMessages(['financial_account_id' => 'Ce compte n’accepte pas ce mode de règlement.']);
+                    throw ValidationException::withMessages([
+                        'financial_account_id' => 'Ce compte n’accepte pas ce mode de règlement.',
+                    ]);
                 }
                 $this->assertOptionalReference(Store::class, $organization, $data['store_id'] ?? null, 'store_id');
                 $this->assertOptionalReference(Supplier::class, $organization, $data['supplier_id'] ?? null, 'supplier_id');
@@ -116,12 +118,20 @@ class RecordFinanceOutgoingPaymentAction
                 }
 
                 // Decided on the locked rows: the payment can never name another payee or store than its obligations.
-                $supplierId = $this->resolveFromObligations($obligations, 'supplier_id', $data['supplier_id'] ?? null,
+                $supplierId = $this->resolveFromObligations(
+                    $obligations,
+                    'supplier_id',
+                    $data['supplier_id'] ?? null,
                     'Le fournisseur du paiement ne correspond pas à celui des obligations réglées.',
-                    'Un paiement ne peut pas régler des obligations de fournisseurs différents.');
-                $storeId = $this->resolveFromObligations($obligations, 'store_id', $data['store_id'] ?? null,
+                    'Un paiement ne peut pas régler des obligations de fournisseurs différents.'
+                );
+                $storeId = $this->resolveFromObligations(
+                    $obligations,
+                    'store_id',
+                    $data['store_id'] ?? null,
                     'Le magasin du paiement ne correspond pas à celui des obligations réglées.',
-                    'Un paiement ne peut pas régler des obligations de magasins différents.');
+                    'Un paiement ne peut pas régler des obligations de magasins différents.'
+                );
 
                 foreach ($allocations as $allocation) {
                     /** @var FinanceObligation $obligation */
@@ -265,7 +275,8 @@ class RecordFinanceOutgoingPaymentAction
         // PUR-08: only the allocations recorded with the payment; later advance allocations (effective_date set) are not part
         // of the original request, so a replay stays a replay.
         $stored = $payment->allocations->whereNull('effective_date')->mapWithKeys(fn ($row) => [$row->obligation_id => Decimal::normalize($row->amount)])->sortKeys()->all();
-        if ($payment->financial_account_id !== (int) $data['financial_account_id']
+        if (
+            $payment->financial_account_id !== (int) $data['financial_account_id']
             || ! $this->replayMatches($payment, 'store_id', $data['store_id'] ?? null)
             || ! $this->replayMatches($payment, 'supplier_id', $data['supplier_id'] ?? null)
             || $payment->beneficiary_name !== (($data['beneficiary_name'] ?? null) ?: null)
@@ -273,7 +284,8 @@ class RecordFinanceOutgoingPaymentAction
             || $payment->currency_code !== strtoupper($data['currency_code'])
             || Decimal::compare($payment->amount, $amount) !== 0
             || $payment->payment_date->toDateString() !== Carbon::parse($data['payment_date'])->toDateString()
-            || $requested !== $stored) {
+            || $requested !== $stored
+        ) {
             throw ValidationException::withMessages(['idempotency_key' => 'Cet identifiant d’opération a déjà été utilisé avec un autre paiement.']);
         }
     }

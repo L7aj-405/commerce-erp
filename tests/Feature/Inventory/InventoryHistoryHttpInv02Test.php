@@ -187,6 +187,7 @@ class InventoryHistoryHttpInv02Test extends InventoryHistoryTestCase
         $closure = $this->closePeriod(self::DAY0);
         $this->actingAs($this->owner)->post('/test-mode/policy', ['enabled' => true])->assertRedirect();
         $this->post('/test-mode/enter')->assertRedirect();
+        $this->get('/test-mode')->assertOk();
         $this->assertTrue(app(SandboxContext::class)->isSandbox());
 
         foreach ($this->pages($closure) as $url) {
@@ -196,6 +197,9 @@ class InventoryHistoryHttpInv02Test extends InventoryHistoryTestCase
             ->assertForbidden()->assertJsonPath('code', 'SANDBOX_DOMAIN_UNAVAILABLE');
         $this->postJson(route('inventory.history.closures.reopen', $closure->id), ['reason' => 'Mode test'])
             ->assertForbidden()->assertJsonPath('code', 'SANDBOX_DOMAIN_UNAVAILABLE');
+        $this->post('/test-mode/leave')->assertRedirect();
+        $this->get('/test-mode')->assertOk();
+        $this->assertFalse(app(SandboxContext::class)->isSandbox());
 
         $this->assertSame(1, DB::table('inventory_period_closures')->count());
         $this->assertSame('closed', (string) DB::table('inventory_period_closures')->value('status'));
