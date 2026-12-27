@@ -249,8 +249,10 @@ class GoodsReceiptPostingPur05Test extends QuotationTestCase
 
         $this->post(route('procurement.purchase-orders.goods-receipts.store', $po->id), [
             'warehouse_id' => $this->warehouse->id, 'lines' => [['purchase_order_line_id' => $lineId, 'accepted_quantity' => '1']],
-        ])->assertNotFound();
-        $this->get(route('procurement.goods-receipts.show', 1))->assertNotFound();
+        ])->assertForbidden();
+
+        $this->get(route('procurement.goods-receipts.show', 1))
+            ->assertRedirect('/test-mode');
     }
 
     public function test_the_show_page_lists_the_receipt_lines(): void
