@@ -119,3 +119,18 @@ no-side-effect assertions.
 
 `939f293` reset · `5287c57` approval threshold · `05ce7dc` credit-note rate · `0bb55fe` audit payload + whereKey ·
 `669b640` owner test · `ad333a4` fixtures · docs commit.
+
+## R02 — "Affected count drifted while executing [sales_and_documents.inventory_movements]"
+
+Owner retest: 374 tests, 1 error (`OrganizationDataResetEngineTest::test_sales_and_documents_reset_removes_the_complete_commercial_graph_only`).
+Root cause (found by reading the code, not by running it): `supplier_return_lines` has a restrict FK to
+`inventory_movements` and sorts late, so the Sales movement delete waits for it; meanwhile the topological sort runs the
+next eligible operations: the reservation graph and `customer_returns`. The movement selection recognises sales
+movements through exactly those rows, so at execution it matched fewer movements than the preview counted. This dates
+from PUR-07; it was hidden by the sequence-guard error until 939f293.
+Fix (`132ee52`): `OrganizationDataResetDependencyGraph::tablesSelectedThrough()` declares the tables each selection reads;
+the order makes every such operation run before any operation deleting those tables. Affected-count, fingerprint and
+rollback protection unchanged. Other scopes: Catalog, Full, Finance, Customers, Suppliers use whole-tenant or FK-ordered
+selections; Users & access selections do not read deleted tables; selective reset works on id sets fixed at plan time.
+Regression: `test_the_sales_movement_selection_runs_before_the_rows_it_selects_through`,
+`test_no_reset_scope_deletes_a_table_before_an_operation_that_selects_through_it`.
