@@ -48,11 +48,29 @@ class ReceiveTransferRequestAction
         $this->authorizeInventory($actor, $request->organization, 'inventory.transfer_requests.receive');
 
         $orderId = $request->sales_order_id;
+        // CONCURRENCY-FIX-01: the balances this receipt touches are found from a plain read taken BEFORE the
+        // transaction (no snapshot is kept), locked, and only then is the request locked and checked against them.
+        $planned = TransferRequest::query()->where('organization_id', $request->organization_id)->whereKey($request->getKey())
+            ->with(['organization', 'lines.productVariant', 'sourceWarehouse', 'destinationWarehouse'])->firstOrFail();
 
-        return DB::transaction(function () use ($actor, $request, $orderId) {
-            // Order first, then the request: the lock order of cancellation, correction and shipping.
+        return DB::transaction(function () use ($actor, $request, $orderId, $planned) {
+            // Canonical order: order → balances → planning lock → transfer requests (the order of confirmation,
+            // correction, direct transfers and procurement receipts). The request used to be locked before the
+            // balances, while a confirmation or direct transfer holding those balances read it FOR SHARE
+            // (committedOutgoing): a deadlock cycle (CONCURRENCY-FIX-01).
             $order = $orderId === null ? null : SalesOrder::query()->where('organization_id', $request->organization_id)
                 ->whereKey($orderId)->lockForUpdate()->first();
+
+            // PUR-02 P-04: every balance this receipt touches (source and destination, per variant) is locked once,
+            // in the canonical (warehouse, variant) order, before the holds and the ledger transfer re-read them.
+            $lockedPairs = [];
+            foreach ($planned->lines as $line) {
+                foreach ([$planned->sourceWarehouse, $planned->destinationWarehouse] as $warehouse) {
+                    $lockedPairs[$warehouse->getKey().':'.$line->product_variant_id] = [$warehouse, $line->productVariant];
+                }
+            }
+            $this->balances->lockMany($planned->organization, array_values($lockedPairs));
+
             $request = TransferRequest::query()->where('organization_id', $request->organization_id)
                 ->whereKey($request->getKey())->lockForUpdate()
                 ->with(['organization', 'lines.productVariant', 'sourceWarehouse', 'destinationWarehouse'])
@@ -64,18 +82,19 @@ class ReceiveTransferRequestAction
             if ($request->sales_order_id !== $orderId) {
                 throw ValidationException::withMessages(['status' => __('transfer_receipt.changed')]);
             }
+            // The locked request must not need a balance that was not locked first (shipped lines are frozen, so this
+            // only refuses a request changed between the read and the lock).
+            foreach ($request->lines as $line) {
+                foreach ([$request->source_warehouse_id, $request->destination_warehouse_id] as $warehouseId) {
+                    if (! isset($lockedPairs[$warehouseId.':'.$line->product_variant_id])) {
+                        throw ValidationException::withMessages(['status' => __('transfer_receipt.changed')]);
+                    }
+                }
+            }
 
             $source = $request->sourceWarehouse;
             $destination = $request->destinationWarehouse;
             $organization = $request->organization;
-
-            // PUR-02 P-04: every balance this receipt touches (source and destination, per variant) is locked once,
-            // in the canonical (warehouse, variant) order, before the holds and the ledger transfer re-read them. The
-            // steps below used to take source balances first and destination ones later, the inverse of a concurrent
-            // direct transfer between the same warehouses.
-            $this->balances->lockMany($organization, $request->lines->flatMap(fn ($line) => [
-                [$source, $line->productVariant], [$destination, $line->productVariant],
-            ])->all());
 
             // --- 1. free the Order's SOURCE hold for the moved quantity ---
             $plan = $this->earmarks->plan($actor, $request, $order);

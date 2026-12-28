@@ -11,6 +11,7 @@ use App\Models\TransferRequest;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Inventory\TransferTransitHold;
+use App\Services\InventoryBalanceLocker;
 use App\Services\ShowroomReplenishmentPlanner;
 use App\Support\InventoryQuantity;
 use Illuminate\Support\Facades\DB;
@@ -44,6 +45,7 @@ class ShipTransferRequestAction
         private readonly AuditLogger $audit,
         private readonly ShowroomReplenishmentPlanner $planner,
         private readonly TransferTransitHold $transit,
+        private readonly InventoryBalanceLocker $balances,
     ) {}
 
     /**
@@ -54,13 +56,28 @@ class ShipTransferRequestAction
     {
         $this->authorizeInventory($actor, $request->organization, 'inventory.transfer_requests.manage');
 
-        return DB::transaction(function () use ($actor, $request, $shipment, $confirmedLines, $expectedVersion) {
+        // CONCURRENCY-FIX-01: source balances → planning lock → request, the order of confirmations and direct
+        // transfers (balances → planning → transfer requests). The request and its planning lock used to come first,
+        // then the transit hold locked the balances: the inverse of a confirmation holding them. The variants come
+        // from a plain read before the transaction; the locked request must still fit in them.
+        $planned = TransferRequest::query()->where('organization_id', $request->organization_id)->whereKey($request->getKey())
+            ->with(['organization', 'lines.productVariant', 'sourceWarehouse'])->firstOrFail();
+
+        return DB::transaction(function () use ($actor, $request, $shipment, $confirmedLines, $expectedVersion, $planned) {
+            $lockedVariants = $planned->lines->pluck('productVariant', 'product_variant_id');
+            $this->balances->lockMany($planned->organization, $lockedVariants
+                ->map(fn ($variant) => [$planned->sourceWarehouse, $variant])->values()->all());
+
             if ($confirmedLines !== null) {
                 $this->planner->lockPlanning((int) $request->organization_id);
             }
 
             $request = TransferRequest::query()->where('organization_id', $request->organization_id)
                 ->whereKey($request->getKey())->lockForUpdate()->with(['organization', 'lines', 'sourceWarehouse'])->firstOrFail();
+            if ((int) $request->source_warehouse_id !== (int) $planned->source_warehouse_id
+                || $request->lines->contains(fn ($line) => ! $lockedVariants->has($line->product_variant_id))) {
+                throw ValidationException::withMessages(['lock_version' => 'Cette demande a été modifiée entre-temps. Rechargez la page avant de confirmer l’expédition.']);
+            }
 
             if ($request->status === TransferRequestStatus::Shipped && $confirmedLines !== null && $expectedVersion !== null) {
                 return $request; // repeated submit of the same confirmation

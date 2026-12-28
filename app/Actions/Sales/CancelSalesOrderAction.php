@@ -85,17 +85,11 @@ class CancelSalesOrderAction
                 ]);
             }
 
-            $shippedTransfer = TransferRequest::query()
-                ->where('organization_id', $order->organization_id)
-                ->where('sales_order_id', $order->getKey())
-                ->where('status', TransferRequestStatus::Shipped->value)
-                ->lockForUpdate()
-                ->first();
-            if ($shippedTransfer) {
-                throw ValidationException::withMessages([
-                    'order' => "Transfert {$shippedTransfer->request_number} déjà expédié. Réceptionnez-le avant d’annuler la commande.",
-                ]);
-            }
+            // Fast refusal only (plain read). Transfer requests rank after the balances (CONCURRENCY-FIX-01): this
+            // preflight used to lock the order's requests here, before the reservations below lock their balances,
+            // while a confirmation or direct transfer holding those balances read the requests FOR SHARE. The
+            // authoritative check is repeated under lock once the balances are held.
+            $this->refuseShippedTransfer($order, lock: false);
 
             $draftInvoices = $order->invoices()->where('status', InvoiceStatus::Draft->value)->lockForUpdate()->get();
             if ($draftInvoices->isNotEmpty() && ! $actor->hasPermission($order->organization_id, 'invoices.update_draft')) {
@@ -222,14 +216,16 @@ class CancelSalesOrderAction
                 }
 
                 // Drop the order portion of any not-yet-shipped internal transfer
-                // request. Shipped requests were rejected during preflight;
-                // received requests represent company stock and remain historical.
-                // Minimum-replenishment demand survives.
+                // request. The order's requests are locked now, after the balances
+                // (canonical order), and a request shipped since the preflight is
+                // refused; received requests represent company stock and remain
+                // historical. Minimum-replenishment demand survives.
+                $this->refuseShippedTransfer($order, lock: true);
                 $pending = TransferRequest::query()
                     ->where('organization_id', $order->organization_id)
                     ->where('sales_order_id', $order->getKey())
                     ->whereIn('status', [TransferRequestStatus::Requested->value, TransferRequestStatus::Preparing->value])
-                    ->get();
+                    ->orderBy('id')->lockForUpdate()->get();
                 foreach ($pending as $request) {
                     $this->transferRequests->execute($actor, $request, 'Commande annulée', orderPortionOnly: true);
                 }
@@ -258,5 +254,21 @@ class CancelSalesOrderAction
 
             return $order;
         });
+    }
+
+    private function refuseShippedTransfer(SalesOrder $order, bool $lock): void
+    {
+        $shippedTransfer = TransferRequest::query()
+            ->where('organization_id', $order->organization_id)
+            ->where('sales_order_id', $order->getKey())
+            ->where('status', TransferRequestStatus::Shipped->value)
+            ->orderBy('id')
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->first();
+        if ($shippedTransfer) {
+            throw ValidationException::withMessages([
+                'order' => "Transfert {$shippedTransfer->request_number} déjà expédié. Réceptionnez-le avant d’annuler la commande.",
+            ]);
+        }
     }
 }

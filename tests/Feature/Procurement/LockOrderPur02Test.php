@@ -177,22 +177,14 @@ class LockOrderPur02Test extends SalesTestCase
         $this->assertCanonical(['purchase_orders', 'purchase_order_lines', 'supplier_invoices', 'suppliers']);
     }
 
-    public function test_transfer_receipt_locks_order_then_request_then_balances_in_canonical_order(): void
+    /**
+     * CONCURRENCY-FIX-01: order → balances → transfer request. The receipt used to lock the request before the
+     * balances, while a confirmation or direct transfer holding those balances read the request FOR SHARE
+     * (ShowroomReplenishmentPlanner::committedOutgoing): the deadlock of inventory_transfer_vs_confirm_race.php.
+     */
+    public function test_transfer_receipt_locks_order_then_balances_then_request_in_canonical_order(): void
     {
-        foreach ([$this->xlr, $this->mic] as $variant) {
-            $this->openStock($this->owner, $this->org, $this->showroom, $variant, '2.0000');
-            $this->openStock($this->owner, $this->org, $this->depot, $variant, '28.0000');
-        }
-        $draft = app(CreateSalesOrderAction::class)->execute($this->owner, $this->org, $this->store,
-            ['customer_id' => null, 'sale_date' => now()->toDateString(), 'currency_code' => 'MAD', 'notes' => null], SalesOrderSource::Pos);
-        $draft->pos_warehouse_id = $this->showroom->id;
-        $draft->pos_fulfillment_mode = 'pickup';
-        $draft->save();
-        // Higher variant first: the lock order must not follow the order lines.
-        $this->addCatalogLine($this->owner, $draft->fresh(), $this->mic, $this->showroom, ['quantity' => '3.0000']);
-        $this->addCatalogLine($this->owner, $draft->fresh(), $this->xlr, $this->showroom, ['quantity' => '3.0000']);
-        $order = app(ConfirmSalesOrderAction::class)->execute($this->owner, $draft->fresh());
-        $request = TransferRequest::query()->where('sales_order_id', $order->id)->sole();
+        $request = $this->confirmedOrderTransfer();
         app(PrepareTransferRequestAction::class)->execute($this->owner, $request->fresh());
         app(ShipTransferRequestAction::class)->execute($this->owner, $request->fresh());
 
@@ -202,8 +194,8 @@ class LockOrderPur02Test extends SalesTestCase
         $this->assertArrayHasKey('sales_orders', $first);
         $this->assertArrayHasKey('transfer_requests', $first);
         $this->assertArrayHasKey('inventory_balances', $first);
-        $this->assertLessThan($first['transfer_requests'], $first['sales_orders']);
-        $this->assertLessThan($first['inventory_balances'], $first['transfer_requests']);
+        $this->assertLessThan($first['inventory_balances'], $first['sales_orders']);
+        $this->assertLessThan($first['transfer_requests'], $first['inventory_balances']);
 
         $pairs = [];
         foreach ($this->locks as $lock) {
@@ -225,6 +217,58 @@ class LockOrderPur02Test extends SalesTestCase
         }
         sort($expected);
         $this->assertSame($expected, array_values($pairs), 'balances are first locked in ascending (warehouse, variant) order');
+    }
+
+    /** CONCURRENCY-FIX-01: shipping with reviewed lines takes source balances, then the planning lock, then the request. */
+    public function test_transfer_shipping_locks_balances_then_planning_then_request(): void
+    {
+        $request = $this->confirmedOrderTransfer();
+        app(PrepareTransferRequestAction::class)->execute($this->owner, $request->fresh());
+        $request = $request->fresh(['lines']);
+        $confirmed = $request->lines->mapWithKeys(fn ($line) => [$line->id => (string) $line->quantity])->all();
+
+        $this->record(fn () => app(ShipTransferRequestAction::class)->execute($this->owner, $request, [], $confirmed, (int) $request->lock_version));
+
+        $first = $this->firstPositions();
+        foreach (['inventory_balances', 'transfer_request_sequences', 'transfer_requests'] as $table) {
+            $this->assertArrayHasKey($table, $first, implode(' > ', array_keys($first)));
+        }
+        $this->assertLessThan($first['transfer_request_sequences'], $first['inventory_balances']);
+        $this->assertLessThan($first['transfer_requests'], $first['transfer_request_sequences']);
+    }
+
+    /** CONCURRENCY-FIX-01: cancelling an order with a pending transfer locks that request only after the balances. */
+    public function test_sales_order_cancellation_with_a_pending_transfer_locks_balances_before_the_request(): void
+    {
+        $request = $this->confirmedOrderTransfer();
+
+        $this->record(fn () => app(CancelSalesOrderAction::class)->execute($this->owner, SalesOrder::query()->findOrFail($request->sales_order_id), 'Client'));
+
+        $first = $this->firstPositions();
+        $this->assertArrayHasKey('inventory_balances', $first, implode(' > ', array_keys($first)));
+        $this->assertArrayHasKey('transfer_requests', $first, implode(' > ', array_keys($first)));
+        $this->assertLessThan($first['transfer_requests'], $first['inventory_balances']);
+        $this->assertSame('cancelled', $request->fresh()->status->value);
+    }
+
+    /** A confirmed POS order short at the showroom: its depot → showroom request, lines in descending variant order. */
+    private function confirmedOrderTransfer(): TransferRequest
+    {
+        foreach ([$this->xlr, $this->mic] as $variant) {
+            $this->openStock($this->owner, $this->org, $this->showroom, $variant, '2.0000');
+            $this->openStock($this->owner, $this->org, $this->depot, $variant, '28.0000');
+        }
+        $draft = app(CreateSalesOrderAction::class)->execute($this->owner, $this->org, $this->store,
+            ['customer_id' => null, 'sale_date' => now()->toDateString(), 'currency_code' => 'MAD', 'notes' => null], SalesOrderSource::Pos);
+        $draft->pos_warehouse_id = $this->showroom->id;
+        $draft->pos_fulfillment_mode = 'pickup';
+        $draft->save();
+        // Higher variant first: the lock order must not follow the order lines.
+        $this->addCatalogLine($this->owner, $draft->fresh(), $this->mic, $this->showroom, ['quantity' => '3.0000']);
+        $this->addCatalogLine($this->owner, $draft->fresh(), $this->xlr, $this->showroom, ['quantity' => '3.0000']);
+        $order = app(ConfirmSalesOrderAction::class)->execute($this->owner, $draft->fresh());
+
+        return TransferRequest::query()->where('sales_order_id', $order->id)->sole();
     }
 
     // ── helpers ────────────────────────────────────────────────────────────
