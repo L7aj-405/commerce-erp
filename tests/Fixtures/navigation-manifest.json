@@ -297,12 +297,9 @@
     "kind": "page",
     "href": "/procurement/consultations",
     "anyOf": [
-      "procurement.consultations.manage",
-      "procurement.orders.create"
-    ],
-    "allOf": [
       "procurement.view"
     ],
+    "allOf": [],
     "needsStore": false,
     "testMode": false,
     "organizationAdmin": false

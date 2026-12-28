@@ -160,7 +160,8 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
                     label: t('nav.ia.consultations'),
                     icon: <IconChecklist />,
                     items: [
-                        { href: '/procurement/consultations', label: t('nav.ia.consultations'), permission: ['procurement.consultations.manage', 'procurement.orders.create'], alsoRequires: 'procurement.view', icon: <IconFileText /> },
+                        // PUR-04: reading needs procurement.view (read-only page); creating, editing and converting stay server-gated.
+                        { href: '/procurement/consultations', label: t('nav.ia.consultations'), permission: 'procurement.view', icon: <IconFileText /> },
                         { href: '/procurement/supplier-requests', testMode: true, label: t('nav.ia.supplierRequests'), permission: 'procurement.view', alsoRequires: ['suppliers.view', 'quotations.view'], needsStore: true, icon: <IconChecklist /> },
                     ],
                 },

@@ -162,7 +162,8 @@ const SURFACED: Record<string, string[]> = {
     '/procurement/purchase-requests': ['procurement.replenishment.manage', 'procurement.orders.create'],
     '/procurement/replenishment': ['procurement.replenishment.manage', 'procurement.orders.create'],
     // PUR-04: supplier consultations (quotation requests), grouped with the availability requests under one tab.
-    '/procurement/consultations': ['procurement.consultations.manage', 'procurement.orders.create'],
+    // Read-only for procurement viewers (SupplierConsultationController); writes need procurement.consultations.manage.
+    '/procurement/consultations': ['procurement.view'],
     // PUR-04: archive of issued purchase-order revisions and sendings, grouped with the orders.
     '/procurement/archive': ['procurement.view'],
     // PUR-05: condition ledger (quarantine, damaged), grouped with the stock movements.
