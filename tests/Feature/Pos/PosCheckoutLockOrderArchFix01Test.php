@@ -155,6 +155,35 @@ class PosCheckoutLockOrderArchFix01Test extends PosTestCase
         }
     }
 
+    /**
+     * CONCURRENCY-FIX-01: the legacy checkout (lines in the request, no saved cart) reads the customer's credit row
+     * before it creates the order, so its credit check never works from a snapshot older than that lock.
+     */
+    public function test_the_legacy_checkout_reads_the_customer_credit_row_before_creating_the_order(): void
+    {
+        $customer = $this->createCustomer($this->organization, 'Client Legacy');
+        app(SaveCustomerFinancialTermsAction::class)->execute($this->owner, $customer, ['credit_enabled' => true, 'credit_limit' => '100000.0000', 'policy' => 'block', 'financial_status' => 'normal']);
+        $this->openStock($this->owner, $this->organization, $this->showroom, $this->variant, '5.0000');
+        $queries = [];
+        DB::listen(function ($query) use (&$queries): void {
+            $queries[] = $query->sql;
+        });
+
+        $completed = app(CreatePosSaleAction::class)->execute($this->owner, $this->organization, $this->store, [
+            'client_operation_id' => (string) Str::uuid(), 'customer_id' => $customer->id, 'warehouse_id' => $this->showroom->id,
+            'fulfillment_mode' => 'pickup', 'payments' => [$this->posPayment($this->cash, '100.0000')],
+            'lines' => [['line_type' => 'catalog', 'product_variant_id' => $this->variant->id, 'quantity' => '1.0000', 'discount_type' => 'none', 'discount_value' => '0']],
+        ]);
+
+        $this->assertSame('confirmed', $completed->status->value);
+        $grammar = DB::connection()->getQueryGrammar();
+        $credit = collect($queries)->search(fn (string $sql) => str_starts_with($sql, 'select') && str_contains($sql, 'from '.$grammar->wrapTable('customer_financial_terms')));
+        $orderInsert = collect($queries)->search(fn (string $sql) => str_starts_with($sql, 'insert into '.$grammar->wrapTable('sales_orders')));
+        $this->assertNotFalse($credit);
+        $this->assertNotFalse($orderInsert);
+        $this->assertLessThan($orderInsert, $credit);
+    }
+
     public function test_a_cart_without_a_customer_checks_out_without_touching_credit_terms(): void
     {
         $this->openStock($this->owner, $this->organization, $this->showroom, $this->variant, '1.0000');
