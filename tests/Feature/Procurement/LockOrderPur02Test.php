@@ -9,6 +9,7 @@ use App\Actions\Procurement\CancelPurchaseOrderAction;
 use App\Actions\Procurement\ClosePurchaseOrderLineRemainderAction;
 use App\Actions\Procurement\CreateProcurementAction;
 use App\Actions\Procurement\CreatePurchaseOrderFromProcurementRequirementsAction;
+use App\Actions\Procurement\Receipts\PostGoodsReceiptAction;
 use App\Actions\Procurement\ReceiveProcurementAction;
 use App\Actions\Sales\CancelSalesOrderAction;
 use App\Actions\Sales\ConfirmSalesOrderAction;
@@ -243,6 +244,27 @@ class LockOrderPur02Test extends SalesTestCase
         $this->record(fn () => app(SaveSupplierInvoiceDraftAction::class)->execute($this->owner, $this->org,
             ['row_version' => $invoice->fresh()->row_version] + $data, $invoice->fresh()));
         $this->assertCanonical(['purchase_orders', 'purchase_order_lines', 'supplier_invoices']);
+    }
+
+    /**
+     * CONCURRENCY-FIX-01: posting a goods receipt never looks its operation id (nor its lines' ones) up with a locking
+     * read. A missing key read FOR UPDATE locks the unique index gap; two first submits then blocked each other's insert
+     * (inventory_cost_state_concurrent_receipts_race.php). The unique indexes are the guard.
+     */
+    public function test_goods_receipt_posting_takes_no_gap_lock_on_operation_ids(): void
+    {
+        [, , $po] = $this->purchase('2');
+
+        $this->record(fn () => app(PostGoodsReceiptAction::class)->execute($this->owner, $po->fresh(), $this->showroom, [
+            'client_operation_id' => '5f0c9a1b-2d3e-4f50-8a6b-7c8d9e0f1a2b',
+            'lines' => [['purchase_order_line_id' => $po->lines->sole()->id, 'accepted_quantity' => '2']],
+        ]));
+
+        $first = $this->firstPositions();
+        $this->assertArrayHasKey('purchase_orders', $first, implode(' > ', array_keys($first)));
+        $this->assertArrayNotHasKey('goods_receipts', $first);
+        $this->assertArrayNotHasKey('procurement_receipts', $first);
+        $this->assertDatabaseCount('goods_receipts', 1);
     }
 
     /** CONCURRENCY-FIX-01: shipping with reviewed lines takes source balances, then the planning lock, then the request. */

@@ -22,6 +22,7 @@ use App\Services\Sandbox\SandboxContext;
 use App\Support\BusinessTime;
 use App\Support\Decimal;
 use App\Support\InventoryQuantity;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -63,14 +64,18 @@ class ReceivePurchaseOrderStockLineAction
             && $actor->hasPermission($organization, 'procurement.receive'), 403);
         abort_unless((int) $warehouse->organization_id === (int) $organization->getKey(), 404);
 
-        return DB::transaction(function () use ($actor, $organization, $purchaseOrder, $lineId, $warehouse, $data, $receivedVariantId) {
+        $run = fn (): ProcurementReceipt => DB::transaction(function () use ($actor, $organization, $purchaseOrder, $lineId, $warehouse, $data, $receivedVariantId) {
             $operationId = $data['client_operation_id'] ?? null;
             $purchaseOrder = PurchaseOrder::query()->where('organization_id', $organization->getKey())->whereKey($purchaseOrder->getKey())
                 ->with(['organization', 'store', 'supplier'])->lockForUpdate()->firstOrFail();
             $line = PurchaseOrderLine::query()->where('organization_id', $organization->getKey())->where('purchase_order_id', $purchaseOrder->getKey())
                 ->whereKey($lineId)->lockForUpdate()->firstOrFail();
+            // CONCURRENCY-FIX-01: a missing operation id was looked up FOR UPDATE: on MySQL that locks the gap of the
+            // (organization_id, client_operation_id) unique index, and two first submits with different ids both held that
+            // gap and then blocked each other's insert (deadlock). The lookup is now a plain fast path; a retry that
+            // commits meanwhile is caught by the unique index and resolved after the rollback (below).
             if ($operationId !== null && ($done = ProcurementReceipt::query()->where('organization_id', $organization->getKey())
-                ->where('client_operation_id', $operationId)->lockForUpdate()->first()) !== null) {
+                ->where('client_operation_id', $operationId)->first()) !== null) {
                 return $done; // retried submit
             }
             if ($line->isForSalesOrder()) {
@@ -166,5 +171,18 @@ class ReceivePurchaseOrderStockLineAction
 
             return $receipt;
         });
+
+        try {
+            return $run();
+        } catch (UniqueConstraintViolationException $exception) {
+            $operationId = $data['client_operation_id'] ?? null;
+            $done = $operationId === null ? null : ProcurementReceipt::query()->where('organization_id', $organization->getKey())
+                ->where('client_operation_id', $operationId)->first();
+            if ($done === null) {
+                throw $exception;
+            }
+
+            return $done;
+        }
     }
 }

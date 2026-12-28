@@ -30,6 +30,7 @@ use App\Services\Sandbox\SandboxContext;
 use App\Support\BusinessTime;
 use App\Support\Decimal;
 use App\Support\InventoryQuantity;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -82,7 +83,7 @@ class PostGoodsReceiptAction
         $input = $this->normalizeLines($data['lines'] ?? null);
         $orgId = (int) $organization->getKey();
 
-        return DB::transaction(function () use ($actor, $organization, $orgId, $purchaseOrder, $warehouse, $data, $input) {
+        $run = fn (): GoodsReceipt => DB::transaction(function () use ($actor, $organization, $orgId, $purchaseOrder, $warehouse, $data, $input) {
             // Plain read of the sales parents of the lines, re-verified under lock below.
             $plain = PurchaseOrderLine::query()->where('organization_id', $orgId)->where('purchase_order_id', $purchaseOrder->getKey())
                 ->whereKey(array_keys($input))->get(['id', 'sales_order_procurement_id']);
@@ -107,8 +108,12 @@ class PostGoodsReceiptAction
                 ->whereKey(array_keys($input))->get()->keyBy('id');
 
             $operationId = $data['client_operation_id'] ?? null;
+            // CONCURRENCY-FIX-01: a missing operation id was looked up FOR UPDATE: on MySQL that locks the gap of the
+            // (organization_id, client_operation_id) unique index, and two first submits with different ids both held that
+            // gap and then blocked each other's insert (deadlock). The lookup is now a plain fast path; a retry that
+            // commits meanwhile is caught by the unique index and resolved after the rollback (below).
             if ($operationId !== null && ($done = GoodsReceipt::query()->where('organization_id', $orgId)
-                ->where('client_operation_id', $operationId)->lockForUpdate()->first()) !== null) {
+                ->where('client_operation_id', $operationId)->first()) !== null) {
                 if ((int) $done->purchase_order_id !== (int) $purchaseOrder->getKey()) {
                     throw ValidationException::withMessages(['client_operation_id' => 'Cet identifiant d’opération a déjà servi pour une autre commande.']);
                 }
@@ -249,6 +254,23 @@ class PostGoodsReceiptAction
 
             return $receipt->refresh();
         });
+
+        try {
+            return $run();
+        } catch (UniqueConstraintViolationException $exception) {
+            // The same operation committed by a concurrent submit: return it, as the fast path does. Any other
+            // unique violation is not a retry and is rethrown.
+            $operationId = $data['client_operation_id'] ?? null;
+            $done = $operationId === null ? null : GoodsReceipt::query()->where('organization_id', $orgId)->where('client_operation_id', $operationId)->first();
+            if ($done === null) {
+                throw $exception;
+            }
+            if ((int) $done->purchase_order_id !== (int) $purchaseOrder->getKey()) {
+                throw ValidationException::withMessages(['client_operation_id' => 'Cet identifiant d’opération a déjà servi pour une autre commande.']);
+            }
+
+            return $done;
+        }
     }
 
     /** @return array<int, array{accepted: string, quarantine: string, rejected: string, rejection_reason: ?string, note: ?string, expected: ?string}> */

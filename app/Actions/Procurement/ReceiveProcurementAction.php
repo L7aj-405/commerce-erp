@@ -33,6 +33,7 @@ use App\Services\TransferRequestNumberGenerator;
 use App\Support\BusinessTime;
 use App\Support\Decimal;
 use App\Support\InventoryQuantity;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -90,7 +91,7 @@ class ReceiveProcurementAction
         abort_unless($this->actorTenantMatches($actor, $procurement->organization, $procurement->store)
             && $actor->storeMemberships()->where('store_id', $procurement->store_id)->exists(), 403);
 
-        return DB::transaction(function () use ($actor, $procurement, $receivingWarehouse, $data) {
+        $run = fn (): SalesOrderProcurement => DB::transaction(function () use ($actor, $procurement, $receivingWarehouse, $data) {
             $organization = $procurement->organization;
             $operationId = $data['client_operation_id'] ?? null;
 
@@ -110,9 +111,12 @@ class ReceiveProcurementAction
             if ((int) $procurement->sales_order_id !== (int) $order->getKey() || (int) $procurement->sales_order_line_id !== (int) $line->getKey()) {
                 throw ValidationException::withMessages(['quantity' => 'Cet approvisionnement a été modifié entre-temps. Rechargez la page.']);
             }
-            // Retried submit: a locking read now that the parents are held (the unique index stays the final guard).
+            // CONCURRENCY-FIX-01: a missing operation id was looked up FOR UPDATE: on MySQL that locks the gap of the
+            // (organization_id, client_operation_id) unique index, and two first submits with different ids both held that
+            // gap and then blocked each other's insert (deadlock). The lookup is now a plain fast path; a retry that
+            // commits meanwhile is caught by the unique index and resolved after the rollback (below).
             if ($operationId !== null && ProcurementReceipt::query()->where('organization_id', $organization->getKey())
-                ->where('client_operation_id', $operationId)->lockForUpdate()->exists()) {
+                ->where('client_operation_id', $operationId)->exists()) {
                 return $procurement->fresh(['receivingWarehouse', 'transferRequest', 'supplier']);
             }
             $explicitQuantity = isset($data['quantity']) && $data['quantity'] !== '';
@@ -308,6 +312,18 @@ class ReceiveProcurementAction
 
             return $procurement->load(['receivingWarehouse', 'transferRequest', 'supplier']);
         });
+
+        try {
+            return $run();
+        } catch (UniqueConstraintViolationException $exception) {
+            $operationId = $data['client_operation_id'] ?? null;
+            if ($operationId === null || ! ProcurementReceipt::query()->where('organization_id', $procurement->organization_id)
+                ->where('client_operation_id', $operationId)->exists()) {
+                throw $exception;
+            }
+
+            return $procurement->fresh(['receivingWarehouse', 'transferRequest', 'supplier']);
+        }
     }
 
     /**

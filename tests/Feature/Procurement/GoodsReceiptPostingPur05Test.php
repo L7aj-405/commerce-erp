@@ -173,6 +173,38 @@ class GoodsReceiptPostingPur05Test extends QuotationTestCase
         $this->assertSame('1.0000', $this->onHand($this->cable));
     }
 
+    /** CONCURRENCY-FIX-01: different operation ids are different receipts (the idempotency lookup no longer locks). */
+    public function test_distinct_operation_ids_post_distinct_receipts(): void
+    {
+        $po = $this->threeLineOrder();
+        $lines = [['purchase_order_line_id' => $this->lineOf($po, $this->cable)->id, 'accepted_quantity' => '1']];
+
+        $this->postReceipt($po, $lines, ['client_operation_id' => '6b1d7c2e-0f3a-4c55-9e21-7a8b9c0d1e21'])->assertSessionHasNoErrors();
+        $this->postReceipt($po, $lines, ['client_operation_id' => '6b1d7c2e-0f3a-4c55-9e21-7a8b9c0d1e22'])->assertSessionHasNoErrors();
+
+        $this->assertDatabaseCount('goods_receipts', 2);
+        $this->assertDatabaseCount('procurement_receipts', 2);
+        $this->assertSame('2.0000', $this->onHand($this->cable));
+        $this->assertSame(2, GoodsReceipt::query()->where('status', 'posted')->distinct()->count('receipt_number'));
+    }
+
+    /** CONCURRENCY-FIX-01: an operation id is scoped to its purchase order; reusing it elsewhere posts nothing. */
+    public function test_an_operation_id_already_used_for_another_order_is_refused_without_effect(): void
+    {
+        $first = $this->threeLineOrder();
+        $second = $this->threeLineOrder();
+        $data = ['client_operation_id' => '6b1d7c2e-0f3a-4c55-9e21-7a8b9c0d1e23'];
+        $this->postReceipt($first, [['purchase_order_line_id' => $this->lineOf($first, $this->cable)->id, 'accepted_quantity' => '1']], $data)
+            ->assertSessionHasNoErrors();
+
+        $this->postReceipt($second, [['purchase_order_line_id' => $this->lineOf($second, $this->stand)->id, 'accepted_quantity' => '1']], $data)
+            ->assertSessionHasErrors('client_operation_id');
+
+        $this->assertDatabaseCount('goods_receipts', 1);
+        $this->assertDatabaseCount('procurement_receipts', 1);
+        $this->assertSame('0.0000', $this->onHand($this->stand));
+    }
+
     public function test_an_accepted_sales_order_line_is_reserved_for_the_order(): void
     {
         [$po, $requirement] = $this->salesPurchaseOrder();
