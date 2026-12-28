@@ -15,7 +15,7 @@ let localizeFlash: any;
 /** Proper names, legal identifiers and file formats: identical in both languages on purpose. */
 const SAME_AS_FRENCH = new Set([
     'common.french', 'common.arabic', 'ux21.scope.store', 'fc.reports.xlsx', 'fc.reports.pdf', 'mcp.oauthBadge', 'quotations.taxId',
-    'cts.ice', 'cts.rc', 'security.google', 'suppliers.fiscal.ice', 'suppliers.fiscal.iban', 'pos.taxIdentifiers', 'docProfile.patente',
+    'cts.ice', 'cts.rc', 'security.google', 'suppliers.fiscal.ice', 'suppliers.fiscal.iban', 'pos.taxIdentifiers', 'docProfile.patente','po.docs.pdf',
 ]);
 
 before(async () => {
