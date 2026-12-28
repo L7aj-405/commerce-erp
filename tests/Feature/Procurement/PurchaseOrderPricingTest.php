@@ -74,8 +74,12 @@ class PurchaseOrderPricingTest extends QuotationTestCase
         $line = $po->lines->sole();
         $this->assertSame('42.5000', (string) $line->unit_price);
         $this->assertSame('manual', $line->price_source);
-        $audit = DB::table('audit_logs')->where('event', 'purchase_order.created')->where('auditable_id', $po->id)->value('new_values');
-        $this->assertStringContainsString('"price_source":"manual"', (string) $audit);
+        // Decoded, not matched as text: MySQL's JSON column re-serializes the document (spacing, key order).
+        $audit = json_decode((string) DB::table('audit_logs')->where('event', 'purchase_order.created')->where('auditable_id', $po->id)->value('new_values'), true);
+        $this->assertCount(1, $audit['lines']);
+        $this->assertSame('manual', $audit['lines'][0]['price_source']);
+        $this->assertSame('42.5000', $audit['lines'][0]['unit_price']);
+        $this->assertSame($requirement->id, $audit['lines'][0]['procurement_id']);
     }
 
     public function test_without_price_or_catalogue_the_line_stays_unpriced(): void
