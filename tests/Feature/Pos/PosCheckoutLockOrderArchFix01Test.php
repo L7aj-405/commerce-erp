@@ -142,10 +142,17 @@ class PosCheckoutLockOrderArchFix01Test extends PosTestCase
         $completed = $this->checkout($cart, [$this->posPayment($this->cash, '100.0000')]);
 
         $this->assertSame('confirmed', $completed->status->value);
-        $first = fn (string $table) => collect($queries)->search(fn (string $sql) => str_starts_with($sql, 'select') && str_contains($sql, 'from "'.$table.'"'));
+        // The active grammar quotes the table as the driver does ("t" on SQLite, `t` on MySQL).
+        $grammar = DB::connection()->getQueryGrammar();
+        $first = fn (string $table) => collect($queries)->search(fn (string $sql) => str_starts_with($sql, 'select') && str_contains($sql, 'from '.$grammar->wrapTable($table)));
         $this->assertNotFalse($first('customer_financial_terms'));
         $this->assertNotFalse($first('inventory_balances'));
         $this->assertLessThan($first('inventory_balances'), $first('customer_financial_terms'));
+        if (DB::connection()->getDriverName() === 'mysql') {
+            // Row locks exist on MySQL only: both reads must be locking reads, the credit row first.
+            $this->assertStringEndsWith('for update', $queries[$first('customer_financial_terms')]);
+            $this->assertStringEndsWith('for update', $queries[$first('inventory_balances')]);
+        }
     }
 
     public function test_a_cart_without_a_customer_checks_out_without_touching_credit_terms(): void
