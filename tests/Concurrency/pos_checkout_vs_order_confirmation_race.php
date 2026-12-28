@@ -6,7 +6,11 @@
  *   php tests/Concurrency/pos_checkout_vs_order_confirmation_race.php [--rounds=4] [--database=commerce_erp_dev_test] [--credit-probe]
  *
  * A third process (the gate) holds the customer's credit row while both queue on it, so the interleaving is not left to
- * chance. Odd rounds the confirmation queues first (with the former balance-first POS guard this is a certain deadlock:
+ * chance. CONCURRENCY-FIX-01: no wall-clock barrier. Line protocol on the children's stdin/stdout: the gate prints READY
+ * once it holds the row; each child prints READY once booted and starts only on GO; the coordinator releases the first
+ * child, waits until InnoDB shows it waiting on a customer_financial_terms lock (performance_schema.data_lock_waits),
+ * releases the second, waits until both wait there, and only then tells the gate to RELEASE. Every wait has a timeout
+ * (below innodb_lock_wait_timeout) that fails the scenario with the observed state. Odd rounds the confirmation queues first (with the former balance-first POS guard this is a certain deadlock:
  * POS held the balances while waiting for the customer), even rounds the checkout queues first. Rounds 1-2 of each group of
  * four have enough stock (both succeed, reserved = sum of both); rounds 3-4 have stock for one only (one business refusal).
  * Always: InnoDB deadlock counter unchanged (POS checkout retries deadlocks, so only the counter can see them).
@@ -35,30 +39,36 @@ $options = getopt('', ['rounds::', 'database::', 'credit-probe', 'child::', 'use
 $script = __FILE__;
 require __DIR__.'/support/inventory_count_race.php';
 
-/** Seconds after the barrier during which the gate keeps the customer row; both children queue well before. */
-const GATE_HOLD = 2.0;
+/** Line protocol with the coordinator (CONCURRENCY-FIX-01). */
+$say = function (string $line): void {
+    fwrite(STDOUT, $line."\n");
+    fflush(STDOUT);
+};
+$await = function (string $expected): void {
+    $line = fgets(STDIN);
+    if ($line === false || trim($line) !== $expected) {
+        throw new RuntimeException("Expected [{$expected}] from the coordinator, got ".json_encode($line).'.');
+    }
+};
 
 if (isset($options['child'])) {
     try {
+        $connectionId = (int) DB::selectOne('select connection_id() as id')->id;
         if ($options['child'] === 'gate') {
-            DB::transaction(function () use ($options): void {
+            DB::transaction(function () use ($options, $say, $await, $connectionId): void {
                 DB::table('customer_financial_terms')->where('organization_id', (int) $options['extra'])
-                    ->where('customer_id', (int) $options['target'])->lockForUpdate()->first();
-                if (microtime(true) >= (float) $options['start']) {
-                    throw new RuntimeException('The gate was not in place before the barrier.');
-                }
-                while (microtime(true) < (float) $options['start'] + GATE_HOLD) {
-                    usleep(1000);
-                }
+                    ->where('customer_id', (int) $options['target'])->lockForUpdate()->first()
+                    ?? throw new RuntimeException('The customer has no financial terms row to hold.');
+                $say("READY {$connectionId}");
+                $await('RELEASE');
             });
         } else {
             $user = User::query()->findOrFail((int) $options['user']);
             $order = SalesOrder::query()->findOrFail((int) $options['target']);
             $organization = Organization::query()->findOrFail($order->organization_id);
             $store = Store::query()->findOrFail($order->store_id);
-            while (microtime(true) < (float) $options['start']) {
-                usleep(100);
-            }
+            $say("READY {$connectionId}");
+            $await('GO');
             if ($options['child'] === 'pos') {
                 app(CreatePosSaleAction::class)->execute($user, $organization, $store, [
                     'client_operation_id' => (string) Str::uuid(), 'order_id' => $order->id, 'fulfillment_mode' => 'delivery', 'payments' => [],
@@ -67,9 +77,9 @@ if (isset($options['child'])) {
                 app(ConfirmSalesOrderAction::class)->execute($user, $order);
             }
         }
-        echo json_encode(['ok' => true]);
+        $say(json_encode(['ok' => true]));
     } catch (Throwable $e) {
-        echo json_encode($refusal($e));
+        $say(json_encode($refusal($e)));
     }
     exit(0);
 }
@@ -122,24 +132,103 @@ $scenario = function (string $label, string $quantity, ?string $creditLimit = nu
     return $w + ['customer' => $customer, 'cart' => $order(SalesOrderSource::Pos), 'sale' => $order(SalesOrderSource::Manual)];
 };
 
+/** Connections among `$ids` whose transaction waits behind a customer_financial_terms row lock. */
+$waitingOnCredit = function (array $ids): int {
+    return (int) DB::selectOne('select count(distinct t.trx_mysql_thread_id) as n from information_schema.INNODB_TRX t
+        join performance_schema.data_lock_waits w on w.REQUESTING_ENGINE_TRANSACTION_ID = t.trx_id
+        join performance_schema.data_locks l on l.ENGINE_LOCK_ID = w.BLOCKING_ENGINE_LOCK_ID
+        where t.trx_mysql_thread_id in ('.implode(',', array_map('intval', $ids)).') and l.OBJECT_SCHEMA = database() and l.OBJECT_NAME = ?',
+        ['customer_financial_terms'])->n;
+};
+
 /** @return array{0: list<string>, 1: int} errors (gate or non-business failures) and number of winners */
-$run = function (array $s, int $round, string $businessClasses) use ($launch): array {
+$run = function (array $s, int $round, string $businessClasses) use ($script, $database, $waitingOnCredit): array {
     $saleFirst = $round % 2 === 1;
-    $results = $launch([
-        ['child' => 'gate', 'user' => $s['owner']->id, 'target' => $s['customer']->id, 'extra' => (string) $s['org']->id],
-        ['child' => 'pos', 'user' => $s['owner']->id, 'target' => $s['cart']->id, 'delay' => $saleFirst ? 0.6 : 0.0],
-        ['child' => 'sale', 'user' => $s['owner']->id, 'target' => $s['sale']->id, 'delay' => $saleFirst ? 0.0 : 0.6],
-    ]);
+    $env = array_merge(getenv(), ['DB_DATABASE' => $database]);
+    $spawn = function (array $job) use ($script, $database, $env): array {
+        $cmd = [PHP_BINARY, $script, '--child='.$job['child'], '--user='.$job['user'], '--target='.$job['target'], '--database='.$database];
+        if (isset($job['extra'])) {
+            $cmd[] = '--extra='.$job['extra'];
+        }
+        $errFile = tempnam(sys_get_temp_dir(), 'pos');
+        $proc = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['file', $errFile, 'w']], $pipes, null, $env);
+        if (! is_resource($proc)) {
+            throw new RuntimeException("Could not start the {$job['child']} process.");
+        }
+
+        return ['job' => $job, 'proc' => $proc, 'pipes' => $pipes, 'err' => $errFile, 'out' => '', 'connection' => null];
+    };
+    // Blocking read of the READY line (Windows pipes do not support stream_select); EOF means the child ended.
+    $ready = function (array &$child): bool {
+        $line = fgets($child['pipes'][1]);
+        if ($line !== false && preg_match('/^READY (\d+)$/', trim($line), $match) === 1) {
+            $child['connection'] = (int) $match[1];
+
+            return true;
+        }
+        $child['out'] .= (string) $line;
+
+        return false;
+    };
+    $send = function (array $child, string $line): void {
+        @fwrite($child['pipes'][0], $line."\n");
+        @fflush($child['pipes'][0]);
+    };
+    $waitFor = function (array $ids, int $count, float $timeout) use ($waitingOnCredit): bool {
+        $deadline = microtime(true) + $timeout;
+        do {
+            if ($waitingOnCredit($ids) >= $count) {
+                return true;
+            }
+            usleep(20000);
+        } while (microtime(true) < $deadline);
+
+        return false;
+    };
+
     $errors = [];
-    $winners = 0;
-    foreach ($results as $x) {
-        $gate = $x['job']['child'] === 'gate';
-        if ($x['r']['ok']) {
-            $winners += $gate ? 0 : 1;
-        } elseif ($gate || preg_match('/^('.$businessClasses.')$/', $x['r']['class']) !== 1) {
-            $errors[] = "{$x['job']['child']}: unexpected outcome (deadlock / timeout / other): ".json_encode($x['r']);
+    $gate = $spawn(['child' => 'gate', 'user' => $s['owner']->id, 'target' => $s['customer']->id, 'extra' => (string) $s['org']->id]);
+    $children = [];
+    if (! $ready($gate)) {
+        $errors[] = 'gate: did not report holding the customer row';
+    } else {
+        $first = $spawn(['child' => $saleFirst ? 'sale' : 'pos', 'user' => $s['owner']->id, 'target' => ($saleFirst ? $s['sale'] : $s['cart'])->id]);
+        $second = $spawn(['child' => $saleFirst ? 'pos' : 'sale', 'user' => $s['owner']->id, 'target' => ($saleFirst ? $s['cart'] : $s['sale'])->id]);
+        $children = [&$first, &$second];
+        foreach ($children as &$child) {
+            $ready($child) || $errors[] = "{$child['job']['child']}: did not report ready";
+        }
+        unset($child);
+        if ($errors === []) {
+            // The intended locked state, observed in InnoDB: the first child queues on the gate's row, then the second.
+            $send($first, 'GO');
+            $waitFor([$first['connection']], 1, 20.0)
+                || $errors[] = "{$first['job']['child']}: never waited on the customer credit row within 20 s";
+            $send($second, 'GO');
+            $waitFor([$first['connection'], $second['connection']], 2, 20.0)
+                || $errors[] = "{$second['job']['child']}: both transactions did not wait on the customer credit row together within 20 s";
         }
     }
+    $send($gate, 'RELEASE');
+
+    $winners = 0;
+    foreach ([&$gate, ...$children] as &$child) {
+        fclose($child['pipes'][0]); // a child still waiting for GO stops with an explicit error
+        $child['out'] .= (string) stream_get_contents($child['pipes'][1]);
+        proc_close($child['proc']);
+        $err = (string) @file_get_contents($child['err']);
+        @unlink($child['err']);
+        $lines = array_values(array_filter(array_map('trim', explode("\n", $child['out']))));
+        $r = json_decode((string) end($lines), true)
+            ?? ['ok' => false, 'class' => 'ChildCrash', 'message' => Str::limit(trim($child['out'].' '.$err), 300)];
+        $isGate = $child['job']['child'] === 'gate';
+        if ($r['ok']) {
+            $winners += $isGate ? 0 : 1;
+        } elseif ($isGate || preg_match('/^('.$businessClasses.')$/', $r['class']) !== 1) {
+            $errors[] = "{$child['job']['child']}: unexpected outcome (deadlock / timeout / other): ".json_encode($r);
+        }
+    }
+    unset($child);
 
     return [$errors, $winners];
 };
