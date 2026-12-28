@@ -219,6 +219,32 @@ class LockOrderPur02Test extends SalesTestCase
         $this->assertSame($expected, array_values($pairs), 'balances are first locked in ascending (warehouse, variant) order');
     }
 
+    /**
+     * CONCURRENCY-FIX-01: an invoice draft locks its purchase order and lines (FOR SHARE) before the invoice, on creation
+     * and on update. The line insert's implicit foreign-key share lock on purchase_order_lines then finds a row it
+     * already holds, instead of waiting on a cancellation that holds the lines (supplier_invoice_po_line_approval_race).
+     */
+    public function test_supplier_invoice_draft_locks_the_purchase_order_lines_before_the_invoice(): void
+    {
+        [, , $po] = $this->purchase('2');
+        $data = [
+            'store_id' => $this->store->id, 'supplier_id' => $this->supplier->id, 'purchase_order_id' => $po->id,
+            'invoice_number' => 'LOCK-2', 'invoice_date' => now()->toDateString(), 'currency_code' => $po->currency_code,
+            'lines' => [['cost_nature' => 'inventory', 'product_variant_id' => $this->xlr->id, 'purchase_order_line_id' => $po->lines->sole()->id,
+                'description' => 'XLR', 'quantity' => '2', 'unit_price_ht' => '10.00', 'tax_rate_id' => $this->tva->id]],
+            'installments' => [['due_date' => now()->addDays(30)->toDateString(), 'amount' => '24.00']],
+        ];
+
+        $this->record(function () use ($data, &$invoice): void {
+            $invoice = app(SaveSupplierInvoiceDraftAction::class)->execute($this->owner, $this->org, $data)['invoice'];
+        });
+        $this->assertCanonical(['purchase_orders', 'purchase_order_lines']);
+
+        $this->record(fn () => app(SaveSupplierInvoiceDraftAction::class)->execute($this->owner, $this->org,
+            ['row_version' => $invoice->fresh()->row_version] + $data, $invoice->fresh()));
+        $this->assertCanonical(['purchase_orders', 'purchase_order_lines', 'supplier_invoices']);
+    }
+
     /** CONCURRENCY-FIX-01: shipping with reviewed lines takes source balances, then the planning lock, then the request. */
     public function test_transfer_shipping_locks_balances_then_planning_then_request(): void
     {

@@ -98,6 +98,21 @@ class SaveSupplierInvoiceDraftAction
             }
         }
 
+        // CONCURRENCY-FIX-01: purchase order (level 4) and its lines (level 5) are locked FOR SHARE before the invoice
+        // (level 7) and before its lines are inserted. The insert's foreign-key check takes a share lock on each
+        // purchase-order line anyway; taken after the invoice, it waited on a cancellation that held the lines and was
+        // waiting, FOR UPDATE, for the invoice lines being inserted (supplier_invoice_po_line_approval_race.php). The
+        // purchase order's status is now also checked on the locked, current row.
+        $supplier = Supplier::query()->where('organization_id', $organization->getKey())->whereKey($data['supplier_id'] ?? 0)->first();
+        if (! $supplier || ! $supplier->active) {
+            throw ValidationException::withMessages(['supplier_id' => 'Le fournisseur sélectionné est invalide ou inactif.']);
+        }
+
+        $currency = strtoupper((string) ($data['currency_code'] ?? ''));
+        $exchange = ExchangeRateSnapshot::from($organization, $currency, $data['exchange_rate'] ?? null, $data['exchange_rate_date'] ?? null);
+        $purchaseOrder = $this->purchaseOrder($organization, $supplier, $store, $currency, $data['purchase_order_id'] ?? null);
+        $lines = $this->lines($organization, $purchaseOrder, $data['lines'] ?? []);
+
         $old = [];
         if ($invoice !== null) {
             $invoice = SupplierInvoice::query()->where('organization_id', $organization->getKey())->whereKey($invoice->getKey())->lockForUpdate()->firstOrFail();
@@ -109,16 +124,6 @@ class SaveSupplierInvoiceDraftAction
             }
             $old = $this->auditValues($invoice);
         }
-
-        $supplier = Supplier::query()->where('organization_id', $organization->getKey())->whereKey($data['supplier_id'] ?? 0)->first();
-        if (! $supplier || ! $supplier->active) {
-            throw ValidationException::withMessages(['supplier_id' => 'Le fournisseur sélectionné est invalide ou inactif.']);
-        }
-
-        $currency = strtoupper((string) ($data['currency_code'] ?? ''));
-        $exchange = ExchangeRateSnapshot::from($organization, $currency, $data['exchange_rate'] ?? null, $data['exchange_rate_date'] ?? null);
-        $purchaseOrder = $this->purchaseOrder($organization, $supplier, $store, $currency, $data['purchase_order_id'] ?? null);
-        $lines = $this->lines($organization, $purchaseOrder, $data['lines'] ?? []);
 
         $totals = $this->calculator->calculate(
             array_map(fn (array $line) => ['quantity' => $line['quantity'], 'unit_price_ht' => $line['unit_price_ht'], 'tax_rate_percent' => $line['tax_rate_percent']], $lines),
@@ -233,7 +238,7 @@ class SaveSupplierInvoiceDraftAction
         if ($id === null || $id === '') {
             return null;
         }
-        $order = PurchaseOrder::query()->where('organization_id', $organization->getKey())->whereKey($id)->first();
+        $order = PurchaseOrder::query()->where('organization_id', $organization->getKey())->whereKey($id)->sharedLock()->first();
         if (! $order) {
             throw ValidationException::withMessages(['purchase_order_id' => 'Le bon de commande sélectionné est invalide.']);
         }
@@ -268,7 +273,7 @@ class SaveSupplierInvoiceDraftAction
         $taxRates = TaxRate::query()->where('organization_id', $orgId)->whereIn('id', array_filter(array_column($input, 'tax_rate_id')))->get()->keyBy('id');
         $poLineIds = array_values(array_filter(array_column($input, 'purchase_order_line_id')));
         $poLines = $purchaseOrder
-            ? PurchaseOrderLine::query()->where('organization_id', $orgId)->where('purchase_order_id', $purchaseOrder->getKey())->whereIn('id', $poLineIds)->get()->keyBy('id')
+            ? PurchaseOrderLine::query()->where('organization_id', $orgId)->where('purchase_order_id', $purchaseOrder->getKey())->whereIn('id', $poLineIds)->orderBy('id')->sharedLock()->get()->keyBy('id')
             : collect();
 
         $out = [];
