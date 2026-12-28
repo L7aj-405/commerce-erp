@@ -134,11 +134,21 @@ $scenario = function (string $label, string $quantity, ?string $creditLimit = nu
 
 /** Connections among `$ids` whose transaction waits behind a customer_financial_terms row lock. */
 $waitingOnCredit = function (array $ids): int {
-    return (int) DB::selectOne('select count(distinct t.trx_mysql_thread_id) as n from information_schema.INNODB_TRX t
-        join performance_schema.data_lock_waits w on w.REQUESTING_ENGINE_TRANSACTION_ID = t.trx_id
-        join performance_schema.data_locks l on l.ENGINE_LOCK_ID = w.BLOCKING_ENGINE_LOCK_ID
-        where t.trx_mysql_thread_id in ('.implode(',', array_map('intval', $ids)).') and l.OBJECT_SCHEMA = database() and l.OBJECT_NAME = ?',
-        ['customer_financial_terms'])->n;
+    return (int) DB::selectOne(
+        'select count(distinct t.PROCESSLIST_ID) as n
+         from performance_schema.data_lock_waits w
+         join performance_schema.threads t
+             on t.THREAD_ID = w.REQUESTING_THREAD_ID
+         join performance_schema.data_locks l
+             on l.ENGINE = w.ENGINE
+             and l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID
+         where t.PROCESSLIST_ID in ('.implode(',', array_map('intval', $ids)).')
+             and l.OBJECT_SCHEMA = database()
+             and l.OBJECT_NAME = ?
+             and l.LOCK_TYPE = ?
+             and l.LOCK_STATUS = ?',
+        ['customer_financial_terms', 'RECORD', 'WAITING'],
+    )->n;
 };
 
 /** @return array{0: list<string>, 1: int} errors (gate or non-business failures) and number of winners */
