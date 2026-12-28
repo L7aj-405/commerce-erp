@@ -183,6 +183,33 @@ Expected: every script exits 0 (the loop stops and names the first failure); no 
 after the run compared with before (or the same timestamp). The tinker line must print `commerce_erp_race_test` before
 `migrate` runs; if it prints `commerce_erp`, stop.
 
+### Batch 9b — CONCURRENCY-FIX-01 retest (`commerce_erp_race_test`)
+Owner result before the fix: 27 scripts, 23 passed; failed: `inventory_transfer_vs_confirm_race`,
+`supplier_invoice_po_line_approval_race` (B#2), `inventory_cost_state_concurrent_receipts_race`, POS
+`credit_limit_bug_probe #1`; 12 server-wide deadlocks. Same preparation as batch 9 (database migrated, tinker prints
+`commerce_erp_race_test`). Targeted PHPUnit first (SQLite, then MySQL):
+```powershell
+$php = "C:\laragon\bin\php\php-8.4.12-nts-Win32-vs17-x64\php.exe"
+$t = "tests/Feature/Procurement/LockOrderPur02Test.php", "tests/Feature/Procurement/GoodsReceiptPostingPur05Test.php", "tests/Feature/Pos/PosCheckoutLockOrderArchFix01Test.php", "tests/Feature/Inventory", "tests/Feature/Procurement", "tests/Feature/Pos", "tests/Feature/Sales", "tests/Feature/Finance/SupplierInvoiceApprovalPur02Test.php", "tests/Unit/Architecture"
+& $php vendor/bin/phpunit --display-phpunit-notices @t
+& $php -d memory_limit=2G vendor/bin/phpunit -c phpunit.mysql.xml --display-phpunit-notices @t
+```
+Then the four affected races, then all 27 (batch 9 loop, unchanged list):
+```powershell
+$deadlocks = { & "$mysqlBin\mysql.exe" -u root -p -N -e "SELECT COUNT FROM information_schema.INNODB_METRICS WHERE NAME='lock_deadlocks'" }
+& $deadlocks
+foreach ($race in "inventory_transfer_vs_confirm_race.php --sessions=4 --rounds=2", "supplier_invoice_po_line_approval_race.php --sessions=4 --rounds=2", "inventory_cost_state_concurrent_receipts_race.php --rounds=3", "pos_checkout_vs_order_confirmation_race.php --rounds=4 --credit-probe") {
+  $parts = $race -split " "; & $php "tests/Concurrency/$($parts[0])" $parts[1..($parts.Length - 1)] --database=commerce_erp_race_test
+  if ($LASTEXITCODE -ne 0) { Write-Host "FAILED: $race"; break }
+}
+& $deadlocks
+```
+Expected: the four exit 0; POS prints both `credit_limit_bug_probe` lines PASS (each now waits until both transactions
+are seen queued on the customer row; a timeout line means the overlap was not reached, not a pass); the deadlock counter
+is the same before and after. Then batch 9 in full: 27 × exit 0, counter unchanged. The lock-order tests in
+`LockOrderPur02Test` run only on MySQL (skipped on SQLite: 6 → 10 skips is expected there, also in the full SQLite run). Review:
+`PUR-INV-CONCURRENCY-FIX-01.md`.
+
 ### Batch 10 — financial and inventory reconciliation (local development database, read only)
 Run the SQL of `PUR-INV-RECONCILIATION-PROCEDURES.md` R-A → R-F against `commerce_erp`
 (`& "$mysqlBin\mysql.exe" -u root -p commerce_erp`), then after the UAT session again. Expected: 0 mismatch rows; legacy
