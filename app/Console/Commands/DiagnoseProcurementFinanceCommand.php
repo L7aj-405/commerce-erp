@@ -100,8 +100,12 @@ class DiagnoseProcurementFinanceCommand extends Command
     private function r13(int $orgId): void
     {
         $accounts = DB::table('financial_accounts')->where('organization_id', $orgId)->get(['id', 'code', 'accepted_methods'])->keyBy('id');
-        $rows = DB::table('finance_outgoing_payments')->where('organization_id', $orgId)->orderBy('id')
-            ->get(['id', 'payment_number', 'status', 'payment_method', 'financial_account_id', 'instrument_id'])
+        // Instrument-backed = a payment instrument points at the payment (finance_payment_instruments.outgoing_payment_id,
+        // unique per organisation): an EXISTS subquery, tenant-scoped, one row per payment.
+        $rows = DB::table('finance_outgoing_payments as p')->where('p.organization_id', $orgId)->orderBy('p.id')
+            ->select(['p.id', 'p.payment_number', 'p.status', 'p.payment_method', 'p.financial_account_id'])
+            ->selectRaw('CASE WHEN EXISTS (SELECT 1 FROM finance_payment_instruments i WHERE i.organization_id = p.organization_id AND i.outgoing_payment_id = p.id) THEN 1 ELSE 0 END as has_instrument')
+            ->get()
             ->filter(function ($payment) use ($accounts) {
                 $method = FinancePaymentMethod::tryFrom((string) $payment->payment_method);
                 $accepted = json_decode((string) ($accounts->get($payment->financial_account_id)?->accepted_methods ?? '[]'), true) ?: [];
@@ -114,7 +118,7 @@ class DiagnoseProcurementFinanceCommand extends Command
                     ->where('auditable_type', FinancialAccount::class)->where('auditable_id', $payment->financial_account_id)
                     ->count();
 
-                return [$payment->payment_number, $payment->status, $payment->payment_method, $payment->instrument_id ? 'instrument' : 'direct',
+                return [$payment->payment_number, $payment->status, $payment->payment_method, (int) $payment->has_instrument === 1 ? 'instrument' : 'direct',
                     $account?->code ?? '?', $account?->accepted_methods ?? '[]', $history];
             });
         $this->section('R-13 payments whose method the account does not accept today', $rows->count());
