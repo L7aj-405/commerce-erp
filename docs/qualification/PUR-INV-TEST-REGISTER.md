@@ -82,6 +82,17 @@ Expected: the first five commands green; the last (complete SQLite suite, ~33 mi
 `& $php -d memory_limit=2G vendor/bin/phpunit -c phpunit.mysql.xml tests/Feature/Settings/OrganizationDataResetInventoryLedgerRegressionFix01Test.php tests/Feature/Settings/OrganizationDataResetEngineTest.php tests/Feature/Procurement/PurchaseOrderApprovalPur03Test.php tests/Feature/Inventory/InventoryCostEnginePur06Test.php tests/Feature/Procurement/LockOrderPur02Test.php`.
 Review: `PUR-INV-REGRESSION-FIX-01.md`.
 
+### Batch 2d — MySQL-REGRESSION-FIX (the 1 error + 3 failures of the full MySQL run)
+Owner result before the fix: full SQLite 4,465 green (6 MySQL-only skips); MySQL critical 519/519; frontend 207/207;
+full MySQL 1 error (R-13 `instrument_id`), 3 failures (consultations navigation, POS lock-order quoting, audit JSON text).
+```powershell
+$php = "C:\laragon\bin\php\php-8.4.12-nts-Win32-vs17-x64\php.exe"
+$t = "tests/Feature/Procurement/DiagnoseProcurementFinanceCommandTest.php", "tests/Feature/Platform/NavigationDestinationAuthorizationTest.php", "tests/Feature/Pos/PosCheckoutLockOrderArchFix01Test.php", "tests/Feature/Procurement/PurchaseOrderPricingTest.php"
+& $php vendor/bin/phpunit --display-phpunit-notices @t; & $php -d memory_limit=2G vendor/bin/phpunit -c phpunit.mysql.xml --display-phpunit-notices @t; npm run test:frontend
+```
+Expected: green on both drivers; frontend 207/207 (`navigation-registry.test.ts` reads the updated manifest). Then the
+full MySQL run once: 0 errors, 0 failures. Review: `PUR-INV-REGRESSION-FIX-01.md` § MySQL round.
+
 ### Batch 3 — targeted new-feature tests, Block C (SQLite)
 ```powershell
 & $php vendor/bin/phpunit tests/Feature/Finance/SupplierDocumentsBlockCTest.php

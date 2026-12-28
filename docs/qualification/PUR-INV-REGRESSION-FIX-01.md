@@ -134,3 +134,22 @@ rollback protection unchanged. Other scopes: Catalog, Full, Finance, Customers, 
 selections; Users & access selections do not read deleted tables; selective reset works on id sets fixed at plan time.
 Regression: `test_the_sales_movement_selection_runs_before_the_rows_it_selects_through`,
 `test_no_reset_scope_deletes_a_table_before_an_operation_that_selects_through_it`.
+
+## MySQL round — full MySQL run: 1 error, 3 failures
+
+| ID | Root cause | Class | Fix | Commit |
+|---|---|---|---|---|
+| FIX-01 | `pur:diagnose` R-13 selected `finance_outgoing_payments.instrument_id`, which does not exist: the instrument points at the payment (`finance_payment_instruments.outgoing_payment_id`, unique per organisation). SQLite reads an unknown double-quoted identifier as a string literal, so only MySQL raised it. | Code defect (diagnostic, read-only) | Tenant-scoped `EXISTS` → `has_instrument`; one row per payment; no migration. Regression: direct and cleared-cheque payments in two organisations, counts unchanged. | `d1df826` |
+| FIX-02 | Menu showed Consultations only with `procurement.consultations.manage` or `procurement.orders.create`; the controller serves the read-only pages with `procurement.view` (PUR-04: writes go through actions that check manage and the store). | Navigation / server mismatch | Menu, surfaced-access table and manifest say `procurement.view`; server rules unchanged, no new write permission. | `28b4c20` |
+| FIX-03 | Listener matched `from "table"`; MySQL quotes with backticks. | Test defect (driver quoting) | Active grammar's `wrapTable()`; on MySQL also asserts both reads end with `for update`. App lock order unchanged (credit row locked in `CustomerCreditGuard::lockCustomer`, then balances through `InventoryBalanceLocker`). | `54a0b12` |
+| FIX-04 | Assertion matched compact JSON text; MySQL's JSON column re-serializes. | Test defect (JSON format) | Decode and assert `lines[0]` price source, price and requirement; audit serialization unchanged. | `32871c0` |
+
+Owner's frontend fixture changes from the run committed as `4af0e36`.
+Recurrence sweep (branch changes since `90ff7c7`), static only:
+- SQL quoting in tests: one other listener (`CompletedTransfersVisibilityTest`) already normalizes backticks.
+- Raw JSON text assertions: none. The `like '%purchase_approval_threshold%'` match on key names does not depend on formatting.
+- Invalid columns: every raw `DB::table` select, where, pluck and sum column in branch app code, aliased and joined tables included, was checked against the migrations. No other missing column; all flags were aliases or columns added in migration loops.
+- Navigation versus controller: `NavigationDestinationAuthorizationTest` covers every destination; only Consultations failed.
+- Decimal assertions: branch tests compare cast model attributes or normalized values. Raw decimal reads appear only in MySQL-only race scripts.
+
+Limitation: the column check is a regex scan, not a parser; queries built dynamically or through Eloquent are not covered by it (the MySQL run is).
