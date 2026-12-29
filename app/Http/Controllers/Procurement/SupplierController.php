@@ -103,6 +103,9 @@ class SupplierController extends Controller
                 'manage' => $canViewProducts && $user->hasPermission($organizationId, 'supplier_catalog.manage'),
                 'editSupplier' => $user->hasPermission($organizationId, 'suppliers.manage'),
                 'viewPrices' => SupplierCatalogQuery::canViewPrices($user, $organizationId),
+                // PUR-UAT-FIX-01: related records reachable from the supplier (finance documents are live only).
+                'viewPurchaseOrders' => $user->hasPermission($organizationId, 'procurement.view'),
+                'viewInvoices' => ! app(SandboxContext::class)->isSandbox() && $user->hasPermission($organizationId, 'supplier_invoices.view'),
             ],
             'defaultCurrency' => config('platform.currency_code', 'MAD'),
             'finance' => $financeAccess,

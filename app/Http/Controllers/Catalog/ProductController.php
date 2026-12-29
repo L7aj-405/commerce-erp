@@ -223,7 +223,13 @@ class ProductController extends Controller
                 'viewSuppliers' => $canViewSuppliers,
                 'manageSuppliers' => $canViewSuppliers && $request->user()->hasPermission($organizationId, 'supplier_catalog.manage'),
                 'viewSupplierPrices' => $canViewSupplierPrices,
+                // PUR-UAT-FIX-01: edit an existing variant (status included) from the product page.
+                'updateVariant' => $request->user()->hasPermission($organizationId, 'products.update'),
+                'manageCost' => $request->user()->hasPermission($organizationId, 'product_cost.manage') && $canViewCost,
             ],
+            'taxRates' => $request->user()->hasPermission($organizationId, 'products.update')
+                ? TaxRate::query()->where('organization_id', $organizationId)->where('status', 'active')->orderBy('name')->get(['id', 'name', 'rate'])
+                : [],
         ]);
     }
 
