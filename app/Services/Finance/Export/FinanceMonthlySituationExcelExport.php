@@ -117,7 +117,7 @@ class FinanceMonthlySituationExcelExport
                 [['Total prévu (échéances du mois)', $in($kpis['planned'])], $bucket('Reports des périodes précédentes', $breakdown['carried_forward']), false],
                 [['Total payé (échéances du mois)', $in($kpis['paid'])], $bucket('Total restant jusqu’à fin de période', $breakdown['inclusive']), false],
                 [['Reste à payer (échéances du mois)', $in($kpis['remaining'])], ['', 'Périmètre : '.$period->label().' — échéances du mois = échéance dans le mois ; reports = échéance antérieure avec solde restant.'], false],
-                [['En retard', $in($kpis['overdue'])], ['', 'Total jusqu’à fin de période = mois + reports (hors échéances futures et annulées). Payé = paiements validés, hors contrepassés.'], false],
+                [['En retard', $in($kpis['overdue'])], ['', 'Total jusqu’à fin de période = mois + reports (hors échéances futures et annulées). Payé = paiements validés, hors contrepassés. Reste = prévu − payé − avoirs fournisseurs imputés.'], false],
                 [['Encaissements attendus', $in($expected)], [], false],
                 [['Prévision fin de mois', $orNone($forecast['projected'], 'Indisponible')], [], false],
                 [['Manque', $orNone($forecast['shortage'], 'Indisponible')], [], false],

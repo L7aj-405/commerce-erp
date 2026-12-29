@@ -1,9 +1,10 @@
 import { ButtonLink } from "@/components/ui/Button";
 import PageHeader from "@/components/ui/PageHeader";
+import { Badge } from "@/components/ui/StatusBadge";
 import Pagination from "@/components/ui/Pagination";
 import { useI18n } from "@/i18n";
 import ApplicationShell from "@/layouts/ApplicationShell";
-import { formatDate, formatMoney } from "@/utils/format";
+import { formatBusinessDate, formatMoney } from "@/utils/format";
 import { Head } from "@inertiajs/react";
 
 type Row = {
@@ -76,10 +77,15 @@ export default function SupplierInstallmentShow({ plan }: Props) {
                         {plan.obligations.data.map((row) => (
                             <tr key={row.id}>
                                 <td className="px-4 py-3">
-                                    {formatDate(row.due_date)}
+                                    {formatBusinessDate(row.due_date)}
                                 </td>
                                 <td className="px-4 py-3 font-medium">
                                     <bdi>{row.number}</bdi>
+                                    {row.cancelled && (
+                                        <span className="ms-2">
+                                            <Badge variant="neutral">{t("finance.obligation.cancelledBadge")}</Badge>
+                                        </span>
+                                    )}
                                 </td>
                                 <td className="px-4 py-3 text-end">
                                     {formatMoney(

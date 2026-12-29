@@ -10,6 +10,7 @@ use App\Services\Finance\FiscalDocumentProtection;
 use App\Services\OrganizationDataReset\OrganizationDataResetAlreadyExecutedException;
 use App\Services\OrganizationDataReset\OrganizationDataResetException;
 use App\Services\OrganizationDataReset\OrganizationDataResetExecutor;
+use App\Services\OrganizationDataReset\OrganizationDataResetFileCleanup;
 use App\Services\OrganizationDataReset\OrganizationDataResetForeignKeyMap;
 use App\Services\OrganizationDataReset\OrganizationDataResetStalePlanException;
 use App\Support\InventoryQuantity;
@@ -42,6 +43,7 @@ class SelectiveResetExecutor
         private readonly OrganizationDataResetForeignKeyMap $foreignKeys,
         private readonly AuditLogger $audit,
         private readonly FiscalDocumentProtection $fiscal,
+        private readonly OrganizationDataResetFileCleanup $fileCleanup,
     ) {}
 
     /** @return array{deleted: array<string,int>, unlinked: array<string,int>, released: int, audit_log_id: int} */
@@ -111,6 +113,10 @@ class SelectiveResetExecutor
             // 4. Release active reservations of deleted documents.
             $this->release($organizationId, $plan->release);
 
+            $files = isset($plan->delete['procurement_attachments'])
+                ? $this->fileCleanup->procurementAttachmentFiles($organizationId, $plan->delete['procurement_attachments'])
+                : [];
+
             // 5. Child before parent.
             $deleted = [];
             foreach ($this->order(array_keys($plan->delete)) as $table) {
@@ -156,6 +162,7 @@ class SelectiveResetExecutor
                 'unlinked' => $unlinked,
                 'released_reservations' => count($plan->release),
             ]);
+            $this->fileCleanup->afterCommit($files);
 
             return ['deleted' => $deleted, 'unlinked' => $unlinked, 'released' => count($plan->release), 'audit_log_id' => (int) $audit->getKey()];
         }));

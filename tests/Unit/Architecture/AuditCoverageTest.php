@@ -22,7 +22,7 @@ final class AuditCoverageTest extends TestCase
 {
     private const ROOT = __DIR__.'/../../../';
 
-    /** kind: trait = helper, no entry point; delegate = audited by a callee; retired = refuses, mutates nothing; derived = covered by the audited event of its only caller; staging = no live effect, its confirm step audits. */
+    /** kind: trait = helper, no entry point (helper: true = must also hold no persistence call); delegate = audited by a callee; retired = refuses, mutates nothing; derived = covered by the audited event of its only caller; staging = no live effect, its confirm step audits. */
     private function reviewed(): array
     {
         $engine = 'app/Services/Fulfillment/FulfillmentEngine.php';
@@ -37,10 +37,22 @@ final class AuditCoverageTest extends TestCase
             'Payments/Concerns/AuthorizesPaymentAction', 'Pos/Concerns/MutatesPosCart', 'Procurement/Concerns/AuthorizesProcurementAction',
             'Quotations/Concerns/AuthorizesQuotationAction', 'Quotations/Concerns/MutatesQuotation', 'Sales/Concerns/AuthorizesSalesAction',
             'SupplierInvoices/Concerns/AuthorizesSupplierInvoiceAction', 'Contacts/Concerns/AuthorizesContactAction',
+            // ARCH-FIX-01 (reviewed): authorization / lock / validation helpers with no persistence call; every Action
+            // using them records its own audit event (call chains in docs/qualification/ARCH-FIX-01-REVIEW.md).
+            'Inventory/Counts/Concerns/ManagesInventoryCount', 'Inventory/Valuation/Concerns/AuthorizesValuationAction',
+            'Procurement/Concerns/AuthorizesReplenishment', 'Procurement/Concerns/ManagesProcurementAttachments',
+            'Procurement/Concerns/ManagesSupplierConsultations', 'Procurement/Concerns/PreparesPurchaseOrderDraftLines',
+            'Procurement/Concerns/RequiresIssuedPurchaseOrder', 'Procurement/Returns/Concerns/AuthorizesSupplierReturn',
+        ];
+        $helpers = [
+            'Inventory/Counts/Concerns/ManagesInventoryCount', 'Inventory/Valuation/Concerns/AuthorizesValuationAction',
+            'Procurement/Concerns/AuthorizesReplenishment', 'Procurement/Concerns/ManagesProcurementAttachments',
+            'Procurement/Concerns/ManagesSupplierConsultations', 'Procurement/Concerns/PreparesPurchaseOrderDraftLines',
+            'Procurement/Concerns/RequiresIssuedPurchaseOrder', 'Procurement/Returns/Concerns/AuthorizesSupplierReturn',
         ];
         $entries = [];
         foreach ($traits as $trait) {
-            $entries[$trait] = ['kind' => 'trait'];
+            $entries[$trait] = ['kind' => 'trait', 'helper' => in_array($trait, $helpers, true)];
         }
 
         return $entries + [
@@ -151,6 +163,9 @@ final class AuditCoverageTest extends TestCase
             }
             if ($entry['kind'] === 'trait' && ! preg_match('/^\s*trait\s/m', $source)) {
                 $failures[] = "{$key}: expected a trait";
+            }
+            if (($entry['helper'] ?? false) && preg_match('/->(save|delete|update|forceFill|insert|increment|decrement|create)\(|::create\(|DB::table/', $source)) {
+                $failures[] = "{$key}: a reviewed helper trait must not persist anything (audit it or move the write to an audited Action)";
             }
             if ($entry['kind'] === 'retired' && (! str_contains($source, 'ValidationException::withMessages') || preg_match('/->(save|delete|update|forceFill)\(|::create\(|DB::table/', $source))) {
                 $failures[] = "{$key}: a retired Action must only refuse (no persistence calls)";

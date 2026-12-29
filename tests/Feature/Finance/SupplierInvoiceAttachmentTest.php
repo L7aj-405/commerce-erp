@@ -302,7 +302,7 @@ class SupplierInvoiceAttachmentTest extends SupplierInvoiceTestCase
     public function test_a_failed_write_removes_the_stored_file_and_leaves_no_row(): void
     {
         $invoice = $this->draft();
-        $audit = $this->createMock(AuditLogger::class);
+        $audit = $this->createStub(AuditLogger::class); // a stub: no call expectation (PHPUnit 12 notice otherwise)
         $audit->method('record')->willThrowException(new RuntimeException('audit down'));
         $this->app->instance(AuditLogger::class, $audit);
         $this->owner->refresh();

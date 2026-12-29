@@ -31,6 +31,21 @@ final class SandboxInventoryGuard
         'fulfillments', 'fulfillment_items', 'fulfillment_attachments', 'fulfillment_customer_notifications',
         // Phase 2 Sprint 1 - supplier invoices (Production only, never available in Test Mode).
         'supplier_invoices', 'supplier_invoice_lines', 'supplier_invoice_installments', 'supplier_invoice_attachments', 'supplier_invoice_sequences',
+        // PUR-03 - purchase requests and replenishment rules (Production only, never available in Test Mode).
+        'purchase_requests', 'purchase_request_lines', 'purchase_request_sequences', 'inventory_replenishment_rules',
+        // PUR-04 - consultations, quotations, order revisions, sending log and attachments (Production only).
+        'supplier_consultations', 'supplier_consultation_lines', 'supplier_consultation_suppliers', 'supplier_consultation_sequences',
+        'supplier_quotations', 'supplier_quotation_lines', 'purchase_order_revisions', 'supplier_communications', 'procurement_attachments',
+        // PUR-05 - goods-receipt headers, lines and substitutions (Production only).
+        'goods_receipts', 'goods_receipt_lines', 'goods_receipt_sequences', 'purchase_substitutions',
+        // PUR-06 - stock valuation and opening valuations (Production only).
+        'inventory_cost_states', 'inventory_valuation_entries', 'inventory_opening_valuations', 'inventory_opening_valuation_lines', 'inventory_opening_valuation_sequences',
+        // PUR-07 - supplier returns, supplier credit notes and credit allocations (Production only).
+        'supplier_returns', 'supplier_return_lines', 'supplier_return_sequences',
+        'supplier_credit_notes', 'supplier_credit_note_lines', 'supplier_credit_note_sequences', 'supplier_credit_allocations',
+        // INV-01 / INV-02 - physical counts, period closings and snapshots (Production only).
+        'inventory_count_sessions', 'inventory_count_lines', 'inventory_count_entries', 'inventory_count_approvals', 'inventory_count_sequences',
+        'inventory_period_locks', 'inventory_period_closures', 'inventory_period_snapshots',
     ];
 
     /**

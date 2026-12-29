@@ -41,7 +41,7 @@ class SandboxInventoryTest extends QuotationTestCase
         // Production moves after the snapshot: the Test balance is never rewritten.
         $this->leaveTest();
         $this->post('/inventory/adjustments', ['warehouse_id' => $main->id, 'product_variant_id' => $variant->id,
-            'type' => 'adjustment_in', 'quantity' => '3', 'reason' => 'Réception réelle'])->assertRedirect();
+            'operation' => 'increase', 'expected_on_hand' => '5.0000', 'quantity' => '3', 'reason' => 'Réception réelle'])->assertRedirect();
         $this->enterTest();
         $this->assertSame('5.0000', InventoryBalance::query()->where('warehouse_id', $main->id)->where('product_variant_id', $variant->id)->value('on_hand'));
         $this->leaveTest();
@@ -64,9 +64,9 @@ class SandboxInventoryTest extends QuotationTestCase
         $this->assertSame('released', $reservation->fresh()->status->value);
         $this->assertSame('0.0000', $this->sandboxBalance($sandboxId, $main, $variant)->reserved);
 
-        $this->post('/inventory/adjustments', ['warehouse_id' => $main->id, 'product_variant_id' => $variant->id, 'type' => 'adjustment_out', 'quantity' => '1', 'reason' => 'Casse test'])->assertRedirect();
+        $this->post('/inventory/adjustments', ['warehouse_id' => $main->id, 'product_variant_id' => $variant->id, 'operation' => 'decrease', 'expected_on_hand' => '5.0000', 'quantity' => '1', 'reason' => 'Casse test'])->assertRedirect();
         $this->assertSame('4.0000', $this->sandboxBalance($sandboxId, $main, $variant)->on_hand);
-        $this->post('/inventory/adjustments', ['warehouse_id' => $main->id, 'product_variant_id' => $variant->id, 'type' => 'adjustment_in', 'quantity' => '10', 'reason' => 'Arrivage test'])->assertRedirect();
+        $this->post('/inventory/adjustments', ['warehouse_id' => $main->id, 'product_variant_id' => $variant->id, 'operation' => 'increase', 'expected_on_hand' => '4.0000', 'quantity' => '10', 'reason' => 'Arrivage test'])->assertRedirect();
         $this->assertSame('14.0000', $this->sandboxBalance($sandboxId, $main, $variant)->on_hand);
 
         $this->post('/inventory/transfers', ['source_warehouse_id' => $main->id, 'destination_warehouse_id' => $second->id,
@@ -125,7 +125,7 @@ class SandboxInventoryTest extends QuotationTestCase
         $this->enterTest(); // Test available = 5 (on_hand snapshot, no Production reservations)
         $this->getJson('/pos/products?warehouse_id='.$main->id)->assertOk()
             ->assertJsonPath('data.0.stock.available', '5.0000')->assertJsonPath('data.0.stock.total_available', '5.0000');
-        $this->post('/inventory/adjustments', ['warehouse_id' => $main->id, 'product_variant_id' => $variant->id, 'type' => 'adjustment_out', 'quantity' => '2', 'reason' => 'Test'])->assertRedirect();
+        $this->post('/inventory/adjustments', ['warehouse_id' => $main->id, 'product_variant_id' => $variant->id, 'operation' => 'decrease', 'expected_on_hand' => '5.0000', 'quantity' => '2', 'reason' => 'Test'])->assertRedirect();
         $this->getJson('/pos/products?warehouse_id='.$main->id)->assertOk()->assertJsonPath('data.0.stock.available', '3.0000');
 
         $cart = $this->postJson('/pos/drafts', ['warehouse_id' => $main->id])->assertOk()->json('active_sale.id');
@@ -235,7 +235,7 @@ class SandboxInventoryTest extends QuotationTestCase
         $this->actingAs($other);
         $this->enterTest();
         $this->assertSame(['7.0000'], InventoryBalance::query()->pluck('on_hand')->all());
-        $this->post('/inventory/adjustments', ['warehouse_id' => $main->id, 'product_variant_id' => $variant->id, 'type' => 'adjustment_in', 'quantity' => '1', 'reason' => 'x'])
+        $this->post('/inventory/adjustments', ['warehouse_id' => $main->id, 'product_variant_id' => $variant->id, 'operation' => 'increase', 'expected_on_hand' => '0.0000', 'quantity' => '1', 'reason' => 'x'])
             ->assertSessionHasErrors(['warehouse_id', 'product_variant_id']);
         $this->assertSame(0, InventoryReservation::query()->count());
     }

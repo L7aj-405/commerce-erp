@@ -72,7 +72,7 @@ class SelectiveResetCategoryRegistry
             'purchase_orders' => [
                 'module' => 'purchasing',
                 'roots' => [$this->root('purchase_orders', 'purchase_order_number', 'order_date', 'status', ['suppliers', 'supplier_id', 'name'])],
-                'owns' => ['purchase_order_lines'],
+                'owns' => ['purchase_order_lines', 'goods_receipts', 'goods_receipt_lines', 'supplier_returns', 'supplier_return_lines', 'purchase_substitutions', 'purchase_order_revisions', 'procurement_attachments', 'supplier_communications'],
             ],
             'supplier_procurements' => [
                 'module' => 'purchasing',
@@ -131,6 +131,10 @@ class SelectiveResetCategoryRegistry
             'products', 'product_variants', 'product_suppliers', 'product_variant_suppliers', 'categories', 'brands', 'non_stock_items',
             'financial_accounts', 'tax_rates', 'woocommerce_integrations', 'follow_up_recurring_rules', 'follow_up_templates',
             'inventory_balances', 'inventory_movements', 'stock_transfers', 'stock_transfer_lines', 'invoice_families',
+            // REGRESSION-FIX-01: the valuation ledger, counts and inventory periods are part of the stock ledger.
+            'inventory_valuation_entries', 'inventory_cost_states', 'inventory_opening_valuations', 'inventory_opening_valuation_lines',
+            'inventory_count_sessions', 'inventory_count_lines', 'inventory_count_entries', 'inventory_count_approvals',
+            'inventory_period_closures', 'inventory_period_snapshots', 'inventory_period_locks',
         ];
     }
 

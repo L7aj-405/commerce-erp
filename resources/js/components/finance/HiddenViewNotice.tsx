@@ -10,6 +10,7 @@ const PAGES: Record<string, string> = {
     '/finance': 'fin.overview.summary',
     '/finance/ventes': 'fin.reports.sales',
     '/finance/factures-fournisseurs': 'fin.suppliers.invoices',
+    '/finance/supplier-credit-notes': 'fin.suppliers.invoices',
     '/finance/situation-fin-de-mois': 'fin.closing.month_situation',
     '/finance/situation-fin-de-mois/echeanciers-fournisseurs': 'fin.suppliers.installments',
     '/finance/situation-fin-de-mois/charges-recurrentes': 'fin.charges.recurring',

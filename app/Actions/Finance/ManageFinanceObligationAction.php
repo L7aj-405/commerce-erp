@@ -10,6 +10,7 @@ use App\Models\Supplier;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Finance\FinanceClosedPeriodGuard;
+use App\Services\Finance\FinanceInstrumentCommitmentService;
 use App\Services\Finance\FinanceNumberGenerator;
 use App\Services\Finance\FinanceObligationCalculator;
 use App\Support\Decimal;
@@ -24,6 +25,7 @@ class ManageFinanceObligationAction
         private readonly FinanceObligationCalculator $calculator,
         private readonly AuditLogger $audit,
         private readonly FinanceClosedPeriodGuard $periods,
+        private readonly FinanceInstrumentCommitmentService $commitments,
     ) {}
 
     /** @param array<string, mixed> $data */
@@ -35,6 +37,7 @@ class ManageFinanceObligationAction
             $this->assertReferences($organization, $data);
             $dueDate = Carbon::parse($data['due_date']);
             $this->periods->assertOpen($organization, $dueDate, 'due_date');
+            $this->warnDuplicatePayable($organization, $data, $dueDate);
             $obligation = new FinanceObligation;
             $obligation->organization_id = $organization->getKey();
             $obligation->obligation_number = $this->numbers->nextObligation($organization, (int) $dueDate->format('Y'));
@@ -56,6 +59,7 @@ class ManageFinanceObligationAction
         return DB::transaction(function () use ($actor, $obligation, $data) {
             $obligation = FinanceObligation::query()->where('organization_id', $obligation->organization_id)->whereKey($obligation->getKey())->lockForUpdate()->firstOrFail();
             $this->assertNotInvoiceLinked($obligation);
+            $this->assertNotPlanLinked($obligation);
             if ($obligation->cancelled_at) {
                 throw ValidationException::withMessages(['obligation' => 'Une obligation annulée ne peut plus être modifiée.']);
             }
@@ -64,9 +68,15 @@ class ManageFinanceObligationAction
 
             $this->assertReferences($obligation->organization, $data);
             $amount = Decimal::positive($data['planned_amount'], 'planned_amount');
-            $paid = $this->calculator->paid($obligation, true);
+            // PUR-07: an imputed supplier credit settles part of the obligation like a payment.
+            $paid = Decimal::add($this->calculator->paid($obligation, true), $this->calculator->credited($obligation, true));
             if (Decimal::compare($amount, $paid) < 0) {
-                throw ValidationException::withMessages(['planned_amount' => 'Le montant prévu ne peut pas être inférieur au montant déjà payé.']);
+                throw ValidationException::withMessages(['planned_amount' => 'Le montant prévu ne peut pas être inférieur au montant déjà payé ou couvert par un avoir.']);
+            }
+            // Issued or presented cheques/traites already engage part of the amount (finance level 13: obligation first).
+            $engaged = Decimal::add($paid, $this->commitments->committed($obligation, null, true));
+            if (Decimal::compare($amount, $engaged) < 0) {
+                throw ValidationException::withMessages(['planned_amount' => 'Le montant prévu ne peut pas être inférieur au montant payé et engagé par les instruments en cours.']);
             }
             if (Decimal::compare($paid, '0.0000') > 0) {
                 $this->assertPaidStructureUnchanged($obligation, $data);
@@ -91,12 +101,19 @@ class ManageFinanceObligationAction
         return DB::transaction(function () use ($actor, $obligation, $reason) {
             $obligation = FinanceObligation::query()->where('organization_id', $obligation->organization_id)->whereKey($obligation->getKey())->lockForUpdate()->firstOrFail();
             $this->assertNotInvoiceLinked($obligation);
+            $this->assertNotPlanLinked($obligation);
             if ($obligation->cancelled_at) {
                 throw ValidationException::withMessages(['obligation' => 'Cette obligation est déjà annulée.']);
             }
             $this->periods->assertOpen($obligation->organization_id, $obligation->due_date, 'obligation');
             if (Decimal::compare($this->calculator->paid($obligation, true), '0.0000') > 0) {
                 throw ValidationException::withMessages(['obligation' => 'Inversez d’abord les paiements comptabilisés avant d’annuler cette obligation.']);
+            }
+            if (Decimal::compare($this->calculator->credited($obligation, true), '0.0000') > 0) {
+                throw ValidationException::withMessages(['obligation' => 'Un avoir fournisseur est imputé sur cette obligation : annulez d’abord l’imputation.']);
+            }
+            if (Decimal::compare($this->commitments->committed($obligation, null, true), '0.0000') > 0) {
+                throw ValidationException::withMessages(['obligation' => 'Annulez d’abord les chèques ou traites émis avant d’annuler cette obligation.']);
             }
 
             $obligation->cancelled_at = now();
@@ -116,6 +133,13 @@ class ManageFinanceObligationAction
     {
         if ($obligation->supplier_invoice_installment_id !== null) {
             throw ValidationException::withMessages(['obligation' => 'Cette obligation provient d’une facture fournisseur : modifiez ou annulez la facture.']);
+        }
+    }
+
+    private function assertNotPlanLinked(FinanceObligation $obligation): void
+    {
+        if ($obligation->supplier_installment_plan_id !== null) {
+            throw ValidationException::withMessages(['obligation' => 'Cette obligation fait partie d’un échéancier fournisseur : modifiez l’échéancier.']);
         }
     }
 
@@ -181,6 +205,40 @@ class ManageFinanceObligationAction
             throw ValidationException::withMessages([
                 'obligation' => 'Après un paiement, la boutique, le type, le bénéficiaire, la devise et le compte prévu ne peuvent plus être modifiés.',
             ]);
+        }
+    }
+
+    /**
+     * PUR-08 P8-8 (P-17): a manual supplier obligation that looks like an approved supplier-invoice installment (same
+     * supplier and currency, amount ± 0.01 in the same month, or the invoice number as reference) would count the payable
+     * twice. Warn once; `confirm_duplicate` = true records it anyway (never a silent block).
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function warnDuplicatePayable(Organization $organization, array $data, Carbon $dueDate): void
+    {
+        if (empty($data['supplier_id']) || filter_var($data['confirm_duplicate'] ?? false, FILTER_VALIDATE_BOOL)) {
+            return;
+        }
+        $amount = Decimal::positive($data['planned_amount'], 'planned_amount');
+        $reference = mb_strtolower(trim((string) ($data['reference'] ?? '')));
+        $candidates = DB::table('finance_obligations as o')
+            ->join('supplier_invoice_installments as i', fn ($join) => $join->on('i.id', '=', 'o.supplier_invoice_installment_id')->on('i.organization_id', '=', 'o.organization_id'))
+            ->join('supplier_invoices as v', fn ($join) => $join->on('v.id', '=', 'i.supplier_invoice_id')->on('v.organization_id', '=', 'i.organization_id'))
+            ->where('o.organization_id', $organization->getKey())->where('o.supplier_id', (int) $data['supplier_id'])
+            ->where('o.currency_code', strtoupper((string) $data['currency_code']))->whereNull('o.cancelled_at')
+            ->limit(500)->get(['o.obligation_number', 'o.planned_amount', 'o.due_date', 'v.internal_number', 'v.invoice_number']);
+        $matches = $candidates->filter(function ($row) use ($amount, $reference, $dueDate) {
+            $gap = Decimal::subtract(Decimal::normalize((string) $row->planned_amount), $amount);
+            $sameAmount = Decimal::compare($gap, '0.0100') <= 0 && Decimal::compare($gap, '-0.0100') >= 0
+                && substr((string) $row->due_date, 0, 7) === $dueDate->format('Y-m');
+            $sameReference = $reference !== '' && in_array($reference, [mb_strtolower((string) $row->invoice_number), mb_strtolower((string) $row->internal_number)], true);
+
+            return $sameAmount || $sameReference;
+        });
+        if ($matches->isNotEmpty()) {
+            $list = $matches->take(3)->map(fn ($row) => "{$row->obligation_number} (facture {$row->internal_number})")->implode(', ');
+            throw ValidationException::withMessages(['duplicate_warning' => "Cette dette semble déjà enregistrée par une facture fournisseur : {$list}. Confirmez pour l’enregistrer quand même."]);
         }
     }
 

@@ -54,7 +54,7 @@ class SalesAuthorizationTest extends SalesTestCase
         $this->addDefaultSalesEmployee($organization, $store, $sales);
         $order = $this->createDraftOrder($sales, $organization, $store);
         $this->actingAs($sales)->post(route('sales.orders.cancel', $order), ['reason' => 'Attack'])->assertForbidden();
-        $this->actingAs($sales)->post(route('inventory.adjustments.store'), ['warehouse_id' => $warehouse->id, 'product_variant_id' => $variant->id, 'type' => 'adjustment_in', 'quantity' => '10.0000', 'reason' => 'Attack'])->assertForbidden();
+        $this->actingAs($sales)->post(route('inventory.adjustments.store'), ['warehouse_id' => $warehouse->id, 'product_variant_id' => $variant->id, 'operation' => 'increase', 'expected_on_hand' => '0.0000', 'quantity' => '10.0000', 'reason' => 'Attack'])->assertForbidden();
     }
 
     public function test_owner_and_admin_have_sensitive_sales_permissions(): void

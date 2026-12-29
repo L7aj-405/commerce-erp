@@ -113,6 +113,28 @@ class OrganizationDataResetPlanner
             if ($count > 0) {
                 $blockers[] = new OrganizationDataResetBlocker('sales.shared_stock_transfer', 'A completed stock transfer is shared with retained non-sales logistics data.', $count, [OrganizationDataResetScope::CatalogAndStock->value]);
             }
+
+            // REGRESSION-FIX-01 (INV-02): the stock ledger of a closed inventory period is frozen. A sales reset that
+            // would remove (or unlink from the valuation ledger) a movement dated on or before the closed-through day
+            // is refused; reopening the period, or resetting Catalog & Stock with it, is the owner's decision.
+            $closedThrough = Schema::hasTable('inventory_period_locks')
+                ? DB::table('inventory_period_locks')->where('organization_id', $organizationId)->value('closed_through')
+                : null;
+            if ($closedThrough !== null) {
+                $salesMovements = $this->queries->deletedIds($organization, new OrganizationDataResetOperation(
+                    'sales_and_documents.inventory_movements',
+                    OrganizationDataResetScope::SalesAndDocuments,
+                    'inventory_movements',
+                    OrganizationDataResetOperation::DELETE_SALES_INVENTORY_MOVEMENTS,
+                ), 'inventory_movements');
+                $count = DB::table('inventory_movements')->where('organization_id', $organizationId)
+                    ->whereIn('id', $salesMovements)
+                    ->whereRaw('COALESCE(occurred_at, DATE(created_at)) <= ?', [substr((string) $closedThrough, 0, 10)])
+                    ->count();
+                if ($count > 0) {
+                    $blockers[] = new OrganizationDataResetBlocker('sales.closed_inventory_period', "{$count} stock movement(s) this reset removes belong to a closed inventory period.", $count, [OrganizationDataResetScope::CatalogAndStock->value]);
+                }
+            }
         }
         if ($has(OrganizationDataResetScope::TransactionalFinance) && ! $has(OrganizationDataResetScope::SalesAndDocuments)) {
             $count = $this->sum($organizationId, ['payment_allocations', 'payment_refunds', 'finance_expected_collections', 'customer_exchange_payments']);
@@ -202,10 +224,14 @@ class OrganizationDataResetPlanner
     {
         $organizationId = (int) $organization->getKey();
         $cleared = [];
+        $partlyCleared = []; // "table.column" => list<operation> clearing the link on the rows it selects only
         $deletedBy = []; // table => list<operation>
         foreach ($operations as $operation) {
             if ($operation->action === OrganizationDataResetOperation::SET_NULL) {
                 $cleared[$operation->table.'.'.$operation->column] = true;
+            }
+            if ($operation->action === OrganizationDataResetOperation::UNLINK_SALES_VALUATION_MOVEMENTS) {
+                $partlyCleared[$operation->table.'.'.$operation->column][] = $operation;
             }
             foreach (OrganizationDataResetDependencyGraph::tablesDeletedBy($operation) as $table) {
                 $deletedBy[$table][] = $operation;
@@ -228,7 +254,7 @@ class OrganizationDataResetPlanner
                     $retained = DB::table($child)->where('organization_id', $organizationId)
                         ->whereNotNull($edge['column'])
                         ->whereIn($edge['column'], $parentIds);
-                    foreach ($deletedBy[$child] ?? [] as $childOperation) {
+                    foreach ([...($deletedBy[$child] ?? []), ...($partlyCleared[$child.'.'.$edge['column']] ?? [])] as $childOperation) {
                         $childIds = $this->queries->deletedIds($organization, $childOperation, $child);
                         if ($childIds !== null) {
                             $retained->whereNotIn($child.'.id', $childIds);

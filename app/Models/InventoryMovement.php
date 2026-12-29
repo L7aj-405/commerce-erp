@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Enums\InventoryMovementType;
 use App\Models\Concerns\RoutesToSandboxInventory;
 use App\Models\Concerns\ScopesToActiveOrganization;
+use App\Services\Inventory\History\InventoryClosedPeriodGuard;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use LogicException;
@@ -20,6 +21,14 @@ class InventoryMovement extends Model
 
     protected static function booted(): void
     {
+        // INV-02: no live movement may be dated inside a closed inventory period (shared lock on the period row).
+        static::creating(function (self $movement) {
+            if (str_starts_with($movement->getTable(), 'sandbox_')) {
+                return;
+            }
+            $date = $movement->occurred_at?->toDateString() ?? now()->toDateString();
+            app(InventoryClosedPeriodGuard::class)->assertOpen((int) $movement->organization_id, $date, 'occurred_at');
+        });
         static::updating(fn () => throw new LogicException('Inventory movements are immutable.'));
         static::deleting(fn () => throw new LogicException('Inventory movements are immutable.'));
     }
@@ -32,6 +41,7 @@ class InventoryMovement extends Model
             'quantity_before' => 'decimal:4',
             'quantity_after' => 'decimal:4',
             'metadata' => 'array',
+            'occurred_at' => 'date',
         ];
     }
 

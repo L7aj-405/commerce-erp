@@ -177,6 +177,23 @@ class SalesOrderController extends Controller
     }
 
     /**
+     * The same proof CreatePurchaseOrderFromProcurementRequirementsAction asks of the
+     * POST: procurement.manage, the order's store active and the user a member of it.
+     *
+     * @return 'missing_permission'|'not_store_member'|null
+     */
+    private function purchaseOrderBlockedReason(SalesOrder $order): ?string
+    {
+        $user = request()->user();
+        if (! $user->hasPermission($order->organization_id, 'procurement.manage')) {
+            return 'missing_permission';
+        }
+
+        return (int) $user->active_store_id === (int) $order->store_id
+            && $user->storeMemberships()->where('store_id', $order->store_id)->exists() ? null : 'not_store_member';
+    }
+
+    /**
      * Supplier catalog price and last actual PO price per line still to order,
      * keyed by sales order line id; empty without purchase-price visibility.
      *
@@ -408,8 +425,10 @@ class SalesOrderController extends Controller
                 ...($plan = $procurementPlanner->plan($order)),
                 // B2: read-only supplier price hints for lines still to order (never written into the PO).
                 'price_hints' => $this->procurementPriceHints($order, $plan['lines']),
+                // P-22: why the purchase order cannot be created by this user (null = can). Line reasons are on the lines.
+                'create_blocked_reason' => $createBlocked = $this->purchaseOrderBlockedReason($order),
                 'can' => [
-                    'createPurchaseOrder' => request()->user()->hasPermission($order->organization_id, 'procurement.manage'),
+                    'createPurchaseOrder' => $createBlocked === null,
                     'confirm' => request()->user()->can('confirm', $order),
                 ],
             ],

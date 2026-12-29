@@ -94,7 +94,7 @@ test('every anomaly type and blocker is translated in both languages', () => {
     const translations = read('resources/js/i18n/translations.ts');
     const types = [...read('app/Services/Inventory/Integrity/AnomalyType.php').matchAll(/case \w+ = '(\w+)';/g)].map((match) => match[1]);
     const blockers = [...read('app/Actions/Inventory/ReconcileReservedBalanceAction.php').matchAll(/'code' => '(\w+)'/g)].map((match) => match[1]);
-    assert.equal(types.length, 11);
+    assert.equal(types.length, 12);
     assert.equal(blockers.length, 4);
     for (const key of [...types.flatMap((type) => [`integrity.type.${type}`, `integrity.help.${type}`]), ...blockers.map((code) => `integrity.blocker.${code}`)]) {
         assert.equal(translations.split(`"${key}":`).length - 1, 2, key);

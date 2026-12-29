@@ -10,6 +10,7 @@ import type { FormEvent, ReactNode } from 'react';
 
 type Effective<T> = { value: T; source: string; inherited_value?: T };
 type Option = { value: string; label: string };
+type Purchasing = { supplier_invoices: boolean | null; supplier_invoices_effective: boolean; approval_threshold: string | null; count_quantity_threshold: string | null; count_value_threshold: string | null; currency: string };
 type Props = {
     organization: { id: number; name: string };
     policies: {
@@ -22,12 +23,13 @@ type Props = {
     stored: { individual: string | null; company: string | null; deposit_percent: string | null; timing: string | null };
     options: { requirements: Option[]; timings: Option[] };
     returns: { organization: Record<string, unknown>; store: { id: number; name: string } | null; resolved: Record<string, unknown> | null };
+    purchasing: Purchasing | null;
     overrides: { id: number; display_name: string; type: string; invoicing_policy: string | null; invoice_timing: string | null; min_deposit_percent: string | null; payment_term_days: number | null; credit_enabled: number | boolean; credit_limit: string | null }[];
     history: { id: number; event: string; at: string; actor: string | null; old: unknown; new: unknown }[];
     can: { updateInvoicing: boolean; updateTerms: boolean };
 };
 
-const SECTIONS = ['general', 'invoicing', 'delivery', 'payments', 'returns', 'pricing', 'customers', 'history'] as const;
+const SECTIONS = ['general', 'invoicing', 'delivery', 'payments', 'purchasing', 'returns', 'pricing', 'customers', 'history'] as const;
 type Section = (typeof SECTIONS)[number];
 
 type SectionField = { key: string; label: string; help: string; effective: Effective<boolean> };
@@ -70,6 +72,74 @@ function SectionForm({ section, fields, canEdit }: { section: 'delivery' | 'invo
     );
 }
 
+/** PUR-03 purchasing policies: each one is saved on its own, with its own audited reason. */
+function PurchasingForms({ purchasing }: { purchasing: Purchasing }) {
+    const { t } = useI18n();
+    const errors = usePage<{ errors?: Record<string, string> }>().props.errors ?? {};
+    const [invoices, setInvoices] = useState(purchasing.supplier_invoices === null ? '' : purchasing.supplier_invoices ? '1' : '0');
+    const [threshold, setThreshold] = useState(purchasing.approval_threshold ?? '');
+    const [reasons, setReasons] = useState({ invoices: '', threshold: '' });
+    const [sent, setSent] = useState<'invoices' | 'threshold' | null>(null);
+    const save = (form: 'invoices' | 'threshold', payload: Record<string, string | boolean | null>) => (e: FormEvent) => {
+        e.preventDefault();
+        setSent(form);
+        router.put('/settings/commercial-policies/purchasing', { ...payload, reason: reasons[form] }, { preserveScroll: true, onSuccess: () => setReasons((r) => ({ ...r, [form]: '' })) });
+    };
+    return (
+        <>
+            <form onSubmit={save('invoices', { supplier_invoices_enabled: invoices === '' ? null : invoices === '1' })} className="space-y-3">
+                <SelectField label={t('cp.purchasing.invoices')} value={invoices} error={errors.supplier_invoices_enabled} onChange={(e) => setInvoices(e.target.value)}>
+                    <option value="">{t('cp.purchasing.invoices.platform')}</option>
+                    <option value="1">{t('cp.purchasing.invoices.on')}</option>
+                    <option value="0">{t('cp.purchasing.invoices.off')}</option>
+                </SelectField>
+                <p className="text-[12px] text-ink-muted">
+                    {t('cp.purchasing.invoicesHelp')} · {t('cp.effective')} : <strong>{t(purchasing.supplier_invoices_effective ? 'cp.purchasing.invoices.on' : 'cp.purchasing.invoices.off')}</strong>
+                </p>
+                <TextField label={t('cp.reason')} value={reasons.invoices} error={sent === 'invoices' ? errors.reason : undefined} required onChange={(e) => setReasons({ ...reasons, invoices: e.target.value })} />
+                <Button type="submit">{t('common.save')}</Button>
+            </form>
+            <form onSubmit={save('threshold', { purchase_approval_threshold: threshold.trim() === '' ? null : threshold.trim() })} className="space-y-3 border-t border-line pt-3">
+                <TextField label={`${t('cp.purchasing.threshold')} (${purchasing.currency})`} inputMode="decimal" value={threshold} error={errors.purchase_approval_threshold}
+                    placeholder={t('cp.purchasing.thresholdNone')} onChange={(e) => setThreshold(e.target.value)} />
+                <p className="text-[12px] text-ink-muted">{t('cp.purchasing.thresholdHelp')}</p>
+                <TextField label={t('cp.reason')} value={reasons.threshold} error={sent === 'threshold' ? errors.reason : undefined} required onChange={(e) => setReasons({ ...reasons, threshold: e.target.value })} />
+                <Button type="submit">{t('common.save')}</Button>
+            </form>
+        </>
+    );
+}
+
+/** INV-01 (D-C7c): second-approval thresholds of physical inventory variances, saved together with their audited reason. */
+function CountThresholdForm({ purchasing }: { purchasing: Purchasing }) {
+    const { t } = useI18n();
+    const errors = usePage<{ errors?: Record<string, string> }>().props.errors ?? {};
+    const [quantity, setQuantity] = useState(purchasing.count_quantity_threshold ?? '');
+    const [value, setValue] = useState(purchasing.count_value_threshold ?? '');
+    const [reason, setReason] = useState('');
+    const [sent, setSent] = useState(false);
+    const submit = (e: FormEvent) => {
+        e.preventDefault();
+        setSent(true);
+        router.put(
+            '/settings/commercial-policies/purchasing',
+            { inventory_count_quantity_threshold: quantity.trim() === '' ? null : quantity.trim(), inventory_count_value_threshold: value.trim() === '' ? null : value.trim(), reason },
+            { preserveScroll: true, onSuccess: () => setReason('') },
+        );
+    };
+    return (
+        <form onSubmit={submit} className="space-y-3">
+            <TextField label={t('cp.counts.quantityThreshold')} inputMode="decimal" value={quantity} error={errors.inventory_count_quantity_threshold}
+                placeholder={t('cp.counts.none')} onChange={(e) => setQuantity(e.target.value)} />
+            <TextField label={`${t('cp.counts.valueThreshold')} (${purchasing.currency})`} inputMode="decimal" value={value} error={errors.inventory_count_value_threshold}
+                placeholder={t('cp.counts.none')} onChange={(e) => setValue(e.target.value)} />
+            <p className="text-[12px] text-ink-muted">{t('cp.counts.help')}</p>
+            <TextField label={t('cp.reason')} value={reason} error={sent ? errors.reason : undefined} required onChange={(e) => setReason(e.target.value)} />
+            <Button type="submit">{t('common.save')}</Button>
+        </form>
+    );
+}
+
 function Card({ title, children }: { title: string; children: ReactNode }) {
     return (
         <section className="surface-card space-y-3 p-5" aria-label={title}>
@@ -80,7 +150,7 @@ function Card({ title, children }: { title: string; children: ReactNode }) {
 }
 
 /** CP-01 « Paramètres commerciaux »: effective values + source, from CommercialPolicyResolver. */
-export default function CommercialPolicies({ organization, policies, stored, options, returns, overrides, history, can }: Props) {
+export default function CommercialPolicies({ organization, policies, stored, options, returns, purchasing, overrides, history, can }: Props) {
     const { t } = useI18n();
     const errors = usePage<{ errors?: Record<string, string> }>().props.errors ?? {};
     const [section, setSection] = useState<Section>('general');
@@ -131,7 +201,7 @@ export default function CommercialPolicies({ organization, policies, stored, opt
             <div className="grid gap-4 lg:grid-cols-[14rem_1fr]">
                 <nav aria-label={t('nav.commercialPolicies')} className="surface-card h-fit p-2">
                     <ul className="flex gap-1 overflow-x-auto lg:flex-col lg:overflow-visible">
-                        {SECTIONS.map((key) => (
+                        {SECTIONS.filter((key) => key !== 'purchasing' || purchasing).map((key) => (
                             <li key={key}>
                                 <button type="button" onClick={() => setSection(key)} aria-current={section === key ? 'page' : undefined}
                                     className={`w-full whitespace-nowrap lg:whitespace-normal rounded-field px-3 py-2 text-start text-sm focus-visible:outline-2 focus-visible:outline-accent ${section === key ? 'bg-accent-soft font-medium text-accent' : 'text-ink hover:bg-surface-muted'}`}>
@@ -221,6 +291,16 @@ export default function CommercialPolicies({ organization, policies, stored, opt
                             <Row name={t('cp.credit')} value={t(`fc4.policy.${policies.credit.enforcement}` as TranslationKey)} help={t('cp.credit.help')} />
                             <ButtonLink href="/customer-credit-settings" variant="outline" size="sm">{t('cp.credit.edit')}</ButtonLink>
                         </Card>
+                    )}
+                    {section === 'purchasing' && purchasing && (
+                        <>
+                            <Card title={t('cp.section.purchasing')}>
+                                <PurchasingForms purchasing={purchasing} />
+                            </Card>
+                            <Card title={t('cp.counts.title')}>
+                                <CountThresholdForm purchasing={purchasing} />
+                            </Card>
+                        </>
                     )}
                     {section === 'returns' && (
                         <Card title={t('cp.section.returns')}>

@@ -2,19 +2,21 @@
 
 namespace App\Http\Controllers\Inventory;
 
-use App\Actions\Inventory\AdjustInventoryAction;
 use App\Actions\Inventory\ManualStockAdjustmentAction;
 use App\Actions\Inventory\OpeningStockAction;
+use App\Actions\Settings\UpdateOrganizationPoliciesAction;
 use App\Enums\InventoryMovementType;
 use App\Enums\WarehouseStatus;
 use App\Http\Controllers\Controller;
 use App\Models\InventoryBalance;
 use App\Models\InventoryMovement;
-use App\Models\Organization;
 use App\Models\ProductVariant;
 use App\Models\Warehouse;
 use App\Services\ActiveTenantContext;
 use App\Services\Inventory\InventoryStockQuery;
+use App\Services\Inventory\QuarantineQuantities;
+use App\Services\Policies\PolicyResolver;
+use App\Services\Procurement\IncomingPurchaseQuantities;
 use App\Services\Sandbox\SandboxContext;
 use App\Services\ShowroomReplenishmentPlanner;
 use App\Support\InventoryQuantity;
@@ -77,7 +79,11 @@ class InventoryStockController extends Controller
                 });
         }
 
-        $balances = $variants->through(function (ProductVariant $variant) use ($stockByVariant, $selectedWarehouseId, $canOpen, $warehouseScope, $movedByVariant) {
+        // PUR-03 T09: open remainder on placed purchase orders, per article (a purchase-order line has no warehouse).
+        $incoming = app(IncomingPurchaseQuantities::class)->forVariants((int) $organization->getKey(), collect($variants->items())->pluck('id')->map(fn ($id) => (int) $id)->all());
+        // PUR-05 P-28: quarantine held outside on_hand (supplier deliveries and customer returns).
+        $quarantine = app(QuarantineQuantities::class)->forVariants((int) $organization->getKey(), collect($variants->items())->pluck('id')->map(fn ($id) => (int) $id)->all());
+        $balances = $variants->through(function (ProductVariant $variant) use ($stockByVariant, $selectedWarehouseId, $canOpen, $warehouseScope, $movedByVariant, $incoming, $quarantine) {
             $warehouseStock = collect($stockByVariant[$variant->getKey()] ?? []);
             $summary = $warehouseStock->reduce(function (array $carry, array $warehouse) {
                 $carry['on_hand'] = InventoryQuantity::add($carry['on_hand'], $warehouse['on_hand']);
@@ -106,6 +112,8 @@ class InventoryStockController extends Controller
                     'category' => $variant->product->defaultCategory?->only(['id', 'name']),
                 ],
                 'warehouses' => $warehouseStock->values()->all(),
+                'incoming' => $incoming[$variant->getKey()] ?? InventoryQuantity::ZERO,
+                'quarantine' => QuarantineQuantities::total($quarantine[$variant->getKey()] ?? [], $selectedWarehouseId === null ? null : (int) $selectedWarehouseId),
                 // Active warehouses with no physical movement yet: the only places the
                 // existing opening-stock rule accepts an initial quantity.
                 'initial_warehouse_ids' => $canOpen
@@ -120,6 +128,7 @@ class InventoryStockController extends Controller
         return Inertia::render('Inventory/Stock/Index', [
             'balances' => $balances,
             'filters' => $filters,
+            'lowStockThreshold' => app(PolicyResolver::class)->inventoryLowStockThreshold($organization),
             'warehouses' => $warehouses,
             'brands' => $organization->brands()->where('status', 'active')->orderBy('name')->get(['id', 'name']),
             'categories' => $organization->categories()->where('status', 'active')->orderBy('name')->get(['id', 'name']),
@@ -132,33 +141,48 @@ class InventoryStockController extends Controller
         ]);
     }
 
+    /** Organization policy behind the "low stock" filter; an empty value restores the platform default. */
+    public function updateLowStockThreshold(Request $request, ActiveTenantContext $context, UpdateOrganizationPoliciesAction $action): RedirectResponse
+    {
+        $organization = $context->organizationOrFail();
+        $this->authorize('adjust', [InventoryBalance::class, $organization]);
+        $data = $request->validate([
+            'inventory_low_stock_threshold' => ['present', 'nullable', 'numeric'],
+            'reason' => ['required', 'string', 'min:5', 'max:500'],
+        ]);
+        $value = $data['inventory_low_stock_threshold'];
+
+        $action->execute($request->user(), $organization, [
+            'inventory_low_stock_threshold' => $value === null ? null : (string) $value,
+        ], $data['reason']);
+
+        return back()->with('success', 'Seuil de stock bas mis à jour.');
+    }
+
     public function opening(Request $request, ActiveTenantContext $context, OpeningStockAction $action): RedirectResponse
     {
         $organization = $context->organizationOrFail();
         $this->authorize('opening', [InventoryBalance::class, $organization]);
-        $data = $request->validate($this->operationRules($organization->getKey(), false));
-        $action->execute($request->user(), $organization, $this->warehouse($organization->getKey(), $data['warehouse_id']), $this->variant($organization->getKey(), $data['product_variant_id']), $data['quantity'], $data['reason'] ?? null, $data['reference'] ?? null);
+        $data = $request->validate($this->openingRules($organization->getKey()));
+        $action->execute($request->user(), $organization, $this->warehouse($organization->getKey(), $data['warehouse_id']), $this->variant($organization->getKey(), $data['product_variant_id']), $data['quantity'], $data['reason'] ?? null, $data['reference'] ?? null,
+            isset($data['unit_cost']) ? (string) $data['unit_cost'] : null, (bool) ($data['zero_declared'] ?? false));
 
         return back();
     }
 
-    public function adjustment(Request $request, ActiveTenantContext $context, AdjustInventoryAction $action, ShowroomReplenishmentPlanner $planner, ManualStockAdjustmentAction $manual): RedirectResponse
+    public function adjustment(Request $request, ActiveTenantContext $context, ManualStockAdjustmentAction $manual, ShowroomReplenishmentPlanner $planner): RedirectResponse
     {
         $organization = $context->organizationOrFail();
         $this->authorize('adjust', [InventoryBalance::class, $organization]);
-        if ($request->has('operation')) {
-            return $this->applyManualAdjustment($request, $organization, $manual);
-        }
-        $data = $request->validate($this->operationRules($organization->getKey(), true));
-        $type = InventoryMovementType::from($data['type']);
+        $data = $request->validate($this->manualRules($organization->getKey(), true));
         $warehouse = $this->warehouse($organization->getKey(), $data['warehouse_id']);
         $variant = $this->variant($organization->getKey(), $data['product_variant_id']);
-        $action->execute($request->user(), $organization, $warehouse, $variant, $type, $data['quantity'], $data['reason'], $data['reference'] ?? null);
+        $movement = $manual->execute($request->user(), $organization, $warehouse, $variant, $data['operation'], $data['quantity'], $data['reason'], $data['reference'] ?? null, $data['expected_on_hand']);
 
         // A stock-out adjustment records physical reality and is never blocked,
         // but it may leave open transfer requests promising more than remains.
         // Transfer requests are Production-only, so Test stock-outs have no promises to check.
-        if ($type === InventoryMovementType::AdjustmentOut && ! app(SandboxContext::class)->isSandbox()) {
+        if ($movement->movement_type === InventoryMovementType::AdjustmentOut && ! app(SandboxContext::class)->isSandbox()) {
             $shortfall = $planner->promiseShortfalls($organization->getKey(), $warehouse->getKey(), [$variant->getKey()])[$variant->getKey()] ?? null;
             if ($shortfall !== null) {
                 return back()->with('success', sprintf(
@@ -169,7 +193,7 @@ class InventoryStockController extends Controller
             }
         }
 
-        return back();
+        return back()->with('success', 'Stock ajusté.');
     }
 
     /** Read-only dry run of the Set / Add / Remove dialog (no lock, no write). */
@@ -187,27 +211,6 @@ class InventoryStockController extends Controller
         ));
     }
 
-    private function applyManualAdjustment(Request $request, Organization $organization, ManualStockAdjustmentAction $manual): RedirectResponse
-    {
-        $data = $request->validate($this->manualRules($organization->getKey(), true));
-        $warehouse = $this->warehouse($organization->getKey(), $data['warehouse_id']);
-        $variant = $this->variant($organization->getKey(), $data['product_variant_id']);
-        $movement = $manual->execute($request->user(), $organization, $warehouse, $variant, $data['operation'], $data['quantity'], $data['reason'], $data['reference'] ?? null, $data['expected_on_hand']);
-
-        if ($movement->movement_type === InventoryMovementType::AdjustmentOut && ! app(SandboxContext::class)->isSandbox()) {
-            $shortfall = app(ShowroomReplenishmentPlanner::class)->promiseShortfalls($organization->getKey(), $warehouse->getKey(), [$variant->getKey()])[$variant->getKey()] ?? null;
-            if ($shortfall !== null) {
-                return back()->with('success', sprintf(
-                    'Ajustement enregistré. Attention : il manque %s unité(s) pour honorer les demandes de transfert ouvertes %s — ajustez-les avant expédition.',
-                    rtrim(rtrim($shortfall['short'], '0'), '.'),
-                    implode(', ', $shortfall['requests']),
-                ));
-            }
-        }
-
-        return back()->with('success', 'Stock ajusté.');
-    }
-
     /** @return array<string, mixed> */
     private function manualRules(int $organizationId, bool $apply): array
     {
@@ -223,15 +226,18 @@ class InventoryStockController extends Controller
     }
 
     /** @return array<string, mixed> */
-    private function operationRules(int $organizationId, bool $adjustment): array
+    private function openingRules(int $organizationId): array
     {
         return [
             'warehouse_id' => ['required', 'integer', Rule::exists('warehouses', 'id')->where(fn ($query) => $query->where('organization_id', $organizationId)->where('status', 'active'))],
             'product_variant_id' => ['required', 'integer', Rule::exists('product_variants', 'id')->where(fn ($query) => $query->where('organization_id', $organizationId)->where('status', 'active'))],
-            'type' => $adjustment ? ['required', Rule::in([InventoryMovementType::AdjustmentIn->value, InventoryMovementType::AdjustmentOut->value])] : ['prohibited'],
+            'type' => ['prohibited'],
             'quantity' => ['required', 'decimal:0,4', 'gt:0'],
-            'reason' => $adjustment ? ['required', 'string', 'max:2000'] : ['nullable', 'string', 'max:2000'],
+            'reason' => ['nullable', 'string', 'max:2000'],
             'reference' => ['nullable', 'string', 'max:255'],
+            // PUR-06 (D-C4): optional declared cost; empty = unvalued. The action requires product_cost.manage.
+            'unit_cost' => ['nullable', 'decimal:0,4', 'gte:0'],
+            'zero_declared' => ['nullable', 'boolean'],
         ];
     }
 

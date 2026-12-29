@@ -15,9 +15,10 @@ use Illuminate\Validation\ValidationException;
 
 /**
  * Replace the supplier on a procurement that has NOT yet been ordered (§23).
- * Availability resets to "à confirmer" — the new supplier has not confirmed
- * anything yet — so the customer Order is no longer covered by this row until the
- * new supplier is confirmed.
+ * As at creation, the requirement stays "À commander" (SUPPLIER_CONFIRMED) with
+ * the new supplier, so it can go straight onto a purchase order (PUR-02 P-03):
+ * supplier availability is pre-sale evidence, not a requirement state. The old
+ * supplier's reference is cleared.
  */
 class ChangeProcurementSupplierAction
 {
@@ -54,20 +55,23 @@ class ChangeProcurementSupplierAction
             }
 
             $previousSupplierId = $procurement->supplier_id;
+            $previousStatus = $procurement->status;
             $procurement->supplier_id = $supplier->getKey();
-            $procurement->supplier_availability_status = SupplierAvailabilityStatus::PendingConfirmation;
-            $procurement->status = SupplierProcurementStatus::PendingSupplier;
-            $procurement->confirmed_by_user_id = null;
+            $procurement->supplier_availability_status = SupplierAvailabilityStatus::ConfirmedAvailable;
+            $procurement->status = SupplierProcurementStatus::SupplierConfirmed;
+            $procurement->confirmed_by_user_id = $actor->getKey();
             $procurement->supplier_reference = null;
             $procurement->save();
 
             $this->audit->record('procurement.supplier_changed', $actor, $procurement->organization, $procurement->store, $procurement, oldValues: [
                 'supplier_id' => $previousSupplierId,
+                'status' => $previousStatus->value,
             ], newValues: [
                 'procurement_number' => $procurement->procurement_number,
                 'sales_order_id' => $procurement->sales_order_id,
                 'supplier_id' => $supplier->getKey(),
                 'supplier_name' => $supplier->name,
+                'status' => $procurement->status->value,
             ]);
 
             return $procurement;

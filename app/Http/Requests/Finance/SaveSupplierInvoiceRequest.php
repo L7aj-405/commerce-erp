@@ -20,6 +20,8 @@ abstract class SaveSupplierInvoiceRequest extends FormRequest
             'invoice_number' => ['required', 'string', 'max:64'],
             'invoice_date' => ['required', 'date_format:Y-m-d'],
             'currency_code' => ['required', 'string', 'size:3'],
+            'exchange_rate' => ['nullable', 'numeric', 'gt:0', 'regex:/^\d{1,11}(\.\d{1,8})?$/'],
+            'exchange_rate_date' => ['nullable', 'date_format:Y-m-d'],
             'notes' => ['nullable', 'string', 'max:5000'],
             'rounding_adjustment' => ['nullable', 'decimal:0,4'],
             'control_total_ttc' => ['nullable', 'decimal:0,4'],
@@ -44,7 +46,7 @@ abstract class SaveSupplierInvoiceRequest extends FormRequest
     {
         $stringify = fn (mixed $value) => is_float($value) || is_int($value) ? (string) $value : $value;
         $merge = [];
-        foreach (['rounding_adjustment', 'control_total_ttc'] as $key) {
+        foreach (['rounding_adjustment', 'control_total_ttc', 'exchange_rate'] as $key) {
             if ($this->has($key)) {
                 $merge[$key] = $stringify($this->input($key));
             }

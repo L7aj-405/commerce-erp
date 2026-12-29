@@ -37,6 +37,8 @@ $r21 = 'REVIEWED (final review) - safe, MCP product-operation pipeline: operatio
 $r22 = 'REVIEWED (final review) - safe, notification de-duplication is keyed by the user\'s own id (user_id + dedupe key); notifications are per user.';
 $rTraced = "REVIEWED (final review, traced) - safe. #10: OrganizationBackupCloudController::copy checks the permission and that the backup belongs to the active organization (404 otherwise) before QueuePersonalCloudBackupSyncAction, which filters the connection by organization_id; the scheduled path uses the system's own backup. #27: AttentionOwnership::apply() is private and is only called from repairOrganization(), whose chunk query filters organization_id. #62: SandboxInventoryInitializer::ensure() receives a sandbox found with organization_id (SandboxController::enter) or resolved by SandboxContext::resolve(), which requires the session's user_id and organization_id to match, the sandbox feature and permissions, and loads the sandbox with organization_id.";
 
+$rSigned = 'REVIEWED (ARCH-FIX-01) - safe, public signed purchasing link: there is no tenant context on this route; the `signed` middleware verifies the HMAC over the purchase-order (or consultation) id, the revision (or invited supplier) id and the expiry set by SharePurchasingDocumentLinkAction (documents.share_link_ttl_days), so no other id can be requested. The row\'s own organization then scopes every follow-up query (revision, invited supplier, hash update); cancelled documents and removed invitations return 404. Adding organization_id to the URL would invalidate links already sent to suppliers.';
+
 return [
     'app/Actions/Catalog/StageProductCostImportAction.php::App\\Actions\\Catalog\\StageProductCostImportAction::execute::ProductCostImportRow' => $r1,
     'app/Actions/Catalog/UpdateNonStockItemAction.php::App\\Actions\\Catalog\\UpdateNonStockItemAction::execute::NonStockItem' => $r2,
@@ -130,6 +132,8 @@ return [
     'app/Services/Pos/PosDraftLifecycle.php::App\\Services\\Pos\\PosDraftLifecycle::abandonEmptyCarts::SalesOrder' => $r7,
     'app/Services/Pos/PosDraftLifecycle.php::App\\Services\\Pos\\PosDraftLifecycle::activeReservationIds::SalesOrderInventoryAllocation' => $r4,
     'app/Services/Pos/PosDraftLifecycle.php::App\\Services\\Pos\\PosDraftLifecycle::touch::SalesOrder' => $r2,
+    'app/Http/Controllers/Procurement/SharedPurchasingDocumentController.php::App\\Http\\Controllers\\Procurement\\SharedPurchasingDocumentController::purchaseOrder::PurchaseOrder' => $rSigned,
+    'app/Http/Controllers/Procurement/SharedPurchasingDocumentController.php::App\\Http\\Controllers\\Procurement\\SharedPurchasingDocumentController::consultation::SupplierConsultation' => $rSigned,
     'app/Services/Sandbox/SandboxInventoryInitializer.php::App\\Services\\Sandbox\\SandboxInventoryInitializer::ensure::Sandbox' => $rTraced,
     'app/Services/Sandbox/SandboxStaleSession.php::App\\Services\\Sandbox\\SandboxStaleSession::audit::Sandbox' => $r13,
     'app/Services/Sandbox/SandboxStaleSession.php::App\\Services\\Sandbox\\SandboxStaleSession::forMissingRecord::Sandbox' => $r13,

@@ -94,6 +94,9 @@ class SupplierInvoice extends Model
             'row_version' => 'integer',
             'approved_at' => 'datetime',
             'voided_at' => 'datetime',
+            'exchange_rate' => 'decimal:8',
+            'exchange_rate_date' => 'date',
+            'valuation_tracked_at' => 'datetime',
         ];
     }
 

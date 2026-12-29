@@ -84,15 +84,15 @@ final class McpQuotationSourcingService
     /**
      * Must run inside the caller's transaction (idempotency wrapper).
      *
-     * @param array{quotation_id: int, quotation_line_id: int, supplier_id: int, requested_quantity?: ?string, note?: ?string} $payload
+     * @param  array{quotation_id: int, quotation_line_id: int, supplier_id: int, requested_quantity?: ?string, note?: ?string}  $payload
      * @return array<string, mixed>
      */
     public function createRequest(array $payload): array
     {
         [$quotation, $line] = $this->quotationAndLine($payload['quotation_id'], $payload['quotation_line_id']);
 
-        // The canonical action defaults the quantity to the line's current shortage
-        // (catalog) or full quantity (non-stock) and refuses meaningless duplicates.
+        // The canonical action defaults the quantity to what is still uncovered
+        // (shortage minus confirmed quantities) and refuses meaningless duplicates.
         $request = $this->createAction->execute($this->context->user(), $quotation, $line, array_filter([
             'supplier_id' => $payload['supplier_id'],
             'requested_quantity' => $payload['requested_quantity'] ?? null,
@@ -175,7 +175,7 @@ final class McpQuotationSourcingService
     /**
      * Compact (get_quotation) or detailed (get_quotation_sourcing) line view.
      *
-     * @param array<string, mixed> $line evaluation row from QuotationSourcing
+     * @param  array<string, mixed>  $line  evaluation row from QuotationSourcing
      * @return array<string, mixed>
      */
     private function line(array $line, bool $detailed): array
@@ -190,7 +190,9 @@ final class McpQuotationSourcingService
             'internal_available_quantity' => $line['internal_available'],
             'shortage_quantity' => $line['shortage'],
         ];
-        if (! $detailed) return $compact;
+        if (! $detailed) {
+            return $compact;
+        }
 
         return [
             ...$compact,
@@ -248,7 +250,9 @@ final class McpQuotationSourcingService
     /** The request must belong to this quotation, in a store the user can access. @return array{Quotation, QuotationSupplierAvailabilityRequest} */
     private function quotationAndRequest(int $quotationId, int $requestId): array
     {
-        if ($requestId < 1) throw new InvalidArgumentException('invalid_id');
+        if ($requestId < 1) {
+            throw new InvalidArgumentException('invalid_id');
+        }
         $quotation = $this->quotations->find($this->context->organization(), $quotationId);
         $request = QuotationSupplierAvailabilityRequest::query()
             ->where('organization_id', $quotation->organization_id)

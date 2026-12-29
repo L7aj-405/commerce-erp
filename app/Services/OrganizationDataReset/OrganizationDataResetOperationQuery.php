@@ -52,7 +52,8 @@ class OrganizationDataResetOperationQuery
         $query = $this->query($organization, $operation);
 
         return match ($operation->action) {
-            OrganizationDataResetOperation::SET_NULL => $query->update([$operation->column => null]),
+            OrganizationDataResetOperation::SET_NULL,
+            OrganizationDataResetOperation::UNLINK_SALES_VALUATION_MOVEMENTS => $query->update([$operation->column => null]),
             OrganizationDataResetOperation::CLEAR_NON_OWNER_ACTIVE_CONTEXT => $query->update([
                 'active_organization_id' => null,
                 'active_store_id' => null,
@@ -178,6 +179,9 @@ class OrganizationDataResetOperationQuery
                 ->where('organization_id', $organizationId)
                 ->where('is_system', false),
             OrganizationDataResetOperation::DELETE_SALES_INVENTORY_MOVEMENTS => $this->salesInventoryMovements($organizationId),
+            OrganizationDataResetOperation::UNLINK_SALES_VALUATION_MOVEMENTS => DB::table('inventory_valuation_entries')
+                ->where('organization_id', $organizationId)
+                ->whereIn('inventory_movement_id', $this->salesInventoryMovements($organizationId)->select('id')),
             OrganizationDataResetOperation::DELETE_SALES_WOOCOMMERCE_STOCK_TASKS => DB::table('woocommerce_stock_tasks')
                 ->where('organization_id', $organizationId)
                 ->where('source_type', InventoryMovement::class)

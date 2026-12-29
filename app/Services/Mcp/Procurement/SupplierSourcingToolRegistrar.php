@@ -4,6 +4,7 @@ namespace App\Services\Mcp\Procurement;
 
 use App\Services\Mcp\McpExecutionContext;
 use Mcp\Schema\ToolAnnotations;
+use Mcp\Server\Builder;
 
 /**
  * MCP-W7 registration: suppliers, non-stock articles, quotation sourcing. A
@@ -19,7 +20,7 @@ final class SupplierSourcingToolRegistrar
         private readonly SupplierSourcingTools $tools,
     ) {}
 
-    /** @param \Mcp\Server\Builder $builder @param array<string, mixed> $outputSchema */
+    /** @param Builder $builder @param array<string, mixed> $outputSchema */
     public function register($builder, ToolAnnotations $readOnly, array $outputSchema): void
     {
         $id = ['type' => 'integer', 'minimum' => 1];
@@ -125,11 +126,11 @@ final class SupplierSourcingToolRegistrar
         }
         if ($this->context->allows('quotation_sourcing.create')) {
             $builder->addTool([$this->tools, 'createSupplierAvailabilityRequest'], name: 'create_supplier_availability_request', title: 'Create supplier availability request',
-                description: 'Record, for one line of a DRAFT quotation that needs sourcing, that a supplier must be asked whether it can supply. Omit requested_quantity: the ERP uses the line\'s current shortage (catalog: missing quantity only) or full quantity (non-stock article). '.self::NOT_PROCUREMENT.' The quotation stays a draft until the supplier\'s answer is recorded. Requires an idempotency key.',
+                description: 'Record, for one line of a DRAFT quotation that needs sourcing, that a supplier must be asked whether it can supply. Omit requested_quantity: the ERP uses what is still to be covered, i.e. the line\'s current shortage (catalog: missing quantity only; non-stock article: full quantity) minus confirmed quantities. '.self::NOT_PROCUREMENT.' The quotation stays a draft until the supplier\'s answer is recorded. Requires an idempotency key.',
                 annotations: $write, outputSchema: $outputSchema,
                 inputSchema: $schema([
                     'quotation_id' => $id, 'quotation_line_id' => $id, 'supplier_id' => $id,
-                    'requested_quantity' => [...$quantity, 'description' => 'Optional override; default is the current shortage.'],
+                    'requested_quantity' => [...$quantity, 'description' => 'Optional override; default is the remaining quantity (current shortage minus confirmed quantities).'],
                     'note' => ['type' => 'string', 'maxLength' => 2000, 'description' => 'Internal note (never on the customer document).'],
                     'idempotency_key' => $idempotency,
                 ], ['quotation_id', 'quotation_line_id', 'supplier_id', 'idempotency_key']));

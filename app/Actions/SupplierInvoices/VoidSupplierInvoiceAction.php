@@ -7,11 +7,13 @@ use App\Enums\FinanceOutgoingPaymentStatus;
 use App\Enums\SupplierInvoiceStatus;
 use App\Enums\SupplierInvoiceVoidReason;
 use App\Models\FinanceObligation;
+use App\Models\PurchaseOrderLine;
 use App\Models\SupplierInvoice;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Finance\FinanceClosedPeriodGuard;
 use App\Services\Finance\FinanceInstrumentCommitmentService;
+use App\Services\Inventory\Valuation\InventoryCostEngine;
 use App\Services\SupplierInvoices\SupplierInvoiceObligationScope;
 use App\Services\SupplierInvoices\SupplierInvoiceSettings;
 use App\Support\Decimal;
@@ -39,6 +41,7 @@ class VoidSupplierInvoiceAction
         private readonly FinanceClosedPeriodGuard $periods,
         private readonly SupplierInvoiceSettings $settings,
         private readonly AuditLogger $audit,
+        private readonly InventoryCostEngine $costs,
     ) {}
 
     /**
@@ -58,6 +61,13 @@ class VoidSupplierInvoiceAction
     private function void(User $actor, SupplierInvoice $invoice, array $data): array
     {
         $organization = $invoice->organization;
+        // PUR-06: the purchase-order lines (level 5) before the invoice (level 7), so a receipt on them cannot interleave
+        // with the price-difference reversal; ids read plainly, then locked.
+        $lineIds = DB::table('supplier_invoice_lines')->where('organization_id', $organization->getKey())->where('supplier_invoice_id', $invoice->getKey())
+            ->whereNotNull('purchase_order_line_id')->pluck('purchase_order_line_id')->map(fn ($id) => (int) $id)->unique()->sort()->values()->all();
+        if ($lineIds !== []) {
+            PurchaseOrderLine::query()->where('organization_id', $organization->getKey())->whereKey($lineIds)->orderBy('id')->lockForUpdate()->get(['id']);
+        }
         $invoice = SupplierInvoice::query()->where('organization_id', $organization->getKey())->whereKey($invoice->getKey())->lockForUpdate()->firstOrFail();
         if ($invoice->status === SupplierInvoiceStatus::Void) {
             return ['invoice' => $invoice, 'voided_now' => false];
@@ -74,6 +84,10 @@ class VoidSupplierInvoiceAction
 
         $wasApproved = $invoice->status === SupplierInvoiceStatus::Approved;
         $obligations = collect();
+        $tracked = $wasApproved && $invoice->valuation_tracked_at !== null;
+        if ($tracked) {
+            $this->costs->lockStates($organization, $this->costs->variantsForInvoice($invoice)); // level 11, before finance
+        }
         if ($invoice->status === SupplierInvoiceStatus::Approved) {
             $obligations = $this->lockAndCheck($invoice);
         }
@@ -86,6 +100,17 @@ class VoidSupplierInvoiceAction
         $invoice->dedupe_key = null;
         $invoice->row_version = (int) $invoice->row_version + 1;
         $invoice->save();
+
+        if ($tracked) {
+            // D-C2: compensating price-difference entries (coverage recomputed now); the history is never edited.
+            $entries = $this->costs->unmatchInvoice($invoice, $actor);
+            if ($entries !== []) {
+                $this->audit->record('inventory_cost.revalued', $actor, $organization, $invoice->store, $invoice, newValues: [
+                    'origin' => 'supplier_invoice_voided', 'invoice_number' => $invoice->invoice_number,
+                    'entries' => array_map(fn ($entry) => $entry->only(['id', 'entry_type', 'product_variant_id', 'purchase_order_line_id', 'supplier_invoice_line_id', 'matched_quantity', 'value_delta', 'expense_amount']), $entries),
+                ]);
+            }
+        }
 
         $cancellation = 'Facture fournisseur annulée : '.($reason === '' ? $code->label() : $reason);
         SupplierInvoiceObligationScope::run(function () use ($obligations, $actor, $invoice, $cancellation): void {
@@ -141,7 +166,14 @@ class VoidSupplierInvoiceAction
             ->first(['a.obligation_id']);
         if ($paid !== null) {
             $number = $obligations->firstWhere('id', $paid->obligation_id)?->obligation_number;
-            throw ValidationException::withMessages(['invoice' => "Un paiement est enregistré sur l’échéance {$number} : inversez d’abord les paiements, puis annulez la facture. En cas d’avoir, de retour ou de remise du fournisseur, n’annulez pas la facture (la gestion des avoirs fournisseurs viendra plus tard)."]);
+            throw ValidationException::withMessages(['invoice' => "Un paiement est enregistré sur l’échéance {$number} : inversez d’abord les paiements, puis annulez la facture. En cas d’avoir, de retour ou de remise du fournisseur, n’annulez pas la facture : saisissez un avoir fournisseur."]);
+        }
+        // PUR-07 P7-4: a supplier credit applied to an installment settles it like a payment; take the imputation back first.
+        $credited = DB::table('supplier_credit_allocations')->where('organization_id', $invoice->organization_id)
+            ->whereIn('obligation_id', $obligations->pluck('id'))->whereNull('reversed_at')->orderBy('id')->lockForUpdate()->first(['obligation_id']);
+        if ($credited !== null) {
+            $number = $obligations->firstWhere('id', $credited->obligation_id)?->obligation_number;
+            throw ValidationException::withMessages(['invoice' => "Un avoir fournisseur est imputé sur l’échéance {$number} : annulez d’abord l’imputation, puis la facture."]);
         }
         foreach ($obligations as $obligation) {
             if (Decimal::compare($this->commitments->committed($obligation, null, true), '0.0000') > 0) {

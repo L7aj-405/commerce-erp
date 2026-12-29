@@ -3,9 +3,9 @@
 namespace App\Actions\Procurement;
 
 use App\Actions\Procurement\Concerns\AuthorizesProcurementAction;
+use App\Actions\Procurement\Concerns\RefreshesPurchaseOrderReceiptStatus;
 use App\Enums\InventoryMovementType;
 use App\Enums\InventoryReservationStatus;
-use App\Enums\PurchaseOrderStatus;
 use App\Enums\SalesOrderSource;
 use App\Enums\SalesOrderStatus;
 use App\Enums\SupplierProcurementStatus;
@@ -26,12 +26,14 @@ use App\Models\TransferRequestLine;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Services\AuditLogger;
+use App\Services\Inventory\Valuation\InventoryCostEngine;
 use App\Services\InventoryBalanceLocker;
 use App\Services\InventoryReservationManager;
 use App\Services\TransferRequestNumberGenerator;
 use App\Support\BusinessTime;
 use App\Support\Decimal;
 use App\Support\InventoryQuantity;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -67,12 +69,14 @@ use Illuminate\Validation\ValidationException;
 class ReceiveProcurementAction
 {
     use AuthorizesProcurementAction;
+    use RefreshesPurchaseOrderReceiptStatus;
 
     public function __construct(
         private readonly InventoryBalanceLocker $balances,
         private readonly InventoryReservationManager $reservations,
         private readonly TransferRequestNumberGenerator $transferNumbers,
         private readonly AuditLogger $audit,
+        private readonly InventoryCostEngine $costs,
     ) {}
 
     /**
@@ -87,19 +91,34 @@ class ReceiveProcurementAction
         abort_unless($this->actorTenantMatches($actor, $procurement->organization, $procurement->store)
             && $actor->storeMemberships()->where('store_id', $procurement->store_id)->exists(), 403);
 
-        return DB::transaction(function () use ($actor, $procurement, $receivingWarehouse, $data) {
+        $run = fn (): SalesOrderProcurement => DB::transaction(function () use ($actor, $procurement, $receivingWarehouse, $data) {
             $organization = $procurement->organization;
             $operationId = $data['client_operation_id'] ?? null;
-            if ($operationId !== null && ProcurementReceipt::query()->where('organization_id', $organization->getKey())
-                ->where('client_operation_id', $operationId)->exists()) {
-                return $procurement->fresh(['receivingWarehouse', 'transferRequest', 'supplier']); // retried submit
-            }
 
+            // Canonical lock order (PUR-02 P-07 / A-01): sales order -> its line -> requirement -> purchase orders ->
+            // their lines -> balance -> reservation. The parents' ids are read plainly, then re-verified under lock.
+            $parents = SalesOrderProcurement::query()->where('organization_id', $procurement->organization_id)
+                ->whereKey($procurement->getKey())->firstOrFail(['id', 'sales_order_id', 'sales_order_line_id']);
+            $order = SalesOrder::query()->where('organization_id', $organization->getKey())
+                ->whereKey($parents->sales_order_id)->lockForUpdate()->firstOrFail();
+            $line = SalesOrderLine::query()->where('organization_id', $organization->getKey())
+                ->whereKey($parents->sales_order_line_id)->lockForUpdate()->firstOrFail();
             $procurement = SalesOrderProcurement::query()
                 ->where('organization_id', $procurement->organization_id)
                 ->whereKey($procurement->getKey())->lockForUpdate()
                 ->with(['organization', 'store', 'productVariant', 'supplier'])
                 ->firstOrFail();
+            if ((int) $procurement->sales_order_id !== (int) $order->getKey() || (int) $procurement->sales_order_line_id !== (int) $line->getKey()) {
+                throw ValidationException::withMessages(['quantity' => 'Cet approvisionnement a été modifié entre-temps. Rechargez la page.']);
+            }
+            // CONCURRENCY-FIX-01: a missing operation id was looked up FOR UPDATE: on MySQL that locks the gap of the
+            // (organization_id, client_operation_id) unique index, and two first submits with different ids both held that
+            // gap and then blocked each other's insert (deadlock). The lookup is now a plain fast path; a retry that
+            // commits meanwhile is caught by the unique index and resolved after the rollback (below).
+            if ($operationId !== null && ProcurementReceipt::query()->where('organization_id', $organization->getKey())
+                ->where('client_operation_id', $operationId)->exists()) {
+                return $procurement->fresh(['receivingWarehouse', 'transferRequest', 'supplier']);
+            }
             $explicitQuantity = isset($data['quantity']) && $data['quantity'] !== '';
 
             if ($procurement->status === SupplierProcurementStatus::Received && ! $explicitQuantity && empty($data['purchase_order_line_id'])) {
@@ -142,13 +161,9 @@ class ReceiveProcurementAction
             }
 
             $variant = $procurement->productVariant;
-            $order = SalesOrder::query()->where('organization_id', $organization->getKey())
-                ->whereKey($procurement->sales_order_id)->lockForUpdate()->firstOrFail();
             if (! in_array($order->status, [SalesOrderStatus::Draft, SalesOrderStatus::Confirmed], true)) {
                 throw ValidationException::withMessages(['status' => 'La commande client n’est plus ouverte : réception impossible.']);
             }
-            $line = SalesOrderLine::query()->where('organization_id', $organization->getKey())
-                ->whereKey($procurement->sales_order_line_id)->lockForUpdate()->firstOrFail();
 
             // --- 1. real goods-in movement ----------------------------------
             $balance = $this->balances->lock($organization, $receivingWarehouse, $variant);
@@ -167,6 +182,7 @@ class ReceiveProcurementAction
             $movement->reference_id = $procurement->getKey();
             $movement->reference = $order->order_number;
             $movement->reason = "Réception fournisseur {$procurement->procurement_number}";
+            $movement->occurred_at = $receivedOn; // PUR-05 R-15: effective date of the delivery
             $movement->performed_by_user_id = $actor->getKey();
             $movement->metadata = array_filter([
                 'supplier_id' => $procurement->supplier_id, 'sales_order_id' => $order->getKey(),
@@ -186,12 +202,14 @@ class ReceiveProcurementAction
             // --- 3. receipt rows + received quantities ----------------------
             $remaining = $quantity;
             $purchaseOrderIds = [];
+            $portions = [];
             foreach ($slots as $slot) {
                 if (Decimal::compare($remaining, '0') <= 0) {
                     break;
                 }
                 $portion = Decimal::compare($slot['open'], $remaining) < 0 ? $slot['open'] : $remaining;
                 $remaining = Decimal::subtract($remaining, $portion);
+                $portions[] = ['line' => $slot['line'], 'quantity' => $portion];
 
                 $receipt = new ProcurementReceipt;
                 $receipt->organization_id = $organization->getKey();
@@ -215,6 +233,15 @@ class ReceiveProcurementAction
                     $slot['line']->received_quantity = Decimal::add((string) $slot['line']->received_quantity, $portion);
                     $slot['line']->save();
                     $purchaseOrderIds[$slot['line']->purchase_order_id] = true;
+                }
+            }
+
+            // PUR-06: one valuation entry per PO-line portion (PO net price, rate snapshot; no PO line → unvalued), then
+            // price-difference matching of each line against approved invoices. After the reservations (level 10).
+            $this->costs->recordPurchaseReceipt($movement, $portions, $actor);
+            foreach ($portions as $portion) {
+                if ($portion['line'] !== null) {
+                    $this->costs->matchPurchaseLine($portion['line'], $actor, [(int) $variant->getKey()]);
                 }
             }
 
@@ -285,6 +312,18 @@ class ReceiveProcurementAction
 
             return $procurement->load(['receivingWarehouse', 'transferRequest', 'supplier']);
         });
+
+        try {
+            return $run();
+        } catch (UniqueConstraintViolationException $exception) {
+            $operationId = $data['client_operation_id'] ?? null;
+            if ($operationId === null || ! ProcurementReceipt::query()->where('organization_id', $procurement->organization_id)
+                ->where('client_operation_id', $operationId)->exists()) {
+                throw $exception;
+            }
+
+            return $procurement->fresh(['receivingWarehouse', 'transferRequest', 'supplier']);
+        }
     }
 
     /**
@@ -295,9 +334,17 @@ class ReceiveProcurementAction
      */
     private function openSlots(SalesOrderProcurement $procurement, ?int $purchaseOrderLineId): Collection
     {
-        $lines = PurchaseOrderLine::query()->where('organization_id', $procurement->organization_id)
+        // Purchase orders before their lines (P-07): plain-read the ids, lock the orders, keep the non-cancelled ones
+        // as seen under lock, then lock their lines.
+        $purchaseOrderIds = PurchaseOrderLine::query()->where('organization_id', $procurement->organization_id)
+            ->where('sales_order_procurement_id', $procurement->getKey())->distinct()->pluck('purchase_order_id')->sort()->values()->all();
+        $activeOrderIds = $purchaseOrderIds === [] ? [] : PurchaseOrder::query()->where('organization_id', $procurement->organization_id)
+            ->whereKey($purchaseOrderIds)->orderBy('id')->lockForUpdate()->get(['id', 'status'])
+            // PUR-03 T03: only an order placed with the supplier is received (never a draft or one waiting for approval).
+            ->filter(fn (PurchaseOrder $po) => $po->status->isReceivable())->modelKeys();
+        $lines = $activeOrderIds === [] ? collect() : PurchaseOrderLine::query()->where('organization_id', $procurement->organization_id)
             ->where('sales_order_procurement_id', $procurement->getKey())
-            ->whereHas('purchaseOrder', fn ($query) => $query->where('status', '!=', PurchaseOrderStatus::Cancelled->value))
+            ->whereIn('purchase_order_id', $activeOrderIds)
             ->orderBy('id')->lockForUpdate()->get();
 
         if ($purchaseOrderLineId !== null) {
@@ -318,10 +365,8 @@ class ReceiveProcurementAction
             ]);
         }
 
-        PurchaseOrder::query()->where('organization_id', $procurement->organization_id)
-            ->whereKey($lines->pluck('purchase_order_id')->unique()->all())->lockForUpdate()->get();
-
-        return $lines->map(fn (PurchaseOrderLine $line) => ['line' => $line, 'open' => Decimal::subtract((string) $line->quantity, (string) $line->received_quantity)])
+        // Open = ordered − received − closed short (PUR-02 P-05).
+        return $lines->map(fn (PurchaseOrderLine $line) => ['line' => $line, 'open' => $line->openQuantity()])
             ->filter(fn (array $slot) => Decimal::compare($slot['open'], '0') > 0)->values();
     }
 
@@ -397,25 +442,10 @@ class ReceiveProcurementAction
         );
     }
 
-    /** ordered → partially_received → received, from the lines' received quantities. */
-    private function refreshPurchaseOrderStatus(User $actor, int $organizationId, int $purchaseOrderId): void
-    {
-        $purchaseOrder = PurchaseOrder::query()->where('organization_id', $organizationId)->whereKey($purchaseOrderId)
-            ->with(['lines', 'organization', 'store'])->lockForUpdate()->firstOrFail();
-        $complete = $purchaseOrder->lines->every(fn (PurchaseOrderLine $line) => Decimal::compare((string) $line->received_quantity, (string) $line->quantity) >= 0);
-        $status = $complete ? PurchaseOrderStatus::Received : PurchaseOrderStatus::PartiallyReceived;
-        if ($purchaseOrder->status === $status) {
-            return;
-        }
-        $old = $purchaseOrder->status;
-        $purchaseOrder->status = $status;
-        $purchaseOrder->save();
-
-        $this->audit->record($complete ? 'purchase_order.received' : 'purchase_order.partially_received', $actor, $purchaseOrder->organization, $purchaseOrder->store, $purchaseOrder,
-            oldValues: ['status' => $old->value],
-            newValues: ['purchase_order_number' => $purchaseOrder->purchase_order_number, 'status' => $status->value]);
-    }
-
+    /**
+     * ordered → partially_received → received, from the lines' received and closed-short quantities. The purchase order
+     * is already locked by openSlots() in this transaction: no second lock (P-07).
+     */
     private function internalTransferFor(User $actor, SalesOrder $order, int $sourceId, int $destinationId): TransferRequest
     {
         $request = TransferRequest::query()

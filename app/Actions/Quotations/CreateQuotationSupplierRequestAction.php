@@ -43,7 +43,7 @@ class CreateQuotationSupplierRequestAction
             }
 
             $supplier = $this->rules->activeSupplier((int) $quotation->organization_id, $data['supplier_id']);
-            $quantity = $this->rules->requestedQuantity($data, $evaluation['shortage'], (string) $line->quantity);
+            $quantity = $this->rules->requestedQuantity($data, $evaluation['shortage'], (string) $line->quantity, $evaluation['covered_quantity']);
             $this->rules->assertNoPendingDuplicate(
                 QuotationSupplierAvailabilityRequest::query()
                     ->where('organization_id', $quotation->organization_id)

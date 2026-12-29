@@ -29,7 +29,12 @@ class CreateSalesOrderAction
         private readonly AuditLogger $audit,
     ) {}
 
-    /** @param array<string, mixed> $data */
+    /**
+     * @param  array<string, mixed>  $data
+     * @param  array<string, ?string>|null  $customerSnapshot  typed identity of a buyer with no customer record
+     *                                                         (quotation conversion only, never request input);
+     *                                                         ignored when `customer_id` resolves to a record
+     */
     public function execute(
         User $actor,
         Organization $organization,
@@ -37,11 +42,11 @@ class CreateSalesOrderAction
         array $data,
         SalesOrderSource $source = SalesOrderSource::Manual,
         ?string $clientOperationId = null,
-    ): SalesOrder
-    {
+        ?array $customerSnapshot = null,
+    ): SalesOrder {
         $this->authorizeSales($actor, $organization, $store, 'sales_orders.create');
 
-        return DB::transaction(function () use ($actor, $organization, $store, $data, $source, $clientOperationId) {
+        return DB::transaction(function () use ($actor, $organization, $store, $data, $source, $clientOperationId, $customerSnapshot) {
             $customer = $this->customer($organization, $data['customer_id'] ?? null);
             $requestedSalespersonId = $data['salesperson_id'] ?? $actor->getKey();
             if ((int) $requestedSalespersonId !== (int) $actor->getKey()
@@ -70,7 +75,7 @@ class CreateSalesOrderAction
             $order->tax_total = '0.0000';
             $order->total_incl_tax = '0.0000';
             $order->created_by_user_id = $actor->getKey();
-            $this->snapshotCustomer($order, $customer);
+            $this->snapshotCustomer($order, $customer, $customerSnapshot);
             $order->save();
             $this->audit->record('sales_order.created', $actor, $organization, $store, $order, newValues: [
                 'order_number' => $order->order_number, 'store_id' => $store->getKey(),
@@ -104,12 +109,13 @@ class CreateSalesOrderAction
         return $customer;
     }
 
-    private function snapshotCustomer(SalesOrder $order, ?Customer $customer): void
+    /** @param array<string, ?string>|null $typed */
+    private function snapshotCustomer(SalesOrder $order, ?Customer $customer, ?array $typed): void
     {
-        $order->customer_name = $customer?->display_name;
-        $order->customer_company = $customer?->company_name;
-        $order->customer_email = $customer?->email;
-        $order->customer_phone = $customer?->phone;
-        $order->customer_whatsapp_username = $customer?->whatsapp_username;
+        $order->customer_name = $customer ? $customer->display_name : ($typed['customer_name'] ?? null);
+        $order->customer_company = $customer ? $customer->company_name : ($typed['customer_company'] ?? null);
+        $order->customer_email = $customer ? $customer->email : ($typed['customer_email'] ?? null);
+        $order->customer_phone = $customer ? $customer->phone : ($typed['customer_phone'] ?? null);
+        $order->customer_whatsapp_username = $customer ? $customer->whatsapp_username : ($typed['customer_whatsapp_username'] ?? null);
     }
 }

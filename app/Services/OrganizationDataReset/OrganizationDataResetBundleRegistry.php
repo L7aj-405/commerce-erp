@@ -43,6 +43,10 @@ class OrganizationDataResetBundleRegistry
             OrganizationDataResetScope::SalesAndDocuments => array_merge($this->tables($scope, [
                 'finance_expected_collection_matches',
                 'document_stamp_appositions',
+                // REGRESSION-FIX-01: the valuation ledger, cost states, counts, periods and opening valuations are
+                // inventory records, not sales documents: this scope keeps them (like the balances it keeps) and only
+                // unlinks the movements and purchase-order lines it removes (operations below). Movements inside a
+                // closed inventory period block the plan (OrganizationDataResetPlanner).
                 'invoice_settlements', 'invoice_line_sources', 'inventory_condition_movements',
                 'payment_corrections', 'payment_refunds', 'payment_allocations',
                 'credit_note_lines', 'credit_notes',
@@ -54,7 +58,12 @@ class OrganizationDataResetBundleRegistry
                 'quotation_supplier_availability_requests',
                 'quotation_lines', 'quotations',
                 'out_of_stock_articles',
-                'procurement_receipts', 'purchase_order_lines', 'purchase_orders',
+                'procurement_attachments', 'supplier_communications', 'purchase_order_revisions',
+                'supplier_quotation_lines', 'supplier_quotations', 'supplier_consultation_suppliers', 'supplier_consultation_lines', 'supplier_consultations',
+                'purchase_request_lines', 'purchase_requests', 'inventory_replenishment_rules',
+                // PUR-07: supplier returns go with the goods receipts (credit notes, like supplier invoices, do not).
+                'supplier_return_lines', 'supplier_returns',
+                'procurement_receipts', 'goods_receipt_lines', 'purchase_substitutions', 'goods_receipts', 'purchase_order_lines', 'purchase_orders',
                 'sales_order_procurements',
                 'fulfillment_customer_notifications', 'fulfillment_attachments', 'fulfillment_items', 'fulfillments',
                 'sales_order_revisions', 'sales_order_addenda',
@@ -71,7 +80,15 @@ class OrganizationDataResetBundleRegistry
                 ['follow_ups.unlink_sales_order', 'follow_ups', 'sales_order_id'],
                 // A quotation-linked recurring rule that loses its quotation pauses at its next generation.
                 ['follow_up_rules.unlink_quotation', 'follow_up_recurring_rules', 'quotation_id'],
+                // PUR-04: quotation lines are deleted before the purchase-order lines that reference them.
+                ['purchase_order_lines.unlink_supplier_quotation_line', 'purchase_order_lines', 'supplier_quotation_line_id'],
+                ['supplier_quotations.unlink_supersedes', 'supplier_quotations', 'supersedes_quotation_id'],
+                // REGRESSION-FIX-01: valuation is kept with the stock ledger (as in Suppliers & Purchasing); it only
+                // loses its purchase-order line. Its reversal links are untouched: no valuation entry is deleted here.
+                ['inventory_valuation_entries.unlink_purchase_order_line', 'inventory_valuation_entries', 'purchase_order_line_id'],
             ]), [
+                // REGRESSION-FIX-01: only the entries whose movement this scope removes lose that movement link.
+                new OrganizationDataResetOperation('sales_and_documents.unlink_valuation_movements', $scope, 'inventory_valuation_entries', OrganizationDataResetOperation::UNLINK_SALES_VALUATION_MOVEMENTS, 'inventory_movement_id'),
                 // Attention about deleted quotations / orders / invoices is meaningless history: removed with them.
                 new OrganizationDataResetOperation('attention.document_items', $scope, 'attention_items', OrganizationDataResetOperation::DELETE_DOCUMENT_ATTENTION),
                 new OrganizationDataResetOperation('sales_and_documents.woocommerce_stock_tasks', $scope, 'woocommerce_stock_tasks', OrganizationDataResetOperation::DELETE_SALES_WOOCOMMERCE_STOCK_TASKS),
@@ -88,6 +105,8 @@ class OrganizationDataResetBundleRegistry
                 'finance_expected_collections',
                 'finance_payment_instruments',
                 'finance_outgoing_payment_allocations',
+                // PUR-07: credit allocations before the obligations; credit notes before the supplier invoices they correct.
+                'supplier_credit_allocations', 'supplier_credit_note_lines', 'supplier_credit_notes',
                 'payments', 'finance_outgoing_payments',
                 'finance_obligations', 'finance_supplier_installment_plans',
                 // Supplier invoices: obligations (which will reference installments) are removed first;
@@ -95,6 +114,11 @@ class OrganizationDataResetBundleRegistry
                 'supplier_invoice_attachments', 'supplier_invoice_installments', 'supplier_invoice_lines', 'supplier_invoices',
                 'financial_account_opening_positions',
                 'finance_month_reviews', 'commission_entries',
+            ], [
+                // PUR-06: valuation entries are kept with the stock ledger; they only lose their invoice line.
+                ['inventory_valuation_entries.unlink_supplier_invoice_line', 'inventory_valuation_entries', 'supplier_invoice_line_id'],
+                // PUR-07: and their credit-note line.
+                ['inventory_valuation_entries.unlink_supplier_credit_note_line', 'inventory_valuation_entries', 'supplier_credit_note_line_id'],
             ]),
             OrganizationDataResetScope::CatalogAndStock => $this->tables($scope, [
                 'woocommerce_stock_tasks', 'woocommerce_category_mappings',
@@ -105,6 +129,11 @@ class OrganizationDataResetBundleRegistry
                 'stock_transfer_lines',
                 'out_of_stock_articles',
                 'sales_order_inventory_allocations',
+                // INV-01/INV-02: count lines point at movements; period snapshots at variants and warehouses.
+                // Count numbering (inventory_count_sequences) is preserved and verified like every other sequence.
+                'inventory_count_approvals', 'inventory_count_entries', 'inventory_count_lines', 'inventory_count_sessions',
+                'inventory_period_snapshots', 'inventory_period_closures', 'inventory_period_locks',
+                'inventory_valuation_entries', 'inventory_cost_states', 'inventory_opening_valuation_lines', 'inventory_opening_valuations',
                 'inventory_reservations', 'inventory_movements',
                 'stock_transfers', 'inventory_balances',
                 'warehouse_replenishment_overrides', 'warehouse_replenishment_settings',
@@ -113,6 +142,7 @@ class OrganizationDataResetBundleRegistry
                 'categories', 'brands',
             ], [
                 ['categories.unlink_parent', 'categories', 'parent_id'],
+                ['inventory_valuation_entries.unlink_reverses', 'inventory_valuation_entries', 'reverses_entry_id'],
             ]),
             OrganizationDataResetScope::Customers => [
                 new OrganizationDataResetOperation('contacts.unlink_customer', $scope, 'organization_contacts', OrganizationDataResetOperation::SET_NULL, 'customer_id'),
@@ -124,10 +154,23 @@ class OrganizationDataResetBundleRegistry
             OrganizationDataResetScope::SuppliersAndPurchasing => array_merge(
                 $this->tables($scope, [
                     'quotation_supplier_availability_requests', 'product_suppliers', 'product_variant_suppliers',
-                    'procurement_receipts', 'purchase_order_lines', 'purchase_orders',
+                    'procurement_attachments', 'supplier_communications', 'purchase_order_revisions',
+                    'supplier_quotation_lines', 'supplier_quotations', 'supplier_consultation_suppliers', 'supplier_consultation_lines', 'supplier_consultations',
+                    'purchase_request_lines', 'purchase_requests', 'inventory_replenishment_rules',
+                    'supplier_return_lines', 'supplier_returns',
+                    'procurement_receipts', 'goods_receipt_lines', 'purchase_substitutions', 'goods_receipts', 'purchase_order_lines', 'purchase_orders',
                     'sales_order_procurements',
+                ], [
+                    ['purchase_order_lines.unlink_supplier_quotation_line', 'purchase_order_lines', 'supplier_quotation_line_id'],
+                    ['supplier_quotations.unlink_supersedes', 'supplier_quotations', 'supersedes_quotation_id'],
                 ]),
                 [
+                    // PUR-05: condition stock is kept by this scope (like the stock ledger); it only loses its goods-receipt line.
+                    new OrganizationDataResetOperation('inventory_condition_movements.unlink_goods_receipt_line', $scope, 'inventory_condition_movements', OrganizationDataResetOperation::SET_NULL, 'goods_receipt_line_id'),
+                    // PUR-07: and its supplier-return line.
+                    new OrganizationDataResetOperation('inventory_condition_movements.unlink_supplier_return_line', $scope, 'inventory_condition_movements', OrganizationDataResetOperation::SET_NULL, 'supplier_return_line_id'),
+                    // PUR-06: valuation is kept with the stock ledger; it only loses its purchase-order line.
+                    new OrganizationDataResetOperation('inventory_valuation_entries.unlink_purchase_order_line', $scope, 'inventory_valuation_entries', OrganizationDataResetOperation::SET_NULL, 'purchase_order_line_id'),
                     new OrganizationDataResetOperation('contacts.unlink_supplier', $scope, 'organization_contacts', OrganizationDataResetOperation::SET_NULL, 'supplier_id'),
                     new OrganizationDataResetOperation('suppliers.delete', $scope, 'suppliers'),
                 ],

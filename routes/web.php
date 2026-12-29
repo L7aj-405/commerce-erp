@@ -58,6 +58,8 @@ use App\Http\Controllers\Finance\FinanceRecurringObligationController;
 use App\Http\Controllers\Finance\FinanceSupplierInstallmentController;
 use App\Http\Controllers\Finance\FinanceWorkspaceController;
 use App\Http\Controllers\Finance\FinancialAccountMovementController;
+use App\Http\Controllers\Finance\SupplierAdvanceController;
+use App\Http\Controllers\Finance\SupplierCreditNoteController;
 use App\Http\Controllers\Finance\SupplierInvoiceAttachmentController;
 use App\Http\Controllers\Finance\SupplierInvoiceController;
 use App\Http\Controllers\Finance\SupplierInvoiceVariantSearchController;
@@ -68,9 +70,13 @@ use App\Http\Controllers\FollowUps\FollowUpTemplateController;
 use App\Http\Controllers\FollowUps\TeamWorkController;
 use App\Http\Controllers\Integrations\WooCommerceIntegrationController;
 use App\Http\Controllers\Integrations\WooCommerceStockTaskController;
+use App\Http\Controllers\Inventory\ConditionLedgerController;
+use App\Http\Controllers\Inventory\InventoryCountController;
+use App\Http\Controllers\Inventory\InventoryHistoryController;
 use App\Http\Controllers\Inventory\InventoryMovementController;
 use App\Http\Controllers\Inventory\InventoryReservationController;
 use App\Http\Controllers\Inventory\InventoryStockController;
+use App\Http\Controllers\Inventory\InventoryValuationController;
 use App\Http\Controllers\Inventory\StockTransferController;
 use App\Http\Controllers\Inventory\TransferRequestController;
 use App\Http\Controllers\Inventory\WarehouseController;
@@ -86,12 +92,21 @@ use App\Http\Controllers\Payments\FinancialAccountController;
 use App\Http\Controllers\Payments\PaymentController;
 use App\Http\Controllers\PlatformController;
 use App\Http\Controllers\PosController;
+use App\Http\Controllers\Procurement\GoodsReceiptController;
 use App\Http\Controllers\Procurement\OutOfStockArticleController;
+use App\Http\Controllers\Procurement\ProcurementAttachmentController;
 use App\Http\Controllers\Procurement\ProcurementController;
 use App\Http\Controllers\Procurement\PurchaseOrderController;
+use App\Http\Controllers\Procurement\PurchaseOrderDocumentController;
+use App\Http\Controllers\Procurement\PurchaseSubstitutionController;
+use App\Http\Controllers\Procurement\PurchasingArchiveController;
 use App\Http\Controllers\Procurement\QuotationSupplierRequestController;
+use App\Http\Controllers\Procurement\ReplenishmentController;
+use App\Http\Controllers\Procurement\SharedPurchasingDocumentController;
 use App\Http\Controllers\Procurement\SupplierCatalogController;
+use App\Http\Controllers\Procurement\SupplierConsultationController;
 use App\Http\Controllers\Procurement\SupplierController;
+use App\Http\Controllers\Procurement\SupplierReturnController;
 use App\Http\Controllers\Promotions\PromotionController;
 use App\Http\Controllers\PublicLegalController;
 use App\Http\Controllers\Quotations\QuotationController;
@@ -333,6 +348,7 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
     Route::get('/settings/commercial-policies', [CommercialPolicyController::class, 'show'])->name('settings.commercial-policies.show');
     Route::put('/settings/commercial-policies/invoicing', [CommercialPolicyController::class, 'updateInvoicing'])->middleware('throttle:20,1')->name('settings.commercial-policies.invoicing');
     Route::put('/settings/commercial-policies/terms', [CommercialPolicyController::class, 'updateTerms'])->middleware('throttle:20,1')->name('settings.commercial-policies.terms');
+    Route::put('/settings/commercial-policies/purchasing', [CommercialPolicyController::class, 'updatePurchasing'])->middleware('throttle:20,1')->name('settings.commercial-policies.purchasing');
     Route::put('/settings/commercial-policies/section/{section}', [CommercialPolicyController::class, 'updateSection'])->whereIn('section', ['delivery', 'invoicing_modes'])->middleware('throttle:20,1')->name('settings.commercial-policies.section');
     Route::get('/return-policy', [ReturnPolicyController::class, 'edit'])->name('return-policy.edit');
     Route::put('/return-policy', [ReturnPolicyController::class, 'update'])->name('return-policy.update');
@@ -592,12 +608,61 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::post('/opening-stock', [InventoryStockController::class, 'opening'])->name('opening.store');
         Route::post('/adjustments', [InventoryStockController::class, 'adjustment'])->name('adjustments.store');
         Route::post('/adjustments/preview', [InventoryStockController::class, 'previewAdjustment'])->name('adjustments.preview');
+        Route::post('/stock/low-stock-threshold', [InventoryStockController::class, 'updateLowStockThreshold'])->name('stock.low-stock-threshold');
 
         Route::get('/warehouses', [WarehouseController::class, 'index'])->name('warehouses.index');
         Route::post('/warehouses', [WarehouseController::class, 'store'])->name('warehouses.store');
         Route::patch('/warehouses/{warehouse}', [WarehouseController::class, 'update'])->name('warehouses.update');
 
         Route::get('/movements', [InventoryMovementController::class, 'index'])->name('movements.index');
+        Route::get('/condition-ledger', [ConditionLedgerController::class, 'index'])->name('condition-ledger.index');
+        // PUR-06: weighted-average valuation (live only).
+        Route::get('/valuation', [InventoryValuationController::class, 'index'])->name('valuation.index');
+        Route::get('/valuation/unvalued', [InventoryValuationController::class, 'unvalued'])->name('valuation.unvalued');
+        Route::get('/valuation/entries', [InventoryValuationController::class, 'entries'])->name('valuation.entries');
+        Route::get('/valuation/openings', [InventoryValuationController::class, 'openings'])->name('valuation.openings.index');
+        Route::get('/valuation/openings/create', [InventoryValuationController::class, 'createOpening'])->name('valuation.openings.create');
+        Route::post('/valuation/openings', [InventoryValuationController::class, 'storeOpening'])->name('valuation.openings.store');
+        Route::get('/valuation/openings/{valuation}', [InventoryValuationController::class, 'showOpening'])->name('valuation.openings.show');
+        Route::put('/valuation/openings/{valuation}', [InventoryValuationController::class, 'updateOpening'])->name('valuation.openings.update');
+        Route::post('/valuation/openings/{valuation}/approve', [InventoryValuationController::class, 'approveOpening'])->name('valuation.openings.approve');
+        Route::post('/valuation/openings/{valuation}/cancel', [InventoryValuationController::class, 'cancelOpening'])->name('valuation.openings.cancel');
+        Route::post('/valuation/openings/{valuation}/reverse', [InventoryValuationController::class, 'reverseOpening'])->name('valuation.openings.reverse');
+
+        // INV-02: inventory history, period reconciliation and period closings (live only).
+        Route::prefix('history')->name('history.')->group(function () {
+            Route::get('/as-of', [InventoryHistoryController::class, 'asOf'])->name('as-of');
+            Route::get('/reconciliation', [InventoryHistoryController::class, 'reconciliation'])->name('reconciliation');
+            Route::get('/comparison', [InventoryHistoryController::class, 'comparison'])->name('comparison');
+            Route::get('/closures', [InventoryHistoryController::class, 'closures'])->name('closures.index');
+            Route::get('/closures/{closure}', [InventoryHistoryController::class, 'showClosure'])->whereNumber('closure')->name('closures.show');
+            Route::post('/closures', [InventoryHistoryController::class, 'storeClosure'])->middleware('throttle:10,1')->name('closures.store');
+            Route::post('/closures/{closure}/reopen', [InventoryHistoryController::class, 'reopenClosure'])->whereNumber('closure')->middleware('throttle:10,1')->name('closures.reopen');
+        });
+
+        // INV-01: physical inventory count sessions (live only).
+        Route::prefix('counts')->name('counts.')->group(function () {
+            Route::get('/', [InventoryCountController::class, 'index'])->name('index');
+            Route::get('/create', [InventoryCountController::class, 'create'])->name('create');
+            Route::post('/', [InventoryCountController::class, 'store'])->middleware('throttle:30,1')->name('store');
+            Route::get('/{session}', [InventoryCountController::class, 'show'])->whereNumber('session')->name('show');
+            Route::get('/{session}/edit', [InventoryCountController::class, 'edit'])->whereNumber('session')->name('edit');
+            Route::put('/{session}', [InventoryCountController::class, 'update'])->whereNumber('session')->middleware('throttle:30,1')->name('update');
+            Route::post('/{session}/start', [InventoryCountController::class, 'start'])->whereNumber('session')->middleware('throttle:30,1')->name('start');
+            // Counting with a barcode scanner: a higher limit than the other mutations.
+            Route::post('/{session}/entries', [InventoryCountController::class, 'storeEntry'])->whereNumber('session')->middleware('throttle:120,1')->name('entries.store');
+            Route::post('/{session}/entries/{entry}/void', [InventoryCountController::class, 'voidEntry'])->whereNumber(['session', 'entry'])->middleware('throttle:60,1')->name('entries.void');
+            Route::post('/{session}/found', [InventoryCountController::class, 'addFound'])->whereNumber('session')->middleware('throttle:60,1')->name('found.store');
+            Route::post('/{session}/submit', [InventoryCountController::class, 'submit'])->whereNumber('session')->middleware('throttle:30,1')->name('submit');
+            Route::post('/{session}/recount', [InventoryCountController::class, 'recount'])->whereNumber('session')->middleware('throttle:30,1')->name('recount');
+            Route::post('/{session}/approve', [InventoryCountController::class, 'approve'])->whereNumber('session')->middleware('throttle:30,1')->name('approve');
+            Route::post('/{session}/post', [InventoryCountController::class, 'post'])->whereNumber('session')->middleware('throttle:30,1')->name('post');
+            Route::post('/{session}/cancel', [InventoryCountController::class, 'cancel'])->whereNumber('session')->middleware('throttle:30,1')->name('cancel');
+            Route::post('/{session}/close', [InventoryCountController::class, 'close'])->whereNumber('session')->middleware('throttle:30,1')->name('close');
+            Route::get('/{session}/archive', [InventoryCountController::class, 'archive'])->whereNumber('session')->middleware('throttle:30,1')->name('archive');
+            Route::get('/{session}/sheet/{format}', [InventoryCountController::class, 'sheet'])->whereNumber('session')->whereIn('format', ['pdf', 'xlsx'])->middleware('throttle:30,1')->name('sheet');
+            Route::get('/{session}/variance/{format}', [InventoryCountController::class, 'variance'])->whereNumber('session')->whereIn('format', ['pdf', 'xlsx'])->middleware('throttle:30,1')->name('variance');
+        });
 
         Route::get('/transfers', [StockTransferController::class, 'index'])->name('transfers.index');
         Route::get('/transfers/create', [StockTransferController::class, 'create'])->name('transfers.create');
@@ -829,9 +894,79 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::patch('/supplier-requests/{supplierRequest}', [QuotationSupplierRequestController::class, 'record'])->name('supplier-requests.record');
         Route::post('/supplier-requests/{supplierRequest}/cancel', [QuotationSupplierRequestController::class, 'cancel'])->name('supplier-requests.cancel');
         Route::get('/purchase-orders', [PurchaseOrderController::class, 'index'])->name('purchase-orders.index');
+        // PUR-03 T05: replenishment rules, proposals and purchase requests (live-only).
+        Route::get('/replenishment', [ReplenishmentController::class, 'index'])->name('replenishment.index');
+        Route::post('/replenishment/rules', [ReplenishmentController::class, 'storeRule'])->middleware('throttle:60,1')->name('replenishment.rules.store');
+        Route::put('/replenishment/rules/{rule}', [ReplenishmentController::class, 'updateRule'])->whereNumber('rule')->middleware('throttle:60,1')->name('replenishment.rules.update');
+        Route::delete('/replenishment/rules/{rule}', [ReplenishmentController::class, 'destroyRule'])->whereNumber('rule')->middleware('throttle:60,1')->name('replenishment.rules.destroy');
+        Route::get('/purchase-requests', [ReplenishmentController::class, 'requests'])->name('purchase-requests.index');
+        Route::post('/purchase-requests', [ReplenishmentController::class, 'storeRequest'])->middleware('throttle:30,1')->name('purchase-requests.store');
+        Route::get('/purchase-requests/{purchaseRequest}', [ReplenishmentController::class, 'showRequest'])->whereNumber('purchaseRequest')->name('purchase-requests.show');
+        Route::post('/purchase-requests/{purchaseRequest}/convert', [ReplenishmentController::class, 'convertRequest'])->whereNumber('purchaseRequest')->middleware('throttle:30,1')->name('purchase-requests.convert');
+        Route::post('/purchase-requests/{purchaseRequest}/cancel', [ReplenishmentController::class, 'cancelRequest'])->whereNumber('purchaseRequest')->middleware('throttle:30,1')->name('purchase-requests.cancel');
+        // PUR-03 T02: independent (stock / new product) draft purchase orders.
+        Route::get('/purchase-orders/create', [PurchaseOrderController::class, 'create'])->name('purchase-orders.create');
+        Route::post('/purchase-orders', [PurchaseOrderController::class, 'store'])->middleware('throttle:30,1')->name('purchase-orders.store');
+        Route::get('/purchase-orders/variant-search', [PurchaseOrderController::class, 'variantSearch'])->middleware('throttle:60,1')->name('purchase-orders.variant-search');
+        Route::post('/purchase-orders/new-product', [PurchaseOrderController::class, 'newProduct'])->middleware('throttle:30,1')->name('purchase-orders.new-product');
+        Route::get('/purchase-orders/{purchaseOrder}/edit', [PurchaseOrderController::class, 'edit'])->whereNumber('purchaseOrder')->name('purchase-orders.edit');
+        Route::put('/purchase-orders/{purchaseOrder}', [PurchaseOrderController::class, 'update'])->whereNumber('purchaseOrder')->middleware('throttle:30,1')->name('purchase-orders.update');
         Route::get('/purchase-orders/{purchaseOrder}', [PurchaseOrderController::class, 'show'])->whereNumber('purchaseOrder')->name('purchase-orders.show');
         Route::post('/purchase-orders/{purchaseOrder}/cancel', [PurchaseOrderController::class, 'cancel'])->whereNumber('purchaseOrder')->name('purchase-orders.cancel');
+        // PUR-03 T03: submit / approve / reject.
+        Route::post('/purchase-orders/{purchaseOrder}/submit', [PurchaseOrderController::class, 'submit'])->whereNumber('purchaseOrder')->middleware('throttle:30,1')->name('purchase-orders.submit');
+        Route::post('/purchase-orders/{purchaseOrder}/approve', [PurchaseOrderController::class, 'approve'])->whereNumber('purchaseOrder')->middleware('throttle:30,1')->name('purchase-orders.approve');
+        Route::post('/purchase-orders/{purchaseOrder}/reject', [PurchaseOrderController::class, 'reject'])->whereNumber('purchaseOrder')->middleware('throttle:30,1')->name('purchase-orders.reject');
         Route::post('/purchase-orders/{purchaseOrder}/lines/{line}/receive', [PurchaseOrderController::class, 'receive'])->whereNumber(['purchaseOrder', 'line'])->name('purchase-orders.lines.receive');
+        Route::post('/purchase-orders/{purchaseOrder}/goods-receipts', [GoodsReceiptController::class, 'store'])->whereNumber('purchaseOrder')->name('purchase-orders.goods-receipts.store');
+        Route::get('/goods-receipts/{goodsReceipt}', [GoodsReceiptController::class, 'show'])->whereNumber('goodsReceipt')->name('goods-receipts.show');
+        Route::get('/goods-receipts/{goodsReceipt}/pdf', [GoodsReceiptController::class, 'pdf'])->whereNumber('goodsReceipt')->middleware('throttle:30,1')->name('goods-receipts.pdf');
+        Route::post('/goods-receipts/{goodsReceipt}/reverse', [GoodsReceiptController::class, 'reverse'])->whereNumber('goodsReceipt')->name('goods-receipts.reverse');
+        Route::post('/goods-receipts/{goodsReceipt}/lines/{line}/quarantine', [GoodsReceiptController::class, 'resolveQuarantine'])->whereNumber(['goodsReceipt', 'line'])->name('goods-receipts.lines.quarantine');
+        // PUR-07: supplier returns (RF-). Live only (controller middleware; not in the Test Mode allowlist).
+        Route::get('/supplier-returns', [SupplierReturnController::class, 'index'])->name('supplier-returns.index');
+        Route::get('/supplier-returns/create', [SupplierReturnController::class, 'create'])->name('supplier-returns.create');
+        Route::post('/supplier-returns', [SupplierReturnController::class, 'store'])->middleware('throttle:30,1')->name('supplier-returns.store');
+        Route::get('/supplier-returns/{supplierReturn}', [SupplierReturnController::class, 'show'])->whereNumber('supplierReturn')->name('supplier-returns.show');
+        Route::get('/supplier-returns/{supplierReturn}/edit', [SupplierReturnController::class, 'edit'])->whereNumber('supplierReturn')->name('supplier-returns.edit');
+        Route::put('/supplier-returns/{supplierReturn}', [SupplierReturnController::class, 'update'])->whereNumber('supplierReturn')->middleware('throttle:30,1')->name('supplier-returns.update');
+        Route::post('/supplier-returns/{supplierReturn}/ship', [SupplierReturnController::class, 'ship'])->whereNumber('supplierReturn')->middleware('throttle:30,1')->name('supplier-returns.ship');
+        Route::post('/supplier-returns/{supplierReturn}/cancel', [SupplierReturnController::class, 'cancel'])->whereNumber('supplierReturn')->middleware('throttle:30,1')->name('supplier-returns.cancel');
+        Route::get('/supplier-returns/{supplierReturn}/pdf', [SupplierReturnController::class, 'pdf'])->whereNumber('supplierReturn')->middleware('throttle:30,1')->name('supplier-returns.pdf');
+        Route::post('/purchase-orders/{purchaseOrder}/lines/{line}/substitutions', [PurchaseSubstitutionController::class, 'store'])->whereNumber(['purchaseOrder', 'line'])->name('purchase-orders.lines.substitutions.store');
+        Route::post('/purchase-substitutions/{substitution}/approve', [PurchaseSubstitutionController::class, 'approve'])->whereNumber('substitution')->name('purchase-substitutions.approve');
+        Route::post('/purchase-substitutions/{substitution}/reject', [PurchaseSubstitutionController::class, 'reject'])->whereNumber('substitution')->name('purchase-substitutions.reject');
+        Route::patch('/purchase-orders/{purchaseOrder}/lines/{line}/price', [PurchaseOrderController::class, 'updateLinePrice'])->whereNumber(['purchaseOrder', 'line'])->name('purchase-orders.lines.price');
+        Route::post('/purchase-orders/{purchaseOrder}/lines/{line}/close', [PurchaseOrderController::class, 'closeLineRemainder'])->whereNumber(['purchaseOrder', 'line'])->name('purchase-orders.lines.close');
+        // PUR-04 T04: purchase-order documents, issued revisions and the request for quotation (live-only).
+        Route::get('/purchase-orders/{purchaseOrder}/pdf', [PurchaseOrderDocumentController::class, 'pdf'])->whereNumber('purchaseOrder')->middleware('throttle:30,1')->name('purchase-orders.pdf');
+        Route::get('/purchase-orders/{purchaseOrder}/revisions/{revision}/pdf', [PurchaseOrderDocumentController::class, 'revisionPdf'])->whereNumber(['purchaseOrder', 'revision'])->middleware('throttle:30,1')->name('purchase-orders.revisions.pdf');
+        Route::post('/purchase-orders/{purchaseOrder}/revisions', [PurchaseOrderDocumentController::class, 'issueRevision'])->whereNumber('purchaseOrder')->middleware('throttle:30,1')->name('purchase-orders.revisions.store');
+        Route::get('/consultations/{consultation}/pdf', [PurchaseOrderDocumentController::class, 'consultationPdf'])->whereNumber('consultation')->middleware('throttle:30,1')->name('consultations.pdf');
+        // PUR-04 T05: sending purchasing documents, and the archive of issued revisions and sendings (live-only).
+        Route::post('/purchase-orders/{purchaseOrder}/email', [PurchaseOrderDocumentController::class, 'email'])->whereNumber('purchaseOrder')->middleware('throttle:20,1')->name('purchase-orders.email');
+        Route::post('/purchase-orders/{purchaseOrder}/whatsapp-link', [PurchaseOrderDocumentController::class, 'whatsapp'])->whereNumber('purchaseOrder')->middleware('throttle:20,1')->name('purchase-orders.whatsapp');
+        Route::post('/consultations/{consultation}/email', [PurchaseOrderDocumentController::class, 'consultationEmail'])->whereNumber('consultation')->middleware('throttle:20,1')->name('consultations.email');
+        Route::post('/consultations/{consultation}/whatsapp-link', [PurchaseOrderDocumentController::class, 'consultationWhatsapp'])->whereNumber('consultation')->middleware('throttle:20,1')->name('consultations.whatsapp');
+        Route::get('/archive', [PurchasingArchiveController::class, 'index'])->name('archive.index');
+        // PUR-04 T02/T03: supplier consultations (RFQ), answers, award and conversion (live-only).
+        Route::get('/consultations', [SupplierConsultationController::class, 'index'])->name('consultations.index');
+        Route::get('/consultations/create', [SupplierConsultationController::class, 'create'])->name('consultations.create');
+        Route::post('/consultations', [SupplierConsultationController::class, 'store'])->middleware('throttle:30,1')->name('consultations.store');
+        Route::get('/consultations/{consultation}', [SupplierConsultationController::class, 'show'])->whereNumber('consultation')->name('consultations.show');
+        Route::get('/consultations/{consultation}/edit', [SupplierConsultationController::class, 'edit'])->whereNumber('consultation')->name('consultations.edit');
+        Route::put('/consultations/{consultation}', [SupplierConsultationController::class, 'update'])->whereNumber('consultation')->middleware('throttle:30,1')->name('consultations.update');
+        Route::post('/consultations/{consultation}/send', [SupplierConsultationController::class, 'send'])->whereNumber('consultation')->middleware('throttle:30,1')->name('consultations.send');
+        Route::post('/consultations/{consultation}/close', [SupplierConsultationController::class, 'close'])->whereNumber('consultation')->middleware('throttle:30,1')->name('consultations.close');
+        Route::post('/consultations/{consultation}/cancel', [SupplierConsultationController::class, 'cancel'])->whereNumber('consultation')->middleware('throttle:30,1')->name('consultations.cancel');
+        Route::post('/consultations/{consultation}/quotations', [SupplierConsultationController::class, 'recordQuotation'])->whereNumber('consultation')->middleware('throttle:30,1')->name('consultations.quotations.store');
+        Route::post('/supplier-quotations/{quotation}/reject', [SupplierConsultationController::class, 'rejectQuotation'])->whereNumber('quotation')->middleware('throttle:30,1')->name('supplier-quotations.reject');
+        Route::post('/consultations/{consultation}/award', [SupplierConsultationController::class, 'award'])->whereNumber('consultation')->middleware('throttle:30,1')->name('consultations.award');
+        Route::post('/consultations/{consultation}/convert', [SupplierConsultationController::class, 'convert'])->whereNumber('consultation')->middleware('throttle:30,1')->name('consultations.convert');
+        // PUR-04 T06: purchasing attachments (purchase_order | supplier_consultation | supplier_quotation | purchase_request).
+        Route::post('/attachments/{type}/{id}', [ProcurementAttachmentController::class, 'store'])->whereIn('type', ['purchase_order', 'supplier_consultation', 'supplier_quotation', 'purchase_request'])->whereNumber('id')->middleware('throttle:20,1')->name('attachments.store');
+        Route::get('/attachments/{attachment}', [ProcurementAttachmentController::class, 'show'])->whereNumber('attachment')->name('attachments.show');
+        Route::delete('/attachments/{attachment}', [ProcurementAttachmentController::class, 'destroy'])->whereNumber('attachment')->middleware('throttle:20,1')->name('attachments.destroy');
         Route::get('/suppliers', [SupplierController::class, 'index'])->name('suppliers.index');
         Route::post('/suppliers', [SupplierController::class, 'store'])->name('suppliers.store');
         Route::patch('/suppliers/{supplier}', [SupplierController::class, 'update'])->name('suppliers.update');
@@ -841,10 +976,7 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::get('/supplier-catalog/variant-options', [SupplierCatalogController::class, 'variantOptions'])->name('supplier-catalog.variant-options');
         Route::post('/supplier-catalog', [SupplierCatalogController::class, 'store'])->name('supplier-catalog.store');
         Route::patch('/supplier-catalog/{productVariantSupplier}', [SupplierCatalogController::class, 'update'])->whereNumber('productVariantSupplier')->name('supplier-catalog.update');
-        Route::patch('/{procurement}/availability', [ProcurementController::class, 'availability'])->name('availability');
         Route::patch('/{procurement}/supplier', [ProcurementController::class, 'changeSupplier'])->name('supplier');
-        Route::post('/{procurement}/order', [ProcurementController::class, 'order'])->name('order');
-        Route::post('/{procurement}/receive', [ProcurementController::class, 'receive'])->name('receive');
         Route::post('/{procurement}/cancel', [ProcurementController::class, 'cancel'])->name('cancel');
     });
 
@@ -970,6 +1102,10 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
             ->middleware('throttle:20,1')->name('monthly-situation.payments.store');
         Route::post('/situation-fin-de-mois/outgoing-payments/{outgoingPayment}/reverse', [FinanceMonthlySituationController::class, 'reverse'])
             ->middleware('throttle:10,1')->name('monthly-situation.payments.reverse');
+        // PUR-08: supplier advances (live only, same permission as the outgoing payments above).
+        Route::post('/supplier-advances', [SupplierAdvanceController::class, 'store'])->middleware('throttle:20,1')->name('supplier-advances.store');
+        Route::post('/supplier-advances/{payment}/allocations', [SupplierAdvanceController::class, 'allocate'])->whereNumber('payment')->middleware('throttle:20,1')->name('supplier-advances.allocate');
+        Route::post('/supplier-advances/{payment}/allocations/{allocation}/deallocate', [SupplierAdvanceController::class, 'deallocate'])->whereNumber(['payment', 'allocation'])->middleware('throttle:10,1')->name('supplier-advances.deallocate');
         // Supplier invoices (Phase 2 Sprint 1). Kill switch + Test Mode answer 404 in the controller middleware; Test Mode
         // also denies these routes through the sandbox route allowlist (not listed there).
         Route::get('/factures-fournisseurs', [SupplierInvoiceController::class, 'index'])->name('supplier-invoices.index');
@@ -977,6 +1113,8 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::post('/factures-fournisseurs', [SupplierInvoiceController::class, 'store'])->middleware('throttle:30,1')->name('supplier-invoices.store');
         Route::get('/factures-fournisseurs/variant-search', SupplierInvoiceVariantSearchController::class)->middleware('throttle:60,1')->name('supplier-invoices.variant-search');
         Route::get('/factures-fournisseurs/{supplierInvoice}', [SupplierInvoiceController::class, 'show'])->whereNumber('supplierInvoice')->name('supplier-invoices.show');
+        Route::get('/factures-fournisseurs/{supplierInvoice}/pdf', [SupplierInvoiceController::class, 'pdf'])->whereNumber('supplierInvoice')->middleware('throttle:30,1')->name('supplier-invoices.pdf');
+        Route::post('/factures-fournisseurs/{supplierInvoice}/send', [SupplierInvoiceController::class, 'send'])->whereNumber('supplierInvoice')->middleware('throttle:10,1')->name('supplier-invoices.send');
         Route::get('/factures-fournisseurs/{supplierInvoice}/modifier', [SupplierInvoiceController::class, 'edit'])->whereNumber('supplierInvoice')->name('supplier-invoices.edit');
         Route::put('/factures-fournisseurs/{supplierInvoice}', [SupplierInvoiceController::class, 'update'])->whereNumber('supplierInvoice')->middleware('throttle:30,1')->name('supplier-invoices.update');
         Route::post('/factures-fournisseurs/{supplierInvoice}/attachments', [SupplierInvoiceAttachmentController::class, 'store'])->whereNumber('supplierInvoice')->middleware('throttle:20,1')->name('supplier-invoices.attachments.store');
@@ -984,6 +1122,19 @@ Route::middleware(['auth', 'verified', 'two-factor.policy'])->group(function () 
         Route::delete('/factures-fournisseurs/{supplierInvoice}/attachments/{attachment}', [SupplierInvoiceAttachmentController::class, 'destroy'])->whereNumber(['supplierInvoice', 'attachment'])->name('supplier-invoices.attachments.destroy');
         Route::post('/factures-fournisseurs/{supplierInvoice}/approve', [SupplierInvoiceController::class, 'approve'])->whereNumber('supplierInvoice')->middleware('throttle:20,1')->name('supplier-invoices.approve');
         Route::post('/factures-fournisseurs/{supplierInvoice}/void', [SupplierInvoiceController::class, 'void'])->whereNumber('supplierInvoice')->middleware('throttle:10,1')->name('supplier-invoices.void');
+        // PUR-07: supplier credit notes (AVF-) and their allocations to payables. Live only.
+        Route::get('/supplier-credit-notes', [SupplierCreditNoteController::class, 'index'])->name('supplier-credit-notes.index');
+        Route::get('/supplier-credit-notes/create', [SupplierCreditNoteController::class, 'create'])->name('supplier-credit-notes.create');
+        Route::post('/supplier-credit-notes', [SupplierCreditNoteController::class, 'store'])->middleware('throttle:30,1')->name('supplier-credit-notes.store');
+        Route::get('/supplier-credit-notes/{supplierCreditNote}', [SupplierCreditNoteController::class, 'show'])->whereNumber('supplierCreditNote')->name('supplier-credit-notes.show');
+        Route::get('/supplier-credit-notes/{supplierCreditNote}/pdf', [SupplierCreditNoteController::class, 'pdf'])->whereNumber('supplierCreditNote')->middleware('throttle:30,1')->name('supplier-credit-notes.pdf');
+        Route::post('/supplier-credit-notes/{supplierCreditNote}/send', [SupplierCreditNoteController::class, 'send'])->whereNumber('supplierCreditNote')->middleware('throttle:10,1')->name('supplier-credit-notes.send');
+        Route::get('/supplier-credit-notes/{supplierCreditNote}/edit', [SupplierCreditNoteController::class, 'edit'])->whereNumber('supplierCreditNote')->name('supplier-credit-notes.edit');
+        Route::put('/supplier-credit-notes/{supplierCreditNote}', [SupplierCreditNoteController::class, 'update'])->whereNumber('supplierCreditNote')->middleware('throttle:30,1')->name('supplier-credit-notes.update');
+        Route::post('/supplier-credit-notes/{supplierCreditNote}/approve', [SupplierCreditNoteController::class, 'approve'])->whereNumber('supplierCreditNote')->middleware('throttle:30,1')->name('supplier-credit-notes.approve');
+        Route::post('/supplier-credit-notes/{supplierCreditNote}/void', [SupplierCreditNoteController::class, 'void'])->whereNumber('supplierCreditNote')->middleware('throttle:30,1')->name('supplier-credit-notes.void');
+        Route::post('/supplier-credit-notes/{supplierCreditNote}/allocations', [SupplierCreditNoteController::class, 'allocate'])->whereNumber('supplierCreditNote')->middleware('throttle:30,1')->name('supplier-credit-notes.allocate');
+        Route::post('/supplier-credit-notes/{supplierCreditNote}/allocations/{allocation}/reverse', [SupplierCreditNoteController::class, 'reverseAllocation'])->whereNumber(['supplierCreditNote', 'allocation'])->middleware('throttle:30,1')->name('supplier-credit-notes.allocations.reverse');
         Route::get('/commissions', [CommissionDashboardController::class, 'index'])->name('commissions.dashboard');
         Route::get('/commissions/salespeople/{salesperson}', [CommissionDashboardController::class, 'salesperson'])
             ->where('salesperson', '[0-9]+|unattributed')->name('commissions.salesperson');
@@ -1049,3 +1200,14 @@ Route::get('/shared/fulfillment-proofs/{attachment}', [FulfillmentController::cl
 Route::get('/quotations/{quotation}/shared-pdf', [QuotationRenderingController::class, 'shared'])
     ->middleware(['signed', 'throttle:30,1'])
     ->name('quotations.shared-pdf');
+
+// Public, signature-gated read of one issued purchase-order revision, or one request for quotation addressed to an
+// invited supplier (WhatsApp sharing, PUR-04).
+Route::get('/shared/purchase-orders/{purchaseOrder}/revisions/{revision}', [SharedPurchasingDocumentController::class, 'purchaseOrder'])
+    ->whereNumber(['purchaseOrder', 'revision'])
+    ->middleware(['signed', 'throttle:30,1'])
+    ->name('procurement.purchase-orders.shared-pdf');
+Route::get('/shared/consultations/{consultation}/suppliers/{supplier}', [SharedPurchasingDocumentController::class, 'consultation'])
+    ->whereNumber(['consultation', 'supplier'])
+    ->middleware(['signed', 'throttle:30,1'])
+    ->name('procurement.consultations.shared-pdf');

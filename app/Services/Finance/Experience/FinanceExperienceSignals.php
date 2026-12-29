@@ -5,6 +5,7 @@ namespace App\Services\Finance\Experience;
 use App\Models\CommissionEntry;
 use App\Models\FinanceExpectedCollection;
 use App\Models\Organization;
+use App\Services\Finance\FinanceObligationCalculator;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -66,7 +67,7 @@ final class FinanceExperienceSignals
             'fin.payments.instruments' => $table('customer_payment_instruments')->whereIn('state', ['received', 'in_portfolio', 'submitted'])->exists(),
             'fin.suppliers.installments' => DB::table('finance_obligations as o')->where('o.organization_id', $org)
                 ->whereNotNull('o.supplier_installment_plan_id')->whereNull('o.cancelled_at')
-                ->whereRaw('o.planned_amount > '.self::PAID_OBLIGATION)->exists(),
+                ->whereRaw('o.planned_amount > '.self::PAID_OBLIGATION.' + '.FinanceObligationCalculator::creditedSql('o'))->exists(),
             'fin.closing.supplier_instruments' => $table('finance_payment_instruments')->whereIn('state', ['issued', 'presented'])->exists(),
             'fin.closing.expected_collections' => FinanceExpectedCollection::query()->where('organization_id', $org)->where('state', 'planned')->exists(),
             'fin.closing.month_review' => $table('finance_month_reviews')->where('status', 'closed')->exists(),

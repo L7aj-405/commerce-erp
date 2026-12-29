@@ -22,6 +22,7 @@ import ApplicationShell from "@/layouts/ApplicationShell";
 import { useBusinessToday } from "@/utils/businessDate";
 import { useI18n } from "@/i18n";
 import {
+    formatBusinessDate,
     formatDate,
     formatDateTime,
     formatEditableNumber,
@@ -187,6 +188,9 @@ type Obligation = {
     /** From the supplier-invoice integration (absent for legacy/manual obligations). */
     supplier_invoice?: { id: number; internal_number: string; invoice_number: string } | null;
     locked_by_invoice?: boolean;
+    supplier_installment_plan_id?: number | null;
+    /** D-A10: the plan has a posted payment or an instrument and can no longer be restructured. */
+    locked_by_plan?: boolean;
     instruments: Instrument[];
 };
 type Paginator = {
@@ -210,7 +214,7 @@ type Props = {
     };
     stores: FinanceStore[];
     suppliers: Entity[];
-    financialAccounts: Entity[];
+    financialAccounts: (Entity & { accepted_methods: string[] | null })[];
     categories: Option[];
     paymentMethods: Option[];
     currencyCode: string;
@@ -244,6 +248,13 @@ type Props = {
 const inputClass = "control-input";
 const selectClass = "control-select";
 const textareaClass = "control-input min-h-24 py-2";
+
+// PUR-02 P-24/P-25 (the server enforces both): cheques and traites go through the instrument form, never a direct
+// payment; an account only takes the methods it accepts, and a traite settles by bank transfer.
+const DIRECT_METHODS = ["cash", "card", "bank_transfer"];
+const isInstrumentMethod = (method: string) => method === "cheque" || method === "traite";
+const accountAccepts = (account: { accepted_methods: string[] | null }, method: string) =>
+    (account.accepted_methods ?? []).includes(method === "traite" ? "bank_transfer" : method);
 
 const emptyObligation = (currency: string, today: string) => ({
     store_id: "",
@@ -385,6 +396,10 @@ export default function MonthlySituation(props: Props) {
         return () => window.clearTimeout(timer);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [search]);
+    const planLockText = (row: Obligation) =>
+        row.supplier_installment_plan_id
+            ? t(row.locked_by_plan ? "finance.obligation.planLock.frozenBody" : "finance.obligation.planLock.body")
+            : undefined;
     const statusOptions: Option[] = [
         { value: "upcoming", label: t("status.upcoming") },
         { value: "partial", label: t("status.partially_paid") },
@@ -436,15 +451,28 @@ export default function MonthlySituation(props: Props) {
         obligationForm.clearErrors();
         setEditing(row);
     };
+    // Direct methods the chosen account accepts (all of them while no account is chosen).
+    const directMethodsFor = (accountId: string) => {
+        const account = financialAccounts.find((a) => String(a.id) === accountId);
+        return DIRECT_METHODS.filter((method) => !account || accountAccepts(account, method));
+    };
+    const directMethodFor = (accountId: string, preferred: string) => {
+        const methods = directMethodsFor(accountId);
+        return methods.includes(preferred) ? preferred : (methods[0] ?? "");
+    };
+    const instrumentAccountId = (accountId: string, type: string) =>
+        financialAccounts.some((a) => String(a.id) === accountId && accountAccepts(a, type)) ? accountId : "";
+
     const openPayment = (row: Obligation) => {
+        const accountId = row.preferred_financial_account_id
+            ? String(row.preferred_financial_account_id)
+            : "";
         paymentForm.setData({
             store_id: row.store?.id ? String(row.store.id) : "",
-            financial_account_id: row.preferred_financial_account_id
-                ? String(row.preferred_financial_account_id)
-                : "",
+            financial_account_id: accountId,
             supplier_id: row.supplier_id ? String(row.supplier_id) : "",
             beneficiary_name: row.beneficiary_name ?? "",
-            payment_method: row.planned_payment_method ?? "bank_transfer",
+            payment_method: directMethodFor(accountId, row.planned_payment_method ?? "bank_transfer"),
             amount: formatEditableNumber(
                 subtractExact(row.remaining_amount, row.committed_amount),
             ),
@@ -468,18 +496,22 @@ export default function MonthlySituation(props: Props) {
         paymentForm.clearErrors();
         setPaying(row);
     };
-    const openInstrument = (row: Obligation) => {
+    const openInstrument = (
+        row: Obligation,
+        type = row.planned_payment_method === "traite" ? "traite" : "cheque",
+        accountId = row.preferred_financial_account_id
+            ? String(row.preferred_financial_account_id)
+            : "",
+    ) => {
         instrumentForm.setData({
-            type: "cheque",
+            type,
             external_reference: "",
             amount: formatEditableNumber(
                 subtractExact(row.remaining_amount, row.committed_amount),
             ),
             issue_date: businessToday,
             maturity_date: row.due_date,
-            financial_account_id: row.preferred_financial_account_id
-                ? String(row.preferred_financial_account_id)
-                : "",
+            financial_account_id: instrumentAccountId(accountId, type),
             notes: "",
         });
         instrumentForm.clearErrors();
@@ -494,6 +526,8 @@ export default function MonthlySituation(props: Props) {
 
     const submitObligation = (event: FormEvent) => {
         event.preventDefault();
+        // A normal submit never carries an earlier duplicate confirmation.
+        obligationForm.transform((data) => data);
         if (editing)
             obligationForm.patch(
                 `/finance/situation-fin-de-mois/obligations/${editing.id}`,
@@ -504,6 +538,14 @@ export default function MonthlySituation(props: Props) {
                 preserveScroll: true,
                 onSuccess: () => setCreating(false),
             });
+    };
+    // PUR-08 P8-8: the server warns once about a debt already recorded by a supplier invoice.
+    const confirmDuplicate = () => {
+        obligationForm.transform((data) => ({ ...data, confirm_duplicate: true }));
+        obligationForm.post("/finance/situation-fin-de-mois/obligations", {
+            preserveScroll: true,
+            onSuccess: () => setCreating(false),
+        });
     };
     const paymentSummary = paying
         ? summarizePaymentAmount(paying, paymentForm.data.amount)
@@ -867,7 +909,7 @@ export default function MonthlySituation(props: Props) {
                                     <td className="px-4 py-2 text-end"><Amount value={row.paid} currency={row.currency_code} /></td>
                                     <td className="px-4 py-2 text-end"><Amount value={row.remaining} currency={row.currency_code} strong /></td>
                                     <td className="px-4 py-2 text-end"><Amount value={row.overdue} currency={row.currency_code} tone={Number(row.overdue) > 0 ? "danger" : undefined} /></td>
-                                    <td className="px-4 py-2">{row.next_due_date ?? "—"}</td>
+                                    <td className="px-4 py-2">{formatBusinessDate(row.next_due_date)}</td>
                                 </tr>
                             ))}
                         </tbody>
@@ -1178,7 +1220,7 @@ export default function MonthlySituation(props: Props) {
                                         <td className="px-4 py-3">
                                             <Status
                                                 value={row.status}
-                                                label={row.status_label}
+                                                label={row.status === "cancelled" ? t("finance.obligation.cancelledBadge") : row.status_label}
                                             />
                                         </td>
                                         <td className="px-4 py-3">
@@ -1497,6 +1539,15 @@ export default function MonthlySituation(props: Props) {
                     </div>
                 }
             >
+                {(obligationForm.errors as Record<string, string>).duplicate_warning && (
+                    <div role="alert" className="mx-5 mt-5 rounded-field border border-warning/40 bg-warning-soft p-3 text-sm text-ink">
+                        <p className="font-semibold">{t("supplierFiche.duplicateTitle")}</p>
+                        <p className="mt-1">{(obligationForm.errors as Record<string, string>).duplicate_warning}</p>
+                        <Button type="button" size="sm" variant="secondary" className="mt-2" loading={obligationForm.processing} onClick={confirmDuplicate}>
+                            {t("supplierFiche.saveAnyway")}
+                        </Button>
+                    </div>
+                )}
                 <ObligationForm
                     form={obligationForm}
                     stores={stores}
@@ -1778,21 +1829,44 @@ export default function MonthlySituation(props: Props) {
                                     )}
                                 </div>
                             )}
+                            {detail.supplier_installment_plan_id && (
+                                <div
+                                    role="status"
+                                    className="w-full rounded-card border border-line bg-raised px-4 py-3 text-sm"
+                                >
+                                    <p className="font-semibold text-ink">
+                                        <span aria-hidden="true">🔒 </span>
+                                        {t(detail.locked_by_plan ? "finance.obligation.planLock.frozenTitle" : "finance.obligation.planLock.title")}
+                                    </p>
+                                    <p className="mt-1 text-ink-muted">
+                                        {t(detail.locked_by_plan ? "finance.obligation.planLock.frozenBody" : "finance.obligation.planLock.body")}
+                                    </p>
+                                    <ButtonLink
+                                        href={`/finance/situation-fin-de-mois/echeanciers-fournisseurs/${detail.supplier_installment_plan_id}`}
+                                        variant="secondary"
+                                        size="sm"
+                                        className="mt-2"
+                                    >
+                                        {t("finance.obligation.planLock.open")}
+                                    </ButtonLink>
+                                </div>
+                            )}
                             {can.manage && !detail.cancelled_at && (
                                 <Button
                                     variant="secondary"
-                                    disabled={detail.locked_by_invoice}
-                                    title={detail.locked_by_invoice ? t("supplierInvoice.lock.body") : undefined}
+                                    disabled={detail.locked_by_invoice || !!detail.supplier_installment_plan_id}
+                                    title={detail.locked_by_invoice ? t("supplierInvoice.lock.body") : planLockText(detail)}
                                     onClick={() => {
                                         setDetail(null);
                                         openEdit(detail);
                                     }}
                                 >
-                                    {detail.locked_by_invoice && <span aria-hidden="true">🔒</span>}
+                                    {(detail.locked_by_invoice || detail.supplier_installment_plan_id) && <span aria-hidden="true">🔒</span>}
                                     {t("common.edit")}
                                 </Button>
                             )}
-                            {shows('fin.closing.supplier_instruments') && can.manage &&
+                            {/* D-B8: instrument entry is available in every finance profile to those the server allows. */}
+                            {can.manage &&
                                 !["paid", "cancelled"].includes(
                                     detail.status,
                                 ) &&
@@ -1836,14 +1910,14 @@ export default function MonthlySituation(props: Props) {
                                 Number(detail.paid_amount) === 0 && (
                                     <Button
                                         variant="danger"
-                                        disabled={detail.locked_by_invoice}
-                                        title={detail.locked_by_invoice ? t("supplierInvoice.lock.body") : undefined}
+                                        disabled={detail.locked_by_invoice || !!detail.supplier_installment_plan_id}
+                                        title={detail.locked_by_invoice ? t("supplierInvoice.lock.body") : planLockText(detail)}
                                         onClick={() => {
                                             setCancelling(detail);
                                             cancelForm.setData("reason", "");
                                         }}
                                     >
-                                        {detail.locked_by_invoice && <span aria-hidden="true">🔒</span>}
+                                        {(detail.locked_by_invoice || detail.supplier_installment_plan_id) && <span aria-hidden="true">🔒</span>}
                                         {t("finance.monthEnd.cancelObligation")}
                                     </Button>
                                 )}
@@ -1874,7 +1948,7 @@ export default function MonthlySituation(props: Props) {
                             form="payment-form"
                             type="submit"
                             loading={protectedProcessing === "payment"}
-                            disabled={!!paymentSummary?.problem}
+                            disabled={!!paymentSummary?.problem || paymentForm.data.payment_method === ""}
                         >
                             Comptabiliser
                         </Button>
@@ -1890,7 +1964,11 @@ export default function MonthlySituation(props: Props) {
                         label={t("finance.monthEnd.financialAccount")}
                         value={paymentForm.data.financial_account_id}
                         onChange={(v) =>
-                            paymentForm.setData("financial_account_id", v)
+                            paymentForm.setData((data) => ({
+                                ...data,
+                                financial_account_id: v,
+                                payment_method: directMethodFor(v, data.payment_method),
+                            }))
                         }
                         error={paymentForm.errors.financial_account_id}
                     >
@@ -1911,19 +1989,35 @@ export default function MonthlySituation(props: Props) {
                         <Select
                             label="Mode de paiement"
                             value={paymentForm.data.payment_method}
-                            onChange={(v) =>
-                                paymentForm.setData("payment_method", v)
-                            }
+                            onChange={(v) => {
+                                if (paying && isInstrumentMethod(v)) {
+                                    setPaying(null);
+                                    openInstrument(paying, v, paymentForm.data.financial_account_id);
+                                    return;
+                                }
+                                paymentForm.setData("payment_method", v);
+                            }}
+                            error={paymentForm.errors.payment_method}
                         >
-                            {paymentMethods.map((m) => (
-                                <option key={m.value} value={m.value}>
-                                    {m.label}
-                                </option>
-                            ))}
+                            {paymentForm.data.payment_method === "" && (
+                                <option value="">{t("finance.monthEnd.select")}</option>
+                            )}
+                            {paymentMethods
+                                .filter((m) =>
+                                    isInstrumentMethod(m.value)
+                                        ? can.manage
+                                        : directMethodsFor(paymentForm.data.financial_account_id).includes(m.value),
+                                )
+                                .map((m) => (
+                                    <option key={m.value} value={m.value}>
+                                        {m.label}
+                                    </option>
+                                ))}
                         </Select>
                         <Field
                             label={t("finance.monthEnd.paymentDate")}
                             type="date"
+                            max={businessToday}
                             value={paymentForm.data.payment_date}
                             onChange={(v) =>
                                 paymentForm.setData("payment_date", v)
@@ -1931,6 +2025,11 @@ export default function MonthlySituation(props: Props) {
                             error={paymentForm.errors.payment_date}
                         />
                     </div>
+                    {paymentForm.data.payment_method === "" && (
+                        <p role="alert" className="text-xs text-danger">
+                            {t("finance.monthEnd.noDirectMethod")}
+                        </p>
+                    )}
                     <Field
                         label={t("common.amount")}
                         type="number"
@@ -1943,7 +2042,9 @@ export default function MonthlySituation(props: Props) {
                                 ? t(`payment.amount.error.${paymentSummary.problem}`)
                                 : undefined) ||
                             paymentForm.errors.amount ||
-                            paymentForm.errors.allocations
+                            paymentForm.errors.allocations ||
+                            paymentForm.errors.supplier_id ||
+                            paymentForm.errors.store_id
                         }
                     />
                     {paymentSummary && paying && (
@@ -2074,7 +2175,13 @@ export default function MonthlySituation(props: Props) {
                     <Select
                         label={t("finance.monthEnd.type")}
                         value={instrumentForm.data.type}
-                        onChange={(v) => instrumentForm.setData("type", v)}
+                        onChange={(v) =>
+                            instrumentForm.setData((data) => ({
+                                ...data,
+                                type: v,
+                                financial_account_id: instrumentAccountId(data.financial_account_id, v),
+                            }))
+                        }
                     >
                         <option value="cheque">
                             {t("finance.monthEnd.cheque")}
@@ -2132,7 +2239,8 @@ export default function MonthlySituation(props: Props) {
                             .filter(
                                 (a) =>
                                     a.currency_code ===
-                                    instrumentFor?.currency_code,
+                                        instrumentFor?.currency_code &&
+                                    accountAccepts(a, instrumentForm.data.type),
                             )
                             .map((a) => (
                                 <option key={a.id} value={a.id}>
@@ -2140,6 +2248,15 @@ export default function MonthlySituation(props: Props) {
                                 </option>
                             ))}
                     </Select>
+                    {!financialAccounts.some(
+                        (a) =>
+                            a.currency_code === instrumentFor?.currency_code &&
+                            accountAccepts(a, instrumentForm.data.type),
+                    ) && (
+                        <p role="alert" className="text-xs text-danger">
+                            {t(instrumentForm.data.type === "traite" ? "finance.monthEnd.noAccountTraite" : "uat3.inst.noAccountCheque")}
+                        </p>
+                    )}
                     <TextArea
                         label={t("common.notes")}
                         value={instrumentForm.data.notes}

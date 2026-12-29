@@ -93,16 +93,19 @@ const ARCHITECTURE: [string, string, [string, string[]][]][] = [
     ]],
     ['purchasing', 'Achats', [
         ['Approvisionnements', ['/procurement']],
-        ['Commandes fournisseurs', ['/procurement/purchase-orders']],
-        ['Consultations', ['/procurement/supplier-requests']],
+        ['Commandes fournisseurs', ['/procurement/purchase-orders', '/procurement/archive', '/procurement/supplier-returns']],
+        ['Demandes d’achat', ['/procurement/purchase-requests']],
+        ['Réapprovisionnement', ['/procurement/replenishment']],
+        ['Consultations', ['/procurement/consultations', '/procurement/supplier-requests']],
         ['Articles à traiter', ['/procurement/out-of-stock-articles']],
     ]],
     ['inventory', 'Stock & Logistique', [
-        ['État du stock', ['/inventory/stock']],
-        ['Mouvements', ['/inventory/movements']],
+        ['État du stock', ['/inventory/stock', '/inventory/counts']],
+        ['Mouvements', ['/inventory/movements', '/inventory/condition-ledger']],
         ['Transferts', ['/inventory/transfers']],
         ['Demandes de transfert', ['/inventory/transfer-requests']],
         ['Entrepôts', ['/inventory/warehouses']],
+        ['Valorisation', ['/inventory/valuation', '/inventory/valuation/unvalued', '/inventory/valuation/entries', '/inventory/valuation/openings', '/inventory/history/as-of', '/inventory/history/reconciliation', '/inventory/history/comparison', '/inventory/history/closures']],
     ]],
     ['catalog', 'Catalogue', [
         ['Produits', ['/catalog/products', '/catalog/products/import']],
@@ -115,7 +118,7 @@ const ARCHITECTURE: [string, string, [string, string[]][]][] = [
     ['finance', 'Finance', [
         ["Vue d'ensemble", ['/finance']],
         ['Revenus & Clients', ['/finance/clients/comptes', '/finance/clients/encaissements', '/finance/clients/facturation', '/finance/clients/creances', '/finance/clients']],
-        ['Dépenses & Fournisseurs', ['/finance/depenses', '/finance/factures-fournisseurs', '/finance/situation-fin-de-mois/echeanciers-fournisseurs', '/finance/situation-fin-de-mois/charges-recurrentes', '/finance/commissions', '/finance/commissions/ledger', '/finance/commissions/rules']],
+        ['Dépenses & Fournisseurs', ['/finance/depenses', '/finance/factures-fournisseurs', '/finance/supplier-credit-notes', '/finance/situation-fin-de-mois/echeanciers-fournisseurs', '/finance/situation-fin-de-mois/charges-recurrentes', '/finance/commissions', '/finance/commissions/ledger', '/finance/commissions/rules']],
         ['Trésorerie', ['/finance/espaces/tresorerie', '/financial-accounts']],
         ['Rapports & Documents', ['/finance/clients/rapports', '/finance/situation-fin-de-mois', '/finance/dossier-comptable']],
     ]],
@@ -155,6 +158,31 @@ const RELOCATED = ['/account/notifications', '/finance/personnel'];
 /** Pages that existed behind the old Work page tabs and are now listed by the registry, with the server's rule. */
 const SURFACED: Record<string, string[]> = {
     '/work/team': ['follow_ups.manage_all'],
+    // PUR-03 T05: live-only purchasing pages, for buyers who manage replenishment or create independent orders.
+    '/procurement/purchase-requests': ['procurement.replenishment.manage', 'procurement.orders.create'],
+    '/procurement/replenishment': ['procurement.replenishment.manage', 'procurement.orders.create'],
+    // PUR-04: supplier consultations (quotation requests), grouped with the availability requests under one tab.
+    // Read-only for procurement viewers (SupplierConsultationController); writes need procurement.consultations.manage.
+    '/procurement/consultations': ['procurement.view'],
+    // PUR-04: archive of issued purchase-order revisions and sendings, grouped with the orders.
+    '/procurement/archive': ['procurement.view'],
+    // PUR-05: condition ledger (quarantine, damaged), grouped with the stock movements.
+    '/inventory/condition-ledger': ['inventory.view'],
+    // INV-01: physical inventory counts (live only), grouped with the stock state.
+    '/inventory/counts': ['inventory.counts.view'],
+    // PUR-06: valuation pages need inventory.valuation.view and product_cost.view (live only).
+    '/inventory/valuation': ['inventory.valuation.view', 'product_cost.view'],
+    '/inventory/valuation/unvalued': ['inventory.valuation.view', 'product_cost.view'],
+    '/inventory/valuation/entries': ['inventory.valuation.view', 'product_cost.view'],
+    '/inventory/valuation/openings': ['inventory.valuation.view', 'product_cost.view'],
+    // INV-02: history, reconciliation, comparison and period closings (live only).
+    '/inventory/history/as-of': ['inventory.periods.view'],
+    '/inventory/history/reconciliation': ['inventory.periods.view'],
+    '/inventory/history/comparison': ['inventory.periods.view'],
+    '/inventory/history/closures': ['inventory.periods.view'],
+    // PUR-07: supplier returns and credit notes (live only).
+    '/procurement/supplier-returns': ['procurement.view'],
+    '/finance/supplier-credit-notes': ['supplier_invoices.view'],
     '/work/attention': ['quotations.view', 'invoices.view', 'sales_orders.view'],
     '/work/recurring': ['follow_ups.view'],
     '/work/templates': ['follow_ups.manage_all'],

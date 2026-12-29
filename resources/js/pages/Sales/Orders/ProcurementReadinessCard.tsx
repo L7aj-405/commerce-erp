@@ -1,10 +1,14 @@
+import { Alert } from '@/components/ui/Alert';
 import DatePicker from '@/components/ui/DatePicker';
+import { useToast } from '@/components/ui/toast';
 import { useI18n } from '@/i18n';
 import type { TranslationKey } from '@/i18n/translations';
 import { formatDate, formatMoney, formatQuantity } from '@/utils/format';
 import { Link, router, useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import { newOperationId } from '@/utils/uuid';
+import { confirmFailureMessages } from '@/utils/confirmFailure';
+import { typedUnitPrices } from '@/utils/purchaseOrderPricing';
 
 type PlanLine = {
     line_id: number;
@@ -32,6 +36,10 @@ type PlanLine = {
     }[];
     source_quotation: { id: number; number: string | null } | null;
     derivable: boolean;
+    /** PUR-02 P-22/A-07: why this line offers no order, what is still open per supplier, and the residue. */
+    order_unavailable_reason?: 'already_ordered' | 'supplier_pending' | 'quantity_below_shortage' | 'supplier_unavailable' | 'no_supplier' | null;
+    complementary_quantity?: string;
+    open_requirements?: { id: number; supplier: { id: number; name: string }; quantity: string }[];
 };
 export type ProcurementPlan = {
     summary: {
@@ -47,6 +55,7 @@ export type ProcurementPlan = {
     lines: PlanLine[];
     /** B2: read-only supplier price hints per line still to order (never written into the PO). */
     price_hints?: Record<string, PriceHint>;
+    create_blocked_reason?: 'missing_permission' | 'not_store_member' | null;
     can: { createPurchaseOrder: boolean; confirm: boolean };
 };
 type PriceHint = {
@@ -77,6 +86,23 @@ const STATE_CLASS: Record<string, string> = {
 export default function ProcurementReadinessCard({ orderId, plan }: { orderId: number; plan: ProcurementPlan }) {
     const { t } = useI18n();
     const k = (key: string) => t(`orders.show.procurementCard.${key}` as TranslationKey);
+    // PUR-02 P-19: a refused confirmation is toasted and stays visible in the card. Hooks stay above the early returns.
+    const toast = useToast();
+    const [confirming, setConfirming] = useState(false);
+    const [confirmErrors, setConfirmErrors] = useState<string[]>([]);
+    const postConfirm = () => {
+        setConfirming(true);
+        setConfirmErrors([]);
+        router.post(`/sales/orders/${orderId}/confirm`, {}, {
+            preserveScroll: true,
+            onError: (errors) => {
+                const messages = confirmFailureMessages(errors);
+                setConfirmErrors(messages);
+                if (messages[0]) toast.error(messages[0]);
+            },
+            onFinish: () => setConfirming(false),
+        });
+    };
     const { summary } = plan;
     const relevant = plan.lines.filter((line) => line.state !== 'not_applicable');
     if (summary.state === 'not_applicable' || relevant.length === 0) return null;
@@ -143,6 +169,11 @@ export default function ProcurementReadinessCard({ orderId, plan }: { orderId: n
                         {line.state === 'procurement_required' && plan.price_hints?.[line.line_id] && (
                             <PriceHintText hint={plan.price_hints[line.line_id]} k={k} />
                         )}
+                        {/* A derivable line is wholly covered by the quotation's answer: no residue to announce. */}
+                        {line.state === 'procurement_required' && !line.derivable && Number(line.uncovered_quantity ?? 0) > 0 && (
+                            <p className="mt-1 text-xs font-medium text-warning">{fill(k('residue'), { quantity: formatQuantity(line.uncovered_quantity ?? '0') })}</p>
+                        )}
+                        {line.order_unavailable_reason && <p className="mt-1 text-xs text-ink-muted">{k(`reason.${line.order_unavailable_reason}`)}</p>}
                         {line.derivable && <p className="mt-1 text-xs text-ink-faint">{k('derivedAtConfirmation')}</p>}
                     </li>
                 ))}
@@ -170,10 +201,10 @@ export default function ProcurementReadinessCard({ orderId, plan }: { orderId: n
             {summary.to_order_line_count > 0 && (
                 <div className="mt-4 space-y-2">
                     {!plan.can.createPurchaseOrder ? (
-                        <p className="text-xs text-ink-faint">{k('noPermission')}</p>
+                        <p className="text-xs text-ink-faint">{k(plan.create_blocked_reason === 'not_store_member' ? 'notStoreMember' : 'noPermission')}</p>
                     ) : (
                         summary.suppliers.map((group) => (
-                            <CreatePurchaseOrder key={group.supplier.id} orderId={orderId} group={group} showSupplier={summary.suppliers.length > 1} k={k} />
+                            <CreatePurchaseOrder key={group.supplier.id} orderId={orderId} group={group} lines={relevant} showSupplier={summary.suppliers.length > 1} k={k} />
                         ))
                     )}
                 </div>
@@ -188,13 +219,22 @@ export default function ProcurementReadinessCard({ orderId, plan }: { orderId: n
                         // Never automatic: the user confirms the order explicitly.
                         <button
                             type="button"
-                            onClick={() => router.post(`/sales/orders/${orderId}/confirm`, {}, { preserveScroll: true })}
-                            className="rounded-field bg-primary px-3 py-1.5 text-sm font-medium text-primary-fg hover:bg-primary-hover"
+                            onClick={postConfirm}
+                            disabled={confirming}
+                            aria-busy={confirming}
+                            className="rounded-field bg-primary px-3 py-1.5 text-sm font-medium text-primary-fg hover:bg-primary-hover disabled:opacity-60"
                         >
                             {k('confirmOrder')}
                         </button>
                     )}
                 </div>
+            )}
+
+            {/* Outside the block above: the refusal stays visible even if the refreshed plan hides the button. */}
+            {confirmErrors.length > 0 && (
+                <Alert tone="danger" className="mt-3" onDismiss={() => setConfirmErrors([])}>
+                    {confirmErrors.map((message) => <p key={message}>{message}</p>)}
+                </Alert>
             )}
         </section>
     );
@@ -230,11 +270,13 @@ function supplierText(line: PlanLine, k: (key: string) => string): string {
 function CreatePurchaseOrder({
     orderId,
     group,
+    lines,
     showSupplier,
     k,
 }: {
     orderId: number;
     group: ProcurementPlan['summary']['suppliers'][number];
+    lines: PlanLine[];
     showSupplier: boolean;
     k: (key: string) => string;
 }) {
@@ -246,7 +288,14 @@ function CreatePurchaseOrder({
         expected_delivery_date: '',
         notes: '',
         client_operation_id: newOperationId(),
+        unit_prices: {} as Record<string, string>,
     });
+    // PUR-02 P-01: what is still open for this supplier; a requirement not yet recorded (derivable) has no id to price.
+    const priceable = lines.flatMap((line) =>
+        (line.open_requirements ?? [])
+            .filter((r) => r.supplier.id === group.supplier.id && group.requirement_ids.includes(r.id))
+            .map((r) => ({ ...r, article: line.article })),
+    );
     const label = showSupplier ? `${k('createPo')} — ${group.supplier.name}` : k('createPo');
 
     if (!open) {
@@ -264,6 +313,7 @@ function CreatePurchaseOrder({
             className="rounded-field border border-line p-3"
             onSubmit={(e) => {
                 e.preventDefault();
+                form.transform((data) => ({ ...data, unit_prices: typedUnitPrices(data.unit_prices) }));
                 form.post(`/sales/orders/${orderId}/purchase-orders`, { preserveScroll: true });
             }}
         >
@@ -279,6 +329,27 @@ function CreatePurchaseOrder({
                     <input type="text" maxLength={2000} value={form.data.notes} onChange={(e) => form.setData('notes', e.target.value)} className="control-input mt-1 w-full" />
                 </label>
             </div>
+            {priceable.length > 0 && (
+                <fieldset className="mt-3">
+                    <legend className="text-xs font-medium text-ink">{k('unitPrices')}</legend>
+                    <p className="mt-0.5 text-xs text-ink-faint">{k('unitPricesHint')}</p>
+                    <div className="mt-2 grid gap-3 sm:grid-cols-2">
+                        {priceable.map((requirement) => (
+                            <label key={requirement.id} className="block text-xs text-ink-muted">
+                                {formatQuantity(requirement.quantity)} × {requirement.article}
+                                <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    pattern={'\\s*\\d+([.,]\\d{1,4})?\\s*'}
+                                    value={form.data.unit_prices[requirement.id] ?? ''}
+                                    onChange={(e) => form.setData('unit_prices', { ...form.data.unit_prices, [requirement.id]: e.target.value })}
+                                    className="control-input mt-1 w-full"
+                                />
+                            </label>
+                        ))}
+                    </div>
+                </fieldset>
+            )}
             {Object.values(errors).length > 0 && <p className="mt-2 text-xs text-danger">{Object.values(errors)[0]}</p>}
             <div className="mt-3 flex flex-wrap gap-2">
                 <button type="submit" disabled={form.processing} className="rounded-field bg-primary px-3 py-1.5 text-sm font-medium text-primary-fg hover:bg-primary-hover disabled:opacity-60">

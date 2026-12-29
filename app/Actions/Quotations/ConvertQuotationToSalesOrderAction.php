@@ -109,6 +109,10 @@ class ConvertQuotationToSalesOrderAction
                 ],
                 SalesOrderSource::Manual,
                 (string) Str::uuid(),
+                // A buyer with no customer record keeps the identity typed on the Devis.
+                $quotation->customer_id ? null : $quotation->only([
+                    'customer_name', 'customer_company', 'customer_email', 'customer_phone', 'customer_whatsapp_username',
+                ]),
             );
 
             $warnings = [];

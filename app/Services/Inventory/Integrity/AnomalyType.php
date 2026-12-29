@@ -19,6 +19,7 @@ enum AnomalyType: string
     case ReturnWithoutMovement = 'return_without_movement';
     case DuplicateMovement = 'duplicate_movement';
     case LedgerMismatch = 'ledger_mismatch';
+    case MovementChainBreak = 'movement_chain_break';
     case ImpossibleQuantity = 'impossible_quantity';
 
     /** @return list<string> the anomalies that concern what is held on a product */

@@ -9,6 +9,8 @@ use App\Models\User;
 use App\Services\Exports\ExportColumn;
 use App\Services\Exports\ExportDataset;
 use App\Services\Inventory\InventoryStockQuery;
+use App\Services\Inventory\QuarantineQuantities;
+use App\Services\Procurement\IncomingPurchaseQuantities;
 use App\Support\InventoryQuantity;
 
 /**
@@ -19,7 +21,10 @@ class InventoryStockReport extends BaseReport
 {
     private const AVAILABILITY = ['in_stock' => 'En stock', 'low_stock' => 'Stock faible', 'out_of_stock' => 'Rupture'];
 
-    public function __construct(private readonly InventoryStockQuery $query) {}
+    public function __construct(
+        private readonly InventoryStockQuery $query,
+        private readonly IncomingPurchaseQuantities $incoming,
+    ) {}
 
     public function key(): string
     {
@@ -52,6 +57,10 @@ class InventoryStockReport extends BaseReport
             new ExportColumn('on_hand', 'Physique', ExportColumn::QUANTITY, 11, summable: true),
             new ExportColumn('reserved', 'Réservé', ExportColumn::QUANTITY, 11, summable: true),
             new ExportColumn('available', 'Disponible', ExportColumn::QUANTITY, 11, simple: true, summable: true),
+            // PUR-03 T09: per article, all warehouses (purchase-order lines carry no warehouse): on the article's first row
+            // only and never summed, so per-warehouse subtotals cannot double-count it.
+            new ExportColumn('incoming', 'À recevoir (article)', ExportColumn::QUANTITY, 13, full: true),
+            new ExportColumn('quarantine', 'Quarantaine', ExportColumn::QUANTITY, 13, full: true),
         ];
     }
 
@@ -84,9 +93,20 @@ class InventoryStockReport extends BaseReport
                 ->whereIn('warehouse_id', $selected)
                 ->get(['product_variant_id', 'warehouse_id', 'on_hand', 'reserved'])
                 ->groupBy('product_variant_id');
+            $incoming = $this->incoming->forVariants((int) $organization->getKey(), $chunk->pluck('id')->map(fn ($id) => (int) $id)->all());
+            $quarantine = app(QuarantineQuantities::class)->forVariants((int) $organization->getKey(), $chunk->pluck('id')->map(fn ($id) => (int) $id)->all());
             foreach ($chunk as $variant) {
+                $first = true;
+                // A warehouse holding only quarantine (no balance row yet) is listed too, at zero sellable stock.
+                $rows = collect($balances[$variant->getKey()] ?? [])->values()->all();
+                $covered = array_map(fn ($balance) => (int) $balance->warehouse_id, $rows);
+                foreach ($quarantine[$variant->getKey()] ?? [] as $warehouseId => $held) {
+                    if (! in_array((int) $warehouseId, $covered, true) && isset($warehouses[$warehouseId])) {
+                        $rows[] = (object) ['warehouse_id' => (int) $warehouseId, 'on_hand' => '0', 'reserved' => '0'];
+                    }
+                }
                 // An article with no balance anywhere is listed once at zero, as on the page.
-                foreach ($balances[$variant->getKey()] ?? [null] as $balance) {
+                foreach ($rows ?: [null] as $balance) {
                     $this->within(count($records) + 1, $limit);
                     $onHand = InventoryQuantity::normalize((string) ($balance?->on_hand ?? '0'));
                     $reserved = InventoryQuantity::normalize((string) ($balance?->reserved ?? '0'));
@@ -102,7 +122,10 @@ class InventoryStockReport extends BaseReport
                         'on_hand' => $onHand,
                         'reserved' => $reserved,
                         'available' => InventoryQuantity::subtract($onHand, $reserved),
+                        'incoming' => $first ? ($incoming[$variant->getKey()] ?? InventoryQuantity::ZERO) : null,
+                        'quarantine' => $balance === null ? InventoryQuantity::ZERO : ($quarantine[$variant->getKey()][(int) $balance->warehouse_id] ?? InventoryQuantity::ZERO),
                     ]];
+                    $first = false;
                 }
             }
         });

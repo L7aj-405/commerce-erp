@@ -110,6 +110,8 @@ class FinanceMonthReviewService
             DB::table('finance_outgoing_payments')->where('organization_id', $org)->whereDate('payment_date', '<=', $end)->where('updated_at', '>', $after),
             DB::table('finance_outgoing_payment_allocations as a')->join('finance_obligations as o', fn ($join) => $join->on('o.id', '=', 'a.obligation_id')->on('o.organization_id', '=', 'a.organization_id'))
                 ->where('a.organization_id', $org)->whereDate('o.due_date', '<=', $end)->where('a.updated_at', '>', $after),
+            DB::table('supplier_credit_allocations as a')->join('finance_obligations as o', fn ($join) => $join->on('o.id', '=', 'a.obligation_id')->on('o.organization_id', '=', 'a.organization_id'))
+                ->where('a.organization_id', $org)->whereDate('o.due_date', '<=', $end)->where('a.updated_at', '>', $after),
             DB::table('finance_payment_instruments')->where('organization_id', $org)->whereDate('maturity_date', '<=', $end)->where('updated_at', '>', $after),
             DB::table('finance_expected_collections')->where('organization_id', $org)->whereDate('expected_date', '<=', $end)->where('updated_at', '>', $after),
             DB::table('finance_expected_collection_matches as m')->join('finance_expected_collections as e', fn ($join) => $join->on('e.id', '=', 'm.expected_collection_id')->on('e.organization_id', '=', 'm.organization_id'))

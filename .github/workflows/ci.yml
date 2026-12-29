@@ -232,7 +232,8 @@ jobs:
             --display-warnings --display-deprecations --display-notices --display-skipped \
             --log-junit build/phpunit-mysql-junit.xml \
             tests/Feature/Finance tests/Feature/Payments tests/Feature/Documents tests/Feature/Sales \
-            tests/Feature/Pos tests/Feature/Tenancy tests/Feature/Sandbox tests/Feature/Exchanges tests/Feature/Contacts 2>&1 | tee build/phpunit-mysql-output.txt
+            tests/Feature/Pos tests/Feature/Tenancy tests/Feature/Sandbox tests/Feature/Exchanges tests/Feature/Contacts \
+            tests/Feature/Procurement tests/Feature/Inventory 2>&1 | tee build/phpunit-mysql-output.txt
 
       - name: Summarise failures as annotations
         if: failure()
@@ -386,6 +387,75 @@ jobs:
 
       - name: Race - customer transfer receipt (double receipt, receipt vs new orders)
         run: php tests/Concurrency/transfer_receipt_race.php --rivals=4 --rounds=2 --database=commerce_erp_race_test
+
+      - name: Race - purchase-order receipt vs its cancellation
+        run: php tests/Concurrency/procurement_receipt_vs_po_cancel_race.php --sessions=4 --rounds=2 --database=commerce_erp_race_test
+
+      - name: Race - goods receipt vs customer-order cancellation
+        run: php tests/Concurrency/procurement_receipt_vs_sales_cancel_race.php --sessions=4 --rounds=2 --database=commerce_erp_race_test
+
+      - name: Race - transfers and transfer receipts vs order confirmations
+        run: php tests/Concurrency/inventory_transfer_vs_confirm_race.php --sessions=4 --rounds=2 --database=commerce_erp_race_test
+
+      - name: Race - supplier-invoice approvals on one purchase-order line vs cancellation
+        run: php tests/Concurrency/supplier_invoice_po_line_approval_race.php --sessions=4 --rounds=2 --database=commerce_erp_race_test
+
+      - name: Race - finance obligation cancellation vs cheque issue
+        run: php tests/Concurrency/finance_obligation_cancel_vs_instrument_race.php --sessions=4 --rounds=2 --database=commerce_erp_race_test
+
+      - name: Race - double approval of one purchase order (PUR-03)
+        run: php tests/Concurrency/purchase_order_double_approval_race.php --sessions=4 --rounds=2 --database=commerce_erp_race_test
+
+      - name: Race - stock receipts vs purchase-order edit and cancellation (PUR-03)
+        run: php tests/Concurrency/stock_receipt_vs_po_edit_race.php --sessions=4 --rounds=2 --database=commerce_erp_race_test
+
+      - name: Race - replenishment proposal accepted and converted twice (PUR-03)
+        run: php tests/Concurrency/replenishment_proposal_accept_race.php --sessions=4 --rounds=2 --database=commerce_erp_race_test
+
+      - name: Race - double conversion of a supplier consultation (PUR-04)
+        run: php tests/Concurrency/supplier_consultation_double_conversion_race.php --sessions=4 --rounds=2 --database=commerce_erp_race_test
+
+      - name: Race - purchase-order revision issue vs receipts and price change (PUR-04)
+        run: php tests/Concurrency/purchase_order_revision_vs_receipt_race.php --sessions=4 --rounds=2 --database=commerce_erp_race_test
+
+      - name: Race - two goods receipts posted on one purchase-order line (PUR-05)
+        run: php tests/Concurrency/goods_receipt_double_posting_race.php --rounds=2 --database=commerce_erp_race_test
+
+      - name: Race - goods-receipt reversal vs stock consumption (PUR-05)
+        run: php tests/Concurrency/goods_receipt_reversal_vs_consumption_race.php --rounds=2 --database=commerce_erp_race_test
+
+      - name: Race - first valuation of one article by two concurrent receipts (PUR-06)
+        run: php tests/Concurrency/inventory_cost_state_concurrent_receipts_race.php --rounds=2 --database=commerce_erp_race_test
+
+      - name: Race - invoice price matching vs goods receipts on one purchase-order line (PUR-06)
+        run: php tests/Concurrency/invoice_approval_vs_receipt_race.php --rounds=2 --database=commerce_erp_race_test
+
+      - name: Race - supplier return vs reservation on the last units (PUR-07)
+        run: php tests/Concurrency/supplier_return_vs_reservation_race.php --rounds=2 --database=commerce_erp_race_test
+
+      - name: Race - supplier credit allocation vs cash payment on one obligation (PUR-07)
+        run: php tests/Concurrency/supplier_credit_allocation_vs_payment_race.php --rounds=2 --database=commerce_erp_race_test
+
+      - name: Race - one supplier advance allocated to two obligations / vs cash (PUR-08)
+        run: php tests/Concurrency/supplier_advance_double_allocation_race.php --rounds=2 --database=commerce_erp_race_test
+
+      - name: Race - double posting of one inventory count (INV-01)
+        run: php tests/Concurrency/inventory_count_double_post_race.php --rounds=3 --database=commerce_erp_race_test
+
+      - name: Race - inventory count posting vs stock-out (INV-01)
+        run: php tests/Concurrency/inventory_count_post_vs_sale_race.php --rounds=4 --database=commerce_erp_race_test
+
+      - name: Race - two counters on one inventory count line (INV-01)
+        run: php tests/Concurrency/inventory_count_two_counters_race.php --rounds=5 --database=commerce_erp_race_test
+
+      - name: Race - inventory period closing vs backdated receipt (INV-02)
+        run: php tests/Concurrency/inventory_period_close_vs_backdated_write_race.php --rounds=4 --database=commerce_erp_race_test
+
+      - name: Race - inventory count posting vs period closing (INV-01 / INV-02)
+        run: php tests/Concurrency/inventory_count_post_vs_period_close_race.php --rounds=4 --database=commerce_erp_race_test
+
+      - name: Race - POS checkout vs order confirmation of the same customer (ARCH-FIX-01)
+        run: php tests/Concurrency/pos_checkout_vs_order_confirmation_race.php --rounds=4 --credit-probe --database=commerce_erp_race_test
 
       - name: Race - orphan reservation release and duplicate customer return / reception
         run: php tests/Concurrency/inventory_integrity_race.php --sessions=4 --rounds=2 --database=commerce_erp_race_test

@@ -140,8 +140,31 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
             icon: <IconCart />,
             items: [
                 { href: '/procurement', testMode: true, label: t('nav.ia.procurement'), permission: 'procurement.view', related: [SUPPLIER_INVOICES], icon: <IconCart /> },
-                { href: '/procurement/purchase-orders', testMode: true, label: t('nav.ia.purchaseOrders'), permission: 'procurement.view', related: [SUPPLIER_INVOICES], icon: <IconClipboard /> },
-                { href: '/procurement/supplier-requests', testMode: true, label: t('nav.ia.supplierRequests'), permission: 'procurement.view', alsoRequires: ['suppliers.view', 'quotations.view'], needsStore: true, icon: <IconChecklist /> },
+                // PUR-04: the archive of issued revisions and sendings sits with the orders, within the six-tab maximum.
+                {
+                    key: 'purchasing-orders',
+                    label: t('nav.ia.purchaseOrders'),
+                    icon: <IconClipboard />,
+                    items: [
+                        { href: '/procurement/purchase-orders', testMode: true, label: t('nav.ia.purchaseOrders'), permission: 'procurement.view', related: [SUPPLIER_INVOICES], icon: <IconClipboard /> },
+                        { href: '/procurement/archive', label: t('nav.ia.purchaseArchive'), permission: 'procurement.view', icon: <IconFileText /> },
+                        // PUR-07: supplier returns (live only: not in the Test Mode allowlist).
+                        { href: '/procurement/supplier-returns', label: t('nav.ia.supplierReturns'), permission: 'procurement.view', icon: <IconRotateBack /> },
+                    ],
+                },
+                { href: '/procurement/purchase-requests', label: t('nav.ia.purchaseRequests'), permission: ['procurement.replenishment.manage', 'procurement.orders.create'], alsoRequires: 'procurement.view', icon: <IconList /> },
+                { href: '/procurement/replenishment', label: t('nav.ia.replenishment'), permission: ['procurement.replenishment.manage', 'procurement.orders.create'], alsoRequires: 'procurement.view', icon: <IconSync /> },
+                // PUR-04: the header is at its six-tab maximum, so supplier consultations and availability requests share one section.
+                {
+                    key: 'purchasing-consultations',
+                    label: t('nav.ia.consultations'),
+                    icon: <IconChecklist />,
+                    items: [
+                        // PUR-04: reading needs procurement.view (read-only page); creating, editing and converting stay server-gated.
+                        { href: '/procurement/consultations', label: t('nav.ia.consultations'), permission: 'procurement.view', icon: <IconFileText /> },
+                        { href: '/procurement/supplier-requests', testMode: true, label: t('nav.ia.supplierRequests'), permission: 'procurement.view', alsoRequires: ['suppliers.view', 'quotations.view'], needsStore: true, icon: <IconChecklist /> },
+                    ],
+                },
                 { href: '/procurement/out-of-stock-articles', label: t('nav.ia.articlesToProcess'), permission: 'procurement.view', icon: <IconAlertBox /> },
             ],
         },
@@ -151,11 +174,48 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
             shortLabel: t('nav.ia.stockShort'),
             icon: <IconWarehouse />,
             items: [
-                { href: '/inventory/stock', testMode: true, label: t('nav.stockState'), permission: 'inventory.view', related: [INVENTORY_INTEGRITY], icon: <IconWarehouse /> },
-                { href: '/inventory/movements', testMode: true, label: t('nav.ia.movements'), permission: 'inventory.view', related: [INVENTORY_INTEGRITY], icon: <IconArrows /> },
+                // The header is at its six-tab maximum: the stock state and the physical counts share one section.
+                {
+                    key: 'inventory-stock',
+                    label: t('nav.stockState'),
+                    icon: <IconWarehouse />,
+                    items: [
+                        { href: '/inventory/stock', testMode: true, label: t('nav.stockState'), permission: 'inventory.view', related: [INVENTORY_INTEGRITY], icon: <IconWarehouse /> },
+                        // INV-01: live only (not in the Test Mode allowlist).
+                        { href: '/inventory/counts', label: t('nav.ia.inventoryCounts'), permission: 'inventory.counts.view', icon: <IconChecklist /> },
+                    ],
+                },
+                // PUR-05: the movement journal and the condition ledger (stock outside sale) share one tab.
+                {
+                    key: 'inventory-journals',
+                    label: t('nav.ia.movements'),
+                    icon: <IconArrows />,
+                    items: [
+                        { href: '/inventory/movements', testMode: true, label: t('nav.ia.movements'), permission: 'inventory.view', related: [INVENTORY_INTEGRITY], icon: <IconArrows /> },
+                        // Not in the Test Mode allowlist (the ledger joins goods receipts, a Production-only table).
+                        { href: '/inventory/condition-ledger', label: t('nav.ia.conditionLedger'), permission: 'inventory.view', icon: <IconAlertBox /> },
+                    ],
+                },
                 { href: '/inventory/transfers', testMode: true, label: t('nav.ia.transfers'), permission: 'inventory.view', icon: <IconTransfer /> },
                 { href: '/inventory/transfer-requests', label: t('nav.ia.transferRequests'), permission: 'inventory.transfer_requests.view', icon: <IconRoute /> },
                 { href: '/inventory/warehouses', label: t('nav.warehouses'), permission: 'warehouses.view', icon: <IconPin /> },
+                // PUR-06: weighted-average valuation (live only: not in the Test Mode allowlist). Cost figures need both permissions.
+                {
+                    key: 'inventory-valuation',
+                    label: t('nav.ia.valuation'),
+                    icon: <IconChart />,
+                    items: [
+                        { href: '/inventory/valuation', label: t('nav.ia.stockValuation'), permission: 'inventory.valuation.view', alsoRequires: 'product_cost.view', icon: <IconChart /> },
+                        { href: '/inventory/valuation/unvalued', label: t('nav.ia.unvaluedStock'), permission: 'inventory.valuation.view', alsoRequires: 'product_cost.view', icon: <IconAlertBox /> },
+                        { href: '/inventory/valuation/entries', label: t('nav.ia.valuationJournal'), permission: 'inventory.valuation.view', alsoRequires: 'product_cost.view', icon: <IconList /> },
+                        { href: '/inventory/valuation/openings', label: t('nav.ia.valuationOpenings'), permission: 'inventory.valuation.view', alsoRequires: 'product_cost.view', icon: <IconFileText /> },
+                        // INV-02: history and period closings (live only). Values on these pages also need the valuation permissions.
+                        { href: '/inventory/history/as-of', label: t('nav.ia.inventoryAsOf'), permission: 'inventory.periods.view', icon: <IconWarehouse /> },
+                        { href: '/inventory/history/reconciliation', label: t('nav.ia.inventoryReconciliation'), permission: 'inventory.periods.view', icon: <IconSync /> },
+                        { href: '/inventory/history/comparison', label: t('nav.ia.inventoryComparison'), permission: 'inventory.periods.view', icon: <IconArrows /> },
+                        { href: '/inventory/history/closures', label: t('nav.ia.inventoryClosures'), permission: 'inventory.periods.view', icon: <IconChecklist /> },
+                    ],
+                },
             ],
         },
         {
@@ -236,6 +296,8 @@ export function buildNavGroups(t: (key: TranslationKey) => string, tenant: Tenan
                         // GF-04/05: the obligation register (expenses, supplier obligations, payments) without the month-end closing panels.
                         { href: '/finance/depenses', feature: 'fin.expenses.register', label: t('gf.nav.expensesRegister'), permission: 'finance.monthly_situation.view', icon: <IconList /> },
                         { href: SUPPLIER_INVOICES, feature: 'fin.suppliers.invoices', label: t('nav.supplierInvoices'), permission: 'supplier_invoices.view', icon: <IconInvoice /> },
+                        // PUR-07: supplier credit notes (live only), at the same Finance level as the invoices.
+                        { href: '/finance/supplier-credit-notes', feature: 'fin.suppliers.invoices', label: t('nav.supplierCreditNotes'), permission: 'supplier_invoices.view', icon: <IconRotateBack /> },
                         { href: '/finance/situation-fin-de-mois/echeanciers-fournisseurs', feature: 'fin.suppliers.installments', label: t('nav.supplierInstallments'), permission: 'finance.monthly_situation.view', icon: <IconList /> },
                         { href: '/finance/situation-fin-de-mois/charges-recurrentes', feature: 'fin.charges.recurring', label: t('nav.recurringCharges'), permission: 'finance.monthly_situation.view', icon: <IconSync /> },
                         { href: '/finance/commissions', feature: 'fin.commissions', label: t('nav.commissionDashboard'), permission: 'commissions.ledger.view', icon: <IconPercent /> },

@@ -76,6 +76,15 @@ export type SupplierInvoiceAttachment = {
     url: string | null;
 };
 
+export type SupplierInvoiceGoodsReceipt = {
+    id: number;
+    receipt_number: string;
+    status: 'draft' | 'posted' | 'reversed';
+    received_on: string | null;
+    url: string;
+    lines: { purchase_order_line_id: number; accepted: string; quarantine: string; rejected: string }[];
+};
+
 export type SupplierInvoiceHeader = {
     id: number;
     internal_number: string;
@@ -83,6 +92,11 @@ export type SupplierInvoiceHeader = {
     invoice_date: string;
     status: SupplierInvoiceStatus;
     currency_code: string;
+    /** PUR-06 (D-C5): rate to the base currency, kept as a decimal string. */
+    exchange_rate: string | null;
+    exchange_rate_date: string | null;
+    base_currency: string;
+    valuation_rate_missing: boolean;
     subtotal_ht: string;
     total_tva: string;
     rounding_adjustment: string;
@@ -94,6 +108,8 @@ export type SupplierInvoiceHeader = {
     supplier_snapshot?: { name: string | null; ice: string | null; tax_identifier: string | null; rc_number: string | null } | null;
     store: { id: number; name: string; code: string };
     purchase_order: { id: number; number: string } | null;
+    /** Deliveries behind the invoiced purchase-order lines (information only; empty in Test Mode). */
+    goods_receipts?: SupplierInvoiceGoodsReceipt[];
     created_by?: string | null;
     created_at?: string | null;
     row_version: number;
@@ -116,11 +132,13 @@ export type SupplierInvoiceShowProps = {
     invoice: SupplierInvoiceHeader;
     matching: SupplierInvoiceMatching;
     warnings: SupplierInvoiceWarning[];
-    can: { edit: boolean; approve: boolean; void: boolean; attach: boolean };
+    email: { to: string | null; mail_configured: boolean };
+    can: { edit: boolean; approve: boolean; void: boolean; attach: boolean; create_credit_note?: boolean; send?: boolean };
 };
 
 export type SupplierInvoiceFormProps = {
     invoice: SupplierInvoiceHeader | null;
+    base_currency: string;
     suppliers: { id: number; name: string; ice?: string | null; default_payment_term_days?: number | null; default_currency_code?: string | null }[];
     stores: { id: number; name: string; code?: string }[];
     taxRates: { id: number; name: string; rate: string }[];

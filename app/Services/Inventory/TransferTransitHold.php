@@ -7,6 +7,7 @@ use App\Enums\TransferRequestReason;
 use App\Models\InventoryReservation;
 use App\Models\TransferRequest;
 use App\Models\User;
+use App\Services\InventoryBalanceLocker;
 use App\Services\InventoryReservationManager;
 use App\Support\InventoryQuantity;
 use Illuminate\Validation\ValidationException;
@@ -23,7 +24,10 @@ use Illuminate\Validation\ValidationException;
  */
 final class TransferTransitHold
 {
-    public function __construct(private readonly InventoryReservationManager $reservations) {}
+    public function __construct(
+        private readonly InventoryReservationManager $reservations,
+        private readonly InventoryBalanceLocker $balances,
+    ) {}
 
     public function hold(User $actor, TransferRequest $request): void
     {
@@ -37,10 +41,14 @@ final class TransferTransitHold
             $free[$variantId] = InventoryQuantity::add($free[$variantId] ?? InventoryQuantity::ZERO, $line->quantity);
         }
 
+        $free = array_filter($free, fn (string $quantity) => InventoryQuantity::compare($quantity, InventoryQuantity::ZERO) > 0);
+        // Take every source balance first (canonical order); reserve() then re-locks rows already held.
+        $this->balances->lockMany($request->organization, array_map(
+            fn (int $variantId) => [$request->sourceWarehouse, $request->lines->firstWhere('product_variant_id', $variantId)->productVariant],
+            array_keys($free),
+        ));
+
         foreach ($free as $variantId => $quantity) {
-            if (InventoryQuantity::compare($quantity, InventoryQuantity::ZERO) <= 0) {
-                continue;
-            }
             $variant = $request->lines->firstWhere('product_variant_id', $variantId)->productVariant;
             try {
                 $this->reservations->reserve(
@@ -64,7 +72,13 @@ final class TransferTransitHold
             ->where('reference_type', TransferRequest::class)
             ->where('reference_id', $request->getKey())
             ->where('status', InventoryReservationStatus::Active->value)
-            ->get(); // release() locks balance, then reservation: the usual order
+            ->get();
+
+        // All balances first (canonical order), then release() locks each reservation: the usual order.
+        $holds->load(['warehouse', 'productVariant']);
+        $this->balances->lockMany($request->organization, $holds->map(
+            fn (InventoryReservation $hold) => [$hold->warehouse, $hold->productVariant],
+        )->all());
 
         foreach ($holds as $hold) {
             $this->reservations->release($actor, $request->organization, $hold);

@@ -69,8 +69,19 @@ class CustomerCreditGuard
      */
     public function lockCustomer(SalesOrder $order): void
     {
-        if ($order->customer_id !== null && $order->sandbox_id === null) {
-            DB::table('customer_financial_terms')->where('organization_id', $order->organization_id)->where('customer_id', $order->customer_id)->lockForUpdate()->first();
+        if ($order->sandbox_id === null) {
+            $this->lockCustomerTerms((int) $order->organization_id, $order->customer_id === null ? null : (int) $order->customer_id);
+        }
+    }
+
+    /**
+     * The same lock before the order exists (legacy POS checkout, CONCURRENCY-FIX-01): taken as the first read of a
+     * live-environment transaction that will create and confirm an order for this customer.
+     */
+    public function lockCustomerTerms(int $organizationId, ?int $customerId): void
+    {
+        if ($customerId !== null) {
+            DB::table('customer_financial_terms')->where('organization_id', $organizationId)->where('customer_id', $customerId)->lockForUpdate()->first();
         }
     }
 

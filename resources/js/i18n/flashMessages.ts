@@ -10,6 +10,7 @@ const FLASH_KEYS: Record<string, TranslationKey> = {
     "Avance affectée au solde d’ouverture.": 'flash.avanceAffecteeAuSoldeDouverture',
     "Avance affectée.": 'flash.avanceAffectee',
     "Bon de livraison envoyé par e-mail.": 'flash.bonDeLivraisonEnvoyeParE',
+    "Document envoyé par e-mail.": 'flash.documentSentByEmail',
     "Brouillon archivé.": 'flash.brouillonArchive',
     "Brouillon mis à jour.": 'flash.brouillonMisAJour',
     "Cachet apposé sur la facture.": 'flash.cachetApposeSurLaFacture',
@@ -106,6 +107,18 @@ const FLASH_KEYS: Record<string, TranslationKey> = {
     "Facture déjà approuvée.": 'flash.supplierInvoiceAlreadyApproved',
     "Facture fournisseur annulée.": 'flash.supplierInvoiceVoided',
     "Facture déjà annulée.": 'flash.supplierInvoiceAlreadyVoided',
+    "Inventaire enregistré.": 'flash.inventoryCountSaved',
+    "Inventaire mis à jour.": 'flash.inventoryCountUpdated',
+    "Comptage démarré.": 'flash.inventoryCountStarted',
+    "Comptage enregistré.": 'flash.inventoryCountEntryRecorded',
+    "Comptage annulé.": 'flash.inventoryCountEntryVoided',
+    "Article ajouté à l’inventaire.": 'flash.inventoryCountLineAdded',
+    "Comptage soumis pour revue.": 'flash.inventoryCountSubmitted',
+    "Recomptage demandé.": 'flash.inventoryCountRecount',
+    "Écarts approuvés.": 'flash.inventoryCountApproved',
+    "Inventaire comptabilisé.": 'flash.inventoryCountPosted',
+    "Inventaire annulé.": 'flash.inventoryCountCancelled',
+    "Inventaire clôturé et archivé.": 'flash.inventoryCountClosed',
 };
 
 /** Confirmations carrying a figure (CustomerReturnController::inspect): the quantity is kept, the sentence is translated. */

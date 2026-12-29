@@ -24,7 +24,7 @@ use Illuminate\Support\Facades\DB;
 final class SupplierInvoiceMatchingService
 {
     /** @return array{status: string, lines: list<array{line_id: int, flags: list<string>}>} */
-    public function match(SupplierInvoice $invoice): array
+    public function match(SupplierInvoice $invoice, bool $lockOthers = false): array
     {
         $invoice->loadMissing('lines');
         if ($invoice->purchase_order_id === null) {
@@ -37,7 +37,7 @@ final class SupplierInvoiceMatchingService
         $poLineIds = $invoice->lines->pluck('purchase_order_line_id')->filter()->unique()->values()->all();
         $poLines = PurchaseOrderLine::query()->where('organization_id', $invoice->organization_id)
             ->where('purchase_order_id', $invoice->purchase_order_id)->whereIn('id', $poLineIds)->get()->keyBy('id');
-        $others = $this->invoicedByOthers($invoice, $poLineIds);
+        $others = $this->invoicedByOthers($invoice, $poLineIds, $lockOthers);
 
         $own = [];
         foreach ($invoice->lines as $line) {
@@ -95,7 +95,7 @@ final class SupplierInvoiceMatchingService
      * @param  list<int>  $poLineIds
      * @return array<int, string>
      */
-    private function invoicedByOthers(SupplierInvoice $invoice, array $poLineIds): array
+    private function invoicedByOthers(SupplierInvoice $invoice, array $poLineIds, bool $lock = false): array
     {
         if ($poLineIds === []) {
             return [];
@@ -107,6 +107,8 @@ final class SupplierInvoiceMatchingService
             ->where('i.status', SupplierInvoiceStatus::Approved->value)
             ->where('i.id', '!=', $invoice->getKey())
             ->whereIn('l.purchase_order_line_id', $poLineIds)
+            // P-09: at approval, other approved invoices are read FOR SHARE (the PO lines are already locked FOR UPDATE).
+            ->when($lock, fn ($query) => $query->sharedLock())
             ->groupBy('l.purchase_order_line_id')
             ->selectRaw('l.purchase_order_line_id as po_line_id, SUM(l.quantity) as qty')
             ->get()

@@ -7,9 +7,11 @@ use App\Actions\Settings\UpdateOrganizationPoliciesAction;
 use App\Enums\CustomerInvoicingPolicy;
 use App\Enums\InvoiceTiming;
 use App\Http\Controllers\Controller;
+use App\Models\Organization;
 use App\Services\ActiveTenantContext;
 use App\Services\Policies\CommercialPolicyResolver;
 use App\Services\Policies\PolicyAudit;
+use App\Services\Policies\PolicyResolver;
 use App\Services\ReturnPolicyService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -58,6 +60,8 @@ class CommercialPolicyController extends Controller
                 'timings' => array_map(fn (InvoiceTiming $t) => ['value' => $t->value, 'label' => $t->label()], InvoiceTiming::cases()),
             ],
             'returns' => ['organization' => data_get($organization->settings, 'return_policy', []), 'store' => $store?->only(['id', 'name']), 'resolved' => $store ? $returns->resolve($organization, $store) : null],
+            // PUR-03 (D-A4, D-A7): purchasing policies, only for those who may change them.
+            'purchasing' => $user->can('updateSettings', $organization) ? $this->purchasing($organization) : null,
             'overrides' => $overrides,
             'history' => $history,
             'can' => [
@@ -65,6 +69,36 @@ class CommercialPolicyController extends Controller
                 'updateTerms' => $user->hasPermission($organization, UpdateOrganizationPoliciesAction::PERMISSIONS['invoice_payment_term_days']),
             ],
         ]);
+    }
+
+    /** @return array{supplier_invoices: bool|null, supplier_invoices_effective: bool, approval_threshold: string|null, count_quantity_threshold: string|null, count_value_threshold: string|null, currency: string} */
+    private function purchasing(Organization $organization): array
+    {
+        $resolver = app(PolicyResolver::class);
+        $stored = $organization->getAttribute('supplier_invoices_enabled');
+
+        return [
+            'supplier_invoices' => $stored === null ? null : (bool) $stored,
+            'supplier_invoices_effective' => $resolver->supplierInvoicesEnabled($organization),
+            'approval_threshold' => $resolver->purchaseApprovalThreshold($organization),
+            'count_quantity_threshold' => $resolver->inventoryCountQuantityThreshold($organization),
+            'count_value_threshold' => $resolver->inventoryCountValueThreshold($organization),
+            'currency' => (string) config('platform.currency_code', 'MAD'),
+        ];
+    }
+
+    /** One policy per submission (each form has its own reason); the action validates, authorizes and audits. */
+    public function updatePurchasing(Request $request, ActiveTenantContext $context, UpdateOrganizationPoliciesAction $action): RedirectResponse
+    {
+        $organization = $context->organizationOrFail();
+        $this->authorize('updateSettings', $organization);
+        $data = $request->validate(['reason' => ['required', 'string']]);
+        $changes = $request->only(['supplier_invoices_enabled', 'purchase_approval_threshold', 'inventory_count_quantity_threshold', 'inventory_count_value_threshold']);
+        if ($changes === [] || ! $action->execute($request->user(), $organization, $changes, $data['reason'])->wasChanged()) {
+            return back()->withErrors(['reason' => 'Aucune modification à enregistrer.']);
+        }
+
+        return back()->with('success', 'Paramètres d’achat enregistrés.');
     }
 
     public function updateInvoicing(Request $request, ActiveTenantContext $context, UpdateCommercialPoliciesAction $action): RedirectResponse

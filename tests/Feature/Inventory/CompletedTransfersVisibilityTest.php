@@ -250,7 +250,13 @@ class CompletedTransfersVisibilityTest extends PosTestCase
         DB::table('transfer_requests')->where('organization_id', $this->org->id)->update(['stock_transfer_id' => null]);
         DB::table('stock_transfer_lines')->where('organization_id', $this->org->id)->delete();
         DB::table('stock_transfers')->where('organization_id', $this->org->id)->delete();
-        DB::table('inventory_movements')->where('reference', $corrupt->transfer_number)->where('movement_type', 'transfer_in')->delete();
+        // Synthetic corruption, test only: a ledger movement is lost. Its valuation entries (immutable in the application,
+        // restrict foreign key) are removed first for exactly that movement; the transfer scanner does not read them.
+        $lost = DB::table('inventory_movements')->where('organization_id', $this->org->id)->where('reference', $corrupt->transfer_number)
+            ->where('movement_type', 'transfer_in')->pluck('id');
+        $this->assertCount(1, $lost);
+        DB::table('inventory_valuation_entries')->where('organization_id', $this->org->id)->whereIn('inventory_movement_id', $lost)->delete();
+        DB::table('inventory_movements')->whereIn('id', $lost)->delete();
         $movementsBefore = DB::table('inventory_movements')->where('organization_id', $this->org->id)->count();
 
         $preview = app(RestoreStockTransfersFromLedgerAction::class)->execute($this->owner, $this->org, false);

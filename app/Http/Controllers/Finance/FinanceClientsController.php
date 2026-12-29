@@ -114,7 +114,7 @@ class FinanceClientsController extends Controller
                 'monthEnd' => $request->user()->hasPermission($organization, 'finance.monthly_situation.view'),
                 'monthEndExport' => $request->user()->hasPermission($organization, 'finance.monthly_situation.export'),
                 'treasury' => $request->user()->hasPermission($organization, 'financial_accounts.view') || $request->user()->hasPermission($organization, 'finance.monthly_situation.view'),
-                'supplierInvoices' => $request->user()->hasPermission($organization, 'supplier_invoices.view') && app(SupplierInvoiceSettings::class)->enabled(),
+                'supplierInvoices' => $request->user()->hasPermission($organization, 'supplier_invoices.view') && app(SupplierInvoiceSettings::class)->enabledFor($organization),
             ],
         ]);
     }

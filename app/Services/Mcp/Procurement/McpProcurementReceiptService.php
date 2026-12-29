@@ -51,12 +51,14 @@ final class McpProcurementReceiptService
      * date) when no date, and the purchase order line resolved when the order
      * has exactly one line still awaiting goods.
      *
-     * @param array<string, mixed> $data
+     * @param  array<string, mixed>  $data
      * @return array<string, mixed>
      */
     public function normalize(array $data): array
     {
-        if (array_diff(array_keys($data), self::FIELDS) !== []) throw new InvalidArgumentException('forbidden_fields');
+        if (array_diff(array_keys($data), self::FIELDS) !== []) {
+            throw new InvalidArgumentException('forbidden_fields');
+        }
         $payload = array_map(fn ($value) => is_string($value) ? (trim($value) === '' ? null : trim($value)) : $value, $data);
         $payload += ['purchase_order_line_id' => null, 'received_date' => null, 'supplier_delivery_reference' => null, 'note' => null];
         Validator::make($payload, [
@@ -74,7 +76,7 @@ final class McpProcurementReceiptService
         $payload['received_date'] ??= BusinessTime::today($this->context->organization());
         if ($payload['purchase_order_line_id'] === null) {
             $po = $this->purchaseOrders->find($this->context->organization(), $payload['purchase_order_id']);
-            $open = $po->lines->filter(fn (PurchaseOrderLine $line) => Decimal::compare((string) $line->quantity, (string) $line->received_quantity) > 0);
+            $open = $po->lines->filter(fn (PurchaseOrderLine $line) => Decimal::compare($line->openQuantity(), '0') > 0);
             if ($open->count() !== 1) {
                 throw ValidationException::withMessages(['purchase_order_line_id' => $open->isEmpty()
                     ? 'Nothing is left to receive on this purchase order.'
@@ -83,6 +85,12 @@ final class McpProcurementReceiptService
             $payload['purchase_order_line_id'] = (int) $open->first()->getKey();
         }
         $payload['purchase_order_line_id'] = (int) $payload['purchase_order_line_id'];
+        // PUR-03 T09: this tool receives lines reserved for a sales order; a stock / new-product line is received in the ERP.
+        $line = PurchaseOrderLine::query()->where('organization_id', $this->context->organization()->getKey())
+            ->where('purchase_order_id', $payload['purchase_order_id'])->whereKey($payload['purchase_order_line_id'])->first();
+        if ($line !== null && ! $line->isForSalesOrder()) {
+            throw ValidationException::withMessages(['purchase_order_line_id' => 'This is a stock / new-product purchase order line (no sales order): receive it from the purchase order page in the ERP.']);
+        }
         ksort($payload);
 
         return $payload;
@@ -153,7 +161,7 @@ final class McpProcurementReceiptService
     /**
      * Must run inside the caller's transaction (idempotency wrapper).
      *
-     * @param array<string, mixed> $payload
+     * @param  array<string, mixed>  $payload
      * @return array<string, mixed>
      */
     public function record(array $payload, string $fingerprint, string $idempotencyKey): array
@@ -208,7 +216,7 @@ final class McpProcurementReceiptService
     /**
      * Refusals the canonical action would also raise, named precisely.
      *
-     * @param array<string, mixed> $payload
+     * @param  array<string, mixed>  $payload
      * @return list<array<string, mixed>>
      */
     private function precheck(PurchaseOrder $po, PurchaseOrderLine $line, array $payload): array
@@ -216,7 +224,7 @@ final class McpProcurementReceiptService
         if ($po->status === PurchaseOrderStatus::Cancelled) {
             return [['path' => 'purchase_order_id', 'code' => 'purchase_order_cancelled', 'message' => 'This purchase order is cancelled: nothing can be received on it.']];
         }
-        $remaining = Decimal::subtract((string) $line->quantity, (string) $line->received_quantity);
+        $remaining = $line->openQuantity();
         if (Decimal::compare($remaining, '0') <= 0) {
             return [['path' => 'purchase_order_line_id', 'code' => 'line_fully_received', 'message' => 'This line has already been fully received.']];
         }
@@ -260,8 +268,7 @@ final class McpProcurementReceiptService
             'line' => [
                 'ordered_quantity' => Decimal::normalize((string) $line->quantity),
                 'received_quantity' => Decimal::normalize((string) $line->received_quantity),
-                'remaining_quantity' => Decimal::compare((string) $line->quantity, (string) $line->received_quantity) > 0
-                    ? Decimal::subtract((string) $line->quantity, (string) $line->received_quantity) : '0.0000',
+                'remaining_quantity' => $line->openQuantity(),
                 'status' => Decimal::compare((string) $line->received_quantity, (string) $line->quantity) >= 0 ? 'received'
                     : (Decimal::compare((string) $line->received_quantity, '0') > 0 ? 'partially_received' : 'ordered'),
             ],

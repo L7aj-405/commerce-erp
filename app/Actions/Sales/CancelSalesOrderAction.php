@@ -27,6 +27,7 @@ use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\InventoryReservationManager;
 use App\Services\SalesOrderPaymentCalculator;
+use App\Support\Decimal;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -84,17 +85,11 @@ class CancelSalesOrderAction
                 ]);
             }
 
-            $shippedTransfer = TransferRequest::query()
-                ->where('organization_id', $order->organization_id)
-                ->where('sales_order_id', $order->getKey())
-                ->where('status', TransferRequestStatus::Shipped->value)
-                ->lockForUpdate()
-                ->first();
-            if ($shippedTransfer) {
-                throw ValidationException::withMessages([
-                    'order' => "Transfert {$shippedTransfer->request_number} déjà expédié. Réceptionnez-le avant d’annuler la commande.",
-                ]);
-            }
+            // Fast refusal only (plain read). Transfer requests rank after the balances (CONCURRENCY-FIX-01): this
+            // preflight used to lock the order's requests here, before the reservations below lock their balances,
+            // while a confirmation or direct transfer holding those balances read the requests FOR SHARE. The
+            // authoritative check is repeated under lock once the balances are held.
+            $this->refuseShippedTransfer($order, lock: false);
 
             $draftInvoices = $order->invoices()->where('status', InvoiceStatus::Draft->value)->lockForUpdate()->get();
             if ($draftInvoices->isNotEmpty() && ! $actor->hasPermission($order->organization_id, 'invoices.update_draft')) {
@@ -128,19 +123,24 @@ class CancelSalesOrderAction
                 ->whereNotIn('status', [SupplierProcurementStatus::Cancelled->value, SupplierProcurementStatus::Completed->value])
                 ->lockForUpdate()->get();
 
-            if ($orderedProcurement = $procurements->first(fn ($procurement) => in_array($procurement->status, [SupplierProcurementStatus::Ordered, SupplierProcurementStatus::PartiallyReceived], true))) {
+            // Quantity still awaited from the supplier on an active purchase order is
+            // a live commitment; a fully received or closed-short purchase order line
+            // is not (PUR-02 P-05: received + closed = ordered; received goods are
+            // released as free stock below).
+            $activeLines = PurchaseOrderLine::query()->where('organization_id', $order->organization_id)
+                ->whereIn('sales_order_procurement_id', $procurements->modelKeys())
+                ->whereHas('purchaseOrder', fn ($query) => $query->where('status', '!=', PurchaseOrderStatus::Cancelled->value))
+                ->orderBy('id')->lockForUpdate()->get();
+            $onPurchaseOrder = $activeLines->pluck('sales_order_procurement_id')->map(fn ($id) => (int) $id)->flip();
+            $awaited = $activeLines->filter(fn (PurchaseOrderLine $line) => Decimal::compare($line->openQuantity(), '0') > 0)
+                ->pluck('sales_order_procurement_id')->map(fn ($id) => (int) $id)->flip();
+            // Ordered without any purchase order (legacy hand-ordered): it must be received or cancelled explicitly.
+            if ($orderedProcurement = $procurements->first(fn ($procurement) => in_array($procurement->status, [SupplierProcurementStatus::Ordered, SupplierProcurementStatus::PartiallyReceived], true)
+                && ! isset($onPurchaseOrder[(int) $procurement->getKey()]))) {
                 throw ValidationException::withMessages([
                     'order' => "Approvisionnement {$orderedProcurement->procurement_number} déjà commandé au fournisseur. Réceptionnez-le ou annulez-le explicitement avant d’annuler la commande.",
                 ]);
             }
-            // Quantity still awaited from the supplier on an active purchase order is
-            // a live commitment; a fully received purchase order line is not (its
-            // goods are in stock and are released as free stock below).
-            $awaited = PurchaseOrderLine::query()->where('organization_id', $order->organization_id)
-                ->whereIn('sales_order_procurement_id', $procurements->modelKeys())
-                ->whereHas('purchaseOrder', fn ($query) => $query->where('status', '!=', PurchaseOrderStatus::Cancelled->value))
-                ->whereColumn('received_quantity', '<', 'quantity')
-                ->lockForUpdate()->pluck('sales_order_procurement_id')->map(fn ($id) => (int) $id)->flip();
             if ($partlyOrdered = $procurements->first(fn ($procurement) => isset($awaited[(int) $procurement->getKey()]))) {
                 throw ValidationException::withMessages([
                     'order' => "Approvisionnement {$partlyOrdered->procurement_number} figure sur une commande fournisseur active. Annulez d’abord la commande fournisseur.",
@@ -158,7 +158,8 @@ class CancelSalesOrderAction
             }
 
             foreach ($procurements as $procurement) {
-                if ($procurement->status === SupplierProcurementStatus::Received) {
+                // Received goods stay company stock — also a partial receipt whose remainder was closed short (P-05).
+                if ($procurement->status === SupplierProcurementStatus::Received || $procurement->status === SupplierProcurementStatus::PartiallyReceived) {
                     $this->audit->record('procurement.order_cancelled_stock_retained', $actor, $order->organization, $order->store, $procurement, newValues: [
                         'procurement_number' => $procurement->procurement_number,
                         'sales_order_id' => $order->getKey(),
@@ -215,14 +216,16 @@ class CancelSalesOrderAction
                 }
 
                 // Drop the order portion of any not-yet-shipped internal transfer
-                // request. Shipped requests were rejected during preflight;
-                // received requests represent company stock and remain historical.
-                // Minimum-replenishment demand survives.
+                // request. The order's requests are locked now, after the balances
+                // (canonical order), and a request shipped since the preflight is
+                // refused; received requests represent company stock and remain
+                // historical. Minimum-replenishment demand survives.
+                $this->refuseShippedTransfer($order, lock: true);
                 $pending = TransferRequest::query()
                     ->where('organization_id', $order->organization_id)
                     ->where('sales_order_id', $order->getKey())
                     ->whereIn('status', [TransferRequestStatus::Requested->value, TransferRequestStatus::Preparing->value])
-                    ->get();
+                    ->orderBy('id')->lockForUpdate()->get();
                 foreach ($pending as $request) {
                     $this->transferRequests->execute($actor, $request, 'Commande annulée', orderPortionOnly: true);
                 }
@@ -251,5 +254,21 @@ class CancelSalesOrderAction
 
             return $order;
         });
+    }
+
+    private function refuseShippedTransfer(SalesOrder $order, bool $lock): void
+    {
+        $shippedTransfer = TransferRequest::query()
+            ->where('organization_id', $order->organization_id)
+            ->where('sales_order_id', $order->getKey())
+            ->where('status', TransferRequestStatus::Shipped->value)
+            ->orderBy('id')
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->first();
+        if ($shippedTransfer) {
+            throw ValidationException::withMessages([
+                'order' => "Transfert {$shippedTransfer->request_number} déjà expédié. Réceptionnez-le avant d’annuler la commande.",
+            ]);
+        }
     }
 }

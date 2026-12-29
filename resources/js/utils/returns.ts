@@ -49,3 +49,16 @@ export function parseInspection(held: string, release: string, writeOff: string)
         problem,
     };
 }
+
+/**
+ * P-30: how many returned lines choose their own disposition, per disposition. Lines without a choice follow the header
+ * default and lines with no quantity are not submitted: neither is counted.
+ */
+export function lineDispositionSummary(lines: { quantity: string; disposition: string }[]) {
+    return ['resalable', 'quarantine', 'damaged', 'no_return']
+        .map((disposition) => ({
+            disposition,
+            count: lines.filter((line) => Number(line.quantity) > 0 && line.disposition === disposition).length,
+        }))
+        .filter((entry) => entry.count > 0);
+}

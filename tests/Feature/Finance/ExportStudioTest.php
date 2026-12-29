@@ -4,6 +4,8 @@ namespace Tests\Feature\Finance;
 
 use App\Actions\Finance\ManageFinanceObligationAction;
 use App\Actions\Finance\RecordFinanceOutgoingPaymentAction;
+use App\Actions\Returns\CreateCustomerReturnAction;
+use App\Actions\Returns\ReceiveCustomerReturnAction;
 use App\Actions\Sales\ConfirmSalesOrderAction;
 use App\Models\AuditLog;
 use App\Models\Supplier;
@@ -27,7 +29,16 @@ class ExportStudioTest extends InvoiceRegisterTestCase
     {
         $cases = [];
         foreach (ExportReportRegistry::keys() as $key) {
-            $cases[$key] = [$key];
+            // PUR-06: needs an approved supplier invoice matched to a receipt; every template and format of this report is
+            // exercised by ValuationExportsPur06Test.
+            // PUR-07: the fixtures have no supplier return nor credit note; SupplierReturnExportsPur07Test covers both reports.
+            // PUR-08: nor any supplier invoice, installment or supplier-linked payment; PurchaseReportsPur08Test covers the six.
+            // INV-02: nor any stock movement, closing or count session; the inventory history tests cover these five.
+            if (! in_array($key, ['purchase_price_differences', 'supplier_returns', 'supplier_credit_notes', 'purchase_journal', 'purchase_vat',
+                'supplier_ledger', 'supplier_invoices', 'supplier_installment_plans', 'supplier_aging',
+                'inventory_as_of', 'inventory_period_reconciliation', 'inventory_annual_comparison', 'inventory_period_snapshot', 'inventory_count_variances'], true)) {
+                $cases[$key] = [$key];
+            }
         }
 
         return $cases;
@@ -167,7 +178,8 @@ class ExportStudioTest extends InvoiceRegisterTestCase
         $expected = [
             'finance' => ['collections', 'collection_movements', 'invoices', 'unbilled_orders', 'receivables_aging'],
             'month_end' => ['supplier_balances', 'supplier_obligations', 'disbursements'],
-            'inventory' => ['inventory_stock', 'inventory_movements'],
+            // PUR-05: the condition ledger holds quantities only (no cost) and its export needs what its page needs.
+            'inventory' => ['inventory_stock', 'inventory_movements', 'inventory_condition_ledger'],
         ];
         $members = [
             'finance' => $this->member(['finance.view', 'finance.export']),
@@ -406,7 +418,12 @@ class ExportStudioTest extends InvoiceRegisterTestCase
     {
         $invoice = $this->invoice();
         $this->pay($invoice, '40.0000');
-        $this->returnableInvoice('FAC-2026-9000');
+        $returnable = $this->returnableInvoice('FAC-2026-9000')->salesOrder->fresh();
+        // A real return held in quarantine: the source of the condition-ledger rows.
+        $return = app(CreateCustomerReturnAction::class)->execute($this->owner, $returnable, [[
+            'sales_order_line_id' => $returnable->lines()->firstOrFail()->getKey(), 'quantity' => '1', 'disposition' => 'quarantine',
+        ]], 'Contrôle qualité', 'restock', (string) Str::uuid());
+        app(ReceiveCustomerReturnAction::class)->execute($this->owner, $return);
         $order = $this->createDraftOrder($this->owner, $this->org, $this->store, null, ['sale_date' => '2026-11-12']);
         $this->addCustomLine($this->owner, $order, ['unit_price_excl_tax' => '55.0000']);
         app(ConfirmSalesOrderAction::class)->execute($this->owner, $order);
