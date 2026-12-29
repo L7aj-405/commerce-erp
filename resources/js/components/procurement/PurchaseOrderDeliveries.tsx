@@ -39,14 +39,34 @@ export const substituteName = (s: PurchaseSubstitution) =>
 
 export const receiptStatusVariant = (status: string) => (status === 'posted' ? 'success' : status === 'reversed' ? 'danger' : 'neutral');
 
-export function GoodsReceiptsCard({ receipts }: { receipts: GoodsReceiptSummary[] }) {
+/**
+ * Numbered goods receipts (Bons de réception) of the order. PUR-UAT-FIX-01: quantities received directly on a line
+ * ("Réceptionner" on the line) create no numbered receipt; the card says so instead of claiming nothing was received.
+ */
+export function GoodsReceiptsCard({
+    receipts,
+    directReceiptCount = 0,
+    canDeliver = false,
+}: {
+    receipts: GoodsReceiptSummary[];
+    directReceiptCount?: number;
+    canDeliver?: boolean;
+}) {
     const { t } = useI18n();
 
     return (
         <section className="surface-card mb-6">
             <h2 className="border-b border-line px-5 py-3 text-sm font-semibold text-ink">{t('grn.list.title')}</h2>
+            {directReceiptCount > 0 && (
+                <p className="border-b border-line px-5 py-3 text-sm text-ink-muted">
+                    {t(directReceiptCount === 1 ? 'grn.list.directOne' : 'grn.list.directMany').replace('{count}', String(directReceiptCount))}
+                </p>
+            )}
             {receipts.length === 0 ? (
-                <p className="px-5 py-4 text-sm text-ink-muted">{t('grn.list.empty')}</p>
+                <p className="px-5 py-4 text-sm text-ink-muted">
+                    {directReceiptCount > 0 ? t('grn.list.emptyNumbered') : t('grn.list.empty')}
+                    {canDeliver ? ` ${t('grn.list.deliveryHint')}` : ''}
+                </p>
             ) : (
                 <ul className="divide-y divide-line">
                     {receipts.map((receipt) => (
