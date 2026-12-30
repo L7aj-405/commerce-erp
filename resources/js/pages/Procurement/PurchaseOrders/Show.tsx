@@ -6,6 +6,9 @@ import type { ProcurementAttachments } from '@/components/procurement/Procuremen
 import PurchaseOrderDocuments from '@/components/procurement/PurchaseOrderDocuments';
 import type { PurchaseOrderRevision } from '@/components/procurement/PurchaseOrderDocuments';
 import PurchasingCommunicationsList from '@/components/procurement/PurchasingCommunicationsList';
+import PurchaseOrderRelatedDocuments, { type PurchaseOrderRelated } from '@/components/procurement/PurchaseOrderRelatedDocuments';
+import LinkSupplierToVariantDialog from '@/components/procurement/LinkSupplierToVariantDialog';
+import { withPurchaseOrderReturn } from '@/utils/purchaseOrderReturn';
 import type { PurchasingCommunication } from '@/components/procurement/PurchasingCommunicationsList';
 import { Alert } from '@/components/ui/Alert';
 import { Button, ButtonLink } from '@/components/ui/Button';
@@ -33,6 +36,7 @@ type Receipt = {
     supplier_delivery_reference: string | null;
     notes: string | null;
     received_by: string | null;
+    goods_receipt?: { id: number; receipt_number: string } | null;
 };
 type Line = {
     id: number;
@@ -42,6 +46,11 @@ type Line = {
     line_total_ht: string | null;
     supplier_sku: string | null;
     article_active: boolean;
+    product_id?: number | null;
+    product_variant_id?: number | null;
+    product_active?: boolean;
+    variant_active?: boolean;
+    supplier_relation?: 'none' | 'active' | 'inactive' | null;
     article: string;
     reference: string | null;
     quantity: string;
@@ -105,6 +114,7 @@ type Props = {
     goods_receipts: GoodsReceiptSummary[];
     substitutions: PurchaseSubstitution[];
     can_approve_substitutions: boolean;
+    related?: PurchaseOrderRelated | null;
     can: {
         cancel: boolean;
         receive: boolean;
@@ -117,6 +127,10 @@ type Props = {
         download_pdf: boolean;
         create_return?: boolean;
         send_email: boolean;
+        view_supplier?: boolean;
+        view_products?: boolean;
+        complete_article?: boolean;
+        link_supplier?: boolean;
     };
 };
 
@@ -141,6 +155,7 @@ export default function PurchaseOrderShow({
     goods_receipts: goodsReceipts,
     substitutions,
     can_approve_substitutions: canApproveSubstitutions,
+    related = null,
     can,
 }: Props) {
     const { t } = useI18n();
@@ -245,7 +260,22 @@ export default function PurchaseOrderShow({
 
             <section className="mb-6 surface-card p-5">
                 <dl className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
-                    {fact(t('purchaseOrders.supplier'), po.supplier?.name)}
+                    {po.supplier && can.view_supplier ? (
+                        <div className="min-w-0">
+                            <dt className="text-xs text-ink-faint">{t('purchaseOrders.supplier')}</dt>
+                            <dd className="truncate text-sm">
+                                <Link
+                                    href={withPurchaseOrderReturn(`/procurement/suppliers/${po.supplier.id}`, po.id)}
+                                    className="font-medium text-ink underline underline-offset-2 focus-visible:outline-2"
+                                    title={t('po.links.openSupplier')}
+                                >
+                                    {po.supplier.name}
+                                </Link>
+                            </dd>
+                        </div>
+                    ) : (
+                        fact(t('purchaseOrders.supplier'), po.supplier?.name)
+                    )}
                     {fact(t('purchaseOrders.store'), po.store?.name)}
                     {fact(t('purchaseOrders.orderDate'), po.order_date ? formatDate(po.order_date) : null)}
                     {fact(t('purchaseOrders.expectedDelivery'), po.expected_delivery_date ? formatDate(po.expected_delivery_date) : null)}
@@ -282,7 +312,20 @@ export default function PurchaseOrderShow({
                 <h2 className="border-b border-line px-5 py-3 text-sm font-semibold text-ink">{t('purchaseOrders.lines')}</h2>
                 <ul className="divide-y divide-line">
                     {po.lines.map((line) => (
-                        <PurchaseOrderLineItem key={line.id} po={po} line={line} warehouses={warehouses} today={today} canReceive={can.receive} canEditPrices={can.edit_prices} canClose={can.close_remainder} canSubstitute={live && can.receive} />
+                        <PurchaseOrderLineItem
+                            key={line.id}
+                            po={po}
+                            line={line}
+                            warehouses={warehouses}
+                            today={today}
+                            canReceive={can.receive}
+                            canEditPrices={can.edit_prices}
+                            canClose={can.close_remainder}
+                            canSubstitute={live && can.receive}
+                            canViewProducts={Boolean(can.view_products)}
+                            canCompleteArticle={Boolean(can.complete_article)}
+                            canLinkSupplier={live && Boolean(can.link_supplier)}
+                        />
                     ))}
                 </ul>
                 {po.lines.some((line) => line.demand_type === 'sales_order') && (
@@ -319,7 +362,11 @@ export default function PurchaseOrderShow({
 
             {live && (
                 <>
-                    <GoodsReceiptsCard receipts={goodsReceipts} />
+                    <GoodsReceiptsCard
+                        receipts={goodsReceipts}
+                        directReceiptCount={po.lines.reduce((count, line) => count + line.receipts.filter((receipt) => !receipt.goods_receipt).length, 0)}
+                        canDeliver={can.receive && deliverable.length > 0}
+                    />
                     <SubstitutionsCard substitutions={substitutions} lines={po.lines} canApprove={canApproveSubstitutions} />
                 </>
             )}
@@ -334,6 +381,7 @@ export default function PurchaseOrderShow({
                         hasUnissuedChanges={hasUnissuedChanges}
                         can={can}
                     />
+                    {related && <PurchaseOrderRelatedDocuments orderId={po.id} related={related} />}
                     <PurchasingCommunicationsList communications={communications} />
                     <ProcurementAttachmentsPanel attachments={attachments} />
                 </>
@@ -405,26 +453,44 @@ type LineItemProps = {
     canEditPrices: boolean;
     canClose: boolean;
     canSubstitute: boolean;
+    canViewProducts: boolean;
+    canCompleteArticle: boolean;
+    canLinkSupplier: boolean;
 };
 
-function PurchaseOrderLineItem({ po, line, warehouses, today, canReceive, canEditPrices, canClose, canSubstitute }: LineItemProps) {
+function PurchaseOrderLineItem({ po, line, warehouses, today, canReceive, canEditPrices, canClose, canSubstitute, canViewProducts, canCompleteArticle, canLinkSupplier }: LineItemProps) {
     const { t } = useI18n();
     const [receiving, setReceiving] = useState(false);
     const [editingPrice, setEditingPrice] = useState(false);
     const [closing, setClosing] = useState(false);
     const [substituting, setSubstituting] = useState(false);
+    const [linkingSupplier, setLinkingSupplier] = useState(false);
     const open = Number(line.remaining_quantity) > 0;
     const closed = Number(line.closed_quantity) > 0;
     const sourceKey = priceSourceKey(line.unit_price, line.price_source);
     // A stock or new-product line is received only once its article has been validated.
     const blocked = line.demand_type !== 'sales_order' && !line.article_active;
+    // PUR-UAT-FIX-01: say which part of the article blocks receipt, and open it with the order as return target.
+    const blockReasons = [
+        line.product_active === false ? t('po.receive.productInactive') : null,
+        line.variant_active === false ? t('po.receive.variantInactive') : null,
+    ].filter((reason): reason is string => reason !== null);
+    const articleHref =
+        line.product_id && line.product_variant_id ? withPurchaseOrderReturn(`/catalog/products/${line.product_id}?variant=${line.product_variant_id}`, po.id) : null;
+    const completeHref = articleHref ? `${articleHref}&complete=1` : null;
 
     return (
         <li className="px-5 py-4 text-sm">
             <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0 flex-1">
                     <p className="flex flex-wrap items-center gap-2 font-medium text-ink">
-                        <span>{line.article || '—'}</span>
+                        {articleHref && canViewProducts ? (
+                            <Link href={articleHref} className="underline underline-offset-2 focus-visible:outline-2" title={t('po.links.openArticle')}>
+                                {line.article || '—'}
+                            </Link>
+                        ) : (
+                            <span>{line.article || '—'}</span>
+                        )}
                         <Badge size="sm" dot={false} variant={line.demand_type === 'new_product' ? 'accent' : line.demand_type === 'stock' ? 'info' : 'neutral'}>
                             {t(demandKey[line.demand_type])}
                         </Badge>
@@ -501,6 +567,16 @@ function PurchaseOrderLineItem({ po, line, warehouses, today, canReceive, canEdi
                             </>
                         ) : null}
                     </p>
+                    {po.supplier && line.product_variant_id && line.supplier_relation && line.supplier_relation !== 'active' && (
+                        <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+                            <span>{line.supplier_relation === 'inactive' ? t('po.supplierLink.inactive') : t('po.supplierLink.none')}</span>
+                            {canLinkSupplier && (
+                                <button type="button" onClick={() => setLinkingSupplier(true)} className="cursor-pointer rounded-field font-medium text-primary underline">
+                                    {line.supplier_relation === 'inactive' ? t('po.supplierLink.reactivate') : t('po.supplierLink.action')}
+                                </button>
+                            )}
+                        </p>
+                    )}
                     {closed && (
                         <p className="mt-1 text-xs text-ink-muted">
                             {fill(t('purchaseOrders.closedDetail'), {
@@ -539,6 +615,14 @@ function PurchaseOrderLineItem({ po, line, warehouses, today, canReceive, canEdi
                     <ul className="mt-1 space-y-1 text-xs text-ink-muted">
                         {line.receipts.map((receipt) => (
                             <li key={receipt.id}>
+                                {receipt.goods_receipt ? (
+                                    <Link href={`/procurement/goods-receipts/${receipt.goods_receipt.id}`} className="font-medium text-ink underline underline-offset-2">
+                                        <bdi>{receipt.goods_receipt.receipt_number}</bdi>
+                                    </Link>
+                                ) : (
+                                    <span className="font-medium text-ink">{t('po.receipts.direct')}</span>
+                                )}
+                                {' · '}
                                 {receipt.received_on ? formatDate(receipt.received_on) : '—'} · {formatQuantity(receipt.quantity)} · {receipt.warehouse?.name ?? '—'}
                                 {receipt.supplier_delivery_reference ? <> · <bdi>{receipt.supplier_delivery_reference}</bdi></> : null}
                                 {receipt.received_by ? ` · ${receipt.received_by}` : ''}
@@ -559,9 +643,23 @@ function PurchaseOrderLineItem({ po, line, warehouses, today, canReceive, canEdi
                                 {t('purchaseOrders.receive')}
                             </Button>
                             {blocked && (
-                                <p id={`po-line-blocked-${line.id}`} className="mt-1 text-xs text-ink-muted">
-                                    {t('po.receive.validateFirst')}
-                                </p>
+                                <div id={`po-line-blocked-${line.id}`} className="mt-2 rounded-field bg-warning-soft px-3 py-2 text-xs text-warning">
+                                    <p className="font-medium">{t('po.receive.validateFirst')}</p>
+                                    {blockReasons.length > 0 && (
+                                        <ul className="mt-1 list-disc ps-4">
+                                            {blockReasons.map((reason) => (
+                                                <li key={reason}>{reason}</li>
+                                            ))}
+                                        </ul>
+                                    )}
+                                    {completeHref && canCompleteArticle ? (
+                                        <ButtonLink href={completeHref} size="sm" className="mt-2">
+                                            {t('po.receive.completeArticle')}
+                                        </ButtonLink>
+                                    ) : (
+                                        <p className="mt-1">{t('po.receive.askCatalogManager')}</p>
+                                    )}
+                                </div>
                             )}
                         </>
                     )}
@@ -584,6 +682,18 @@ function PurchaseOrderLineItem({ po, line, warehouses, today, canReceive, canEdi
                 </div>
             )}
 
+            {linkingSupplier && po.supplier && line.product_variant_id && (
+                <LinkSupplierToVariantDialog
+                    supplier={po.supplier}
+                    variantId={line.product_variant_id}
+                    article={line.article}
+                    reactivate={line.supplier_relation === 'inactive'}
+                    supplierSku={line.supplier_sku}
+                    unitPrice={line.unit_price}
+                    currency={po.currency_code}
+                    onClose={() => setLinkingSupplier(false)}
+                />
+            )}
             {substituting && <SubstitutionRequestDialog orderId={po.id} line={line} onClose={() => setSubstituting(false)} />}
             {editingPrice && <PriceDialog po={po} line={line} onClose={() => setEditingPrice(false)} />}
             {closing && <CloseRemainderDialog po={po} line={line} onClose={() => setClosing(false)} />}

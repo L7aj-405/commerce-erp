@@ -59,20 +59,39 @@ export default function SupplierInvoiceForm(props: Partial<SupplierInvoiceFormPr
     const editing = invoice !== null;
     const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
     const operationId = useRef(newUuid());
+    // PUR-UAT-FIX-01: "Créer une facture liée" on a purchase order opens the new form with that order (when listed).
+    const fromOrder = useMemo(() => {
+        if (invoice) return undefined;
+        const query = new URLSearchParams(page.url.includes('?') ? page.url.slice(page.url.indexOf('?') + 1) : '');
+        const requested = query.get('purchase_order');
+        return requested ? purchaseOrders.find((po) => String(po.id) === requested) : undefined;
+    }, [invoice, page.url, purchaseOrders]);
 
     const form = useForm<FormState>(() => ({
-        store_id: invoice ? String(invoice.store.id) : stores.length === 1 ? String(stores[0].id) : '',
-        supplier_id: invoice ? String(invoice.supplier.id) : '',
-        purchase_order_id: invoice?.purchase_order ? String(invoice.purchase_order.id) : '',
+        store_id: invoice ? String(invoice.store.id) : fromOrder ? String(fromOrder.store_id) : stores.length === 1 ? String(stores[0].id) : '',
+        supplier_id: invoice ? String(invoice.supplier.id) : fromOrder ? String(fromOrder.supplier_id) : '',
+        purchase_order_id: invoice?.purchase_order ? String(invoice.purchase_order.id) : fromOrder ? String(fromOrder.id) : '',
         invoice_number: invoice?.invoice_number ?? '',
         invoice_date: invoice?.invoice_date ?? today,
-        currency_code: invoice?.currency_code ?? 'MAD',
+        currency_code: invoice?.currency_code ?? fromOrder?.currency_code ?? 'MAD',
         exchange_rate: trimDecimal(invoice?.exchange_rate ?? ''),
         exchange_rate_date: invoice?.exchange_rate_date ?? '',
         notes: invoice?.notes ?? '',
         rounding_adjustment: invoice ? trimDecimal(invoice.rounding_adjustment) : '',
         control_total_ttc: invoice?.control_total_ttc ? trimDecimal(invoice.control_total_ttc) : '',
-        lines: (invoice?.lines ?? []).map((line) => ({
+        lines: fromOrder
+            ? fromOrder.lines.map((line) => ({
+                  key: `po-line-${line.id}`,
+                  cost_nature: 'inventory' as const,
+                  product_variant_id: line.product_variant_id,
+                  variant_label: line.article || null,
+                  purchase_order_line_id: line.id,
+                  description: line.article ?? '',
+                  quantity: trimDecimal(line.quantity),
+                  unit_price_ht: line.unit_price ? trimDecimal(line.unit_price) : '',
+                  tax_rate_id: taxRates.length === 1 ? String(taxRates[0].id) : '',
+              }))
+            : (invoice?.lines ?? []).map((line) => ({
             key: `line-${line.id}`,
             cost_nature: line.cost_nature,
             product_variant_id: line.product_variant?.id ?? null,

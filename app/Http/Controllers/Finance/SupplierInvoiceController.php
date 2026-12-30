@@ -232,13 +232,15 @@ class SupplierInvoiceController extends Controller implements HasMiddleware
                 ->map(fn (TaxRate $rate) => ['id' => $rate->id, 'name' => $rate->name, 'rate' => (string) $rate->rate])->values(),
             'purchaseOrders' => PurchaseOrder::query()->where('organization_id', $orgId)->whereIn('store_id', $visible)
                 ->whereNotIn('status', [PurchaseOrderStatus::Cancelled->value, PurchaseOrderStatus::Draft->value])
-                ->with('lines')->orderByDesc('id')->limit(250)->get()
+                ->with(['lines.productVariant:id,product_id,sku,label', 'lines.productVariant.product:id,name'])->orderByDesc('id')->limit(250)->get()
                 ->map(fn (PurchaseOrder $order) => [
                     'id' => $order->id, 'number' => $order->purchase_order_number, 'supplier_id' => $order->supplier_id, 'store_id' => $order->store_id,
                     'currency_code' => $order->currency_code, 'status' => $order->status->value,
                     'lines' => $order->lines->map(fn ($line) => [
                         'id' => $line->id, 'product_variant_id' => $line->product_variant_id, 'quantity' => (string) $line->quantity,
                         'unit_price' => $line->unit_price === null ? null : (string) $line->unit_price,
+                        // PUR-UAT-FIX-01: label of the prefilled line when the form opens from a purchase order.
+                        'article' => implode(' · ', array_filter([$line->productVariant?->product?->name ?? $line->productVariant?->label, $line->productVariant?->sku])),
                     ])->values(),
                 ])->values(),
             'accounts' => FinancialAccount::query()->where('organization_id', $orgId)->where('status', 'active')->orderBy('name')->get(['id', 'name', 'code', 'currency_code']),

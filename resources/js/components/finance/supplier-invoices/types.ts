@@ -156,7 +156,7 @@ export type FormPurchaseOrder = {
     store_id: number;
     currency_code: string;
     status: string;
-    lines: { id: number; product_variant_id: number | null; quantity: string; unit_price: string | null }[];
+    lines: { id: number; product_variant_id: number | null; quantity: string; unit_price: string | null; article?: string }[];
 };
 
 /** Editable installment row (client-side state). `key` is a stable React key. */

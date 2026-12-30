@@ -4,7 +4,7 @@ import SandboxProcurementBadge from '@/components/SandboxProcurementBadge';
 import { Alert } from '@/components/ui/Alert';
 import { Button, ButtonLink } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
-import { DateField, SelectField, TextAreaField, TextField } from '@/components/ui/form';
+import { Checkbox, DateField, SelectField, TextAreaField, TextField } from '@/components/ui/form';
 import PageHeader from '@/components/ui/PageHeader';
 import { SearchableSelect } from '@/components/ui/SearchableSelect';
 import type { SelectOption } from '@/components/ui/SearchableSelect';
@@ -24,6 +24,8 @@ type VariantHit = Variant & {
     status: string;
     tax_rate: string | null;
     catalog: null | { unit_price: string | null; currency_code: string | null; hint: string | null };
+    /** PUR-UAT-FIX-01: active catalogue relation with the chosen supplier (null without a supplier). */
+    known_supplier?: boolean | null;
 };
 type ExistingLine = {
     id: number;
@@ -550,6 +552,8 @@ function VariantSearch({
     const [hits, setHits] = useState<VariantHit[]>([]);
     const [loading, setLoading] = useState(false);
     const [failed, setFailed] = useState(false);
+    // PUR-UAT-FIX-01: the general catalogue by default (a new supplier stays possible); optionally this supplier's articles.
+    const [supplierOnly, setSupplierOnly] = useState(false);
     // Only a quantity the server accepts is sent; the catalogue hint follows it.
     const searchQuantity = (toUnits(quantity) ?? 0n) > 0n ? normalizePriceInput(quantity) : '';
 
@@ -566,6 +570,7 @@ function VariantSearch({
         const timer = window.setTimeout(async () => {
             const params = new URLSearchParams({ q: term, include_inactive: includeInactive ? '1' : '0' });
             if (supplierId) params.set('supplier_id', supplierId);
+            if (supplierId && supplierOnly) params.set('supplier_only', '1');
             if (currency) params.set('currency_code', currency);
             if (searchQuantity) params.set('quantity', searchQuantity);
             try {
@@ -588,15 +593,19 @@ function VariantSearch({
             controller.abort();
             window.clearTimeout(timer);
         };
-    }, [query, supplierId, currency, includeInactive, searchQuantity]);
+    }, [query, supplierId, currency, includeInactive, searchQuantity, supplierOnly]);
 
     const options = useMemo(() => {
-        const list = hits.map(toOption);
+        const list = hits.map((hit) => {
+            const option = toOption(hit);
+            return hit.known_supplier ? { ...option, description: [option.description, t('po.form.knownSupplier')].filter(Boolean).join(' · ') } : option;
+        });
         if (value && !list.some((option) => option.value === String(value.id))) list.unshift(toOption(value));
         return list;
-    }, [hits, value]);
+    }, [hits, value, t]);
 
     return (
+        <>
         <SearchableSelect
             label={t('purchaseOrders.article')}
             required
@@ -606,9 +615,13 @@ function VariantSearch({
             onQueryChange={setQuery}
             loading={loading}
             placeholder={t('po.form.searchPlaceholder')}
-            emptyLabel={failed ? t('po.form.searchError') : query.trim().length < 2 ? t('po.form.searchMin') : t('po.form.searchEmpty')}
+            emptyLabel={failed ? t('po.form.searchError') : query.trim().length < 2 ? t('po.form.searchMin') : supplierOnly ? t('po.form.searchEmptySupplier') : t('po.form.searchEmpty')}
             error={error}
         />
+        {supplierId && (
+            <Checkbox className="mt-1 text-xs text-ink-muted" label={t('po.form.supplierOnly')} checked={supplierOnly} onChange={(event) => setSupplierOnly(event.target.checked)} />
+        )}
+        </>
     );
 }
 

@@ -17,7 +17,8 @@ import { useQueryFilters } from '@/hooks/useQueryFilters';
 import StatusBadge from '@/components/ui/StatusBadge';
 import { useI18n } from '@/i18n';
 import ProcurementLayout from '@/layouts/ProcurementLayout';
-import { Head, router } from '@inertiajs/react';
+import { purchaseOrderReturnFrom } from '@/utils/purchaseOrderReturn';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import { useState } from 'react';
 
 type Supplier = {
@@ -36,7 +37,7 @@ type Props = {
     warnings?: FiscalWarningItem[];
     relations: { data: SupplierRelation[]; links: LinkData[]; from?: number | null; to?: number | null; total: number } | null;
     filters: { search?: string; status?: string };
-    can: { manage: boolean; editSupplier: boolean; viewPrices: boolean };
+    can: { manage: boolean; editSupplier: boolean; viewPrices: boolean; viewPurchaseOrders?: boolean; viewInvoices?: boolean };
     defaultCurrency: string;
     /** Finance tabs the viewer may open; null in Test Mode. */
     finance?: FicheAccess | null;
@@ -51,6 +52,14 @@ type MoneyDialog = { kind: 'pay' } | { kind: 'advance' } | { kind: 'allocate'; a
 
 export default function SupplierShow({ supplier, warnings, relations, filters, can, defaultCurrency, finance, financeFilters, financeTab, payables }: Props) {
     const { t } = useI18n();
+    // PUR-UAT-FIX-01: opened from a purchase order.
+    const poReturn = purchaseOrderReturnFrom(usePage().url);
+    const relatedLinks = [
+        can.viewPurchaseOrders ? { href: `/procurement/purchase-orders?supplier_id=${supplier.id}`, label: t('suppliers.related.purchaseOrders') } : null,
+        relations ? { href: '#supplier-catalog', label: t('suppliers.related.catalog') } : null,
+        can.viewInvoices ? { href: `/finance/factures-fournisseurs?supplier_id=${supplier.id}`, label: t('suppliers.related.invoices') } : null,
+        can.viewInvoices ? { href: `/finance/supplier-credit-notes?supplier_id=${supplier.id}`, label: t('suppliers.related.creditNotes') } : null,
+    ].filter((link): link is { href: string; label: string } => link !== null);
     const [dialog, setDialog] = useState<{ relation: SupplierRelation | null } | null>(null);
     const [money, setMoney] = useState<MoneyDialog | null>(null);
     const [removing, setRemoving] = useState<{ advance: Advance; allocation: AdvanceAllocation } | null>(null);
@@ -60,7 +69,7 @@ export default function SupplierShow({ supplier, warnings, relations, filters, c
     const openTab = (tab: 'overview' | FicheTab, extra: FicheFilters = {}) =>
         router.get(
             `/procurement/suppliers/${supplier.id}`,
-            tab === 'overview' ? {} : { tab, ...extra },
+            { ...(tab === 'overview' ? {} : { tab, ...extra }), ...(poReturn ? { po_return: poReturn } : {}) },
             { preserveState: true, preserveScroll: true, onStart: () => setTabLoading(true), onFinish: () => setTabLoading(false) },
         );
     const openMoney = (next: MoneyDialog) => {
@@ -87,6 +96,13 @@ export default function SupplierShow({ supplier, warnings, relations, filters, c
     return (
         <ProcurementLayout>
             <Head title={supplier.name} />
+            {poReturn && (
+                <div className="mb-3 text-sm">
+                    <Link href={poReturn} className="text-ink-muted hover:text-ink">
+                        ← {t('variants.backToPurchaseOrder')}
+                    </Link>
+                </div>
+            )}
             <PageHeader
                 title={supplier.name}
                 description={[supplier.contact_person, supplier.phone, supplier.email].filter(Boolean).join(' · ') || undefined}
@@ -106,6 +122,22 @@ export default function SupplierShow({ supplier, warnings, relations, filters, c
                     </>
                 }
             />
+
+            {relatedLinks.length > 0 && (
+                <nav aria-label={t('suppliers.related.title')} className="mb-4 flex flex-wrap gap-2">
+                    {relatedLinks.map((link) =>
+                        link.href.startsWith('#') ? (
+                            <a key={link.href} href={link.href} className="rounded-field border border-line bg-surface px-3 py-1.5 text-sm font-medium text-ink hover:bg-raised focus-visible:outline-2">
+                                {link.label}
+                            </a>
+                        ) : (
+                            <Link key={link.href} href={link.href} className="rounded-field border border-line bg-surface px-3 py-1.5 text-sm font-medium text-ink hover:bg-raised focus-visible:outline-2">
+                                {link.label}
+                            </Link>
+                        ),
+                    )}
+                </nav>
+            )}
 
             {tabs.length > 0 && (
                 <div role="tablist" aria-label={supplier.name} className="mb-6 flex gap-1 overflow-x-auto border-b border-line">
@@ -169,7 +201,7 @@ export default function SupplierShow({ supplier, warnings, relations, filters, c
             {'ice' in supplier && <SupplierFiscalSummary supplier={supplier} warnings={mapFiscalWarnings(warnings)} />}
 
             {relations !== null && (
-                <section>
+                <section id="supplier-catalog" className="scroll-mt-20">
                     <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
                         <div>
                             <h2 className="text-lg font-semibold">{t('supplierCatalog.supplierSection')}</h2>

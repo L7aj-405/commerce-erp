@@ -23,6 +23,7 @@ use App\Http\Controllers\Controller;
 use App\Models\GoodsReceipt;
 use App\Models\ProcurementReceipt;
 use App\Models\ProductVariant;
+use App\Models\ProductVariantSupplier;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
 use App\Models\PurchaseOrderRevision;
@@ -30,6 +31,8 @@ use App\Models\PurchaseSubstitution;
 use App\Models\QuotationSupplierAvailabilityRequest;
 use App\Models\SalesOrder;
 use App\Models\Supplier;
+use App\Models\SupplierInvoice;
+use App\Models\SupplierReturn;
 use App\Models\Warehouse;
 use App\Policies\PurchaseOrderPolicy;
 use App\Services\ActiveTenantContext;
@@ -40,6 +43,7 @@ use App\Services\Procurement\PurchaseOrderLinePriceResolver;
 use App\Services\Procurement\PurchaseOrderSnapshot;
 use App\Services\Procurement\SupplierCommunicationLog;
 use App\Services\Sandbox\SandboxContext;
+use App\Services\SupplierInvoices\SupplierInvoiceStoreAccess;
 use App\Support\BusinessTime;
 use App\Support\Decimal;
 use App\Support\InventoryQuantity;
@@ -63,6 +67,7 @@ class PurchaseOrderController extends Controller
         $filters = $request->validate([
             'search' => ['nullable', 'string', 'max:255'],
             'status' => ['nullable', Rule::enum(PurchaseOrderStatus::class)],
+            'supplier_id' => ['nullable', 'integer'],
         ]);
 
         // PUR-03 T06 (D-A2): the user's stores unless organisation-wide purchasing access.
@@ -76,6 +81,8 @@ class PurchaseOrderController extends Controller
                 ->where('purchase_order_number', 'like', '%'.addcslashes($search, '\\%_').'%')
                 ->orWhereHas('supplier', fn ($supplier) => $supplier->where('name', 'like', '%'.addcslashes($search, '\\%_').'%'))))
             ->when($filters['status'] ?? null, fn ($query, string $status) => $query->where('status', $status))
+            // PUR-UAT-FIX-01: "Commandes fournisseur" from the supplier page.
+            ->when($filters['supplier_id'] ?? null, fn ($query, $supplierId) => $query->where('supplier_id', (int) $supplierId))
             ->latest('id')
             ->paginate(20)
             ->withQueryString()
@@ -113,7 +120,17 @@ class PurchaseOrderController extends Controller
             'lines.procurement:id,procurement_number,status,quantity,received_quantity,source_quotation_id,source_supplier_request_id',
             'lines.procurement.sourceQuotation:id,quotation_number',
             'lines.receipts.warehouse:id,name,code', 'lines.receipts.receivedBy:id,name',
+            'lines.receipts.goodsReceiptLine:id,goods_receipt_id', 'lines.receipts.goodsReceiptLine.goodsReceipt:id,receipt_number',
         ]);
+        $user = $request->user();
+        $organizationId = (int) $purchaseOrder->organization_id;
+        // PUR-UAT-FIX-01: is the order's supplier a known (catalogue) supplier of each line's variant?
+        $canViewSuppliers = $user->hasPermission($organizationId, 'suppliers.view');
+        $supplierRelations = $canViewSuppliers && $purchaseOrder->supplier_id !== null
+            ? ProductVariantSupplier::query()->where('organization_id', $organizationId)->where('supplier_id', $purchaseOrder->supplier_id)
+                ->whereIn('product_variant_id', $purchaseOrder->lines->pluck('product_variant_id')->filter()->unique()->all())
+                ->pluck('status', 'product_variant_id')
+            : null;
         $evidence = QuotationSupplierAvailabilityRequest::query()->where('organization_id', $purchaseOrder->organization_id)
             ->whereKey($purchaseOrder->lines->pluck('procurement.source_supplier_request_id')->filter()->unique()->all())
             ->with('supplier:id,name')->get(['id', 'supplier_id', 'status', 'confirmed_quantity', 'resolved_at'])->keyBy('id');
@@ -155,7 +172,7 @@ class PurchaseOrderController extends Controller
                 'updated_at' => $purchaseOrder->updated_at?->toIso8601String(),
                 'cancelled_by' => $purchaseOrder->cancelledBy?->name,
                 'cancellation_reason' => $purchaseOrder->cancellation_reason,
-                'lines' => $purchaseOrder->lines->map(function (PurchaseOrderLine $line) use ($evidence) {
+                'lines' => $purchaseOrder->lines->map(function (PurchaseOrderLine $line) use ($evidence, $supplierRelations) {
                     $source = $evidence->get($line->procurement?->source_supplier_request_id);
 
                     return [
@@ -171,6 +188,13 @@ class PurchaseOrderController extends Controller
                         // PUR-03 T04: a new-product line is receivable once its article is validated (variant and product active).
                         'article_active' => $line->productVariant?->status === CatalogStatus::Active
                             && ($line->productVariant->product === null || $line->productVariant->product->status === CatalogStatus::Active),
+                        // PUR-UAT-FIX-01: which part of the article blocks receipt, and where to complete it.
+                        'product_id' => $line->productVariant?->product_id,
+                        'product_variant_id' => $line->product_variant_id,
+                        'product_active' => $line->productVariant !== null && ($line->productVariant->product === null || $line->productVariant->product->status === CatalogStatus::Active),
+                        'variant_active' => $line->productVariant?->status === CatalogStatus::Active,
+                        // null: not visible to this user; 'none': no catalogue relation; else the relation status.
+                        'supplier_relation' => $supplierRelations === null || $line->product_variant_id === null ? null : ($supplierRelations[$line->product_variant_id] ?? 'none'),
                         'reference' => $line->productVariant?->reference ?: $line->productVariant?->sku,
                         'quantity' => (string) $line->quantity,
                         'received_quantity' => (string) $line->received_quantity,
@@ -201,6 +225,10 @@ class PurchaseOrderController extends Controller
                             'supplier_delivery_reference' => $receipt->supplier_delivery_reference,
                             'notes' => $receipt->notes,
                             'received_by' => $receipt->receivedBy?->name,
+                            // PUR-UAT-FIX-01: posted through a numbered goods receipt, or received directly on the line.
+                            'goods_receipt' => $receipt->goodsReceiptLine?->goodsReceipt ? [
+                                'id' => $receipt->goodsReceiptLine->goodsReceipt->id, 'receipt_number' => $receipt->goodsReceiptLine->goodsReceipt->receipt_number,
+                            ] : null,
                         ])->values(),
                     ];
                 })->values(),
@@ -246,6 +274,7 @@ class PurchaseOrderController extends Controller
                 ->map(fn ($receipt) => ['id' => $receipt->id, 'receipt_number' => $receipt->receipt_number, 'status' => $receipt->status->value,
                     'received_on' => $receipt->received_on?->toDateString(), 'supplier_delivery_reference' => $receipt->supplier_delivery_reference,
                     'posted_by' => $receipt->postedBy?->name, 'url' => '/procurement/goods-receipts/'.$receipt->id])->values() : [],
+            'related' => $live ? $this->relatedDocuments($request, $purchaseOrder) : null,
             'communications' => $live ? app(SupplierCommunicationLog::class)->forDocument($purchaseOrder->organization, 'purchase_order', (int) $purchaseOrder->id) : [],
             'can' => [
                 // Nothing received yet: once goods arrived, the purchase order stays as history.
@@ -258,6 +287,11 @@ class PurchaseOrderController extends Controller
                     && $request->user()->storeMemberships()->where('store_id', $purchaseOrder->store_id)->exists()
                     && $request->user()->hasPermission($purchaseOrder->organization_id, 'procurement.documents.send'),
                 'download_pdf' => $live,
+                // PUR-UAT-FIX-01: navigation to the supplier, the article and its catalogue relation.
+                'view_supplier' => $canViewSuppliers,
+                'view_products' => $user->hasPermission($organizationId, 'products.view'),
+                'complete_article' => $user->hasPermission($organizationId, 'products.update'),
+                'link_supplier' => $canViewSuppliers && $user->hasPermission($organizationId, 'supplier_catalog.manage'),
                 'create_return' => $live && $placed
                     && (int) $request->user()->active_store_id === (int) $purchaseOrder->store_id
                     && $request->user()->storeMemberships()->where('store_id', $purchaseOrder->store_id)->exists()
@@ -349,6 +383,7 @@ class PurchaseOrderController extends Controller
             || ($request->user()->hasPermission($organization, 'procurement.view') && ($request->user()->hasPermission($organization, 'procurement.consultations.manage')
                 || $request->user()->hasPermission($organization, 'procurement.receive'))), 403); // PUR-05: substitute article search
         $data = $request->validate(['q' => ['nullable', 'string', 'max:100'], 'supplier_id' => ['nullable', 'integer'], 'currency_code' => ['nullable', 'string', 'size:3'], 'include_inactive' => ['nullable', 'boolean'],
+            'supplier_only' => ['nullable', 'boolean'],
             'quantity' => ['nullable', 'numeric', 'gt:0', 'max:999999999999999']]);
         $term = trim((string) ($data['q'] ?? ''));
         if (mb_strlen($term) < 2) {
@@ -359,6 +394,11 @@ class PurchaseOrderController extends Controller
 
         $variants = ProductVariant::query()->where('product_variants.organization_id', $organization->getKey())
             ->when(! ($data['include_inactive'] ?? false), fn (Builder $query) => $query->where('product_variants.status', 'active'))
+            // PUR-UAT-FIX-01: "Articles de ce fournisseur": variants with an active catalogue relation to the supplier.
+            ->when(($data['supplier_only'] ?? false) && $supplierId !== null, fn (Builder $query) => $query->whereExists(fn ($relation) => $relation
+                ->selectRaw('1')->from('product_variant_suppliers')->whereColumn('product_variant_suppliers.product_variant_id', 'product_variants.id')
+                ->where('product_variant_suppliers.organization_id', $organization->getKey())->where('product_variant_suppliers.supplier_id', $supplierId)
+                ->where('product_variant_suppliers.status', 'active')))
             ->where(function (Builder $query) use ($like) {
                 foreach (['sku', 'reference', 'barcode', 'label'] as $column) {
                     $query->orWhereRaw("product_variants.{$column} LIKE ? ESCAPE '!'", [$like]);
@@ -367,10 +407,13 @@ class PurchaseOrderController extends Controller
             })
             ->with(['product:id,name', 'taxRate:id,rate'])->orderBy('product_variants.id')->limit(20)
             ->get(['product_variants.id', 'product_variants.product_id', 'product_variants.sku', 'product_variants.label', 'product_variants.status', 'product_variants.tax_rate_id']);
+        $known = $supplierId === null ? [] : ProductVariantSupplier::query()->where('organization_id', $organization->getKey())->where('supplier_id', $supplierId)
+            ->where('status', 'active')->whereIn('product_variant_id', $variants->pluck('id')->all())->pluck('product_variant_id')->map(fn ($id) => (int) $id)->all();
 
         return response()->json(['data' => $variants->map(fn (ProductVariant $variant) => [
             'id' => $variant->id, 'sku' => $variant->sku, 'label' => $variant->label, 'product_name' => $variant->product?->name,
             'status' => $variant->status->value, 'tax_rate' => $variant->taxRate ? Decimal::normalize((string) $variant->taxRate->rate) : null,
+            'known_supplier' => $supplierId === null ? null : in_array((int) $variant->id, $known, true),
             // D-A5: the catalogue price is proposed only when the term is compatible (currency, MOQ, multiple); else a hint.
             'catalog' => $supplierId === null ? null : $prices->proposal((int) $organization->getKey(), $supplierId, (int) $variant->id,
                 strtoupper((string) ($data['currency_code'] ?? config('platform.currency_code', 'MAD'))), Decimal::normalize((string) ($data['quantity'] ?? '1'))),
@@ -397,6 +440,44 @@ class PurchaseOrderController extends Controller
             'id' => $variant->id, 'sku' => $variant->sku, 'label' => $variant->label, 'product_name' => $product->name,
             'status' => $variant->status->value, 'tax_rate' => $variant->taxRate ? Decimal::normalize((string) $variant->taxRate->rate) : null, 'catalog' => null,
         ]], 201);
+    }
+
+    /**
+     * PUR-UAT-FIX-01: registered supplier invoices and supplier returns of this order (live only), each behind its own
+     * permission and store visibility. Uploaded attachments stay in the attachments panel: they are not invoices.
+     *
+     * @return array<string, mixed>
+     */
+    private function relatedDocuments(Request $request, PurchaseOrder $purchaseOrder): array
+    {
+        $user = $request->user();
+        $organization = $purchaseOrder->organization;
+        $visible = app(SupplierInvoiceStoreAccess::class)->visibleStoreIds($user, $organization);
+        $canViewInvoices = $user->hasPermission($organization, 'supplier_invoices.view');
+        $canViewReturns = $user->hasPermission($organization, 'procurement.view');
+        $invoiceable = ! in_array($purchaseOrder->status, [PurchaseOrderStatus::Draft, PurchaseOrderStatus::PendingApproval, PurchaseOrderStatus::Cancelled], true);
+
+        return [
+            'supplier_invoices' => $canViewInvoices ? SupplierInvoice::query()->where('organization_id', $organization->getKey())
+                ->where('purchase_order_id', $purchaseOrder->getKey())->whereIn('store_id', $visible)->orderByDesc('id')->limit(50)
+                ->get(['id', 'internal_number', 'invoice_number', 'invoice_date', 'status', 'total_ttc', 'currency_code'])
+                ->map(fn (SupplierInvoice $invoice) => [
+                    'id' => $invoice->id, 'internal_number' => $invoice->internal_number, 'invoice_number' => $invoice->invoice_number,
+                    'invoice_date' => $invoice->invoice_date?->toDateString(), 'status' => $invoice->status->value,
+                    'total_ttc' => $invoice->total_ttc === null ? null : (string) $invoice->total_ttc, 'currency_code' => $invoice->currency_code,
+                    'url' => '/finance/factures-fournisseurs/'.$invoice->id,
+                ])->values() : null,
+            // The invoice form accepts the order of a visible store only (same rule as its order list).
+            'can_create_invoice' => $invoiceable && $user->hasPermission($organization, 'supplier_invoices.manage')
+                && in_array((int) $purchaseOrder->store_id, $visible, true),
+            'supplier_returns' => $canViewReturns ? SupplierReturn::query()->where('organization_id', $organization->getKey())
+                ->where('purchase_order_id', $purchaseOrder->getKey())->whereIn('store_id', $visible)->orderByDesc('id')->limit(50)
+                ->get(['id', 'return_number', 'status', 'return_date'])
+                ->map(fn (SupplierReturn $return) => [
+                    'id' => $return->id, 'return_number' => $return->return_number, 'status' => $return->status->value,
+                    'return_date' => $return->return_date?->toDateString(), 'url' => '/procurement/supplier-returns/'.$return->id,
+                ])->values() : null,
+        ];
     }
 
     /** @return array<string, mixed> */
