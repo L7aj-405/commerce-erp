@@ -84,7 +84,7 @@ class FinanceMonthlySituationController extends Controller
             'filters' => $filters,
             'stores' => Store::query()->where('organization_id', $organization->id)->where('status', 'active')->orderBy('name')->get(['id', 'name', 'code']),
             'suppliers' => Supplier::query()->where('organization_id', $organization->id)->where('active', true)->orderBy('name')->get(['id', 'name']),
-            'financialAccounts' => FinancialAccount::query()->where('organization_id', $organization->id)->where('status', 'active')->orderBy('name')->get(['id', 'name', 'code', 'currency_code']),
+            'financialAccounts' => FinancialAccount::query()->where('organization_id', $organization->id)->where('status', 'active')->orderBy('name')->get(['id', 'name', 'code', 'currency_code', 'accepted_methods']),
             'categories' => collect(FinanceObligationCategory::cases())->map(fn ($case) => ['value' => $case->value, 'label' => $case->label()]),
             'paymentMethods' => collect(FinancePaymentMethod::cases())->map(fn ($case) => ['value' => $case->value, 'label' => $case->label()]),
             'currencyCode' => config('platform.currency_code', 'MAD'),
@@ -186,6 +186,8 @@ class FinanceMonthlySituationController extends Controller
             'planned_payment_method' => ['nullable', Rule::enum(PaymentMethod::class)],
             'preferred_financial_account_id' => ['nullable', 'integer'],
             'notes' => ['nullable', 'string', 'max:5000'],
+            // PUR-08 P8-8: records a manual obligation although it looks like an approved supplier invoice.
+            'confirm_duplicate' => ['nullable', 'boolean'],
         ];
     }
 }

@@ -71,7 +71,7 @@ class InventoryTenantAttackTest extends InventoryTestCase
         $before = $this->balance($this->organizationB, $this->warehouseB, $this->variantB)->on_hand;
         $this->actingAs($this->userA)->postJson(route('inventory.adjustments.store'), [
             'warehouse_id' => $this->warehouseB->id, 'product_variant_id' => $this->variantB->id,
-            'type' => 'adjustment_out', 'quantity' => '1.0000', 'reason' => 'Attack',
+            'operation' => 'decrease', 'expected_on_hand' => '10.0000', 'quantity' => '1.0000', 'reason' => 'Attack',
         ])->assertUnprocessable()->assertJsonValidationErrors(['warehouse_id', 'product_variant_id']);
         $this->assertSame($before, $this->balance($this->organizationB, $this->warehouseB, $this->variantB)->on_hand);
     }
@@ -90,7 +90,7 @@ class InventoryTenantAttackTest extends InventoryTestCase
             'performed_by_user_id' => $this->userB->id,
             'on_hand' => '9999.0000', 'reserved' => '9999.0000',
             'warehouse_id' => $this->warehouseA->id, 'product_variant_id' => $this->variantA->id,
-            'type' => 'adjustment_in', 'quantity' => '1.0000', 'reason' => 'Authorized local operation',
+            'operation' => 'increase', 'expected_on_hand' => '10.0000', 'quantity' => '1.0000', 'reason' => 'Authorized local operation',
         ])->assertRedirect();
 
         $this->assertDatabaseHas('inventory_movements', ['organization_id' => $this->organizationA->id, 'performed_by_user_id' => $this->userA->id, 'quantity' => 1]);

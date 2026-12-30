@@ -13,6 +13,7 @@ use App\Services\AuditLogger;
 use App\Services\Documents\InvoiceCoverage;
 use App\Services\Finance\FinanceClosedPeriodGuard;
 use App\Services\Finance\RefundDestinationResolver;
+use App\Services\Finance\ReturnRefundBoundary;
 use App\Services\PaymentRefundNumberGenerator;
 use App\Services\SalesOrderPaymentCalculator;
 use App\Services\Sandbox\SandboxContext;
@@ -29,6 +30,7 @@ class RefundCustomerReturnAction
         private readonly AuditLogger $audit,
         private readonly FinanceClosedPeriodGuard $periods,
         private readonly InvoiceCoverage $coverage,
+        private readonly ReturnRefundBoundary $boundary,
     ) {}
 
     public function execute(User $actor, CustomerReturn $customerReturn, Payment $payment, string $amount, string $reason, string $operationId, ?int $financialAccountId = null, ?string $method = null): PaymentRefund
@@ -71,10 +73,15 @@ class RefundCustomerReturnAction
             $allocation = PaymentAllocation::query()->where('organization_id', $customerReturn->organization_id)->where('payment_id', $payment->id)->where('sales_order_id', $customerReturn->sales_order_id)->lockForUpdate()->firstOrFail();
             $returnRefunded = PaymentRefund::query()->where('organization_id', $customerReturn->organization_id)->where('customer_return_id', $customerReturn->id)->where('status', 'posted')->lockForUpdate()->sum('amount');
             $paymentRefunded = PaymentRefund::query()->where('organization_id', $customerReturn->organization_id)->where('payment_id', $payment->id)->where('sales_order_id', $customerReturn->sales_order_id)->where('status', 'posted')->lockForUpdate()->sum('amount');
-            if (Decimal::compare($amount, Decimal::subtract($customerReturn->total_incl_tax, (string) $returnRefunded)) > 0) {
+            // UAT-FIX-03 FIX-02: cash is refunded in the currency's minor units, against currency-precision caps computed by
+            // the ONE boundary the return page also uses (ReturnRefundBoundary). Comparing a 2-decimal refund with a raw
+            // 4-decimal balance (456.79 vs 456.7850) refused the very amount the page displayed.
+            $currency = (string) $order->currency_code;
+            ReturnRefundBoundary::assertExecutable($amount, $currency);
+            if (Decimal::compare($amount, ReturnRefundBoundary::returnCap((string) $customerReturn->total_incl_tax, (string) $returnRefunded, $currency)) > 0) {
                 throw ValidationException::withMessages(['amount' => 'Le remboursement dépasse le solde de ce retour.']);
             }
-            if (Decimal::compare($amount, Decimal::subtract($allocation->amount, (string) $paymentRefunded)) > 0) {
+            if (Decimal::compare($amount, ReturnRefundBoundary::paymentCap((string) $allocation->amount, (string) $paymentRefunded, $currency)) > 0) {
                 throw ValidationException::withMessages(['amount' => 'Le remboursement dépasse le solde du paiement sélectionné.']);
             }
             // R04: an invoiced return is refunded only once its credit note exists.
@@ -83,7 +90,8 @@ class RefundCustomerReturnAction
             }
             // Only money actually owed back leaves the company: what is retained above the order's value after its
             // received returns (exchanges included, R03). A return on a partly paid order reduces the balance instead.
-            if (Decimal::compare($amount, $this->payments->owedBackAmount($order)) > 0) {
+            // The owed cap never lets a refund reopen the order nor create customer debt at the currency precision.
+            if (Decimal::compare($amount, $this->boundary->owedCap($order)) > 0) {
                 throw ValidationException::withMessages(['amount' => __('returns.refund_exceeds_owed')]);
             }
             $refundDate = BusinessTime::today($customerReturn->organization);

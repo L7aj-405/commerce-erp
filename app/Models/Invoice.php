@@ -13,6 +13,23 @@ use Illuminate\Database\Eloquent\Relations\MorphOne;
 
 class Invoice extends Model
 {
+    /** CP-04: 'full' = one versioned family per order (historical); 'partial' / 'consolidated' = sourced invoices. */
+    public const SCOPE_FULL = 'full';
+
+    public const SCOPE_PARTIAL = 'partial';
+
+    public const SCOPE_CONSOLIDATED = 'consolidated';
+
+    public function sources(): HasMany
+    {
+        return $this->hasMany(InvoiceLineSource::class);
+    }
+
+    public function isSourced(): bool
+    {
+        return $this->scope !== null && $this->scope !== self::SCOPE_FULL;
+    }
+
     use ScopesToActiveStore;
     use ScopesToSandbox;
 

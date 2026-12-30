@@ -20,6 +20,23 @@ final class ExportReportRegistry
         'account_movements' => Reports\AccountMovementsReport::class,
         'inventory_stock' => Reports\InventoryStockReport::class,
         'inventory_movements' => Reports\InventoryMovementsReport::class,
+        'inventory_condition_ledger' => Reports\InventoryConditionLedgerReport::class,
+        'inventory_valuation' => Reports\InventoryValuationReport::class,
+        'inventory_valuation_entries' => Reports\InventoryValuationEntriesReport::class,
+        'purchase_price_differences' => Reports\PurchasePriceDifferencesReport::class,
+        'supplier_returns' => Reports\SupplierReturnsReport::class,
+        'supplier_credit_notes' => Reports\SupplierCreditNotesReport::class,
+        'purchase_journal' => Reports\PurchaseJournalReport::class,
+        'purchase_vat' => Reports\PurchaseVatReport::class,
+        'supplier_ledger' => Reports\SupplierLedgerReport::class,
+        'supplier_invoices' => Reports\SupplierInvoicesReport::class,
+        'supplier_installment_plans' => Reports\SupplierInstallmentPlansReport::class,
+        'supplier_aging' => Reports\SupplierAgingExportReport::class,
+        'inventory_as_of' => Reports\InventoryAsOfReport::class,
+        'inventory_period_reconciliation' => Reports\InventoryPeriodReconciliationReport::class,
+        'inventory_annual_comparison' => Reports\InventoryAnnualComparisonReport::class,
+        'inventory_period_snapshot' => Reports\InventoryPeriodSnapshotReport::class,
+        'inventory_count_variances' => Reports\InventoryCountVariancesReport::class,
     ];
 
     /** @return list<string> */

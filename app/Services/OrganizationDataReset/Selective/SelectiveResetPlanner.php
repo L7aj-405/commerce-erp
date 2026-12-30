@@ -53,6 +53,12 @@ class SelectiveResetPlanner
         'sales_order_procurements.source_supplier_request_id' => true,
         'sales_order_procurements.transfer_request_id' => true,
         'procurement_receipts.purchase_order_line_id' => true,
+        'procurement_receipts.goods_receipt_line_id' => true,
+        'inventory_condition_movements.goods_receipt_line_id' => true,
+        'inventory_valuation_entries.purchase_order_line_id' => true,
+        'inventory_valuation_entries.supplier_invoice_line_id' => true,
+        'inventory_condition_movements.supplier_return_line_id' => true,
+        'inventory_valuation_entries.supplier_credit_note_line_id' => true,
     ];
 
     /** Polymorphic (logical) children removed with their document. */
@@ -363,6 +369,22 @@ class SelectiveResetPlanner
                             ->where('subject_type', $subject)->whereIn('subject_id', $chunk)->pluck('id')->all();
                         $out['attention_items'] = array_merge($out['attention_items'] ?? [], $found);
                     }
+                }
+            }
+        }
+
+        // PUR-04: attachments and sending log of a deleted purchase order (polymorphic, no foreign key).
+        $key = 'purchase_order_files:'.$signature(['purchase_orders']);
+        if (! isset($done[$key])) {
+            $done[$key] = true;
+            foreach (['procurement_attachments' => 'attachable', 'supplier_communications' => 'document'] as $table => $prefix) {
+                if (! Schema::hasTable($table)) {
+                    continue;
+                }
+                foreach (array_chunk(array_values($doomed['purchase_orders'] ?? []), 500) as $chunk) {
+                    $found = DB::table($table)->where('organization_id', $organizationId)
+                        ->where($prefix.'_type', 'purchase_order')->whereIn($prefix.'_id', $chunk)->pluck('id')->all();
+                    $out[$table] = array_merge($out[$table] ?? [], $found);
                 }
             }
         }

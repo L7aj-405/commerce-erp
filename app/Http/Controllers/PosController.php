@@ -15,6 +15,7 @@ use App\Actions\Sales\UpdateSalesOrderAction;
 use App\Enums\CatalogStatus;
 use App\Enums\CustomerStatus;
 use App\Enums\CustomerType;
+use App\Enums\PaymentMethod;
 use App\Enums\PosFulfillmentOrigin;
 use App\Enums\SalesOrderDiscountType;
 use App\Enums\SalesOrderSource;
@@ -39,11 +40,13 @@ use App\Models\Warehouse;
 use App\Services\ActiveTenantContext;
 use App\Services\AuditLogger;
 use App\Services\CustomerManager;
+use App\Services\Finance\CustomerCreditGuard;
 use App\Services\Pos\PosCartSourcing;
 use App\Services\Pos\PosDraftLifecycle;
 use App\Services\Pos\PosDraftPriceRevalidator;
 use App\Services\Pos\PosLocations;
 use App\Services\PosDraftCheckoutCalculator;
+use App\Services\Procurement\SupplierAvailabilityRequestRules;
 use App\Services\Procurement\SupplierCatalogQuery;
 use App\Services\Procurement\SupplierOptionsQuery;
 use App\Services\Procurement\SupplierRecommendationService;
@@ -871,7 +874,7 @@ class PosController extends Controller
         $evaluation = $sourcing->evaluate($order)['lines'][$line->getKey()] ?? null;
         $items = $evaluation && $evaluation['requires_sourcing'] ? [$line->getKey() => [
             'product_variant_id' => (int) $line->product_variant_id,
-            'requested_quantity' => $evaluation['shortage'],
+            'requested_quantity' => app(SupplierAvailabilityRequestRules::class)->defaultQuantity($evaluation['shortage'], $evaluation['covered_quantity']),
             'pending_supplier_ids' => collect($evaluation['requests'])->where('status', 'pending')->pluck('supplier_id')->filter()->map(fn ($id) => (int) $id)->values()->all(),
         ]] : [];
         $result = $recommendations->recommendForVariants((int) $organization->getKey(), $items, SupplierCatalogQuery::canViewPrices($user, (int) $organization->getKey()));
@@ -996,6 +999,26 @@ class PosController extends Controller
         abort_unless($variant->product->status === CatalogStatus::Active, 404);
 
         return $variant;
+    }
+
+    /**
+     * UAT-FIX-03 — the credit decision the checkout WILL take for these tenders (CustomerCreditGuard::preview()), shown in the
+     * review step before the irreversible confirmation. Read-only: nothing is locked, consumed, audited or flashed; the
+     * checkout re-evaluates under the customer lock and stays the authority.
+     */
+    public function creditPreview(Request $request, ActiveTenantContext $context, SalesOrder $order, CustomerCreditGuard $credit): JsonResponse
+    {
+        [$organization] = $this->operationalContext($request, $context);
+        abort_unless((int) $order->organization_id === (int) $organization->getKey(), 404);
+        $this->authorize('update', $order);
+        $this->ensurePosDraft($order);
+        $data = $request->validate([
+            'payments' => ['present', 'array', 'max:20'],
+            'payments.*.method' => ['required', Rule::enum(PaymentMethod::class)],
+            'payments.*.amount' => ['required', 'decimal:0,4', 'gte:0'],
+        ]);
+
+        return response()->json($credit->preview($order, CustomerCreditGuard::checkoutSettlement($data['payments'])));
     }
 
     private function ensurePosDraft(SalesOrder $order): void

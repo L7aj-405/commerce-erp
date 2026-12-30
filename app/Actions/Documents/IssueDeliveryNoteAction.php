@@ -10,10 +10,12 @@ use App\Models\SalesOrder;
 use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\DeliveryNoteNumberGenerator;
+use App\Services\Documents\DeliveryQuantityLedger;
 use App\Services\DocumentSellerProfile;
 use App\Services\DocumentSnapshotVerifier;
 use App\Services\DocumentTemplateRegistry;
 use App\Services\Sandbox\SandboxDocumentNumberGenerator;
+use App\Support\InventoryQuantity;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -28,6 +30,7 @@ class IssueDeliveryNoteAction
         private readonly DocumentTemplateRegistry $templates,
         private readonly AuditLogger $audit,
         private readonly SandboxDocumentNumberGenerator $testNumbers,
+        private readonly DeliveryQuantityLedger $ledger,
     ) {}
 
     public function execute(User $actor, DeliveryNote $note): DeliveryNote
@@ -48,9 +51,17 @@ class IssueDeliveryNoteAction
             if (! in_array($order->status, $test ? [SalesOrderStatus::Draft, SalesOrderStatus::Confirmed] : [SalesOrderStatus::Confirmed], true)) {
                 throw ValidationException::withMessages(['order' => 'Only a confirmed Sales Order can have an issued Delivery Note.']);
             }
-            if (DeliveryNote::query()->where('organization_id', $note->organization_id)->where('sales_order_id', $note->sales_order_id)
-                ->where('status', DeliveryNoteStatus::Issued->value)->where('id', '!=', $note->getKey())->exists()) {
+            // CP-03 quantity rule (replaces "one issued full note"): issued quantities per order line never exceed the order.
+            $order->setRelation('lines', $note->salesOrder->lines);
+            $issued = $this->ledger->documented($order, excludeNoteId: (int) $note->getKey(), issuedOnly: true);
+            if ($note->scope !== DeliveryNote::SCOPE_PARTIAL && $issued !== []) {
                 throw ValidationException::withMessages(['order' => 'This Sales Order already has an issued full Delivery Note.']);
+            }
+            foreach ($note->lines as $line) {
+                $ordered = (string) $note->salesOrder->lines->firstWhere('id', $line->sales_order_line_id)?->quantity;
+                if (InventoryQuantity::compare(InventoryQuantity::add($issued[$line->sales_order_line_id] ?? '0', (string) $line->quantity), $ordered) > 0) {
+                    throw ValidationException::withMessages(['order' => sprintf('« %s » : la quantité documentée dépasserait la quantité commandée.', $line->product_name)]);
+                }
             }
             $this->verifier->verifyDeliveryNote($note);
             $note->seller_snapshot = $this->sellerProfile->freezeCurrentPresentationSettings(

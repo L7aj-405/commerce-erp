@@ -92,7 +92,7 @@ class InventoryOperationTest extends InventoryTestCase
 
         $this->actingAs($owner)->postJson(route('inventory.adjustments.store'), [
             'warehouse_id' => $warehouse->id, 'product_variant_id' => $variant->id,
-            'type' => 'adjustment_in', 'quantity' => '1.0000',
+            'operation' => 'increase', 'expected_on_hand' => '0.0000', 'quantity' => '1.0000',
         ])->assertUnprocessable()->assertJsonValidationErrors('reason');
         $this->assertDatabaseCount('inventory_movements', 0);
     }

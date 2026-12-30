@@ -30,7 +30,7 @@ class InvoiceCoverage
     public function effectiveInvoice(SalesOrder $order): ?Invoice
     {
         return Invoice::query()->where('organization_id', $order->organization_id)->where('sales_order_id', $order->getKey())
-            ->where('status', InvoiceStatus::Issued->value)->latest('version')->with('lines:id,invoice_id,sales_order_line_id,quantity')->first();
+            ->where('scope', Invoice::SCOPE_FULL)->where('status', InvoiceStatus::Issued->value)->latest('version')->with('lines:id,invoice_id,sales_order_line_id,quantity')->first();
     }
 
     /**
@@ -58,9 +58,10 @@ class InvoiceCoverage
     {
         $effective ??= $this->effectiveInvoice($order);
         $billed = $effective ? $effective->lines->pluck('sales_order_line_id')->map(fn ($id) => (int) $id)->all() : [];
-        [$awaiting, $netted] = $this->uncredited($order, $lock)->partition(fn (CustomerReturnLine $line) => $effective !== null
+        // CP-06: a line attributed to a partial / consolidated invoice line always awaits its credit note on that invoice.
+        [$awaiting, $netted] = $this->uncredited($order, $lock)->partition(fn (CustomerReturnLine $line) => $line->invoice_line_id !== null || ($effective !== null
             && (int) $line->netted_invoice_id !== (int) $effective->getKey()
-            && in_array((int) $line->sales_order_line_id, $billed, true));
+            && in_array((int) $line->sales_order_line_id, $billed, true)));
 
         return ['netted' => $netted->values(), 'awaiting' => $awaiting->values()];
     }

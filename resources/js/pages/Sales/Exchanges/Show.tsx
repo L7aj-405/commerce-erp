@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/Button";
 import SalesLayout from "@/layouts/SalesLayout";
 import { useI18n } from "@/i18n";
 import { useBusinessToday } from "@/utils/businessDate";
-import { formatMoney, formatQuantity } from "@/utils/format";
+import { formatMoney, formatQuantity, formatRoundingDifference } from "@/utils/format";
 import { Head, Link, router, useForm } from "@inertiajs/react";
 import { newOperationId } from '@/utils/uuid';
 import { accountsFor, choiceProblems, withMethod } from '@/components/payments/paymentChoice';
@@ -20,6 +20,7 @@ type Props = {
         direction: "payment" | "refund" | "zero";
         balance_due: string;
         owed_back: string;
+        rounding_difference?: string;
     } | null;
     canClose: boolean;
     payments: any[];
@@ -64,8 +65,23 @@ export default function ShowExchange({
         setPaymentAttempted(true);
         // Checked here for a clear message; the server validates the row again.
         if (paymentProblems.length > 0) return;
-        paymentForm.post(`/sales/exchanges/${exchange.id}/payments`);
+        // UAT-FIX-03: every attempt is a new operation; reusing the id made a second partial payment a silent replay.
+        paymentForm.post(`/sales/exchanges/${exchange.id}/payments`, {
+            preserveScroll: true,
+            onSuccess: (page) => {
+                const next = (page.props as { settlementSummary?: { remaining?: string } | null }).settlementSummary?.remaining ?? "";
+                paymentForm.setData((data) => ({ ...data, client_operation_id: newOperationId(), payments: [{ ...data.payments[0], amount: next }] }));
+            },
+        });
     };
+    const recordRefund = () =>
+        refundForm.post(`/sales/exchanges/${exchange.id}/refunds`, {
+            preserveScroll: true,
+            onSuccess: (page) => {
+                const next = (page.props as { settlementSummary?: { remaining?: string } | null }).settlementSummary?.remaining ?? "";
+                refundForm.setData((data) => ({ ...data, client_operation_id: newOperationId(), amount: next }));
+            },
+        });
     const currency = exchange.sales_order.currency_code;
 
     return (
@@ -148,6 +164,11 @@ export default function ShowExchange({
                         {t("exchanges.balanceDue")} : <bdi>{formatMoney(settlementSummary.balance_due, currency)}</bdi> ·{" "}
                         {t("exchanges.owedBack")} : <bdi>{formatMoney(settlementSummary.owed_back, currency)}</bdi>
                     </p>
+                    {settlementSummary.rounding_difference && Number(settlementSummary.rounding_difference) !== 0 && (
+                        <p className="mt-1 text-sm text-ink-muted" title={t("returns.roundingDifferenceHelp")}>
+                            {t("returns.roundingDifference")} : <bdi dir="ltr">{formatRoundingDifference(settlementSummary.rounding_difference, currency)}</bdi>
+                        </p>
+                    )}
                 </section>}
                 {canClose && (
                     <section className="surface-card space-y-3 p-5">
@@ -350,14 +371,12 @@ export default function ShowExchange({
                                     className="control-input"
                                 />
                             </div>
+                            {Object.values(refundForm.errors).map((message) => message && <p key={message} role="alert" className="mt-2 text-sm text-danger">{message}</p>)}
                             <Button
                                 className="mt-3"
                                 loading={refundForm.processing}
-                                onClick={() =>
-                                    refundForm.post(
-                                        `/sales/exchanges/${exchange.id}/refunds`,
-                                    )
-                                }
+                                disabled={!refundForm.data.payment_id}
+                                onClick={recordRefund}
                             >
                                 {t("returns.saveRefund")}
                             </Button>

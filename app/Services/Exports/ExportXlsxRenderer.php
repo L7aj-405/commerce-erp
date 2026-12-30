@@ -13,11 +13,15 @@ use OpenSpout\Common\Entity\Cell\NumericCell;
 use OpenSpout\Common\Entity\Cell\StringCell;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Common\Entity\Style\Border;
+use OpenSpout\Common\Entity\Style\BorderName;
 use OpenSpout\Common\Entity\Style\BorderPart;
+use OpenSpout\Common\Entity\Style\BorderStyle;
+use OpenSpout\Common\Entity\Style\BorderWidth;
 use OpenSpout\Common\Entity\Style\CellAlignment;
 use OpenSpout\Common\Entity\Style\CellVerticalAlignment;
 use OpenSpout\Common\Entity\Style\Style;
 use OpenSpout\Writer\XLSX\Entity\SheetView;
+use OpenSpout\Writer\XLSX\Options;
 use OpenSpout\Writer\XLSX\Writer;
 use RuntimeException;
 use Throwable;
@@ -51,11 +55,7 @@ class ExportXlsxRenderer
 
             $line = 0;
             $add = function (array $cells, float $height = 0) use ($writer, &$line): void {
-                $row = new Row($cells);
-                if ($height > 0) {
-                    $row->setHeight($height);
-                }
-                $writer->addRow($row);
+                $writer->addRow(new Row($cells, $height));
                 $line++;
             };
 
@@ -67,37 +67,34 @@ class ExportXlsxRenderer
                     }
                 }
                 if ($document->identity['name']) {
-                    $add([$this->text($document->identity['name'], (new Style)->setFontBold()->setFontSize(14))], 20);
+                    $add([$this->text($document->identity['name'], $this->base()->withFontBold(true)->withFontSize(14))], 20);
                 }
-                $muted = (new Style)->setFontSize(9)->setFontColor('5F635A');
+                $muted = $this->base()->withFontSize(9)->withFontColor('5F635A');
                 foreach ($document->identity['lines'] as $content) {
                     $add([$this->text($content, $muted)]);
                 }
-                $title = (new Style)->setFontBold()->setFontSize(13);
-                $add([$this->text($document->title, $pro ? $title->setFontColor($accent) : $title)], 19);
-                $label = (new Style)->setFontColor('5F635A');
+                $title = $this->base()->withFontBold(true)->withFontSize(13);
+                $add([$this->text($document->title, $pro ? $title->withFontColor($accent) : $title)], 19);
+                $label = $this->base()->withFontColor('5F635A');
                 foreach ([...$document->facts, ['Généré le', $document->generatedAt]] as [$name, $value]) {
                     $add([$this->text($name.' : '.$value, $label)]);
                 }
                 $add([]);
             }
 
-            $head = new Style;
+            $head = $this->base();
             if ($pro) {
-                $head->setFontBold()->setFontColor('FFFFFF')->setBackgroundColor($accent)->setShouldWrapText()->setCellVerticalAlignment(CellVerticalAlignment::CENTER);
+                $head = $head->withFontBold(true)->withFontColor('FFFFFF')->withBackgroundColor($accent)->withShouldWrapText(true)->withCellVerticalAlignment(CellVerticalAlignment::CENTER);
             } elseif (! $raw) {
-                $head->setFontBold()->setShouldWrapText()->setBorder(new Border(new BorderPart(Border::BOTTOM, '1F211D', Border::WIDTH_THIN, Border::STYLE_SOLID)));
+                $head = $head->withFontBold(true)->withShouldWrapText(true)->withBorder(new Border(new BorderPart(BorderName::BOTTOM, '1F211D', BorderWidth::THIN, BorderStyle::SOLID)));
             }
-            $add(array_map(function (array $column) use ($head) {
-                $style = clone $head;
-                if (in_array($column['type'], [ExportColumn::MONEY, ExportColumn::QUANTITY, ExportColumn::INTEGER], true)) {
-                    $style->setCellAlignment(CellAlignment::RIGHT);
-                }
-
-                return $this->text($column['label'], $style);
-            }, $document->columns));
+            $headRight = $head->withCellAlignment(CellAlignment::RIGHT);
+            $add(array_values(array_map(fn (array $column) => $this->text(
+                $column['label'],
+                in_array($column['type'], [ExportColumn::MONEY, ExportColumn::QUANTITY, ExportColumn::INTEGER], true) ? $headRight : $head,
+            ), $document->columns)));
             if (! $raw) {
-                $sheet->setSheetView((new SheetView)->setFreezeRow($line + 1));
+                $sheet->setSheetView(new SheetView(freezeRow: $line + 1));
             }
 
             $styles = [];
@@ -127,8 +124,9 @@ class ExportXlsxRenderer
             }
             if ($document->notes !== []) {
                 $add([]);
+                $noteStyle = $this->base()->withFontSize(9)->withFontColor('5F635A');
                 foreach ($document->notes as $note) {
-                    $add([$this->text($note, (new Style)->setFontSize(9)->setFontColor('5F635A'))]);
+                    $add([$this->text($note, $noteStyle)]);
                 }
             }
             $writer->close();
@@ -144,22 +142,28 @@ class ExportXlsxRenderer
         return $path;
     }
 
+    /** A cell style renders on its own in OpenSpout 5, so it carries the workbook font unless it sets another. */
+    private function base(): Style
+    {
+        return new Style(fontSize: Options::DEFAULT_FONT_SIZE, fontName: Options::DEFAULT_FONT_NAME);
+    }
+
     private function style(string $type, string $currency, bool $emphasis, string $mode): Style
     {
-        $style = (new Style)->setCellVerticalAlignment(CellVerticalAlignment::TOP);
+        $style = $this->base()->withCellVerticalAlignment(CellVerticalAlignment::TOP);
         $code = preg_replace('/[^A-Z]/', '', $currency);
-        match ($type) {
-            ExportColumn::MONEY => $style->setFormat($code === '' ? '#,##0.00' : '#,##0.00" '.$code.'"'),
-            ExportColumn::QUANTITY => $style->setFormat('#,##0.####'),
-            ExportColumn::INTEGER => $style->setFormat('0'),
-            ExportColumn::DATE => $style->setFormat('dd/mm/yyyy')->setCellAlignment(CellAlignment::LEFT),
-            ExportColumn::WRAP => $style->setShouldWrapText(),
-            default => null,
+        $style = match ($type) {
+            ExportColumn::MONEY => $style->withFormat($code === '' ? '#,##0.00' : '#,##0.00" '.$code.'"'),
+            ExportColumn::QUANTITY => $style->withFormat('#,##0.####'),
+            ExportColumn::INTEGER => $style->withFormat('0'),
+            ExportColumn::DATE => $style->withFormat('dd/mm/yyyy')->withCellAlignment(CellAlignment::LEFT),
+            ExportColumn::WRAP => $style->withShouldWrapText(true),
+            default => $style,
         };
         if ($mode !== 'raw' && $emphasis) {
-            $style->setFontBold();
+            $style = $style->withFontBold(true);
             if ($mode === 'professional') {
-                $style->setBackgroundColor('E9EDE5');
+                $style = $style->withBackgroundColor('E9EDE5');
             }
         }
 

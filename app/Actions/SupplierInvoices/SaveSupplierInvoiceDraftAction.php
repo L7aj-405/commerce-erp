@@ -26,6 +26,7 @@ use App\Services\SupplierInvoices\SupplierInvoiceScheduleBuilder;
 use App\Services\SupplierInvoices\SupplierInvoiceSettings;
 use App\Services\SupplierInvoices\SupplierInvoiceWarnings;
 use App\Support\Decimal;
+use App\Support\ExchangeRateSnapshot;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -51,7 +52,7 @@ class SaveSupplierInvoiceDraftAction
 
     /**
      * @param  array<string, mixed>  $data  store_id, supplier_id, purchase_order_id?, invoice_number, invoice_date (Y-m-d), currency_code,
-     *                                      notes?, rounding_adjustment?, control_total_ttc?, client_operation_id? (create), row_version (update),
+     *                                      exchange_rate?, exchange_rate_date?, notes?, rounding_adjustment?, control_total_ttc?, client_operation_id? (create), row_version (update),
      *                                      lines[], installments[]?
      * @return array{invoice: SupplierInvoice, warnings: list<array{code: string, message: string}>, created: bool}
      */
@@ -97,6 +98,21 @@ class SaveSupplierInvoiceDraftAction
             }
         }
 
+        // CONCURRENCY-FIX-01: purchase order (level 4) and its lines (level 5) are locked FOR SHARE before the invoice
+        // (level 7) and before its lines are inserted. The insert's foreign-key check takes a share lock on each
+        // purchase-order line anyway; taken after the invoice, it waited on a cancellation that held the lines and was
+        // waiting, FOR UPDATE, for the invoice lines being inserted (supplier_invoice_po_line_approval_race.php). The
+        // purchase order's status is now also checked on the locked, current row.
+        $supplier = Supplier::query()->where('organization_id', $organization->getKey())->whereKey($data['supplier_id'] ?? 0)->first();
+        if (! $supplier || ! $supplier->active) {
+            throw ValidationException::withMessages(['supplier_id' => 'Le fournisseur sélectionné est invalide ou inactif.']);
+        }
+
+        $currency = strtoupper((string) ($data['currency_code'] ?? ''));
+        $exchange = ExchangeRateSnapshot::from($organization, $currency, $data['exchange_rate'] ?? null, $data['exchange_rate_date'] ?? null);
+        $purchaseOrder = $this->purchaseOrder($organization, $supplier, $store, $currency, $data['purchase_order_id'] ?? null);
+        $lines = $this->lines($organization, $purchaseOrder, $data['lines'] ?? []);
+
         $old = [];
         if ($invoice !== null) {
             $invoice = SupplierInvoice::query()->where('organization_id', $organization->getKey())->whereKey($invoice->getKey())->lockForUpdate()->firstOrFail();
@@ -108,15 +124,6 @@ class SaveSupplierInvoiceDraftAction
             }
             $old = $this->auditValues($invoice);
         }
-
-        $supplier = Supplier::query()->where('organization_id', $organization->getKey())->whereKey($data['supplier_id'] ?? 0)->first();
-        if (! $supplier || ! $supplier->active) {
-            throw ValidationException::withMessages(['supplier_id' => 'Le fournisseur sélectionné est invalide ou inactif.']);
-        }
-
-        $currency = strtoupper((string) ($data['currency_code'] ?? ''));
-        $purchaseOrder = $this->purchaseOrder($organization, $supplier, $store, $currency, $data['purchase_order_id'] ?? null);
-        $lines = $this->lines($organization, $purchaseOrder, $data['lines'] ?? []);
 
         $totals = $this->calculator->calculate(
             array_map(fn (array $line) => ['quantity' => $line['quantity'], 'unit_price_ht' => $line['unit_price_ht'], 'tax_rate_percent' => $line['tax_rate_percent']], $lines),
@@ -162,6 +169,8 @@ class SaveSupplierInvoiceDraftAction
         $invoice->dedupe_key = $dedupeKey;
         $invoice->invoice_date = $invoiceDate;
         $invoice->currency_code = $currency;
+        $invoice->exchange_rate = $exchange['exchange_rate'];
+        $invoice->exchange_rate_date = $exchange['exchange_rate_date'];
         $invoice->subtotal_ht = $totals['subtotal_ht'];
         $invoice->total_tva = $totals['total_tva'];
         $invoice->rounding_adjustment = $totals['rounding_adjustment'];
@@ -229,7 +238,7 @@ class SaveSupplierInvoiceDraftAction
         if ($id === null || $id === '') {
             return null;
         }
-        $order = PurchaseOrder::query()->where('organization_id', $organization->getKey())->whereKey($id)->first();
+        $order = PurchaseOrder::query()->where('organization_id', $organization->getKey())->whereKey($id)->sharedLock()->first();
         if (! $order) {
             throw ValidationException::withMessages(['purchase_order_id' => 'Le bon de commande sélectionné est invalide.']);
         }
@@ -264,7 +273,7 @@ class SaveSupplierInvoiceDraftAction
         $taxRates = TaxRate::query()->where('organization_id', $orgId)->whereIn('id', array_filter(array_column($input, 'tax_rate_id')))->get()->keyBy('id');
         $poLineIds = array_values(array_filter(array_column($input, 'purchase_order_line_id')));
         $poLines = $purchaseOrder
-            ? PurchaseOrderLine::query()->where('organization_id', $orgId)->where('purchase_order_id', $purchaseOrder->getKey())->whereIn('id', $poLineIds)->get()->keyBy('id')
+            ? PurchaseOrderLine::query()->where('organization_id', $orgId)->where('purchase_order_id', $purchaseOrder->getKey())->whereIn('id', $poLineIds)->orderBy('id')->sharedLock()->get()->keyBy('id')
             : collect();
 
         $out = [];
@@ -346,6 +355,8 @@ class SaveSupplierInvoiceDraftAction
             'purchase_order_id' => $invoice->purchase_order_id,
             'invoice_date' => $invoice->invoice_date?->toDateString(),
             'currency_code' => $invoice->currency_code,
+            'exchange_rate' => $invoice->exchange_rate === null ? null : (string) $invoice->exchange_rate,
+            'exchange_rate_date' => $invoice->exchange_rate_date?->toDateString(),
             'subtotal_ht' => (string) $invoice->subtotal_ht,
             'total_tva' => (string) $invoice->total_tva,
             'rounding_adjustment' => (string) $invoice->rounding_adjustment,

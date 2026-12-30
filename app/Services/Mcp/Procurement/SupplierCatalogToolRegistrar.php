@@ -5,6 +5,7 @@ namespace App\Services\Mcp\Procurement;
 use App\Actions\Procurement\SaveProductVariantSupplierAction;
 use App\Services\Mcp\McpExecutionContext;
 use Mcp\Schema\ToolAnnotations;
+use Mcp\Server\Builder;
 
 /**
  * B1 supplier catalog registration. Listed only with the scope AND the mapped
@@ -17,10 +18,12 @@ final class SupplierCatalogToolRegistrar
         private readonly SupplierCatalogTools $tools,
     ) {}
 
-    /** @param \Mcp\Server\Builder $builder @param array<string, mixed> $outputSchema */
+    /** @param Builder $builder @param array<string, mixed> $outputSchema */
     public function register($builder, ToolAnnotations $readOnly, array $outputSchema): void
     {
-        if (! $this->context->allows('supplier_catalog.view')) return;
+        if (! $this->context->allows('supplier_catalog.view')) {
+            return;
+        }
 
         $id = ['type' => 'integer', 'minimum' => 1];
         $schema = fn (array $properties, array $required = []) => ['type' => 'object', ...($required === [] ? [] : ['required' => $required]),
@@ -45,7 +48,7 @@ final class SupplierCatalogToolRegistrar
 
         if ($this->context->allows('quotation_sourcing.view')) {
             $builder->addTool([$this->tools, 'recommendSuppliersForQuotationLine'], name: 'recommend_suppliers_for_quotation_line', title: 'Recommend suppliers for a quotation line',
-                description: 'ADVISORY ranking of the suppliers to ask for a draft quotation line that internal stock does not cover, for its current shortage (requested_quantity). '
+                description: 'ADVISORY ranking of the suppliers to ask for a draft quotation line that internal stock does not cover, for the quantity still to be covered (requested_quantity). '
                     .'Each recommendation has a rank, a tier (A preferred, B linked with evidence, C other linked, D legacy), reason codes, warnings (MOQ not met, order multiple, missing price/lead time, price in another currency, recently unavailable, request already pending), '
                     .'known terms, last purchase and recent availability answers, plus an English explanation. It uses known ERP data only and does NOT guarantee availability, reserves nothing and creates no purchase order or request. '
                     .'Explain the top suppliers, ask the user which one to contact (unless they already said), then call create_supplier_availability_request for that supplier only. Other active suppliers can still be asked (search_suppliers).',
@@ -53,7 +56,9 @@ final class SupplierCatalogToolRegistrar
                 inputSchema: $schema(['quotation_id' => $id, 'quotation_line_id' => $id], ['quotation_id', 'quotation_line_id']));
         }
 
-        if (! $this->context->allows('supplier_catalog.manage')) return;
+        if (! $this->context->allows('supplier_catalog.manage')) {
+            return;
+        }
 
         $relationFields = $schema([
             'supplier_sku' => $nullableString(255), 'supplier_reference' => $nullableString(255), 'supplier_product_name' => $nullableString(255),

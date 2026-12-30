@@ -1,0 +1,185 @@
+TRANSACTION 9774679, ACTIVE 0 sec starting index read
+mysql tables in use 1, locked 1
+LOCK WAIT 5 lock struct(s), heap size 1128, 3 row lock(s)
+MySQL thread id 30, OS thread handle 648, query id 16397 localhost 127.0.0.1 root statistics
+select * from `invoices` where `organization_id` = 214 and `store_id` = 178 and `invoices`.`id` = 60 and `invoices`.`sandbox_id` is null limit 1 for update
+RECORD LOCKS space id 209543 page no 30 n bits 112 index PRIMARY of table `ma00_race_test`.`sales_orders` trx id 9774679 lock_mode X locks rec but not gap
+ 5: SQL NULL;
+ 9: SQL NULL;
+ 11: SQL NULL;
+ 12: SQL NULL;
+ 20: SQL NULL;
+ 21: SQL NULL;
+ 22: SQL NULL;
+ 23: SQL NULL;
+ 24: SQL NULL;
+ 29: SQL NULL;
+ 33: SQL NULL;
+ 34: SQL NULL;
+ 35: SQL NULL;
+ 36: SQL NULL;
+ 37: SQL NULL;
+ 38: SQL NULL;
+ 39: SQL NULL;
+ 40: SQL NULL;
+ 41: SQL NULL;
+ 44: SQL NULL;
+ 45: SQL NULL;
+ 47: SQL NULL;
+ 48: SQL NULL;
+ 49: SQL NULL;
+ 52: SQL NULL;
+ 53: SQL NULL;
+ 54: SQL NULL;
+ 55: SQL NULL;
+ 57: SQL NULL;
+
+RECORD LOCKS space id 209709 page no 75 n bits 72 index PRIMARY of table `ma00_race_test`.`invoices` trx id 9774679 lock_mode X locks rec but not gap waiting
+ 7: SQL NULL;
+ 8: SQL NULL;
+ 9: SQL NULL;
+ 10: SQL NULL;
+ 11: SQL NULL;
+ 16: SQL NULL;
+ 17: SQL NULL;
+ 18: SQL NULL;
+ 19: SQL NULL;
+ 20: SQL NULL;
+ 21: SQL NULL;
+ 22: SQL NULL;
+ 23: SQL NULL;
+ 30: SQL NULL;
+ 33: SQL NULL;
+ 34: SQL NULL;
+ 35: SQL NULL;
+ 36: SQL NULL;
+ 37: SQL NULL;
+ 38: SQL NULL;
+ 41: SQL NULL;
+ 42: SQL NULL;
+ 43: SQL NULL;
+ 44: SQL NULL;
+ 46: SQL NULL;
+
+TRANSACTION 9774680, ACTIVE 0 sec starting index read
+mysql tables in use 1, locked 1
+LOCK WAIT 5 lock struct(s), heap size 1128, 4 row lock(s)
+MySQL thread id 31, OS thread handle 19368, query id 16399 localhost 127.0.0.1 root statistics
+select * from `sales_orders` where `organization_id` = 214 and `store_id` = 178 and `sales_orders`.`id` = 192 and `sales_orders`.`sandbox_id` is null limit 1 for update
+RECORD LOCKS space id 209709 page no 75 n bits 72 index PRIMARY of table `ma00_race_test`.`invoices` trx id 9774680 lock_mode X locks rec but not gap
+ 7: SQL NULL;
+ 8: SQL NULL;
+ 9: SQL NULL;
+ 10: SQL NULL;
+ 11: SQL NULL;
+ 16: SQL NULL;
+ 17: SQL NULL;
+ 18: SQL NULL;
+ 19: SQL NULL;
+ 20: SQL NULL;
+ 21: SQL NULL;
+ 22: SQL NULL;
+ 23: SQL NULL;
+ 30: SQL NULL;
+ 33: SQL NULL;
+ 34: SQL NULL;
+ 35: SQL NULL;
+ 36: SQL NULL;
+ 37: SQL NULL;
+ 38: SQL NULL;
+ 41: SQL NULL;
+ 42: SQL NULL;
+ 43: SQL NULL;
+ 44: SQL NULL;
+ 46: SQL NULL;
+
+RECORD LOCKS space id 209543 page no 30 n bits 112 index PRIMARY of table `ma00_race_test`.`sales_orders` trx id 9774680 lock_mode X locks rec but not gap waiting
+ 5: SQL NULL;
+ 9: SQL NULL;
+ 11: SQL NULL;
+ 12: SQL NULL;
+ 20: SQL NULL;
+ 21: SQL NULL;
+ 22: SQL NULL;
+ 23: SQL NULL;
+ 24: SQL NULL;
+ 29: SQL NULL;
+ 33: SQL NULL;
+ 34: SQL NULL;
+ 35: SQL NULL;
+ 36: SQL NULL;
+ 37: SQL NULL;
+ 38: SQL NULL;
+ 39: SQL NULL;
+ 40: SQL NULL;
+ 41: SQL NULL;
+ 44: SQL NULL;
+ 45: SQL NULL;
+ 47: SQL NULL;
+ 48: SQL NULL;
+ 49: SQL NULL;
+ 52: SQL NULL;
+ 53: SQL NULL;
+ 54: SQL NULL;
+ 55: SQL NULL;
+ 57: SQL NULL;
+
+TRANSACTION 9774681, ACTIVE 0 sec starting index read
+mysql tables in use 1, locked 1
+LOCK WAIT 5 lock struct(s), heap size 1128, 2 row lock(s)
+MySQL thread id 31, OS thread handle 19368, query id 16412 localhost 127.0.0.1 root executing
+RECORD LOCKS space id 209709 page no 5 n bits 128 index invoice_org_id_unique of table `ma00_race_test`.`invoices` trx id 9774681 lock_mode X
+
+RECORD LOCKS space id 209709 page no 75 n bits 72 index PRIMARY of table `ma00_race_test`.`invoices` trx id 9774681 lock_mode X locks rec but not gap waiting
+ 7: SQL NULL;
+ 8: SQL NULL;
+ 9: SQL NULL;
+ 10: SQL NULL;
+ 17: SQL NULL;
+ 18: SQL NULL;
+ 19: SQL NULL;
+ 20: SQL NULL;
+ 21: SQL NULL;
+ 22: SQL NULL;
+ 23: SQL NULL;
+ 30: SQL NULL;
+ 35: SQL NULL;
+ 36: SQL NULL;
+ 37: SQL NULL;
+ 38: SQL NULL;
+ 41: SQL NULL;
+ 42: SQL NULL;
+ 43: SQL NULL;
+ 44: SQL NULL;
+ 46: SQL NULL;
+
+TRANSACTION 9774679, ACTIVE 0 sec inserting
+mysql tables in use 3, locked 3
+LOCK WAIT 35 lock struct(s), heap size 3488, 22 row lock(s), undo log entries 5
+MySQL thread id 30, OS thread handle 648, query id 16494 localhost 127.0.0.1 root executing
+insert into `invoice_line_sources` (`organization_id`, `invoice_id`, `invoice_line_id`, `sales_order_id`, `sales_order_line_id`, `quantity`, `subtotal_excl_tax`, `discount_amount`, `taxable_amount`, `tax_amount`, `total_incl_tax`, `created_at`, `updated_at`) select `l`.`organization_id`, `l`.`invoice_id`, `l`.`id`, `sol`.`sales_order_id`, `l`.`sales_order_line_id`, `l`.`quantity`, `l`.`subtotal_excl_tax`, `l`.`discount_amount`, `l`.`taxable_amount`, `l`.`tax_amount`, `l`.`total_incl_tax`, `l`.`created_at`, `l`.`updated_at` from `invoice_lines` as `l` inner join `sales_order_lines` as `sol` on `sol`.`id` = `l`.`sales_order_line_id` and `sol`.`organization_id` = `l`.`organization_id` where `l`.`organization_id` = 214 and `l`.`invoice_id` = 60 and `sol`.`sales_order_id` = 192
+RECORD LOCKS space id 209709 page no 75 n bits 72 index PRIMARY of table `ma00_race_test`.`invoices` trx id 9774679 lock_mode X locks rec but not gap
+ 7: SQL NULL;
+ 8: SQL NULL;
+ 9: SQL NULL;
+ 10: SQL NULL;
+ 17: SQL NULL;
+ 18: SQL NULL;
+ 19: SQL NULL;
+ 20: SQL NULL;
+ 21: SQL NULL;
+ 22: SQL NULL;
+ 23: SQL NULL;
+ 30: SQL NULL;
+ 35: SQL NULL;
+ 36: SQL NULL;
+ 37: SQL NULL;
+ 38: SQL NULL;
+ 41: SQL NULL;
+ 42: SQL NULL;
+ 43: SQL NULL;
+ 44: SQL NULL;
+ 46: SQL NULL;
+
+RECORD LOCKS space id 209709 page no 5 n bits 128 index invoice_org_id_unique of table `ma00_race_test`.`invoices` trx id 9774679 lock mode S locks rec but not gap waiting
+

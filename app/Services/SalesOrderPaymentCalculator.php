@@ -11,6 +11,7 @@ use App\Models\Payment;
 use App\Models\PaymentAllocation;
 use App\Models\PaymentRefund;
 use App\Models\SalesOrder;
+use App\Services\Finance\InvoiceSettlementLedger;
 use App\Support\BusinessTime;
 use App\Support\Decimal;
 use App\Support\Money;
@@ -227,6 +228,8 @@ class SalesOrderPaymentCalculator
         $paid = $this->paidAmount($order);
         $order->payment_status = $this->status($order, $this->commercialTotal($order), $paid);
         $order->save();
+        // CP-05: keep the invoice-level settlement of partial / consolidated invoices in step with the order's money.
+        app(InvoiceSettlementLedger::class)->sync($order);
 
         return $order;
     }

@@ -6,8 +6,11 @@ use App\Actions\Quotations\CancelQuotationSupplierRequestAction;
 use App\Actions\Quotations\CreateQuotationSupplierRequestAction;
 use App\Actions\Quotations\IssueQuotationAction;
 use App\Actions\Quotations\RecordQuotationSupplierAvailabilityAction;
+use App\Actions\Quotations\RemoveQuotationLineAction;
+use App\Actions\Quotations\SaveQuotationLineAction;
 use App\Enums\QuotationStatus;
 use App\Enums\QuotationSupplierAvailabilityStatus as Status;
+use App\Models\AuditLog;
 use App\Models\Organization;
 use App\Models\Product;
 use App\Models\ProductSupplier;
@@ -21,6 +24,7 @@ use App\Models\User;
 use App\Services\QuotationDocumentRenderer;
 use App\Services\QuotationSourcing;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\Support\QuotationTestCase;
@@ -110,6 +114,20 @@ class QuotationSupplierSourcingTest extends QuotationTestCase
         // A meaningless duplicate pending request is refused.
         $this->expectException(ValidationException::class);
         $this->requestSupplier($quotation, $line);
+    }
+
+    public function test_after_a_partial_confirmation_a_new_request_defaults_to_the_remaining_quantity(): void
+    {
+        [$quotation, $line] = $this->shortageQuotation('12');
+        $first = $this->requestSupplier($quotation, $line);
+        $this->record($quotation, $first, 'available', '6');
+
+        $second = $this->requestSupplier($quotation, $line, [
+            'supplier_id' => $this->supplier($this->organization, 'Second Fournisseur')->id,
+        ]);
+
+        $this->assertSame('10.0000', $first->requested_quantity);
+        $this->assertSame('4.0000', $second->requested_quantity);
     }
 
     public function test_an_in_stock_line_refuses_a_supplier_request(): void
@@ -236,7 +254,7 @@ class QuotationSupplierSourcingTest extends QuotationTestCase
         // The line was being sourced from exactly one supplier: it is kept as context.
         $this->assertSame($this->supplier->id, $manual->supplier_id);
 
-        $log = \App\Models\AuditLog::query()
+        $log = AuditLog::query()
             ->where('event', 'quotation_supplier_availability.manually_confirmed')
             ->where('auditable_id', $manual->id)->sole();
         $this->assertSame($manager->id, $log->actor_id);
@@ -250,7 +268,7 @@ class QuotationSupplierSourcingTest extends QuotationTestCase
         // The original request audit event is untouched.
         $this->assertDatabaseHas('audit_logs', ['event' => 'quotation_supplier_availability.requested', 'auditable_id' => $pending->id]);
 
-        $issuedLog = \App\Models\AuditLog::query()->where('event', 'quotation.issued')->where('auditable_id', $quotation->id)->firstOrFail();
+        $issuedLog = AuditLog::query()->where('event', 'quotation.issued')->where('auditable_id', $quotation->id)->firstOrFail();
         $this->assertSame([$manual->id], $issuedLog->new_values['supplier_availability_manually_confirmed_requests']);
     }
 
@@ -260,7 +278,7 @@ class QuotationSupplierSourcingTest extends QuotationTestCase
         [$quotation, $line] = $this->shortageQuotation('8');
         $partial = $this->record($quotation, $this->requestSupplier($quotation, $line), 'available', '2');
         $this->assertSame(Status::Partial, $partial->status);
-        $partialRecordedLog = \App\Models\AuditLog::query()
+        $partialRecordedLog = AuditLog::query()
             ->where('event', 'quotation_supplier_availability.recorded')->where('auditable_id', $partial->id)->sole();
 
         $this->assertIssueBlocked($quotation);
@@ -272,7 +290,7 @@ class QuotationSupplierSourcingTest extends QuotationTestCase
         $this->assertSame(Status::Partial, $partial->status);
         $this->assertSame('2.0000', $partial->confirmed_quantity);
         $this->assertSame('6.0000', $partial->requested_quantity);
-        $this->assertSame($partialRecordedLog->new_values, \App\Models\AuditLog::query()->whereKey($partialRecordedLog->id)->sole()->new_values);
+        $this->assertSame($partialRecordedLog->new_values, AuditLog::query()->whereKey($partialRecordedLog->id)->sole()->new_values);
 
         // Separate manual confirmation for the uncovered 4.
         $manual = $this->manualConfirmations($line)->sole();
@@ -464,7 +482,7 @@ class QuotationSupplierSourcingTest extends QuotationTestCase
         [$quotation, $line] = $this->shortageQuotation('5');
         $this->requestSupplier($quotation, $line);
 
-        app(\App\Actions\Quotations\RemoveQuotationLineAction::class)->execute($this->owner, $quotation, $line);
+        app(RemoveQuotationLineAction::class)->execute($this->owner, $quotation, $line);
 
         $this->assertSame(0, QuotationSupplierAvailabilityRequest::query()->count());
     }
@@ -572,7 +590,7 @@ class QuotationSupplierSourcingTest extends QuotationTestCase
 
     private function updateCatalogLine(Quotation $quotation, QuotationLine $line, ProductVariant $variant, string $quantity): void
     {
-        app(\App\Actions\Quotations\SaveQuotationLineAction::class)->execute($this->owner, $quotation, [
+        app(SaveQuotationLineAction::class)->execute($this->owner, $quotation, [
             'line_type' => 'catalog',
             'product_variant_id' => $variant->id,
             'quantity' => $quantity,
@@ -581,8 +599,8 @@ class QuotationSupplierSourcingTest extends QuotationTestCase
         ], $line);
     }
 
-    /** @return \Illuminate\Support\Collection<int, QuotationSupplierAvailabilityRequest> */
-    private function manualConfirmations(QuotationLine $line): \Illuminate\Support\Collection
+    /** @return Collection<int, QuotationSupplierAvailabilityRequest> */
+    private function manualConfirmations(QuotationLine $line): Collection
     {
         return QuotationSupplierAvailabilityRequest::query()
             ->where('quotation_line_id', $line->id)

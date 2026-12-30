@@ -25,6 +25,7 @@ use App\Services\Contacts\PartyDuplicateFinder;
 use App\Services\Contacts\PartyIdentitySerializer;
 use App\Services\Contacts\PartyLifecycleGuard;
 use App\Services\Contacts\PaymentTermCatalogue;
+use App\Services\Policies\CommercialPolicyResolver;
 use App\Services\WhatsAppContactLinkResolver;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -404,6 +405,11 @@ class PartyController extends Controller
             'links' => ['sheet' => "/sales/customers/{$customer->getKey()}"]];
         if ($user->hasPermission($organization, 'finance.view')) {
             $tab['links']['financial_account'] = "/finance/clients/comptes/{$customer->getKey()}";
+        }
+        // UAT-FIX-01 T16: the CP-04 consolidated invoice, offered under the same permission and policy as its page.
+        if ($user->hasPermission($organization, 'invoices.create')
+            && app(CommercialPolicyResolver::class)->invoicingModes($organization, $customer)['consolidated']) {
+            $tab['links']['consolidated_invoice'] = "/customers/{$customer->getKey()}/consolidated-invoice";
         }
         if ($user->hasPermission($organization, 'finance.customers.terms.manage') || $user->hasPermission($organization, 'finance.view')) {
             $terms = DB::table('customer_financial_terms')->where('organization_id', $organization->getKey())->where('customer_id', $customer->getKey())->first();

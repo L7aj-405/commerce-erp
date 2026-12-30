@@ -2,13 +2,19 @@
 
 namespace App\Services\Inventory;
 
+use App\Enums\WarehouseStatus;
+use App\Models\InventoryBalance;
 use App\Models\Organization;
 use App\Models\ProductVariant;
+use App\Models\Warehouse;
+use App\Services\Policies\PolicyResolver;
 use Illuminate\Database\Eloquent\Builder;
 
 /** The variants of the stock page under its filters: one query for the screen and its export. */
 class InventoryStockQuery
 {
+    public function __construct(private readonly PolicyResolver $policies) {}
+
     /**
      * @param  array<string, mixed>  $filters  validated search, warehouse, brand, category, availability
      * @return Builder<ProductVariant>
@@ -36,18 +42,44 @@ class InventoryStockQuery
             ->when($warehouse, fn ($query, int $warehouseId) => $query->whereHas('inventoryBalances', fn ($balance) => $balance
                 ->where('organization_id', $organization->getKey())
                 ->where('warehouse_id', $warehouseId)))
-            ->when($filters['availability'] ?? null, function ($query, string $availability) use ($organization, $warehouse) {
-                $query->whereHas('inventoryBalances', function ($balance) use ($organization, $warehouse, $availability) {
-                    $balance->where('organization_id', $organization->getKey());
-                    if ($warehouse) {
-                        $balance->where('warehouse_id', $warehouse);
-                    }
-                    match ($availability) {
-                        'in_stock' => $balance->whereRaw('(on_hand - reserved) > 0'),
-                        'out_of_stock' => $balance->whereRaw('(on_hand - reserved) <= 0'),
-                        'low_stock' => $balance->whereRaw('(on_hand - reserved) > 0')->whereRaw('(on_hand - reserved) <= 5'),
-                    };
-                });
-            });
+            ->when($filters['availability'] ?? null, fn ($query, string $availability) => $this->availability($query, $organization, $availability, $warehouse));
+    }
+
+    /**
+     * Availability is judged on ONE total per variant, never per balance row: SUM(on_hand - reserved) over the
+     * organization's active warehouses, or the selected warehouse's row. No row counts as 0 (out of stock).
+     * With a warehouse filter the base query already lists only variants holding a row there.
+     *
+     * @param  Builder<ProductVariant>  $query
+     */
+    private function availability(Builder $query, Organization $organization, string $availability, ?int $warehouseId): void
+    {
+        $table = InventoryBalance::environmentTable();
+        $total = InventoryBalance::query()
+            ->selectRaw('ROUND(SUM(on_hand - reserved), 4)')
+            ->where($table.'.organization_id', $organization->getKey())
+            ->whereColumn($table.'.product_variant_id', 'product_variants.id');
+
+        if ($warehouseId) {
+            $total->where($table.'.warehouse_id', $warehouseId);
+        } else {
+            $total->whereIn($table.'.warehouse_id', Warehouse::query()
+                ->select('id')
+                ->where('organization_id', $organization->getKey())
+                ->where('status', WarehouseStatus::Active->value));
+        }
+
+        $total = $total->toBase();
+        $available = 'COALESCE(('.$total->toSql().'), 0)';
+        $bindings = $total->getBindings();
+
+        match ($availability) {
+            'in_stock' => $query->whereRaw($available.' > 0', $bindings),
+            'out_of_stock' => $query->whereRaw($available.' <= 0', $bindings),
+            // CAST: SQLite would otherwise compare the number with a bound TEXT value.
+            'low_stock' => $query
+                ->whereRaw($available.' > 0', $bindings)
+                ->whereRaw($available.' <= CAST(? AS DECIMAL(19,4))', [...$bindings, $this->policies->inventoryLowStockThreshold($organization)]),
+        };
     }
 }

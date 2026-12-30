@@ -13,6 +13,7 @@ use OpenSpout\Common\Entity\Cell;
 use OpenSpout\Common\Entity\Cell\NumericCell;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Common\Entity\Style\Style;
+use OpenSpout\Writer\XLSX\Options;
 use OpenSpout\Writer\XLSX\Writer;
 use RuntimeException;
 
@@ -44,6 +45,12 @@ class FinancialAccountMovementExport
     ];
 
     public function __construct(private readonly FinancialAccountMovementJournal $journal) {}
+
+    /** A cell style renders on its own in OpenSpout 5, so it carries the workbook font unless it sets another. */
+    private function base(): Style
+    {
+        return new Style(fontSize: Options::DEFAULT_FONT_SIZE, fontName: Options::DEFAULT_FONT_NAME);
+    }
 
     /** @return list<string> */
     private function headers(bool $withRunning): array
@@ -126,8 +133,8 @@ class FinancialAccountMovementExport
         try {
             $writer->openToFile($path);
             $writer->getCurrentSheet()->setName('Mouvements');
-            $writer->addRow(Row::fromValuesWithStyles(SpreadsheetSafeText::row($this->headers($withRunning)), (new Style)->setFontBold()->setFontColor('FFFFFF')->setBackgroundColor('243B31')));
-            $money = (new Style)->setFormat('#,##0.00');
+            $writer->addRow(Row::fromValuesWithStyle(SpreadsheetSafeText::row($this->headers($withRunning)), $this->base()->withFontBold(true)->withFontColor('FFFFFF')->withBackgroundColor('243B31')));
+            $money = $this->base()->withFormat('#,##0.00');
             $moneyColumns = $withRunning ? [6, 7, 8] : [6, 7];
             foreach ($this->journal->stream($organization, $account, $ctx, $filters, $user, $withRunning) as $row) {
                 // Amounts stay exact decimal strings in PHP; the only numeric conversion happens inside

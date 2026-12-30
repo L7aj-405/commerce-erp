@@ -2,6 +2,8 @@
 
 namespace App\Services\SupplierInvoices;
 
+use App\Models\Organization;
+use App\Services\Policies\PolicyResolver;
 use App\Support\Decimal;
 
 /**
@@ -22,6 +24,19 @@ final class SupplierInvoiceSettings
     public function enabled(): bool
     {
         return (bool) ($this->values['enabled'] ?? false);
+    }
+
+    /**
+     * PUR-03 (D-A7): activation for one organisation. Its own policy wins; without a policy (or without an active
+     * organisation) the platform flag above applies. Every gate uses this, not enabled().
+     */
+    public function enabledFor(?Organization $organization): bool
+    {
+        if ($organization === null || $organization->getAttribute('supplier_invoices_enabled') === null) {
+            return $this->enabled();
+        }
+
+        return app(PolicyResolver::class)->supplierInvoicesEnabled($organization);
     }
 
     public function roundingTolerance(): string

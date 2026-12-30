@@ -9,6 +9,7 @@ use App\Models\StockTransferLine;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Services\AuditLogger;
+use App\Services\InventoryBalanceLocker;
 use App\Services\Sandbox\SandboxContext;
 use App\Services\ShowroomReplenishmentPlanner;
 use App\Services\StockTransferNumberGenerator;
@@ -33,6 +34,7 @@ class CreateStockTransferAction
         private readonly StockTransferNumberGenerator $numbers,
         private readonly AuditLogger $audit,
         private readonly ShowroomReplenishmentPlanner $planner,
+        private readonly InventoryBalanceLocker $balances,
     ) {}
 
     /**
@@ -105,6 +107,17 @@ class CreateStockTransferAction
         ?string $operationHash,
     ): StockTransfer {
         return DB::transaction(function () use ($actor, $organization, $source, $destination, $lines, $reason, $permission, $respectTransferPromises, $clientOperationId, $operationHash) {
+            // PUR-02 P-04 / T14: balances come before sequences in the canonical lock order. The transfer number used
+            // to be allocated (sequence row locked) before TransferInventoryAction locked the balances, while a transfer
+            // receipt already holds those balances when it asks for the number: a deadlock cycle. Pairs that fail the
+            // tenant identity are left to executeMany's validation (same messages as before).
+            $orgId = $organization->getKey();
+            if ($source->organization_id === $orgId && $destination->organization_id === $orgId) {
+                $this->balances->lockMany($organization, collect($lines)
+                    ->filter(fn (array $line) => ($line['variant'] ?? null) instanceof ProductVariant && $line['variant']->organization_id === $orgId)
+                    ->flatMap(fn (array $line) => [[$source, $line['variant']], [$destination, $line['variant']]])
+                    ->all());
+            }
             $transferNumber = $this->numbers->next($organization);
             $movements = $this->transfers->executeMany(
                 $actor,

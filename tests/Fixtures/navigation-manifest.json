@@ -245,6 +245,67 @@
   },
   {
     "kind": "page",
+    "href": "/procurement/archive",
+    "anyOf": [
+      "procurement.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/procurement/supplier-returns",
+    "anyOf": [
+      "procurement.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/procurement/purchase-requests",
+    "anyOf": [
+      "procurement.replenishment.manage",
+      "procurement.orders.create"
+    ],
+    "allOf": [
+      "procurement.view"
+    ],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/procurement/replenishment",
+    "anyOf": [
+      "procurement.replenishment.manage",
+      "procurement.orders.create"
+    ],
+    "allOf": [
+      "procurement.view"
+    ],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/procurement/consultations",
+    "anyOf": [
+      "procurement.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
     "href": "/procurement/supplier-requests",
     "anyOf": [
       "procurement.view"
@@ -281,6 +342,17 @@
   },
   {
     "kind": "page",
+    "href": "/inventory/counts",
+    "anyOf": [
+      "inventory.counts.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
     "href": "/inventory/movements",
     "anyOf": [
       "inventory.view"
@@ -288,6 +360,17 @@
     "allOf": [],
     "needsStore": false,
     "testMode": true,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/inventory/condition-ledger",
+    "anyOf": [
+      "inventory.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
     "organizationAdmin": false
   },
   {
@@ -317,6 +400,102 @@
     "href": "/inventory/warehouses",
     "anyOf": [
       "warehouses.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/inventory/valuation",
+    "anyOf": [
+      "inventory.valuation.view"
+    ],
+    "allOf": [
+      "product_cost.view"
+    ],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/inventory/valuation/unvalued",
+    "anyOf": [
+      "inventory.valuation.view"
+    ],
+    "allOf": [
+      "product_cost.view"
+    ],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/inventory/valuation/entries",
+    "anyOf": [
+      "inventory.valuation.view"
+    ],
+    "allOf": [
+      "product_cost.view"
+    ],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/inventory/valuation/openings",
+    "anyOf": [
+      "inventory.valuation.view"
+    ],
+    "allOf": [
+      "product_cost.view"
+    ],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/inventory/history/as-of",
+    "anyOf": [
+      "inventory.periods.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/inventory/history/reconciliation",
+    "anyOf": [
+      "inventory.periods.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/inventory/history/comparison",
+    "anyOf": [
+      "inventory.periods.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/inventory/history/closures",
+    "anyOf": [
+      "inventory.periods.view"
     ],
     "allOf": [],
     "needsStore": false,
@@ -537,6 +716,17 @@
   },
   {
     "kind": "page",
+    "href": "/finance/supplier-credit-notes",
+    "anyOf": [
+      "supplier_invoices.view"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
     "href": "/finance/situation-fin-de-mois/echeanciers-fournisseurs",
     "anyOf": [
       "finance.monthly_situation.view"
@@ -707,6 +897,18 @@
   {
     "kind": "page",
     "href": "/quotation-settings",
+    "anyOf": [
+      "settings.view",
+      "settings.update"
+    ],
+    "allOf": [],
+    "needsStore": false,
+    "testMode": false,
+    "organizationAdmin": false
+  },
+  {
+    "kind": "page",
+    "href": "/settings/commercial-policies",
     "anyOf": [
       "settings.view",
       "settings.update"

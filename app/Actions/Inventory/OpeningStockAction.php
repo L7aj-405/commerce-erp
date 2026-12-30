@@ -10,7 +10,10 @@ use App\Models\ProductVariant;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Services\AuditLogger;
+use App\Services\Inventory\Valuation\CostBasis;
+use App\Services\Inventory\Valuation\InventoryCostEngine;
 use App\Services\InventoryBalanceLocker;
+use App\Support\Decimal;
 use App\Support\InventoryQuantity;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -19,15 +22,21 @@ class OpeningStockAction
 {
     use AuthorizesInventoryAction;
 
-    public function __construct(private readonly InventoryBalanceLocker $balances, private readonly AuditLogger $audit) {}
+    public function __construct(private readonly InventoryBalanceLocker $balances, private readonly AuditLogger $audit, private readonly InventoryCostEngine $costs) {}
 
-    public function execute(User $actor, Organization $organization, Warehouse $warehouse, ProductVariant $variant, int|float|string $quantity, ?string $reason = null, ?string $reference = null): InventoryMovement
+    /**
+     * PUR-06 (D-C4): $unitCost is an optional declared unit cost in the base currency (needs product_cost.manage); left
+     * empty, the opening stock is unvalued (never zero). A zero cost requires $zeroDeclared.
+     */
+    public function execute(User $actor, Organization $organization, Warehouse $warehouse, ProductVariant $variant, int|float|string $quantity, ?string $reason = null, ?string $reference = null, ?string $unitCost = null, bool $zeroDeclared = false): InventoryMovement
     {
         $this->authorizeInventory($actor, $organization, 'inventory.opening');
+        $unitCost = $unitCost === null || trim($unitCost) === '' ? null : Decimal::nonNegative($unitCost, 'unit_cost');
+        abort_if($unitCost !== null && ! $actor->hasPermission($organization, 'product_cost.manage'), 403);
         $this->validateInventoryIdentity($organization, $warehouse, $variant);
         $quantity = InventoryQuantity::positive($quantity);
 
-        return DB::transaction(function () use ($actor, $organization, $warehouse, $variant, $quantity, $reason, $reference) {
+        return DB::transaction(function () use ($actor, $organization, $warehouse, $variant, $quantity, $reason, $reference, $unitCost, $zeroDeclared) {
             $balance = $this->balances->lock($organization, $warehouse, $variant);
             $alreadyInitialized = InventoryMovement::query()
                 ->where('organization_id', $organization->getKey())
@@ -41,6 +50,7 @@ class OpeningStockAction
             $before = $balance->on_hand;
             $after = InventoryQuantity::add($before, $quantity);
             $movement = $this->movement($actor, $organization, $warehouse, $variant, InventoryMovementType::Opening, $quantity, $before, $after, $reason, $reference);
+            $this->costs->recordMovement($movement, CostBasis::declared($unitCost, $zeroDeclared), $actor);
             $balance->on_hand = $after;
             $balance->save();
 

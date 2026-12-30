@@ -142,7 +142,7 @@ class FinanceDashboardController extends Controller
             $creditNotes->through(fn (array $row) => $row + $facts[$row['sales_order_id']]);
         }
         $queue = $section === 'unbilled' ? $unbilled->build($request->user(), $context, $organization, $unbilledFilters) : null;
-        $blockers = $queue === null ? [] : $documents->invoiceBlockers($organization, collect($queue['orders']->items())->pluck('id')->all());
+        $blockers = $queue === null ? ['reasons' => [], 'policy' => []] : $documents->invoiceBlockerDetails($organization, collect($queue['orders']->items())->pluck('id')->all());
 
         return Inertia::render('Finance/Facturation', [
             'organization' => $organization->only(['id', 'name']),
@@ -157,7 +157,8 @@ class FinanceDashboardController extends Controller
             'pdfLayout' => InvoiceRegisterColumns::layout(),
             'creditNotes' => $creditNotes,
             'unbilled' => $queue,
-            'invoiceBlockers' => (object) $blockers,
+            'invoiceBlockers' => (object) $blockers['reasons'],
+            'invoicePolicyBlockers' => (object) $blockers['policy'],
             // Position of today: received returns awaiting their credit note (never part of the month's invoicing).
             'pendingCredit' => $documents->pendingCreditByCurrency($organization, $today, $store),
             'unbilledFilters' => $unbilledFilters->toQuery(),
@@ -234,6 +235,8 @@ class FinanceDashboardController extends Controller
             // Outstanding refund obligations (as of the period end, same service as the dashboard figure); loaded only for that view.
             'obligations' => $obligations,
             'obligationsByCurrency' => $request->query('section') === 'refunds' ? $receivables->refundObligationByCurrencyAsOf($organization, $position->date, $store) : null,
+            // UAT-FIX-03 closure: the same obligation split into refundable now / rounding difference (ReturnRefundBoundary).
+            'obligationsSplit' => $request->query('section') === 'refunds' ? $receivables->refundObligationSplitByCurrencyAsOf($organization, $position->date, $store) : null,
             // Month flows per currency (receipts and executed refunds) with the previous month on the same store scope. Not affected by the register filters.
             'flows' => $report->receiptFlowsByCurrency($organization, $period, $store),
             'previousFlows' => $report->receiptFlowsByCurrency($organization, $previous, $store),

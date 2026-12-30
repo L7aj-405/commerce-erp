@@ -5,6 +5,7 @@ namespace App\Services\ProductCosts;
 use Illuminate\Database\Eloquent\Builder;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Common\Entity\Style\Style;
+use OpenSpout\Writer\XLSX\Options;
 use OpenSpout\Writer\XLSX\Writer;
 use Throwable;
 
@@ -28,7 +29,11 @@ class ProductCostExcelExport
 
         try {
             $writer->openToFile($path);
-            $writer->addRow(Row::fromValues(self::HEADERS, (new Style)->setFontBold()));
+            $writer->addRow(Row::fromValuesWithStyle(self::HEADERS, new Style(
+                fontBold: true,
+                fontSize: Options::DEFAULT_FONT_SIZE,
+                fontName: Options::DEFAULT_FONT_NAME,
+            )));
 
             foreach ($query->lazyById(500, 'product_variants.id', 'id') as $variant) {
                 $writer->addRow(Row::fromValues([

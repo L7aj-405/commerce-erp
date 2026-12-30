@@ -1,3 +1,4 @@
+import type { InvoicePolicyRefusal } from '@/utils/invoicePolicyRefusal';
 import { useFinanceFeature } from '@/hooks/useFinanceFeature';
 import { withFinanceReturn } from '@/components/shell/FinanceReturnLink';
 import BillingReconciliation, { type Reconciliation } from '@/components/finance/BillingReconciliation';
@@ -66,11 +67,12 @@ type Props = {
     unbilledFilters: UnbilledFilters;
     unbilledPdfLayout: PdfLayout;
     invoiceBlockers: Record<string, string>;
+    invoicePolicyBlockers?: Record<string, InvoicePolicyRefusal>;
     pendingCredit: Record<string, string>;
 };
 type CreditNoteRow = { id: number; credit_note_number: string | null; date: string; subtotal_excl_tax: string; discount_total: string; net_excl_tax: string; tax_total: string; total_incl_tax: string; reason: string; invoice_id: number; invoice_number: string | null; customer: string; currency_code: string; sales_order_id: number; order_number: string | null; return_id: number | null; return_number: string | null; refund_due: string; refunded: string };
 
-export default function FinanceFacturation({ organization, period, periodLabel, storeId, stores, invoices, reconciliation, reconciliationOpen, counts, creditNotes, unbilled, unbilledFilters, unbilledPdfLayout, filters, can, pdfLayout, invoiceBlockers, pendingCredit }: Props) {
+export default function FinanceFacturation({ organization, period, periodLabel, storeId, stores, invoices, reconciliation, reconciliationOpen, counts, creditNotes, unbilled, unbilledFilters, unbilledPdfLayout, filters, can, pdfLayout, invoiceBlockers, invoicePolicyBlockers, pendingCredit }: Props) {
     const { t, locale } = useI18n();
     const path = useCurrentPath();
     const current = usePage().url;
@@ -336,7 +338,7 @@ export default function FinanceFacturation({ organization, period, periodLabel, 
                     {creditNotes && creditNotes.data.length > 0 && <div className="md:hidden"><TablePager links={creditNotes.links} from={creditNotes.from} to={creditNotes.to} total={creditNotes.total} /></div>}
                 </>
             )}
-            {section === 'unbilled' && unbilled && <UnbilledRegister path={path} period={period} monthText={monthText} filters={unbilledFilters} data={unbilled} blockers={invoiceBlockers} />}
+            {section === 'unbilled' && unbilled && <UnbilledRegister path={path} period={period} monthText={monthText} filters={unbilledFilters} data={unbilled} blockers={invoiceBlockers} policyBlockers={invoicePolicyBlockers} />}
         </ApplicationShell>
     );
 }

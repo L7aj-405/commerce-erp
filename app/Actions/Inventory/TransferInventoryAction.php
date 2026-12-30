@@ -10,6 +10,7 @@ use App\Models\ProductVariant;
 use App\Models\User;
 use App\Models\Warehouse;
 use App\Services\AuditLogger;
+use App\Services\Inventory\Valuation\InventoryCostEngine;
 use App\Services\InventoryBalanceLocker;
 use App\Support\InventoryQuantity;
 use Illuminate\Support\Facades\DB;
@@ -20,7 +21,7 @@ class TransferInventoryAction
 {
     use AuthorizesInventoryAction;
 
-    public function __construct(private readonly InventoryBalanceLocker $balances, private readonly AuditLogger $audit) {}
+    public function __construct(private readonly InventoryBalanceLocker $balances, private readonly AuditLogger $audit, private readonly InventoryCostEngine $costs) {}
 
     /** @return array{out: InventoryMovement, in: InventoryMovement} */
     public function execute(User $actor, Organization $organization, Warehouse $source, Warehouse $destination, ProductVariant $variant, int|float|string $quantity, string $reason, ?string $reference = null, string $permission = 'inventory.transfer'): array
@@ -59,23 +60,21 @@ class TransferInventoryAction
         $reference ??= 'TRANSFER-'.Str::uuid();
 
         return DB::transaction(function () use ($actor, $organization, $source, $destination, $prepared, $reason, $reference) {
-            $locked = [];
-
-            foreach ($prepared as $line) {
-                $variant = $line['variant'];
-                foreach (collect([$source, $destination])->sortBy(fn (Warehouse $warehouse) => $warehouse->getKey()) as $warehouse) {
-                    $balance = $this->balances->lock($organization, $warehouse, $variant);
-                    $locked[$variant->getKey()][$warehouse->getKey()] = $balance;
-                }
-            }
+            // Every balance is locked before any mutation, in the canonical order.
+            $locked = $this->balances->lockMany($organization, $prepared->flatMap(fn (array $line) => [
+                [$source, $line['variant']],
+                [$destination, $line['variant']],
+            ]));
+            // PUR-06: cost states (level 11) before any balance changes, ascending; transfers keep their cost (D-C1).
+            $this->costs->lockStates($organization, $prepared->map(fn (array $line) => $line['variant']->getKey()));
 
             $transfers = [];
 
             foreach ($prepared as $line) {
                 $variant = $line['variant'];
                 $quantity = $line['quantity'];
-                $sourceBalance = $locked[$variant->getKey()][$source->getKey()];
-                $destinationBalance = $locked[$variant->getKey()][$destination->getKey()];
+                $sourceBalance = $locked[$source->getKey().':'.$variant->getKey()];
+                $destinationBalance = $locked[$destination->getKey().':'.$variant->getKey()];
                 $available = InventoryQuantity::subtract($sourceBalance->on_hand, $sourceBalance->reserved);
 
                 if (InventoryQuantity::compare($available, $quantity) < 0) {
@@ -91,6 +90,7 @@ class TransferInventoryAction
 
                 $out = $this->movement($actor, $organization, $source, $variant, InventoryMovementType::TransferOut, '-'.$quantity, $sourceBefore, $sourceAfter, $reason, $reference);
                 $in = $this->movement($actor, $organization, $destination, $variant, InventoryMovementType::TransferIn, $quantity, $destinationBefore, $destinationAfter, $reason, $reference);
+                $this->costs->recordTransfer($out, $in, $actor);
 
                 $sourceBalance->on_hand = $sourceAfter;
                 $sourceBalance->save();

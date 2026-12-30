@@ -11,7 +11,7 @@ import { TablePager, TableShell } from '@/components/ui/TableShell';
 import { useI18n } from '@/i18n';
 import ApplicationShell from '@/layouts/ApplicationShell';
 import { Button, ButtonLink } from '@/components/ui/Button';
-import { formatBusinessDate, formatMoney } from '@/utils/format';
+import { formatBusinessDate, formatMoney, formatRoundingDifference } from '@/utils/format';
 import { label, paymentMethodLabel } from '@/utils/labels';
 import type { SharedPageProps } from '@/types/app';
 import { Head, Link, router, usePage } from '@inertiajs/react';
@@ -37,7 +37,8 @@ type RefundRow = {
     order: { id: number; order_number: string; customer_name: string | null; customer_company: string | null } | null;
 };
 type Origin = { type: 'credit_note' | 'return' | 'exchange'; id: number; number: string | null; reason: string | null };
-type Obligation = { invoice_id: number | null; invoice_number: string | null; sales_order_id: number; order_number: string; customer_id: number | null; customer: string; currency_code: string; amount: string; origins: Origin[] };
+type Obligation = { invoice_id: number | null; invoice_number: string | null; sales_order_id: number; order_number: string; customer_id: number | null; customer: string; currency_code: string; amount: string; refundable: string; rounding_difference: string; origins: Origin[] };
+type ObligationSplit = { owed: string; refundable: string; rounding_difference: string; rounding_documents: number };
 type Flow = { gross: string; refunds: string; net: string };
 type LinkData = { url: string | null; label: string; active: boolean };
 type Paged<T> = { data: T[]; links: LinkData[]; total: number; from?: number | null; to?: number | null };
@@ -55,6 +56,7 @@ type Props = {
     previousFlows: Record<string, Flow>;
     previousPeriodLabel: string;
     obligationsByCurrency: Record<string, string> | null;
+    obligationsSplit: Record<string, ObligationSplit> | null;
     accounts: { id: number; name: string }[];
     methods: { value: string; label: string }[];
     refunds: Paged<RefundRow>;
@@ -150,7 +152,7 @@ function FlowSummary({ flows, previous, previousLabel, periodLabel }: { flows: R
     );
 }
 
-export default function FinanceEncaissements({ organization, period, periodLabel, storeId, stores, register, registerFilters, registerTotals, accounts, methods, refunds, obligations, obligationsByCurrency, flows, previousFlows, previousPeriodLabel, asOf, position, settlementCustomers, can }: Props) {
+export default function FinanceEncaissements({ organization, period, periodLabel, storeId, stores, register, registerFilters, registerTotals, accounts, methods, refunds, obligations, obligationsByCurrency, obligationsSplit, flows, previousFlows, previousPeriodLabel, asOf, position, settlementCustomers, can }: Props) {
     const { t } = useI18n();
     const path = useCurrentPath();
     const page = usePage<SharedPageProps>();
@@ -300,6 +302,17 @@ export default function FinanceEncaissements({ organization, period, periodLabel
                                 : lines(obligationsByCurrency ?? {});
                             return amounts.length === 0 ? <span className="font-semibold text-ink">{t('ux07.ref.none')}</span> : <MoneyLines strong amounts={amounts} />;
                         })()}
+                        {refundView === 'obligations' && obligationsSplit && (() => {
+                            // UAT-FIX-03: what can be paid out now vs sub-minor-unit rounding differences (kept, never written off).
+                            const split = Object.entries(obligationsSplit);
+                            const rounding = split.filter(([, v]) => Number(v.rounding_difference) !== 0);
+                            return rounding.length === 0 ? null : (
+                                <>
+                                    <span className="flex items-center gap-2">{t('uat3.obl.refundable')}<MoneyLines amounts={split.map(([currency, v]) => ({ currency, value: v.refundable }))} /></span>
+                                    <span className="flex items-center gap-2" title={t('uat3.obl.roundingHelp')}>{t('uat3.obl.rounding')}<bdi dir="ltr">{rounding.map(([currency, v]) => formatRoundingDifference(v.rounding_difference, currency)).join(' · ')}</bdi></span>
+                                </>
+                            );
+                        })()}
                     </div>
                 </>
             )}
@@ -329,7 +342,14 @@ export default function FinanceEncaissements({ organization, period, periodLabel
                                                     </li>))}</ul>
                                             )}
                                         </td>
-                                        <td className="num px-4 py-2.5 font-medium" dir="ltr">{formatMoney(o.amount, o.currency_code)}</td>
+                                        <td className="num px-4 py-2.5 font-medium">
+                                            <span dir="ltr">{formatMoney(o.amount, o.currency_code)}</span>
+                                            {Number(o.rounding_difference) !== 0 && (
+                                                <span className="block text-[12px] font-normal text-ink-muted" title={t('uat3.obl.roundingHelp')}>
+                                                    {t('uat3.obl.refundable')} <bdi dir="ltr">{formatMoney(o.refundable, o.currency_code)}</bdi> · {t('uat3.obl.rounding')} <bdi dir="ltr">{formatRoundingDifference(o.rounding_difference, o.currency_code)}</bdi>
+                                                </span>
+                                            )}
+                                        </td>
                                         <td className="px-4 py-2.5 text-end"><Link className="text-[13px] underline" href={withFinanceReturn(`/sales/orders/${o.sales_order_id}`, current)}>{t('p3.ref.openOrder')}</Link></td>
                                     </tr>
                                 ))}

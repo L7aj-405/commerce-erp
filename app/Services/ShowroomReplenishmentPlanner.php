@@ -6,6 +6,7 @@ use App\Enums\CatalogStatus;
 use App\Enums\WarehouseStatus;
 use App\Models\InventoryBalance;
 use App\Models\ProductVariant;
+use App\Models\TransferRequest;
 use App\Models\TransferRequestLine;
 use App\Models\Warehouse;
 use App\Models\WarehouseReplenishmentOverride;
@@ -76,7 +77,7 @@ class ShowroomReplenishmentPlanner
      * active requests (minimum replenishment / manual lines only).
      *
      * @param  list<int>  $variantIds
-     * @return array<int, string>  variant id => committed quantity
+     * @return array<int, string> variant id => committed quantity
      */
     public function committedOutgoing(int $organizationId, int $sourceWarehouseId, array $variantIds, ?int $excludeRequestId = null): array
     {
@@ -95,6 +96,16 @@ class ShowroomReplenishmentPlanner
             ->when($excludeRequestId !== null, fn ($query) => $query->where('tr.id', '!=', $excludeRequestId))
             ->whereIn('transfer_request_lines.product_variant_id', $variantIds)
             ->whereIn('transfer_request_lines.reason', self::FREE_REASONS)
+            // A shipped request's free units are held at the source by a reservation (TransferTransitHold): they are
+            // already out of `available` and must not be subtracted a second time. Legacy shipped requests without a
+            // hold stay counted here.
+            ->whereNotExists(fn ($held) => $held->selectRaw('1')->from('inventory_reservations as ih')
+                ->whereColumn('ih.organization_id', 'tr.organization_id')
+                ->whereColumn('ih.warehouse_id', 'tr.source_warehouse_id')
+                ->whereColumn('ih.reference_id', 'tr.id')
+                ->whereColumn('ih.product_variant_id', 'transfer_request_lines.product_variant_id')
+                ->where('ih.reference_type', TransferRequest::class)
+                ->where('ih.status', 'active'))
             // Locking read: sees the latest committed requests even when the
             // caller's transaction snapshot predates the planning lock (POS
             // checkout reads before confirming; MySQL REPEATABLE READ).
@@ -334,7 +345,7 @@ class ShowroomReplenishmentPlanner
      * returned.
      *
      * @param  list<int>  $variantIds
-     * @return array<int, string>  variant id => deficit
+     * @return array<int, string> variant id => deficit
      */
     public function deficits(int $organizationId, int $warehouseId, array $variantIds): array
     {
@@ -414,7 +425,7 @@ class ShowroomReplenishmentPlanner
      * quantity on its way to `$warehouseId` on active requests.
      *
      * @param  list<int>  $variantIds
-     * @return array<int, string>  variant id => quantity (only variants with incoming stock)
+     * @return array<int, string> variant id => quantity (only variants with incoming stock)
      */
     public function incomingFreeMap(int $organizationId, int $warehouseId, array $variantIds, ?int $excludeRequestId = null): array
     {

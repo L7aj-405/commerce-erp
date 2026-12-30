@@ -15,6 +15,7 @@ use DateTimeImmutable;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Common\Entity\Style\Style;
 use OpenSpout\Writer\XLSX\Entity\SheetView;
+use OpenSpout\Writer\XLSX\Options;
 use OpenSpout\Writer\XLSX\Writer;
 use RuntimeException;
 use Throwable;
@@ -28,6 +29,9 @@ class FinanceMonthlySituationExcelExport
     ) {}
 
     private bool $withCurrency = false;
+
+    /** @var array<string, Style> */
+    private array $sharedStyles = [];
 
     /** @return list<mixed> */
     private function line(array $values, string $currency): array
@@ -81,7 +85,7 @@ class FinanceMonthlySituationExcelExport
         foreach ([18, 16, 18, 20, 24, 20, 16, 16, 16, 18, 20] as $i => $width) {
             $sheet->setColumnWidth($width, $i + 1);
         }
-        $sheet->setSheetView((new SheetView)->setFreezeRow(18));
+        $sheet->setSheetView(new SheetView(freezeRow: 18));
         $kpis = $this->situation->kpis($organization, $period, $store);
         $forecast = $this->treasury->forecast($organization, $period, $store);
         $review = $this->reviews->state($organization, $period, $store);
@@ -113,7 +117,7 @@ class FinanceMonthlySituationExcelExport
                 [['Total prévu (échéances du mois)', $in($kpis['planned'])], $bucket('Reports des périodes précédentes', $breakdown['carried_forward']), false],
                 [['Total payé (échéances du mois)', $in($kpis['paid'])], $bucket('Total restant jusqu’à fin de période', $breakdown['inclusive']), false],
                 [['Reste à payer (échéances du mois)', $in($kpis['remaining'])], ['', 'Périmètre : '.$period->label().' — échéances du mois = échéance dans le mois ; reports = échéance antérieure avec solde restant.'], false],
-                [['En retard', $in($kpis['overdue'])], ['', 'Total jusqu’à fin de période = mois + reports (hors échéances futures et annulées). Payé = paiements validés, hors contrepassés.'], false],
+                [['En retard', $in($kpis['overdue'])], ['', 'Total jusqu’à fin de période = mois + reports (hors échéances futures et annulées). Payé = paiements validés, hors contrepassés. Reste = prévu − payé − avoirs fournisseurs imputés.'], false],
                 [['Encaissements attendus', $in($expected)], [], false],
                 [['Prévision fin de mois', $orNone($forecast['projected'], 'Indisponible')], [], false],
                 [['Manque', $orNone($forecast['shortage'], 'Indisponible')], [], false],
@@ -136,7 +140,7 @@ class FinanceMonthlySituationExcelExport
     {
         $sheet = $writer->addNewSheetAndMakeItCurrent();
         $sheet->setName('Fournisseurs');
-        $sheet->setSheetView((new SheetView)->setFreezeRow(2));
+        $sheet->setSheetView(new SheetView(freezeRow: 2));
         foreach ([28, 18, 18, 20, 18, 18, 18, 16] as $i => $width) {
             $sheet->setColumnWidth($width, $i + 1);
         }
@@ -152,7 +156,7 @@ class FinanceMonthlySituationExcelExport
     {
         $sheet = $writer->addNewSheetAndMakeItCurrent();
         $sheet->setName('Charges récurrentes');
-        $sheet->setSheetView((new SheetView)->setFreezeRow(2));
+        $sheet->setSheetView(new SheetView(freezeRow: 2));
         foreach ([26, 18, 28, 18, 22, 16, 16, 14, 18] as $i => $width) {
             $sheet->setColumnWidth($width, $i + 1);
         }
@@ -172,7 +176,7 @@ class FinanceMonthlySituationExcelExport
     {
         $sheet = $writer->addNewSheetAndMakeItCurrent();
         $sheet->setName('Échéances futures');
-        $sheet->setSheetView((new SheetView)->setFreezeRow(2));
+        $sheet->setSheetView(new SheetView(freezeRow: 2));
         foreach ([16, 28, 18, 22, 18, 24, 16] as $i => $width) {
             $sheet->setColumnWidth($width, $i + 1);
         }
@@ -187,7 +191,7 @@ class FinanceMonthlySituationExcelExport
     {
         $sheet = $writer->addNewSheetAndMakeItCurrent();
         $sheet->setName('Encaissements attendus');
-        $sheet->setSheetView((new SheetView)->setFreezeRow(2));
+        $sheet->setSheetView(new SheetView(freezeRow: 2));
         foreach ([16, 26, 18, 20, 18, 18, 18, 18] as $i => $width) {
             $sheet->setColumnWidth($width, $i + 1);
         }
@@ -203,7 +207,11 @@ class FinanceMonthlySituationExcelExport
     /** @param array<int,Style> $columnStyles */
     private function add(Writer $writer, array $values, ?Style $style = null, array $columnStyles = []): void
     {
-        $writer->addRow(Row::fromValuesWithStyles(SpreadsheetSafeText::row($values), $style, $columnStyles));
+        // A row takes either one style for every cell or per-column styles; no caller combines both.
+        $values = SpreadsheetSafeText::row($values);
+        $writer->addRow($style === null
+            ? Row::fromValuesWithStyles($values, $columnStyles)
+            : Row::fromValuesWithStyle($values, $style));
     }
 
     private function date(string $date): DateTimeImmutable
@@ -216,29 +224,41 @@ class FinanceMonthlySituationExcelExport
         return round((float) ($value ?? '0'), 2);
     }
 
+    /** A cell style renders on its own in OpenSpout 5, so it carries the workbook font unless it sets another. */
+    private function base(): Style
+    {
+        return new Style(fontSize: Options::DEFAULT_FONT_SIZE, fontName: Options::DEFAULT_FONT_NAME);
+    }
+
+    /** The writer registers one style per object, so identical looks must share one instance. */
+    private function shared(Style $style): Style
+    {
+        return $this->sharedStyles[serialize($style)] ??= $style;
+    }
+
     private function header(): Style
     {
-        return (new Style)->setFontBold()->setFontColor('FFFFFF')->setBackgroundColor('243B31');
+        return $this->shared($this->base()->withFontBold(true)->withFontColor('FFFFFF')->withBackgroundColor('243B31'));
     }
 
     private function title(): Style
     {
-        return (new Style)->setFontBold()->setFontSize(14)->setFontColor('243B31');
+        return $this->shared($this->base()->withFontBold(true)->withFontSize(14)->withFontColor('243B31'));
     }
 
     private function total(): Style
     {
-        return (new Style)->setFontBold()->setBackgroundColor('EAF0EC');
+        return $this->shared($this->base()->withFontBold(true)->withBackgroundColor('EAF0EC'));
     }
 
     private function moneyStyle(string $currency): Style
     {
-        return (new Style)->setFormat('#,##0.00" '.preg_replace('/[^A-Z]/', '', $currency).'"');
+        return $this->shared($this->base()->withFormat('#,##0.00" '.preg_replace('/[^A-Z]/', '', $currency).'"'));
     }
 
     private function dateStyle(): Style
     {
-        return (new Style)->setFormat('dd/mm/yyyy');
+        return $this->shared($this->base()->withFormat('dd/mm/yyyy'));
     }
 
     private function reviewLabel(string $status): string

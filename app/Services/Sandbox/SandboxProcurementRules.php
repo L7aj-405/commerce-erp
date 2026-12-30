@@ -19,8 +19,7 @@ final class SandboxProcurementRules
 
     public const ROUTES = [
         // Requirements, purchase orders, receiving.
-        'procurement.index', 'procurement.availability', 'procurement.cancel', 'procurement.order',
-        'procurement.receive', 'procurement.supplier',
+        'procurement.index', 'procurement.cancel', 'procurement.supplier',
         'procurement.purchase-orders.index', 'procurement.purchase-orders.show',
         'procurement.purchase-orders.cancel', 'procurement.purchase-orders.lines.receive',
         'sales.orders.procurements.store', 'sales.orders.purchase-orders.store',

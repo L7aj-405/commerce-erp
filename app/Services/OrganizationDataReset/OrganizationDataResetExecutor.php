@@ -2,8 +2,8 @@
 
 namespace App\Services\OrganizationDataReset;
 
-use App\Models\Organization;
 use App\Models\AuditLog;
+use App\Models\Organization;
 use App\Models\User;
 use App\Services\AuditLogger;
 use Illuminate\Support\Facades\DB;
@@ -68,6 +68,9 @@ class OrganizationDataResetExecutor
             $ownerBefore = $this->ownerGuard->snapshot($lockedOrganization);
             $preservedBefore = $this->postconditions->preservedCounts($lockedOrganization);
             $affected = [];
+            $files = in_array('procurement_attachments', array_column($operations, 'table'), true)
+                ? $this->fileCleanup->procurementAttachmentFiles((int) $lockedOrganization->getKey())
+                : [];
 
             foreach ($operations as $operation) {
                 $affected[$operation->key] = $this->queries->execute($lockedOrganization, $operation);
@@ -92,9 +95,8 @@ class OrganizationDataResetExecutor
                 ],
             );
 
-            // No current reset bundle deletes persisted files. This hook makes
-            // future file-bearing operations commit-safe by construction.
-            $this->fileCleanup->afterCommit([]);
+            // Binaries go only once the rows' deletion is committed.
+            $this->fileCleanup->afterCommit($files);
 
             return new OrganizationDataResetResult(
                 (int) $lockedOrganization->getKey(),
@@ -113,6 +115,7 @@ class OrganizationDataResetExecutor
      * logged with the real cause.
      *
      * @template T
+     *
      * @param  callable(): T  $run
      * @return T
      */

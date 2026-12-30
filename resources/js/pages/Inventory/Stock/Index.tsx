@@ -10,9 +10,11 @@ import { TablePager, TableShell } from '@/components/ui/TableShell';
 import { useQueryFilters } from '@/hooks/useQueryFilters';
 import InventoryLayout from '@/layouts/InventoryLayout';
 import { useI18n } from '@/i18n';
+import type { SharedPageProps } from '@/types/app';
 import { formatInteger, formatQuantity } from '@/utils/format';
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, usePage } from '@inertiajs/react';
 import { useState } from 'react';
+import LowStockThresholdDialog from './LowStockThresholdDialog';
 import StockAdjustmentDialog from './StockAdjustmentDialog';
 
 type Warehouse = { id: number; name: string; code: string };
@@ -26,6 +28,10 @@ type StockRow = {
     product: { id: number; name: string; image_url: string | null; brand: { id: number; name: string } | null; category: { id: number; name: string } | null };
     warehouses: Array<{ id: number; name: string; code: string; on_hand: string; reserved: string; available: string }>;
     initial_warehouse_ids: number[];
+    /** PUR-03: open remainder on placed purchase orders, per article (all warehouses). */
+    incoming: string;
+    /** PUR-05: held in quarantine, outside sellable stock. */
+    quarantine: string;
     summary: { id?: number; name?: string; code?: string; on_hand: string; reserved: string; available: string };
 };
 type LinkData = { url: string | null; label: string; active: boolean };
@@ -36,15 +42,22 @@ type Props = {
     brands: Array<{ id: number; name: string }>;
     categories: Array<{ id: number; name: string }>;
     can: { opening: boolean; adjust: boolean; transfer: boolean };
+    lowStockThreshold: string;
 };
 
-export default function StockIndex({ balances, filters, warehouses, brands, categories, can }: Props) {
+export default function StockIndex({ balances, filters, warehouses, brands, categories, can, lowStockThreshold }: Props) {
     const { t } = useI18n();
     const str = (value?: number | string) => (value != null && value !== '' ? String(value) : undefined);
     const current = { search: filters.search, warehouse: str(filters.warehouse), brand: str(filters.brand), category: str(filters.category), availability: filters.availability };
     // Exactly the params InventoryStockController@index validates.
     const f = useQueryFilters('/inventory/stock', current, { keys: ['search', 'warehouse', 'brand', 'category', 'availability'] });
     const [adjusting, setAdjusting] = useState<StockRow | null>(null);
+    const [editingThreshold, setEditingThreshold] = useState(false);
+    const { tenant, sandbox } = usePage<SharedPageProps & { sandbox?: { active: boolean } }>().props;
+    // The policy is organization-wide (Production), so Test Mode never offers to change it.
+    const canEditThreshold = tenant.permissions.includes('inventory.adjust') && !sandbox?.active;
+    const warehouseStockTitle = (warehouse: StockRow['warehouses'][number]) =>
+        `${t('inventory.stock.onHand')}: ${formatQuantity(warehouse.on_hand)} · ${t('inventory.stock.reserved')}: ${formatQuantity(warehouse.reserved)}`;
 
     const activeWarehouse = warehouses.find((warehouse) => String(warehouse.id) === current.warehouse);
     const toOptions = (items: Array<{ id: number; name: string }>) => items.map((item) => ({ value: String(item.id), label: item.name }));
@@ -118,6 +131,15 @@ export default function StockIndex({ balances, filters, warehouses, brands, cate
                         </AdvancedFilterBar>
                     </div>
 
+                    <div className="mb-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-muted">
+                        <span>{t('inventory.stock.lowStockHint').replace('{threshold}', formatQuantity(lowStockThreshold))}</span>
+                        {canEditThreshold && (
+                            <button type="button" onClick={() => setEditingThreshold(true)} className="rounded-field px-2 py-1 font-medium text-ink underline-offset-2 hover:underline focus-visible:outline-2">
+                                {t('inventory.stock.editThreshold')}
+                            </button>
+                        )}
+                    </div>
+
                     {activeWarehouse && (
                         <div className="mb-4 rounded-card border border-line bg-sage px-4 py-3 text-sm text-ink-muted" role="status">
                             {t('inventory.stock.activeWarehouse').replace('{warehouse}', activeWarehouse.name)}
@@ -149,16 +171,18 @@ export default function StockIndex({ balances, filters, warehouses, brands, cate
                                 className="hidden lg:block"
                                 footer={<TablePager links={balances.links} from={balances.from} to={balances.to} total={balances.total} />}
                             >
-                                    <table className="erp-table min-w-[1120px] text-sm">
+                                    <table className="erp-table min-w-[1220px] text-sm">
                                         <thead>
                                             <tr>
                                                 <th className="px-4 py-3">{t('inventory.stock.product')}</th>
                                                 <th className="px-4 py-3">{t('inventory.stock.referenceSku')}</th>
                                                 <th className="px-4 py-3">{t('inventory.stock.variant')}</th>
-                                                {!current.warehouse && <th className="px-4 py-3">{t('inventory.stock.warehouses')}</th>}
+                                                {!current.warehouse && <th className="px-4 py-3">{t('inventory.stock.availableByWarehouse')}</th>}
                                                 <th className="num px-4 py-3">{t('inventory.stock.onHand')}</th>
                                                 <th className="num px-4 py-3">{t('inventory.stock.reserved')}</th>
                                                 <th className="num px-4 py-3">{t('inventory.stock.available')}</th>
+                                                <th className="num px-4 py-3" title={t('inventory.stock.incomingHint')}>{t('inventory.stock.incoming')}</th>
+                                                <th className="num px-4 py-3" title={t('inventory.stock.quarantineHint')}>{t('inventory.stock.quarantine')}</th>
                                                 <th className="px-4 py-3">{t('inventory.stock.state')}</th>
                                                 <th className="px-4 py-3"><span className="sr-only">{t('common.actions')}</span></th>
                                             </tr>
@@ -189,7 +213,7 @@ export default function StockIndex({ balances, filters, warehouses, brands, cate
                                                             <td className="px-4 py-3">
                                                                 <div className="space-y-1.5">
                                                                     {row.warehouses.map(warehouse => (
-                                                                        <div key={warehouse.id} className="flex justify-between gap-3 text-xs text-ink-muted">
+                                                                        <div key={warehouse.id} title={warehouseStockTitle(warehouse)} className="flex justify-between gap-3 text-xs text-ink-muted">
                                                                             <span className="truncate">{warehouse.name}</span>
                                                                             <span className="tabular-nums text-ink">{formatQuantity(warehouse.available)}</span>
                                                                         </div>
@@ -200,6 +224,8 @@ export default function StockIndex({ balances, filters, warehouses, brands, cate
                                                         <td className="num px-4 py-3 font-medium text-ink">{formatQuantity(row.summary.on_hand)}</td>
                                                         <td className="num px-4 py-3 text-ink-muted">{formatQuantity(row.summary.reserved)}</td>
                                                         <td className="num px-4 py-3 font-semibold text-ink">{formatQuantity(row.summary.available)}</td>
+                                                        <td className="num px-4 py-3 text-ink-muted">{Number(row.incoming) > 0 ? formatQuantity(row.incoming) : '—'}</td>
+                                                        <td className="num px-4 py-3 text-ink-muted">{Number(row.quarantine) > 0 ? formatQuantity(row.quarantine) : '—'}</td>
                                                         <td className="px-4 py-3"><span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${state.className}`}>{state.label}</span></td>
                                                         <td className="px-4 py-3 text-end">
                                                             <div className="flex justify-end gap-2">
@@ -231,7 +257,7 @@ export default function StockIndex({ balances, filters, warehouses, brands, cate
                                                     </div>
                                                     <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${state.className}`}>{state.label}</span>
                                                 </div>
-                                                <dl className="mt-4 grid grid-cols-3 gap-3 rounded-field bg-raised p-3 text-sm">
+                                                <dl className="mt-4 grid grid-cols-2 gap-3 rounded-field bg-raised p-3 text-sm sm:grid-cols-4">
                                                     <div>
                                                         <dt className="text-xs text-ink-muted">{t('inventory.stock.onHand')}</dt>
                                                         <dd className="mt-1 font-semibold tabular-nums text-ink">{formatQuantity(row.summary.on_hand)}</dd>
@@ -244,10 +270,19 @@ export default function StockIndex({ balances, filters, warehouses, brands, cate
                                                         <dt className="text-xs text-ink-muted">{t('inventory.stock.available')}</dt>
                                                         <dd className="mt-1 font-semibold tabular-nums text-ink">{formatQuantity(row.summary.available)}</dd>
                                                     </div>
+                                                    <div>
+                                                        <dt className="text-xs text-ink-muted" title={t('inventory.stock.incomingHint')}>{t('inventory.stock.incoming')}</dt>
+                                                        <dd className="mt-1 font-semibold tabular-nums text-ink">{Number(row.incoming) > 0 ? formatQuantity(row.incoming) : '—'}</dd>
+                                                    </div>
+                                                    <div>
+                                                        <dt className="text-xs text-ink-muted" title={t('inventory.stock.quarantineHint')}>{t('inventory.stock.quarantine')}</dt>
+                                                        <dd className="mt-1 font-semibold tabular-nums text-ink">{Number(row.quarantine) > 0 ? formatQuantity(row.quarantine) : '—'}</dd>
+                                                    </div>
                                                 </dl>
                                                 <div className="mt-3 space-y-1 text-sm text-ink-muted">
+                                                    {row.warehouses.length > 0 && <p className="text-xs font-medium">{t('inventory.stock.availableByWarehouse')}</p>}
                                                     {(current.warehouse ? row.warehouses.slice(0, 1) : row.warehouses).map(warehouse => (
-                                                        <div key={warehouse.id} className="flex justify-between gap-3">
+                                                        <div key={warehouse.id} title={warehouseStockTitle(warehouse)} className="flex justify-between gap-3">
                                                             <span>{warehouse.name}</span>
                                                             <span className="tabular-nums text-ink">{formatQuantity(warehouse.available)}</span>
                                                         </div>
@@ -267,6 +302,8 @@ export default function StockIndex({ balances, filters, warehouses, brands, cate
                                 </div>
                         </>
                     )}
+
+                    {editingThreshold && <LowStockThresholdDialog current={lowStockThreshold} onClose={() => setEditingThreshold(false)} />}
 
                     <StockAdjustmentDialog
                         row={adjusting}

@@ -228,13 +228,22 @@ export function AdvanceAllocator({ customerId, paymentId, left, orders, currency
     );
 }
 
-export function TermsForm({ customerId, terms, invoicingPolicy }: { customerId: number; terms: Record<string, string | number | boolean | null> | null; invoicingPolicy?: { effective: string; default: string } }) {
+export type CommercialConditions = {
+    requirement: string; requirement_source: string; deposit_percent: string | null; deposit_source: string | null; timing: string; timing_source: string;
+    partial_delivery_notes?: boolean; partial_delivery_source?: string; partial_invoices?: boolean; consolidated_invoices?: boolean; invoicing_modes_source?: string;
+};
+
+/** Tri-state override: '' inherits the organization rule, '1' allows, '0' refuses. */
+const triState = (value: unknown): string => (value === null || value === undefined || value === '' ? '' : value === true || value === 1 || value === '1' ? '1' : '0');
+
+export function TermsForm({ customerId, terms, invoicingPolicy, conditions }: { customerId: number; terms: Record<string, string | number | boolean | null> | null; invoicingPolicy?: { effective: string; default: string }; conditions?: CommercialConditions }) {
     const { t } = useI18n();
     const errors = usePage<{ errors?: Record<string, string> }>().props.errors ?? {};
     const [v, setV] = useState({
         credit_enabled: Boolean(terms?.credit_enabled), credit_limit: String(terms?.credit_limit ?? ''), payment_term_days: String(terms?.payment_term_days ?? ''),
         min_deposit_percent: String(terms?.min_deposit_percent ?? ''), overdue_tolerance_days: String(terms?.overdue_tolerance_days ?? '0'),
-        policy: String(terms?.policy ?? 'warn'), invoicing_policy: String(terms?.invoicing_policy ?? ''), financial_status: String(terms?.financial_status ?? 'normal'),
+        policy: String(terms?.policy ?? 'warn'), invoicing_policy: String(terms?.invoicing_policy ?? ''), invoice_timing: String(terms?.invoice_timing ?? ''), financial_status: String(terms?.financial_status ?? 'normal'),
+        partial_delivery_notes: triState(terms?.partial_delivery_notes), partial_invoicing: triState(terms?.partial_invoicing),
     });
     const submit = (event: FormEvent) => { event.preventDefault(); router.post(`/finance/clients/comptes/${customerId}/conditions`, v, { preserveScroll: true }); };
     return (
@@ -245,13 +254,24 @@ export function TermsForm({ customerId, terms, invoicingPolicy }: { customerId: 
                 <TextField label={t('fc2.terms.limit')} inputMode="decimal" value={v.credit_limit} onChange={(e) => setV({ ...v, credit_limit: e.target.value })} error={errors.credit_limit} />
                 <TextField label={t('fc2.terms.termDays')} inputMode="numeric" value={v.payment_term_days} onChange={(e) => setV({ ...v, payment_term_days: e.target.value })} error={errors.payment_term_days} />
                 <TextField label={t('fc2.terms.deposit')} inputMode="decimal" value={v.min_deposit_percent} onChange={(e) => setV({ ...v, min_deposit_percent: e.target.value })} error={errors.min_deposit_percent} />
-                <TextField label={t('fc2.terms.tolerance')} inputMode="numeric" value={v.overdue_tolerance_days} onChange={(e) => setV({ ...v, overdue_tolerance_days: e.target.value })} />
+                <TextField label={t('fc2.terms.tolerance')} inputMode="numeric" value={v.overdue_tolerance_days} onChange={(e) => setV({ ...v, overdue_tolerance_days: e.target.value })} hint={t('cp.customer.toleranceInfo')} />
                 <SelectField label={t('fc2.terms.policy')} value={v.policy} onChange={(e) => setV({ ...v, policy: e.target.value })}>
                     <option value="warn">{t('fc2.terms.policy.warn')}</option><option value="block">{t('fc2.terms.policy.block')}</option>
                 </SelectField>
                 <SelectField label={t('fc2.terms.invoicing')} value={v.invoicing_policy} onChange={(e) => setV({ ...v, invoicing_policy: e.target.value })} error={errors.invoicing_policy}>
                     <option value="">{t('fc2.terms.invoicing.default')}{invoicingPolicy ? ` — ${t(`fc2.terms.invoicing.${invoicingPolicy.default}` as TranslationKey)}` : ''}</option>
                     <option value="after_full_payment">{t('fc2.terms.invoicing.after_full_payment')}</option><option value="before_payment_allowed">{t('fc2.terms.invoicing.before_payment_allowed')}</option>
+                    <option value="after_deposit">{t('fc2.terms.invoicing.after_deposit')}</option>
+                </SelectField>
+                <SelectField label={t('cp.timing')} value={v.invoice_timing} onChange={(e) => setV({ ...v, invoice_timing: e.target.value })} error={errors.invoice_timing}>
+                    <option value="">{t('cp.inherit')}</option>
+                    <option value="on_confirmation">{t('cp.timing.on_confirmation')}</option><option value="after_delivery">{t('cp.timing.after_delivery')}</option><option value="after_complete_delivery">{t('cp.timing.after_complete_delivery')}</option>
+                </SelectField>
+                <SelectField label={t('cp.customer.partialDelivery')} value={v.partial_delivery_notes} onChange={(e) => setV({ ...v, partial_delivery_notes: e.target.value })} error={errors.partial_delivery_notes}>
+                    <option value="">{t('cp.inheritOrganization')}</option><option value="1">{t('cp.allowed')}</option><option value="0">{t('cp.refused')}</option>
+                </SelectField>
+                <SelectField label={t('cp.customer.partialInvoicing')} value={v.partial_invoicing} onChange={(e) => setV({ ...v, partial_invoicing: e.target.value })} error={errors.partial_invoicing}>
+                    <option value="">{t('cp.inheritOrganization')}</option><option value="1">{t('cp.allowed')}</option><option value="0">{t('cp.refused')}</option>
                 </SelectField>
                 <SelectField label={t('fc2.col.financialStatus')} value={v.financial_status} onChange={(e) => setV({ ...v, financial_status: e.target.value })}>
                     <option value="normal">{t('fc2.status.normal')}</option><option value="watch">{t('fc2.status.watch')}</option><option value="blocked">{t('fc2.status.blocked')}</option>
@@ -259,6 +279,27 @@ export function TermsForm({ customerId, terms, invoicingPolicy }: { customerId: 
             </div>
             <p className="mt-2 text-[13px] text-ink-muted">{t('fc2.terms.help')}</p>
             <p className="mt-1 text-[13px] text-ink-muted">{t('fc2.terms.invoicing.help')}</p>
+            <p className="mt-1 text-[13px] text-ink-muted">{t('cp.customer.depositInfo')}</p>
+            {conditions && (
+                <dl className="mt-3 grid gap-1 rounded-field border border-line p-3 text-[13px] md:grid-cols-2" aria-label={t('cp.customer.effective')}>
+                    <dt className="text-ink-muted">{t('cp.req.short')}</dt>
+                    <dd>{t(`fc2.terms.invoicing.${conditions.requirement}` as TranslationKey)}{conditions.deposit_percent ? ` (${conditions.deposit_percent} %)` : ''} · {t(`cp.source.${conditions.requirement_source}` as TranslationKey)}</dd>
+                    <dt className="text-ink-muted">{t('cp.timing')}</dt>
+                    <dd>{t(`cp.timing.${conditions.timing}` as TranslationKey)} · {t(`cp.source.${conditions.timing_source}` as TranslationKey)}</dd>
+                    {conditions.partial_delivery_source && (
+                        <>
+                            <dt className="text-ink-muted">{t('cp.customer.partialDelivery')}</dt>
+                            <dd>{t(conditions.partial_delivery_notes ? 'cp.allowed' : 'cp.refused')} · {t(`cp.source.${conditions.partial_delivery_source}` as TranslationKey)}</dd>
+                        </>
+                    )}
+                    {conditions.invoicing_modes_source && (
+                        <>
+                            <dt className="text-ink-muted">{t('cp.customer.partialInvoicing')}</dt>
+                            <dd>{t(conditions.partial_invoices ? 'cp.allowed' : 'cp.refused')}{conditions.partial_invoices ? ` (${t(conditions.consolidated_invoices ? 'cp.modes.withConsolidated' : 'cp.modes.partialOnly')})` : ''} · {t(`cp.source.${conditions.invoicing_modes_source}` as TranslationKey)}</dd>
+                        </>
+                    )}
+                </dl>
+            )}
             <div className="mt-3"><Button type="submit">{t('common.save')}</Button></div>
         </form>
     );

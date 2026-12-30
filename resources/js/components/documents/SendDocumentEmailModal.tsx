@@ -22,6 +22,8 @@ type Props = {
     canConfigureMail: boolean;
     /** Test Mode: the send is simulated and no real e-mail leaves the application. */
     simulated?: boolean;
+    /** Extra fields posted with the e-mail (e.g. the addressed supplier). */
+    extraData?: Record<string, number | string>;
 };
 
 const emptyBuckets = (defaultTo: string) => ({
@@ -45,6 +47,7 @@ export default function SendDocumentEmailModal({
     mailConfigured,
     canConfigureMail,
     simulated = false,
+    extraData,
 }: Props) {
     const { t } = useI18n();
     const form = useForm({ ...emptyBuckets(defaultTo), subject: defaultSubject, message: defaultMessage });
@@ -85,12 +88,15 @@ export default function SendDocumentEmailModal({
 
     const allRecipients = useMemo(() => [...form.data.to, ...form.data.cc, ...form.data.bcc], [form.data.to, form.data.cc, form.data.bcc]);
     const hasRecipient = (email: string) => allRecipients.some((recipient) => recipient.email.toLowerCase() === email.toLowerCase());
-    const legacyEmailError = (form.errors as Record<string, string | undefined>).email;
+    // `email` is the legacy / delivery error; the others are refusals about the document itself.
+    const errorBag = form.errors as Record<string, string | undefined>;
+    const legacyEmailError = [errorBag.email, errorBag.purchase_order, errorBag.consultation, errorBag.supplier_id].filter(Boolean).join(' ');
 
     if (!open) return null;
 
     const submit = (event: FormEvent) => {
         event.preventDefault();
+        form.transform((data) => ({ ...data, ...extraData }));
         form.post(postUrl, { preserveScroll: true, onSuccess: onClose });
     };
     const addRecipient = (target: Bucket, recipient: Recipient) => {
@@ -126,7 +132,7 @@ export default function SendDocumentEmailModal({
 
                 {simulated && (
                     <SandboxNotice kind="email" className="mt-3 mb-0 text-xs">
-                        Envoi simulé : aucun e-mail réel ne sera expédié.
+                        {t('documentEmail.simulatedModal')}
                     </SandboxNotice>
                 )}
 

@@ -200,7 +200,8 @@ final class FinanceOverviewService
                 }
                 $result['total_to_collect'] = CurrencyTotals::present($total);
             }
-            $totals = $this->aging->build($organization, $store, $asOfDay, 1)['totals'];
+            // Grand totals: overdue debt of orders without a customer counts too, like the outstanding figure above.
+            $totals = $this->aging->build($organization, $store, $asOfDay, 1)['grand_totals'];
             $result['overdue'] = CurrencyTotals::present(array_filter(array_map(fn (array $t) => $t['overdue'], $totals), fn (string $v) => Decimal::compare($v, '0') !== 0));
         }
         if ($historical) {

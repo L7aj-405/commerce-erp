@@ -28,7 +28,7 @@ import PosSourcingModal from './PosSourcingModal';
 import type { SourcingTransport } from '@/pages/Quotations/Sourcing';
 import { newOperationId } from './pos-shared';
 import { useCustomerCheckoutGuard } from './useCustomerCheckoutGuard';
-import type { Account, CheckoutState, PosPending, ReviewData } from './pos-shared';
+import type { Account, CheckoutState, CreditPreview, PosPending, ReviewData } from './pos-shared';
 import type { ActiveSale, AdditionalDiscountConfirmation, BonusOffer, CartLine, Customer, HeldSale, Option, PriceChange, ProductResult, StockConflict, Supplier, Warehouse } from './types';
 
 type Store = { id: number; name: string; code: string };
@@ -130,6 +130,8 @@ export default function PosIndex({
     const [panelMode, setPanelMode] = useState<'cart' | 'checkout'>('cart');
     const [reviewData, setReviewData] = useState<ReviewData | null>(null);
     const [reviewError, setReviewError] = useState<string | null>(null);
+    const [creditPreview, setCreditPreview] = useState<CreditPreview | null>(null);
+    const creditSeqRef = useRef(0);
     const [completing, setCompleting] = useState(false);
     const [showHeld, setShowHeld] = useState(false);
     const [successVisible, setSuccessVisible] = useState(true);
@@ -593,7 +595,20 @@ export default function PosIndex({
         if (!activeSaleRef.current || !customerGuard.allow(activeSaleRef.current)) return;
         operationIdRef.current = newOperationId();
         setReviewError(null);
+        setCreditPreview(null);
         setReviewData(data);
+        // Only the latest review's answer counts (Back, change tenders, reopen: an older response must not win).
+        const seq = ++creditSeqRef.current;
+        // UAT-FIX-03: show the credit decision for THESE tenders before the irreversible confirmation (read-only; the
+        // checkout re-checks under lock). A failed preview never blocks the sale: the server remains the authority.
+        if (data.customer) {
+            const saleId = activeSaleRef.current.id;
+            posJson<CreditPreview>(`/pos/drafts/${saleId}/credit-preview`, {
+                body: { payments: data.payments.map((payment) => ({ method: payment.method, amount: payment.amount })) },
+            })
+                .then((preview) => { if (creditSeqRef.current === seq && activeSaleRef.current?.id === saleId) setCreditPreview(preview); })
+                .catch(() => { if (creditSeqRef.current === seq) setCreditPreview(null); });
+        }
     }
 
     function confirmSale(print: boolean) {
@@ -938,9 +953,11 @@ export default function PosIndex({
                     currencyCode={currencyCode}
                     busy={completing}
                     error={reviewError}
+                    credit={creditPreview}
                     onBack={() => {
                         setReviewData(null);
                         setReviewError(null);
+                        setCreditPreview(null);
                     }}
                     onConfirm={confirmSale}
                 />

@@ -7,6 +7,7 @@ use App\Services\Commissions\CommissionDashboardService;
 use App\Services\Commissions\CommissionReportFilters;
 use OpenSpout\Common\Entity\Row;
 use OpenSpout\Common\Entity\Style\Style;
+use OpenSpout\Writer\XLSX\Options;
 use OpenSpout\Writer\XLSX\Writer;
 
 /**
@@ -42,13 +43,13 @@ class CommissionReportExcelExport
         $writer->getCurrentSheet()->setName('Résumé');
         $kpis = $this->dashboard->kpis($organization, $filters);
 
-        $writer->addRow(Row::fromValues(['Rapport des commissions'], (new Style)->setFontBold()->setFontSize(13)));
+        $writer->addRow(Row::fromValuesWithStyle(['Rapport des commissions'], $this->base()->withFontBold(true)->withFontSize(13)));
         $writer->addRow(Row::fromValues(['Organisation', $organization->name]));
         $writer->addRow(Row::fromValues(['Période (date de l’écriture)', $filters->from.' → '.$filters->to]));
         $writer->addRow(Row::fromValues(['Filtres', $filterLabel]));
         $writer->addRow(Row::fromValues(['Généré le', now()->format('d/m/Y H:i')]));
         $writer->addRow(Row::fromValues([]));
-        $writer->addRow(Row::fromValues(['Indicateur', 'Montant'], $this->header()));
+        $writer->addRow(Row::fromValuesWithStyle(['Indicateur', 'Montant'], $this->header()));
         foreach ([
             'Commission brute générée' => $kpis['gross'],
             'Retours / annulations / corrections' => $kpis['reversals'],
@@ -78,7 +79,7 @@ class CommissionReportExcelExport
             $headers[] = 'Marge brute';
         }
         array_push($headers, 'Commission brute', 'Retours / ajustements', 'Commission nette', 'En attente', 'Approuvée', 'Payée');
-        $writer->addRow(Row::fromValues($headers, $this->header()));
+        $writer->addRow(Row::fromValuesWithStyle($headers, $this->header()));
 
         foreach ($this->dashboard->bySalesperson($organization, $filters) as $row) {
             $values = [$row['salesperson_name'], $row['orders'], $this->number($row['revenue'])];
@@ -99,7 +100,7 @@ class CommissionReportExcelExport
             array_push($headers, 'Coût', 'Marge', 'Marge %');
         }
         array_push($headers, 'Commission %', 'Commission', 'Règle', 'Tranche', 'Payée le');
-        $writer->addRow(Row::fromValues($headers, $this->header()));
+        $writer->addRow(Row::fromValuesWithStyle($headers, $this->header()));
 
         $count = 0;
         foreach ($this->dashboard->exportRows($organization, $filters) as $row) {
@@ -161,9 +162,15 @@ class CommissionReportExcelExport
         return $format($min).' – '.$format($max);
     }
 
+    /** A cell style renders on its own in OpenSpout 5, so it carries the workbook font unless it sets another. */
+    private function base(): Style
+    {
+        return new Style(fontSize: Options::DEFAULT_FONT_SIZE, fontName: Options::DEFAULT_FONT_NAME);
+    }
+
     private function header(): Style
     {
-        return (new Style)->setFontBold()->setBackgroundColor('EEEEEE');
+        return $this->base()->withFontBold(true)->withBackgroundColor('EEEEEE');
     }
 
     /** Numeric cell from a canonical decimal string (no float accumulation happened upstream). */

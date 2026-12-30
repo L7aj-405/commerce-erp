@@ -19,7 +19,8 @@ use Illuminate\Validation\ValidationException;
  * authorization and their audit trail; this class never decides who may act.
  *
  * - creating: an active supplier of the organisation, a positive quantity that
- *   defaults to the current shortage and never exceeds the line quantity, no
+ *   defaults to what is still uncovered (shortage − confirmed quantities) and
+ *   never exceeds the line quantity, no
  *   second PENDING request to the same supplier for the same line/article;
  * - recording: the status is derived from the confirmed quantity versus the
  *   requested quantity (full → available, some → partial, none → unavailable);
@@ -42,16 +43,28 @@ final class SupplierAvailabilityRequestRules
     }
 
     /** @param array{requested_quantity?: string|int|float|null} $data */
-    public function requestedQuantity(array $data, string $shortage, string $lineQuantity): string
+    public function requestedQuantity(array $data, string $shortage, string $lineQuantity, string $covered): string
     {
         $quantity = filled($data['requested_quantity'] ?? null)
             ? Decimal::positive((string) $data['requested_quantity'], 'requested_quantity')
-            : Decimal::normalize($shortage);
+            : $this->defaultQuantity($shortage, $covered);
         if (Decimal::compare($quantity, $lineQuantity) > 0) {
             throw ValidationException::withMessages(['requested_quantity' => 'La quantité demandée ne peut pas dépasser la quantité de la ligne.']);
         }
 
         return $quantity;
+    }
+
+    /**
+     * The remaining quantity to cover. When partial answers already add up to the
+     * shortage, the line still needs one full confirmation and a zero request is
+     * meaningless, so the whole shortage is asked again.
+     */
+    public function defaultQuantity(string $shortage, string $covered): string
+    {
+        $remaining = Decimal::subtract($shortage, $covered);
+
+        return Decimal::compare($remaining, '0') > 0 ? $remaining : Decimal::normalize($shortage);
     }
 
     /** @param Collection<int, QuotationSupplierAvailabilityRequest> $lineRequests every request of the line (any status) */

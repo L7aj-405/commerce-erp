@@ -44,7 +44,7 @@ class CreateCartSupplierRequestAction
             }
 
             $supplier = $this->rules->activeSupplier((int) $cart->organization_id, $data['supplier_id']);
-            $quantity = $this->rules->requestedQuantity($data, $evaluation['shortage'], (string) $line->quantity);
+            $quantity = $this->rules->requestedQuantity($data, $evaluation['shortage'], (string) $line->quantity, $evaluation['covered_quantity']);
             $this->rules->assertNoPendingDuplicate(
                 QuotationSupplierAvailabilityRequest::query()
                     ->where('organization_id', $cart->organization_id)

@@ -89,7 +89,11 @@ class ExchangeFinancialSettlementTest extends ReturnFlowTestCase
 
         $money = fn (string $value) => bcadd($value, '0', 4);
         $requirement = app(ExchangeSettlement::class)->requirement($exchange);
-        $this->assertSame([$direction, $money($amount), $money($due), $money($owed)], array_values($requirement));
+        // The complete named contract (UAT-FIX-03 added rounding_difference): whole-unit amounts never leave a sub-minor-unit residue.
+        $this->assertSame([
+            'direction' => $direction, 'amount' => $money($amount), 'balance_due' => $money($due), 'owed_back' => $money($owed),
+            'rounding_difference' => '0.0000',
+        ], $requirement);
         $this->assertSame($direction === 'none' ? 'completed' : 'awaiting_settlement', $exchange->status);
         $this->assertSame($refunds, DB::table('payment_refunds')->count(), 'never refunded automatically');
         $snapshot = $this->snapshot($order);

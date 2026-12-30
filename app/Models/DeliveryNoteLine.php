@@ -17,7 +17,7 @@ class DeliveryNoteLine extends Model
 
     protected function casts(): array
     {
-        return ['line_type' => SalesOrderLineType::class, 'quantity' => 'decimal:4'];
+        return ['line_type' => SalesOrderLineType::class, 'quantity' => 'decimal:4', 'ordered_quantity' => 'decimal:4'];
     }
 
     public function organization(): BelongsTo

@@ -91,6 +91,8 @@ class FinanceSituationPdfExport
             'creances_debut' => $this->format->money($situation['creances_debut']),
             'creances_fin' => $this->format->money($situation['creances_fin']),
             'obligations_remboursement' => $this->format->money($situation['obligations_remboursement']),
+            'obligations_remboursement_arrondis' => Decimal::compare((string) ($situation['obligations_remboursement_arrondis'] ?? '0'), '0') !== 0
+                ? $this->format->money($situation['obligations_remboursement_arrondis']) : null,
             'position_nette_debut' => $this->format->money($situation['position_nette_debut']),
             'position_nette_fin' => $this->format->money($situation['position_nette_fin']),
             'has_variance' => Decimal::compare($situation['customer_position']['variance'], '0.0000') !== 0,

@@ -16,11 +16,13 @@ use App\Models\SalesOrder;
 use App\Models\Store;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\Finance\CustomerCreditGuard;
 use App\Services\Pos\PosCartCommercialTerms;
 use App\Services\Pos\PosCartStockGuard;
 use App\Services\PosDraftCheckoutCalculator;
 use App\Services\SalesOrderPaymentCalculator;
 use App\Services\SalespersonEligibilityService;
+use App\Services\Sandbox\SandboxContext;
 use App\Support\BusinessTime;
 use App\Support\Decimal;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -41,6 +43,7 @@ class CreatePosSaleAction
         private readonly PosCartStockGuard $stockGuard,
         private readonly SalespersonEligibilityService $salespersons,
         private readonly AuditLogger $audit,
+        private readonly CustomerCreditGuard $credit,
     ) {}
 
     /** @param array<string, mixed> $data */
@@ -65,8 +68,11 @@ class CreatePosSaleAction
                     ->where('source', SalesOrderSource::Pos->value)
                     ->whereKey($data['order_id'])
                     ->lockForUpdate()
-                    ->with(['lines.allocations', 'lines.productVariant', 'lines.procurements', 'store', 'customer', 'organization'])
                     ->firstOrFail();
+                // Credit control (as ConfirmSalesOrderAction): the customer lock comes BEFORE the first consistent read, so
+                // the exposure read later is never an InnoDB snapshot older than a concurrent confirmation's commit.
+                $this->credit->lockCustomer($draft);
+                $draft->load(['lines.allocations', 'lines.productVariant', 'lines.procurements', 'store', 'customer', 'organization']);
 
                 if ($draft->status !== SalesOrderStatus::Draft) {
                     throw ValidationException::withMessages([
@@ -100,7 +106,10 @@ class CreatePosSaleAction
                 );
 
                 $checkoutHash = $this->draftCheckoutHash($draft, $payments);
-                $existing = $this->findExisting($organization, $store, $data['client_operation_id'], true);
+                // CONCURRENCY-FIX-01: plain fast path. Read FOR UPDATE, a missing operation id locked the gap of the
+                // sales_orders operation index that the UPDATE below writes into: two carts checking out at once could
+                // block each other. A concurrent retry is resolved by the unique index (catch below).
+                $existing = $this->findExisting($organization, $store, $data['client_operation_id']);
                 if ($existing) {
                     return $this->completed($existing, $checkoutHash);
                 }
@@ -115,7 +124,8 @@ class CreatePosSaleAction
                 $draft->pos_checkout_hash = $checkoutHash;
                 $draft->save();
 
-                $confirmed = $this->confirmOrder->execute($actor, $draft->fresh());
+                // UAT-FIX-03: credit control judges what the customer still owes once this checkout's verified money is posted.
+                $confirmed = $this->confirmOrder->execute($actor, $draft->fresh(), CustomerCreditGuard::checkoutSettlement($payments));
                 $this->recordOrigin($actor, $confirmed, isset($data['fulfillment_origin']));
                 $requiresReplenishment = $this->requiresReplenishment($confirmed, (int) $draft->pos_warehouse_id);
                 // A confirmed order still waiting on supplier-procured goods is a
@@ -192,7 +202,15 @@ class CreatePosSaleAction
 
         try {
             return DB::transaction(function () use ($actor, $organization, $store, $data, $lines, $payments, $checkoutHash) {
-                $existing = $this->findExisting($organization, $store, $data['client_operation_id'], true);
+                // CONCURRENCY-FIX-01 (ARCH-FIX-01 §7 follow-up): the customer's credit row is the FIRST read, as in the
+                // cart checkout. Building the order first fixed the REPEATABLE READ snapshot before confirmation locked the
+                // customer, so the credit check could read exposure older than a concurrent confirmation's commit.
+                if (! app(SandboxContext::class)->isSandbox() && ($data['customer_id'] ?? null) !== null) {
+                    $this->credit->lockCustomerTerms((int) $organization->getKey(), (int) $data['customer_id']);
+                }
+                // Plain fast path: a locking read of a missing operation id locks the unique index gap, and two first
+                // checkouts then block each other's insert. A concurrent retry is resolved by the unique index (catch below).
+                $existing = $this->findExisting($organization, $store, $data['client_operation_id']);
 
                 if ($existing) {
                     return $this->completed($existing, $checkoutHash);
@@ -225,7 +243,7 @@ class CreatePosSaleAction
                     $this->saveLine->execute($actor, $order, $line);
                 }
 
-                $confirmed = $this->confirmOrder->execute($actor, $order);
+                $confirmed = $this->confirmOrder->execute($actor, $order, CustomerCreditGuard::checkoutSettlement($payments));
                 $this->recordOrigin($actor, $confirmed, isset($data['fulfillment_origin']));
                 $requiresReplenishment = $this->requiresReplenishment($confirmed, (int) $data['warehouse_id']);
                 $awaitingProcurement = $confirmed->awaitingSupplierProcurement();
@@ -322,13 +340,12 @@ class CreatePosSaleAction
         return array_values($normalized);
     }
 
-    private function findExisting(Organization $organization, Store $store, string $operationId, bool $lock = false): ?SalesOrder
+    private function findExisting(Organization $organization, Store $store, string $operationId): ?SalesOrder
     {
         return SalesOrder::query()
             ->where('organization_id', $organization->getKey())
             ->where('store_id', $store->getKey())
             ->where('client_operation_id', $operationId)
-            ->when($lock, fn ($query) => $query->lockForUpdate())
             ->first();
     }
 

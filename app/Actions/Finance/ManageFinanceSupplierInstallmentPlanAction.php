@@ -58,8 +58,11 @@ class ManageFinanceSupplierInstallmentPlanAction
             $hasPaid = DB::table('finance_outgoing_payment_allocations as a')->join('finance_outgoing_payments as p', fn ($join) => $join->on('p.id', 'a.outgoing_payment_id')->on('p.organization_id', 'a.organization_id'))
                 ->where('a.organization_id', $plan->organization_id)->whereIn('a.obligation_id', $obligations->pluck('id'))->where('p.status', 'posted')->exists();
             $hasInstruments = DB::table('finance_payment_instruments')->where('organization_id', $plan->organization_id)->whereIn('obligation_id', $obligations->pluck('id'))->exists();
-            if ($hasPaid || $hasInstruments) {
-                throw ValidationException::withMessages(['installments' => 'Un échéancier engagé ne peut plus être restructuré. Modifiez chaque obligation future selon les règles Finance ou annulez d’abord les instruments.']);
+            // PUR-07: an imputed supplier credit freezes the plan like a payment.
+            $hasCredit = DB::table('supplier_credit_allocations')->where('organization_id', $plan->organization_id)->whereIn('obligation_id', $obligations->pluck('id'))
+                ->whereNull('reversed_at')->lockForUpdate()->exists();
+            if ($hasPaid || $hasInstruments || $hasCredit) {
+                throw ValidationException::withMessages(['installments' => 'Un échéancier avec un paiement, un instrument ou un avoir imputé ne peut plus être restructuré.']);
             }
             // Every month an installment leaves (current obligations) or lands in (new rows) must be open.
             $this->periods->assertOpen($plan->organization_id, [

@@ -56,7 +56,9 @@ class ReceivablesAgingReport extends FinanceReport
     {
         $store = $this->store($organization, $input);
         $report = $this->aging->build($organization, $store, $this->asOf($organization, $input));
-        $this->within(count($report['rows']), $limit);
+        // Identified customers first, then the debt of orders without a customer; the totals cover both.
+        $rows = [...$report['rows'], ...$report['anonymous']];
+        $this->within(count($rows), $limit);
 
         $records = array_map(function (array $row): array {
             $cells = [
@@ -68,10 +70,10 @@ class ReceivablesAgingReport extends FinanceReport
             }
 
             return ['currency' => $row['currency_code'], 'cells' => $cells];
-        }, $report['rows']);
+        }, $rows);
 
         $totals = [];
-        foreach ($report['totals'] as $currency => $sums) {
+        foreach ($report['grand_totals'] as $currency => $sums) {
             foreach ($sums as $key => $amount) {
                 $totals[$currency][isset(self::BAND_LABELS[$key]) ? 'band_'.$key : $key] = $amount;
             }

@@ -64,8 +64,7 @@ class ProductImportFileParser
         $firstLine = strtok($contents, "\r\n") ?: '';
         $commaCount = count(str_getcsv($firstLine, ',', '"', ''));
         $semicolonCount = count(str_getcsv($firstLine, ';', '"', ''));
-        $options = new CsvOptions;
-        $options->FIELD_DELIMITER = $semicolonCount > $commaCount ? ';' : ',';
+        $options = new CsvOptions(FIELD_DELIMITER: $semicolonCount > $commaCount ? ';' : ',');
 
         return new CsvReader($options);
     }
@@ -98,7 +97,7 @@ class ProductImportFileParser
         $rows = [];
         foreach ($reader->getSheetIterator() as $sheet) {
             foreach ($sheet->getRowIterator() as $row) {
-                $values = array_map(fn ($cell) => $this->value($cell), $row->getCells());
+                $values = array_map(fn ($cell) => $this->value($cell), $row->cells);
                 if (count(array_filter($values, fn ($value) => $value !== '')) === 0) {
                     continue;
                 }

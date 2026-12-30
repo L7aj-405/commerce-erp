@@ -10,12 +10,15 @@ use App\Enums\InvoiceStatus;
 use App\Enums\SalesOrderFulfillmentStatus;
 use App\Enums\SalesOrderStatus;
 use App\Enums\TransferRequestStatus;
+use App\Models\CommissionEntry;
 use App\Models\SalesOrder;
 use App\Models\SalesOrderRevision;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\InventoryBalanceLocker;
 use App\Services\InventoryReservationManager;
 use App\Services\SalesOrderRevisionSnapshot;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -37,6 +40,7 @@ class StartSalesOrderCorrectionAction
         private readonly SalesOrderRevisionSnapshot $snapshots,
         private readonly ReverseSalesOrderCommissionsAction $commissionReversals,
         private readonly AuditLogger $audit,
+        private readonly InventoryBalanceLocker $balances,
     ) {}
 
     public function execute(User $actor, SalesOrder $order, string $reason): SalesOrderRevision
@@ -106,10 +110,18 @@ class StartSalesOrderCorrectionAction
             $this->commissionReversals->execute(
                 $actor,
                 $order,
-                \App\Models\CommissionEntry::TYPE_CORRECTION,
+                CommissionEntry::TYPE_CORRECTION,
                 $revision->getKey(),
                 'Correction commerciale : '.$reason,
             );
+
+            // Lock every balance about to be released, in the canonical order, before the first release.
+            $active = Collection::make($order->lines->flatMap->allocations->map->inventoryReservation
+                ->filter(fn ($reservation) => $reservation?->status === InventoryReservationStatus::Active)
+                ->values()->all())->loadMissing(['warehouse', 'productVariant']);
+            $this->balances->lockMany($order->organization, $active->toBase()->map(
+                fn ($reservation) => [$reservation->warehouse, $reservation->productVariant],
+            )->all());
 
             foreach ($order->lines as $line) {
                 foreach ($line->allocations as $allocation) {

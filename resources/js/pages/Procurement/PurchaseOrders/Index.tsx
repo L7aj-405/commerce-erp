@@ -1,7 +1,7 @@
 import SandboxProcurementBadge from '@/components/SandboxProcurementBadge';
 import { AdvancedFilterBar, ChoiceFilter, FilterSearch } from '@/components/ui/AdvancedFilterBar';
 import type { FilterChip } from '@/components/ui/AdvancedFilterBar';
-import { Button } from '@/components/ui/Button';
+import { Button, ButtonLink } from '@/components/ui/Button';
 import EmptyState from '@/components/ui/EmptyState';
 import PageHeader from '@/components/ui/PageHeader';
 import StatusBadge from '@/components/ui/StatusBadge';
@@ -10,7 +10,7 @@ import { useQueryFilters } from '@/hooks/useQueryFilters';
 import { useI18n } from '@/i18n';
 import type { TranslationKey } from '@/i18n/translations';
 import ProcurementLayout from '@/layouts/ProcurementLayout';
-import { formatDate, formatInteger } from '@/utils/format';
+import { formatDate, formatInteger, formatMoney } from '@/utils/format';
 import { Head, Link } from '@inertiajs/react';
 
 type Row = {
@@ -22,18 +22,24 @@ type Row = {
     order_date: string | null;
     expected_delivery_date: string | null;
     line_count: number;
+    total_ttc: string | null;
+    currency_code: string;
 };
 type LinkData = { url: string | null; label: string; active: boolean };
 type Props = {
     purchaseOrders: { data: Row[]; links: LinkData[]; from?: number | null; to?: number | null; total?: number };
     filters: { search?: string; status?: string };
+    pendingApprovalCount: number | null;
+    can: { create: boolean; approve: boolean };
 };
 
-const STATUSES = ['ordered', 'partially_received', 'received', 'draft', 'cancelled'] as const;
+const STATUSES = ['pending_approval', 'ordered', 'partially_received', 'received', 'draft', 'cancelled'] as const;
 
-export default function PurchaseOrdersIndex({ purchaseOrders, filters }: Props) {
+export default function PurchaseOrdersIndex({ purchaseOrders, filters, pendingApprovalCount, can }: Props) {
     const { t } = useI18n();
     const statusLabel = (status: string) => t(`purchaseOrders.status.${status}` as TranslationKey);
+    const statusVariant = (status: string) => (status === 'pending_approval' ? 'warning' : undefined);
+    const total = (row: Row) => (row.total_ttc === null ? '—' : formatMoney(row.total_ttc, row.currency_code));
     // Exactly the params PurchaseOrderController@index validates.
     const f = useQueryFilters('/procurement/purchase-orders', filters, { keys: ['search', 'status'] });
 
@@ -54,8 +60,26 @@ export default function PurchaseOrdersIndex({ purchaseOrders, filters }: Props) 
     return (
         <ProcurementLayout>
             <Head title={t('purchaseOrders.title')} />
-            <PageHeader title={t('purchaseOrders.title')} description={t('purchaseOrders.description')} />
+            <PageHeader
+                title={t('purchaseOrders.title')}
+                description={t('purchaseOrders.description')}
+                actions={can.create ? <ButtonLink href="/procurement/purchase-orders/create">{t('po.index.new')}</ButtonLink> : undefined}
+            />
             <SandboxProcurementBadge />
+
+            {pendingApprovalCount !== null && pendingApprovalCount > 0 && (
+                <div className="mb-3">
+                    <Button
+                        type="button"
+                        size="sm"
+                        variant={filters.status === 'pending_approval' ? 'primary' : 'secondary'}
+                        aria-pressed={filters.status === 'pending_approval'}
+                        onClick={() => (filters.status === 'pending_approval' ? f.remove('status') : f.set('status', 'pending_approval'))}
+                    >
+                        {t('po.index.toApprove')} (<bdi>{formatInteger(pendingApprovalCount)}</bdi>)
+                    </Button>
+                </div>
+            )}
 
             <div className="mb-4">
                 <AdvancedFilterBar
@@ -94,7 +118,7 @@ export default function PurchaseOrdersIndex({ purchaseOrders, filters }: Props) 
                 className="hidden md:block"
                 footer={purchaseOrders.data.length === 0 ? undefined : pager}
             >
-                <table className="erp-table min-w-[760px] text-sm">
+                <table className="erp-table min-w-[880px] text-sm">
                     <thead>
                         <tr>
                             <th className="px-4 py-3">{t('common.reference')}</th>
@@ -103,6 +127,7 @@ export default function PurchaseOrdersIndex({ purchaseOrders, filters }: Props) 
                             <th className="px-4 py-3">{t('purchaseOrders.orderDate')}</th>
                             <th className="px-4 py-3">{t('purchaseOrders.expectedDelivery')}</th>
                             <th className="num px-4 py-3">{t('purchaseOrders.lineCount')}</th>
+                            <th className="num px-4 py-3">{t('po.totals.total')}</th>
                             <th className="px-4 py-3">{t('common.status')}</th>
                         </tr>
                     </thead>
@@ -123,8 +148,11 @@ export default function PurchaseOrdersIndex({ purchaseOrders, filters }: Props) 
                                         {row.expected_delivery_date ? formatDate(row.expected_delivery_date) : '—'}
                                     </td>
                                     <td className="num px-4 py-3">{formatInteger(row.line_count)}</td>
+                                    <td className="num px-4 py-3 whitespace-nowrap">
+                                        <bdi>{total(row)}</bdi>
+                                    </td>
                                     <td className="px-4 py-3">
-                                        <StatusBadge status={row.status}>{statusLabel(row.status)}</StatusBadge>
+                                        <StatusBadge status={row.status} variant={statusVariant(row.status)}>{statusLabel(row.status)}</StatusBadge>
                                     </td>
                                 </tr>
                             );
@@ -149,7 +177,7 @@ export default function PurchaseOrdersIndex({ purchaseOrders, filters }: Props) 
                                         </Link>
                                         <p className="truncate text-[13px] text-ink-muted">{row.supplier?.name ?? '—'}</p>
                                     </div>
-                                    <StatusBadge status={row.status}>{statusLabel(row.status)}</StatusBadge>
+                                    <StatusBadge status={row.status} variant={statusVariant(row.status)}>{statusLabel(row.status)}</StatusBadge>
                                 </div>
                                 <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[13px]">
                                     <div className="min-w-0">
@@ -159,6 +187,12 @@ export default function PurchaseOrdersIndex({ purchaseOrders, filters }: Props) 
                                     <div className="min-w-0">
                                         <dt className="text-ink-faint">{t('purchaseOrders.expectedDelivery')}</dt>
                                         <dd className="text-ink-muted">{row.expected_delivery_date ? formatDate(row.expected_delivery_date) : '—'}</dd>
+                                    </div>
+                                    <div className="min-w-0">
+                                        <dt className="text-ink-faint">{t('po.totals.total')}</dt>
+                                        <dd className="text-ink-muted tabular-nums">
+                                            <bdi>{total(row)}</bdi>
+                                        </dd>
                                     </div>
                                 </dl>
                             </li>

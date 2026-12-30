@@ -47,7 +47,7 @@ final class InvoiceAttentionDetector
     private const CHUNK = 200;
 
     private const COLUMNS = ['id', 'organization_id', 'store_id', 'sales_order_id', 'customer_id', 'status', 'invoice_number',
-        'invoice_date', 'due_date', 'currency_code', 'total_incl_tax', 'customer_name', 'customer_company'];
+        'invoice_date', 'due_date', 'currency_code', 'total_incl_tax', 'customer_name', 'customer_company', 'scope'];
 
     public function __construct(
         private readonly FollowUpQuery $followUps,

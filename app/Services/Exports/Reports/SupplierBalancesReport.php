@@ -31,6 +31,7 @@ class SupplierBalancesReport extends MonthEndReport
             new ExportColumn('planned', 'Total programmé', ExportColumn::MONEY, 17, summable: true),
             new ExportColumn('paid', 'Payé', ExportColumn::MONEY, 16, simple: true, summable: true),
             new ExportColumn('committed', 'Engagé chèques / traites', ExportColumn::MONEY, 17, summable: true),
+            new ExportColumn('credited', 'Avoirs imputés', ExportColumn::MONEY, 16, summable: true),
             new ExportColumn('remaining', 'Reste', ExportColumn::MONEY, 16, simple: true, summable: true),
             new ExportColumn('overdue', 'En retard', ExportColumn::MONEY, 16, summable: true),
             new ExportColumn('next_due_date', 'Prochaine échéance', ExportColumn::DATE, 14, simple: true),
@@ -53,7 +54,7 @@ class SupplierBalancesReport extends MonthEndReport
         return new ExportDataset(
             records: array_map(fn (array $row) => ['currency' => $row['currency_code'], 'cells' => [
                 'beneficiary' => $row['beneficiary'], 'currency' => $row['currency_code'], 'planned' => $row['planned'],
-                'paid' => $row['paid'], 'committed' => $row['committed'], 'remaining' => $row['remaining'],
+                'paid' => $row['paid'], 'committed' => $row['committed'], 'credited' => $row['credited'], 'remaining' => $row['remaining'],
                 'overdue' => $row['overdue'], 'next_due_date' => $row['next_due_date'], 'count' => $row['obligation_count'],
             ]], $rows),
             facts: [['Période', $period->label()], ['Magasin', $store?->name ?? 'Tous les magasins']],

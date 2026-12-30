@@ -29,7 +29,7 @@ final class PurchaseOrderReadService
     ) {}
 
     /**
-     * @param array{query?: ?string, supplier_id?: ?int, sales_order_id?: ?int, status?: ?string, date_from?: ?string, date_to?: ?string, page?: int, per_page?: int} $filters
+     * @param  array{query?: ?string, supplier_id?: ?int, sales_order_id?: ?int, status?: ?string, date_from?: ?string, date_to?: ?string, page?: int, per_page?: int}  $filters
      * @return array<string, mixed>
      */
     public function search(Organization $organization, array $filters): array
@@ -38,11 +38,19 @@ final class PurchaseOrderReadService
         $status = $filters['status'] ?? null;
         $page = (int) ($filters['page'] ?? 1);
         $perPage = (int) ($filters['per_page'] ?? 25);
-        if (mb_strlen($queryText) > 255) throw new InvalidArgumentException('query_too_long');
-        if ($status !== null && PurchaseOrderStatus::tryFrom((string) $status) === null) throw new InvalidArgumentException('invalid_status');
-        if ($page < 1 || $page > 100000 || $perPage < 1 || $perPage > 100) throw new InvalidArgumentException('invalid_pagination');
+        if (mb_strlen($queryText) > 255) {
+            throw new InvalidArgumentException('query_too_long');
+        }
+        if ($status !== null && PurchaseOrderStatus::tryFrom((string) $status) === null) {
+            throw new InvalidArgumentException('invalid_status');
+        }
+        if ($page < 1 || $page > 100000 || $perPage < 1 || $perPage > 100) {
+            throw new InvalidArgumentException('invalid_pagination');
+        }
         foreach (['date_from', 'date_to'] as $date) {
-            if (isset($filters[$date]) && ! preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $filters[$date])) throw new InvalidArgumentException('invalid_date');
+            if (isset($filters[$date]) && ! preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $filters[$date])) {
+                throw new InvalidArgumentException('invalid_date');
+            }
         }
 
         $orders = PurchaseOrder::query()
@@ -94,10 +102,14 @@ final class PurchaseOrderReadService
     /** Organisation + accessible-store scoped lookup; anything else is "not found". */
     public function find(Organization $organization, int $purchaseOrderId, bool $lock = false): PurchaseOrder
     {
-        if ($purchaseOrderId < 1) throw new InvalidArgumentException('invalid_id');
+        if ($purchaseOrderId < 1) {
+            throw new InvalidArgumentException('invalid_id');
+        }
         $query = PurchaseOrder::query()->where('organization_id', $organization->getKey())
             ->whereIn('store_id', $this->stores->storeIds())->whereKey($purchaseOrderId);
-        if ($lock) $query->lockForUpdate();
+        if ($lock) {
+            $query->lockForUpdate();
+        }
 
         return $query->with(['lines', 'supplier', 'store', 'organization'])->first()
             ?? throw (new ModelNotFoundException)->setModel(PurchaseOrder::class, [$purchaseOrderId]);
@@ -116,7 +128,7 @@ final class PurchaseOrderReadService
     {
         $po->load([
             'supplier:id,name,phone,email', 'store:id,name', 'createdBy:id,name',
-            'lines.salesOrder:id,order_number,status', 'lines.salesOrderLine:id,product_name,variant_name,quantity', 'lines.productVariant:id,sku,reference',
+            'lines.salesOrder:id,order_number,status', 'lines.salesOrderLine:id,product_name,variant_name,quantity', 'lines.productVariant:id,product_id,sku,reference,label', 'lines.productVariant.product:id,name',
             'lines.procurement:id,procurement_number,status,quantity,received_quantity,source_quotation_id,source_supplier_request_id',
             'lines.procurement.sourceQuotation:id,quotation_number', 'lines.receipts.warehouse:id,name,code',
         ]);
@@ -139,24 +151,33 @@ final class PurchaseOrderReadService
             'ordered_at' => $po->ordered_at?->toIso8601String(),
             'created_by' => $po->createdBy?->name,
             'cancelled_at' => $po->cancelled_at?->toIso8601String(),
-            'sales_orders' => $po->lines->map(fn (PurchaseOrderLine $line) => ['id' => $line->sales_order_id, 'order_number' => $line->salesOrder?->order_number, 'status' => $line->salesOrder?->status?->value])->unique('id')->values()->all(),
-            'totals' => ['ordered_quantity' => $ordered, 'received_quantity' => $received, 'remaining_quantity' => $this->atLeastZero(Decimal::subtract($ordered, $received))],
+            'sales_orders' => $po->lines->filter(fn (PurchaseOrderLine $line) => $line->sales_order_id !== null)
+                ->map(fn (PurchaseOrderLine $line) => ['id' => $line->sales_order_id, 'order_number' => $line->salesOrder?->order_number, 'status' => $line->salesOrder?->status?->value])->unique('id')->values()->all(),
+            // PUR-03 (additive): header totals (null while a line is unpriced) and approval trail.
+            'total_ttc' => $po->total_ttc === null ? null : (string) $po->total_ttc,
+            'submitted_at' => $po->submitted_at?->toIso8601String(),
+            'approved_at' => $po->approved_at?->toIso8601String(),
+            'totals' => ['ordered_quantity' => $ordered, 'received_quantity' => $received, 'remaining_quantity' => $po->lines->reduce(fn (string $sum, PurchaseOrderLine $line) => Decimal::add($sum, $line->openQuantity()), '0.0000')],
             'lines' => $po->lines->map(function (PurchaseOrderLine $line) use ($evidence) {
                 $source = $evidence->get($line->procurement?->source_supplier_request_id);
 
                 return [
                     'purchase_order_line_id' => $line->getKey(),
+                    // PUR-03 (additive): sales_order | stock | new_product; only sales_order lines reserve on receipt.
+                    'demand_type' => ($line->demand_type?->value) ?? 'sales_order',
                     'article' => [
-                        'name' => trim(($line->salesOrderLine?->product_name ?? '').($line->salesOrderLine?->variant_name ? ' — '.$line->salesOrderLine->variant_name : '')),
+                        'name' => $line->salesOrderLine
+                            ? trim(($line->salesOrderLine->product_name ?? '').($line->salesOrderLine->variant_name ? ' — '.$line->salesOrderLine->variant_name : ''))
+                            : trim(($line->productVariant?->product?->name ?? '').($line->productVariant?->label ? ' — '.$line->productVariant->label : '')),
                         'product_variant_id' => $line->product_variant_id,
                         'sku' => $line->productVariant?->sku,
                         'reference' => $line->productVariant?->reference,
                     ],
                     'ordered_quantity' => Decimal::normalize((string) $line->quantity),
                     'received_quantity' => Decimal::normalize((string) $line->received_quantity),
-                    'remaining_quantity' => $this->atLeastZero(Decimal::subtract((string) $line->quantity, (string) $line->received_quantity)),
+                    'remaining_quantity' => $line->openQuantity(),
                     'unit_price' => $line->unit_price === null ? null : (string) $line->unit_price,
-                    'sales_order' => ['id' => $line->sales_order_id, 'order_number' => $line->salesOrder?->order_number],
+                    'sales_order' => $line->sales_order_id === null ? null : ['id' => $line->sales_order_id, 'order_number' => $line->salesOrder?->order_number],
                     'sales_order_line_id' => $line->sales_order_line_id,
                     'requirement' => $line->procurement ? [
                         'id' => $line->procurement->id, 'number' => $line->procurement->procurement_number, 'status' => $line->procurement->status->value,
@@ -238,7 +259,7 @@ final class PurchaseOrderReadService
     /**
      * What an agent can do next on this order's procurement (never done automatically).
      *
-     * @param array<string, mixed> $summary
+     * @param  array<string, mixed>  $summary
      */
     public static function nextStep(SalesOrder $order, array $summary): ?string
     {

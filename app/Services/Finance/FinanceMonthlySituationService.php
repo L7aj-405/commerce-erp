@@ -18,6 +18,9 @@ class FinanceMonthlySituationService
 {
     private const PAID_SQL = "COALESCE((SELECT SUM(foa.amount) FROM finance_outgoing_payment_allocations foa INNER JOIN finance_outgoing_payments fop ON fop.id = foa.outgoing_payment_id AND fop.organization_id = foa.organization_id WHERE foa.organization_id = finance_obligations.organization_id AND foa.obligation_id = finance_obligations.id AND fop.status = 'posted'), 0)";
 
+    /** PUR-07 P7-5: posted cash plus active supplier credit — what no longer has to be paid. PAID_SQL stays cash only. */
+    private const SETTLED_SQL = '('.self::PAID_SQL.' + '.FinanceObligationCalculator::CREDITED_SQL.')';
+
     /** @param array<string, mixed> $filters */
     public function rows(Organization $organization, FinancePeriod $period, ?Store $store, array $filters, int $perPage = 25): LengthAwarePaginator
     {
@@ -33,7 +36,7 @@ class FinanceMonthlySituationService
                     ->orWhere(function (Builder $query) use ($period) {
                         $query->whereDate('finance_obligations.due_date', '<', $period->start->toDateString())
                             ->whereNull('finance_obligations.cancelled_at')
-                            ->whereRaw(self::PAID_SQL.' < finance_obligations.planned_amount');
+                            ->whereRaw(self::SETTLED_SQL.' < finance_obligations.planned_amount');
                     });
             })
             ->when($filters['category'] ?? null, fn (Builder $query, string $category) => $query->where('finance_obligations.category', $category))
@@ -52,9 +55,9 @@ class FinanceMonthlySituationService
         $this->applyStatusFilter($query, $filters['status'] ?? null, $cutoff);
         $paginator = $query
             ->select('finance_obligations.*')
-            ->selectRaw(self::PAID_SQL.' as paid_amount')
+            ->selectRaw(self::PAID_SQL.' as paid_amount')->selectRaw(FinanceObligationCalculator::CREDITED_SQL.' as credited_amount')
             ->with(['store:id,name,code', 'supplier:id,name', 'preferredFinancialAccount:id,name,code', 'createdBy:id,name', 'cancelledBy:id,name', 'paymentInstruments.financialAccount:id,name,code', 'supplierInvoiceInstallment:id,supplier_invoice_id', 'supplierInvoiceInstallment.supplierInvoice:id,internal_number,invoice_number'])
-            ->orderByRaw('CASE WHEN due_date < ? AND cancelled_at IS NULL AND '.self::PAID_SQL.' < planned_amount THEN 0 ELSE 1 END', [$period->start->toDateString()])
+            ->orderByRaw('CASE WHEN due_date < ? AND cancelled_at IS NULL AND '.self::SETTLED_SQL.' < planned_amount THEN 0 ELSE 1 END', [$period->start->toDateString()])
             ->orderBy('due_date')->orderBy('id')
             ->paginate($perPage)->withQueryString();
 
@@ -64,8 +67,36 @@ class FinanceMonthlySituationService
             ->whereIn('obligation_id', $ids)
             ->with(['outgoingPayment:id,organization_id,store_id,payment_number,financial_account_id,payment_method,amount,currency_code,payment_date,reference,status,recorded_by_user_id,reversed_at,reversed_by_user_id,reversal_reason,created_at', 'outgoingPayment.financialAccount:id,name,code', 'outgoingPayment.recordedBy:id,name', 'outgoingPayment.reversedBy:id,name'])
             ->orderBy('id')->get()->groupBy('obligation_id');
+        $frozenPlans = $this->frozenPlanIds($organization, $paginator->getCollection()->pluck('supplier_installment_plan_id')->filter()->unique()->values()->all());
 
-        return $paginator->through(fn (FinanceObligation $obligation) => $this->present($obligation, $cutoff, $period, $payments->get($obligation->id, collect())));
+        return $paginator->through(fn (FinanceObligation $obligation) => [
+            ...$this->present($obligation, $cutoff, $period, $payments->get($obligation->id, collect())),
+            'supplier_installment_plan_id' => $obligation->supplier_installment_plan_id,
+            'locked_by_plan' => isset($frozenPlans[$obligation->supplier_installment_plan_id]),
+        ]);
+    }
+
+    /**
+     * D-A10: plans that can no longer be restructured, resolved in ONE query for the whole page. Same rule as
+     * ManageFinanceSupplierInstallmentPlanAction::update: a posted payment, or a recorded instrument, on any installment.
+     *
+     * @param  array<int,int>  $planIds
+     * @return array<int,int> flipped list of frozen plan ids
+     */
+    private function frozenPlanIds(Organization $organization, array $planIds): array
+    {
+        if ($planIds === []) {
+            return [];
+        }
+
+        return FinanceObligation::query()->withoutGlobalScopes()
+            ->where('finance_obligations.organization_id', $organization->getKey())
+            ->whereIn('finance_obligations.supplier_installment_plan_id', $planIds)
+            ->where(fn (Builder $query) => $query->whereRaw(self::PAID_SQL.' > 0')
+                ->orWhereRaw('EXISTS (SELECT 1 FROM finance_payment_instruments i WHERE i.organization_id = finance_obligations.organization_id AND i.obligation_id = finance_obligations.id)')
+                // PUR-07: an imputed supplier credit freezes the plan like a payment (mirrors the plan action).
+                ->orWhereRaw('EXISTS (SELECT 1 FROM supplier_credit_allocations c WHERE c.organization_id = finance_obligations.organization_id AND c.obligation_id = finance_obligations.id AND c.reversed_at IS NULL)'))
+            ->distinct()->pluck('finance_obligations.supplier_installment_plan_id')->flip()->all();
     }
 
     /** @param array<string,mixed> $filters @return LazyCollection<int,array<string,mixed>> */
@@ -79,7 +110,7 @@ class FinanceMonthlySituationService
                 $query->whereBetween('finance_obligations.due_date', [$period->start->toDateString(), $period->end->toDateString()])
                     ->orWhere(fn (Builder $query) => $query->whereDate('finance_obligations.due_date', '<', $period->start->toDateString())
                         ->whereNull('finance_obligations.cancelled_at')
-                        ->whereRaw(self::PAID_SQL.' < finance_obligations.planned_amount'));
+                        ->whereRaw(self::SETTLED_SQL.' < finance_obligations.planned_amount'));
             })
             ->when($filters['category'] ?? null, fn (Builder $query, string $value) => $query->where('finance_obligations.category', $value))
             ->when($filters['supplier_id'] ?? null, fn (Builder $query, mixed $value) => $query->where('finance_obligations.supplier_id', $value))
@@ -91,7 +122,7 @@ class FinanceMonthlySituationService
             });
         $this->applyStatusFilter($query, $filters['status'] ?? null, $cutoff);
 
-        return $query->select('finance_obligations.*')->selectRaw(self::PAID_SQL.' as paid_amount')
+        return $query->select('finance_obligations.*')->selectRaw(self::PAID_SQL.' as paid_amount')->selectRaw(FinanceObligationCalculator::CREDITED_SQL.' as credited_amount')
             ->with(['store:id,name,code', 'supplier:id,name'])->lazyById(500)
             ->map(fn (FinanceObligation $row) => $this->presentExport($row, $cutoff));
     }
@@ -102,8 +133,8 @@ class FinanceMonthlySituationService
         $query = FinanceObligation::query()->where('organization_id', $organization->id)
             ->whereNull('cancelled_at')->whereDate('due_date', '>', $period->end->toDateString())
             ->when($store, fn (Builder $query) => $query->where('store_id', $store->id))
-            ->whereRaw(self::PAID_SQL.' < planned_amount')->with(['supplier:id,name', 'procurement:id,procurement_number', 'supplierInvoiceInstallment:id,supplier_invoice_id', 'supplierInvoiceInstallment.supplierInvoice:id,internal_number,invoice_number'])
-            ->select('finance_obligations.*')->selectRaw(self::PAID_SQL.' as paid_amount')->orderBy('due_date');
+            ->whereRaw(self::SETTLED_SQL.' < planned_amount')->with(['supplier:id,name', 'procurement:id,procurement_number', 'supplierInvoiceInstallment:id,supplier_invoice_id', 'supplierInvoiceInstallment.supplierInvoice:id,internal_number,invoice_number'])
+            ->select('finance_obligations.*')->selectRaw(self::PAID_SQL.' as paid_amount')->selectRaw(FinanceObligationCalculator::CREDITED_SQL.' as credited_amount')->orderBy('due_date');
         if ($limit !== null) {
             $query->limit($limit);
         }
@@ -125,6 +156,7 @@ class FinanceMonthlySituationService
      *                      are not carried forward, exactly like the obligation list and the treasury forecast.
      *  - inclusive       : current_month + carried_forward. Future-dated obligations (after M) are never included;
      *                      remaining equals the forecast's remaining_outflows (due_date <= end of M).
+     * "remaining" also subtracts active supplier credit (PUR-07 P7-5), so planned = paid + credit + remaining.
      * "paid" is the sum of POSTED payment allocations as of now (PAID_SQL): reversed payments never count and the
      * payment date is intentionally not used as a cutoff, the same semantics as every other obligation figure.
      *
@@ -152,10 +184,11 @@ class FinanceMonthlySituationService
             ->whereRaw($condition, $bindings)
             ->selectRaw('COALESCE(SUM(planned_amount), 0) as planned')
             ->selectRaw('COALESCE(SUM('.self::PAID_SQL.'), 0) as paid')
+            ->selectRaw('COALESCE(SUM('.FinanceObligationCalculator::CREDITED_SQL.'), 0) as credited')
             ->selectRaw('COUNT(*) as aggregate_count')
             ->first();
         $current = $this->bucketTotals($bucket('due_date BETWEEN ? AND ?', [$start, $end]));
-        $carried = $this->bucketTotals($bucket('due_date < ? AND '.self::PAID_SQL.' < planned_amount', [$start]));
+        $carried = $this->bucketTotals($bucket('due_date < ? AND '.self::SETTLED_SQL.' < planned_amount', [$start]));
 
         $planned = Decimal::add($current['planned'], $carried['planned']);
         $paid = Decimal::add($current['paid'], $carried['paid']);
@@ -163,7 +196,7 @@ class FinanceMonthlySituationService
         return [
             'current_month' => $current,
             'carried_forward' => $carried,
-            'inclusive' => ['planned' => $planned, 'paid' => $paid, 'remaining' => Decimal::subtract($planned, $paid), 'count' => $current['count'] + $carried['count']],
+            'inclusive' => ['planned' => $planned, 'paid' => $paid, 'remaining' => Decimal::add($current['remaining'], $carried['remaining']), 'count' => $current['count'] + $carried['count']],
         ];
     }
 
@@ -173,7 +206,9 @@ class FinanceMonthlySituationService
         $planned = Decimal::normalize((string) $row->planned);
         $paid = Decimal::normalize((string) $row->paid);
 
-        return ['planned' => $planned, 'paid' => $paid, 'remaining' => Decimal::subtract($planned, $paid), 'count' => (int) $row->aggregate_count];
+        $remaining = Decimal::subtract(Decimal::subtract($planned, $paid), Decimal::normalize((string) $row->credited));
+
+        return ['planned' => $planned, 'paid' => $paid, 'remaining' => $remaining, 'count' => (int) $row->aggregate_count];
     }
 
     /** @return array<string, mixed> amounts presented per currency (CurrencyTotals), counts added */
@@ -194,17 +229,18 @@ class FinanceMonthlySituationService
             ->where('currency_code', $currency)
             ->when($store, fn (Builder $query) => $query->where('store_id', $store->getKey()));
         $selected = $scope()->whereBetween('due_date', [$period->start->toDateString(), $period->end->toDateString()]);
-        $totals = (clone $selected)->whereNull('cancelled_at')->selectRaw('COALESCE(SUM(planned_amount), 0) as planned')->selectRaw('COALESCE(SUM('.self::PAID_SQL.'), 0) as paid')->first();
+        $totals = (clone $selected)->whereNull('cancelled_at')->selectRaw('COALESCE(SUM(planned_amount), 0) as planned')->selectRaw('COALESCE(SUM('.self::PAID_SQL.'), 0) as paid')
+            ->selectRaw('COALESCE(SUM('.FinanceObligationCalculator::CREDITED_SQL.'), 0) as credited')->first();
         $planned = Decimal::normalize((string) $totals->planned);
         $paid = Decimal::normalize((string) $totals->paid);
-        $remaining = Decimal::subtract($planned, $paid);
+        $remaining = Decimal::subtract(Decimal::subtract($planned, $paid), Decimal::normalize((string) $totals->credited));
 
         $cutoff = $this->cutoff($organization, $period);
         $overdue = $scope()->whereNull('cancelled_at')
             ->whereDate('due_date', '<', $period->start->toDateString())
             ->whereDate('due_date', '<', $cutoff->toDateString())
-            ->whereRaw(self::PAID_SQL.' < planned_amount')
-            ->selectRaw('COALESCE(SUM(planned_amount - '.self::PAID_SQL.'), 0) as amount')
+            ->whereRaw(self::SETTLED_SQL.' < planned_amount')
+            ->selectRaw('COALESCE(SUM(planned_amount - '.self::SETTLED_SQL.'), 0) as amount')
             ->selectRaw('COUNT(*) as aggregate_count')->first();
 
         return [
@@ -225,10 +261,10 @@ class FinanceMonthlySituationService
             ->whereNull('cancelled_at')
             ->whereDate('due_date', '<=', $period->end->toDateString())
             ->when($store, fn (Builder $query) => $query->where('store_id', $store->getKey()))
-            ->whereRaw(self::PAID_SQL.' < planned_amount')
+            ->whereRaw(self::SETTLED_SQL.' < planned_amount')
             ->groupBy('category', 'currency_code')
             ->select('category', 'currency_code')
-            ->selectRaw('SUM(planned_amount - '.self::PAID_SQL.') as amount')
+            ->selectRaw('SUM(planned_amount - '.self::SETTLED_SQL.') as amount')
             ->orderByDesc('amount')->get()
             ->map(fn ($row) => [
                 'category' => (string) $row->getRawOriginal('category'),
@@ -256,11 +292,11 @@ class FinanceMonthlySituationService
         $cutoff = $this->cutoff($organization, $period)->toDateString();
         $end = $period->end->toDateString();
         $nextEnd = $period->end->copy()->addMonthNoOverflow()->endOfMonth()->toDateString();
-        $left = 'finance_obligations.planned_amount - '.self::PAID_SQL;
+        $left = 'finance_obligations.planned_amount - '.self::SETTLED_SQL;
         $rows = FinanceObligation::query()->withoutGlobalScopes()
             ->where('finance_obligations.organization_id', $organization->getKey())->whereNull('finance_obligations.cancelled_at')
             ->when($store, fn (Builder $query) => $query->where('finance_obligations.store_id', $store->getKey()))
-            ->whereRaw(self::PAID_SQL.' < finance_obligations.planned_amount')
+            ->whereRaw(self::SETTLED_SQL.' < finance_obligations.planned_amount')
             ->groupBy('finance_obligations.currency_code')->groupByRaw("CASE WHEN finance_obligations.category = 'supplier' THEN 1 ELSE 0 END")
             ->selectRaw('finance_obligations.currency_code as currency_code')
             ->selectRaw("CASE WHEN finance_obligations.category = 'supplier' THEN 1 ELSE 0 END as is_supplier")
@@ -299,17 +335,18 @@ class FinanceMonthlySituationService
                 $query->whereBetween('finance_obligations.due_date', [$period->start->toDateString(), $period->end->toDateString()])
                     ->orWhere(fn (Builder $query) => $query->whereDate('finance_obligations.due_date', '<', $period->start->toDateString())
                         ->whereNull('finance_obligations.cancelled_at')
-                        ->whereRaw(self::PAID_SQL.' < finance_obligations.planned_amount'));
+                        ->whereRaw(self::SETTLED_SQL.' < finance_obligations.planned_amount'));
             })
             ->groupBy(['finance_obligations.supplier_id', 'finance_obligations.beneficiary_name', 'suppliers.name', 'finance_obligations.currency_code'])
             ->selectRaw('finance_obligations.currency_code as currency_code')
             ->selectRaw("COALESCE(suppliers.name, finance_obligations.beneficiary_name, '—') as beneficiary")
             ->selectRaw('COALESCE(SUM(CASE WHEN finance_obligations.cancelled_at IS NULL THEN finance_obligations.planned_amount ELSE 0 END),0) as planned')
             ->selectRaw('COALESCE(SUM(CASE WHEN finance_obligations.cancelled_at IS NULL THEN '.self::PAID_SQL.' ELSE 0 END),0) as paid')
-            ->selectRaw('COALESCE(SUM(CASE WHEN finance_obligations.cancelled_at IS NULL THEN finance_obligations.planned_amount - '.self::PAID_SQL.' ELSE 0 END),0) as remaining')
-            ->selectRaw('COALESCE(SUM(CASE WHEN finance_obligations.cancelled_at IS NULL AND finance_obligations.due_date < ? AND '.self::PAID_SQL.' < finance_obligations.planned_amount THEN finance_obligations.planned_amount - '.self::PAID_SQL.' ELSE 0 END),0) as overdue', [$cutoff->toDateString()])
+            ->selectRaw('COALESCE(SUM(CASE WHEN finance_obligations.cancelled_at IS NULL THEN '.FinanceObligationCalculator::CREDITED_SQL.' ELSE 0 END),0) as credited')
+            ->selectRaw('COALESCE(SUM(CASE WHEN finance_obligations.cancelled_at IS NULL THEN finance_obligations.planned_amount - '.self::SETTLED_SQL.' ELSE 0 END),0) as remaining')
+            ->selectRaw('COALESCE(SUM(CASE WHEN finance_obligations.cancelled_at IS NULL AND finance_obligations.due_date < ? AND '.self::SETTLED_SQL.' < finance_obligations.planned_amount THEN finance_obligations.planned_amount - '.self::SETTLED_SQL.' ELSE 0 END),0) as overdue', [$cutoff->toDateString()])
             ->selectRaw('COALESCE(SUM(CASE WHEN finance_obligations.cancelled_at IS NULL THEN '.$committedSql.' ELSE 0 END),0) as committed')
-            ->selectRaw('MIN(CASE WHEN finance_obligations.cancelled_at IS NULL THEN finance_obligations.due_date ELSE NULL END) as next_due_date')
+            ->selectRaw('MIN(CASE WHEN finance_obligations.cancelled_at IS NULL AND '.self::SETTLED_SQL.' < finance_obligations.planned_amount THEN finance_obligations.due_date ELSE NULL END) as next_due_date')
             ->selectRaw('SUM(CASE WHEN finance_obligations.cancelled_at IS NULL THEN 1 ELSE 0 END) as obligation_count')
             ->orderBy('beneficiary')
             ->get();
@@ -319,7 +356,7 @@ class FinanceMonthlySituationService
             'currency_code' => (string) $row->currency_code,
             'planned' => Decimal::normalize((string) $row->planned), 'paid' => Decimal::normalize((string) $row->paid),
             'remaining' => Decimal::normalize((string) $row->remaining), 'overdue' => Decimal::normalize((string) $row->overdue),
-            'committed' => Decimal::normalize((string) $row->committed), 'next_due_date' => $row->next_due_date ? substr((string) $row->next_due_date, 0, 10) : null,
+            'credited' => Decimal::normalize((string) $row->credited), 'committed' => Decimal::normalize((string) $row->committed), 'next_due_date' => $row->next_due_date ? substr((string) $row->next_due_date, 0, 10) : null,
             'obligation_count' => (int) $row->obligation_count,
         ])->all();
     }
@@ -335,10 +372,10 @@ class FinanceMonthlySituationService
     {
         match ($status) {
             'cancelled' => $query->whereNotNull('cancelled_at'),
-            'paid' => $query->whereNull('cancelled_at')->whereRaw(self::PAID_SQL.' >= planned_amount'),
-            'overdue' => $query->whereNull('cancelled_at')->whereDate('due_date', '<', $cutoff->toDateString())->whereRaw(self::PAID_SQL.' < planned_amount'),
-            'partial' => $query->whereNull('cancelled_at')->whereDate('due_date', '>=', $cutoff->toDateString())->whereRaw(self::PAID_SQL.' > 0')->whereRaw(self::PAID_SQL.' < planned_amount'),
-            'upcoming' => $query->whereNull('cancelled_at')->whereDate('due_date', '>=', $cutoff->toDateString())->whereRaw(self::PAID_SQL.' = 0'),
+            'paid' => $query->whereNull('cancelled_at')->whereRaw(self::SETTLED_SQL.' >= planned_amount'),
+            'overdue' => $query->whereNull('cancelled_at')->whereDate('due_date', '<', $cutoff->toDateString())->whereRaw(self::SETTLED_SQL.' < planned_amount'),
+            'partial' => $query->whereNull('cancelled_at')->whereDate('due_date', '>=', $cutoff->toDateString())->whereRaw(self::SETTLED_SQL.' > 0')->whereRaw(self::SETTLED_SQL.' < planned_amount'),
+            'upcoming' => $query->whereNull('cancelled_at')->whereDate('due_date', '>=', $cutoff->toDateString())->whereRaw(self::SETTLED_SQL.' = 0'),
             default => null,
         };
     }
@@ -347,8 +384,9 @@ class FinanceMonthlySituationService
     {
         $planned = Decimal::normalize((string) $obligation->planned_amount);
         $paid = Decimal::normalize((string) ($obligation->getAttribute('paid_amount') ?? '0'));
-        $remaining = Decimal::subtract($planned, $paid);
-        if (Decimal::compare($remaining, '0.0000') < 0) {
+        $credited = Decimal::normalize((string) ($obligation->getAttribute('credited_amount') ?? '0'));
+        $remaining = Decimal::subtract(Decimal::subtract($planned, $paid), $credited);
+        if ($obligation->cancelled_at || Decimal::compare($remaining, '0.0000') < 0) {
             $remaining = '0.0000';
         }
         if ($obligation->cancelled_at) {
@@ -357,7 +395,7 @@ class FinanceMonthlySituationService
             [$status, $label] = ['paid', 'Payée'];
         } elseif ($obligation->due_date->lt($cutoff)) {
             [$status, $label] = ['overdue', 'En retard'];
-        } elseif (Decimal::compare($paid, '0.0000') > 0) {
+        } elseif (Decimal::compare(Decimal::add($paid, $credited), '0.0000') > 0) {
             [$status, $label] = ['partial', 'Partiellement payée'];
         } else {
             [$status, $label] = ['upcoming', 'À venir'];
@@ -382,6 +420,7 @@ class FinanceMonthlySituationService
             'due_date' => $obligation->due_date->toDateString(),
             'planned_amount' => $planned,
             'paid_amount' => $paid,
+            'credited_amount' => $credited,
             'remaining_amount' => $remaining,
             'currency_code' => $obligation->currency_code,
             'planned_payment_method' => $obligation->planned_payment_method?->value,
@@ -437,16 +476,17 @@ class FinanceMonthlySituationService
     {
         $planned = Decimal::normalize((string) $row->planned_amount);
         $paid = Decimal::normalize((string) ($row->getAttribute('paid_amount') ?? '0'));
-        $remaining = Decimal::subtract($planned, $paid);
-        if (Decimal::compare($remaining, '0.0000') < 0) {
+        $credited = Decimal::normalize((string) ($row->getAttribute('credited_amount') ?? '0'));
+        $remaining = Decimal::subtract(Decimal::subtract($planned, $paid), $credited);
+        if ($row->cancelled_at || Decimal::compare($remaining, '0.0000') < 0) {
             $remaining = '0.0000';
         }
         $status = $row->cancelled_at ? 'Annulée' : (Decimal::compare($remaining, '0.0000') === 0 ? 'Payée'
-            : ($row->due_date->lt($cutoff) ? 'En retard' : (Decimal::compare($paid, '0.0000') > 0 ? 'Partiellement payée' : 'À venir')));
+            : ($row->due_date->lt($cutoff) ? 'En retard' : (Decimal::compare(Decimal::add($paid, $credited), '0.0000') > 0 ? 'Partiellement payée' : 'À venir')));
 
         return ['id' => $row->id, 'due_date' => $row->due_date->toDateString(), 'number' => $row->obligation_number, 'label' => $row->label,
             'category' => $row->category->label(), 'beneficiary' => $row->supplier?->name ?: $row->beneficiary_name ?: '—',
-            'supplier_id' => $row->supplier_id, 'reference' => $row->reference, 'planned' => $planned, 'paid' => $paid,
+            'supplier_id' => $row->supplier_id, 'reference' => $row->reference, 'planned' => $planned, 'paid' => $paid, 'credited' => $credited,
             'remaining' => $remaining, 'status' => $status, 'store' => $row->store?->name ?? 'Organisation entière', 'currency_code' => $row->currency_code];
     }
 }

@@ -17,6 +17,11 @@ export type Aging = {
     as_of: string;
     rows: { customer_id: number; customer: string; currency_code: string | null; mixed_currency: boolean; multi_currency?: boolean; receivable: string | null; unbilled: string | null; total: string | null; overdue: string | null; bands: Record<string, string> | null }[];
     totals: Record<string, Record<string, string>>;
+    /** Orders and invoices without a customer: one line per currency, never paginated. */
+    anonymous: { customer_id: null; currency_code: string; receivable: string; unbilled: string; total: string; overdue: string; bands: Record<string, string>; anonymous: true }[];
+    anonymous_totals: Record<string, Record<string, string>>;
+    /** totals + anonymous_totals, per currency. */
+    grand_totals: Record<string, Record<string, string>>;
     truncated: boolean;
     total_rows: number; page: number; pages: number; per_page: number;
 };
@@ -50,6 +55,14 @@ const bandTone = (band: string) => (band === 'not_due' ? 'info' : band === 'unda
 export function AgingSection({ aging, canExport, query, openingByCurrency = {} }: { aging: Aging | null; canExport: boolean; query: string; openingByCurrency?: Record<string, string> }) {
     const { t } = useI18n();
     if (!aging) return null;
+    const hasAnonymous = aging.anonymous.length > 0;
+    const empty = aging.rows.length === 0 && !hasAnonymous;
+    const totalsRow = (key: string, label: string, currency: string, values: Record<string, string> | undefined, className: string) => (
+        <tr key={key} className={className}>
+            <td className="px-3 py-2.5">{label} ({currency})</td>
+            {['receivable', 'unbilled', 'total', ...BANDS].map((column) => <td key={column} className="num px-3 py-2.5" dir="ltr">{formatMoney(values?.[column] ?? '0', currency)}</td>)}
+        </tr>
+    );
     return (
         <>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -64,13 +77,19 @@ export function AgingSection({ aging, canExport, query, openingByCurrency = {} }
             </div>
             {aging.truncated && <div className="mb-3"><Alert tone="warning">{t('fc2.accounts.tooMany')}</Alert></div>}
             {/* Distribution first: one bar per currency (currencies are never added). */}
-            {Object.entries(aging.totals).map(([currency, totals]) => (
+            {Object.entries(aging.grand_totals).map(([currency, totals]) => (
                 <section key={currency} className="surface-card mb-3 p-4" aria-label={`${t('fc.rec.s.aging')} ${currency}`}>
                     <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
-                        <h3 className="text-sm font-semibold text-ink">{t('common.total')} ({currency})</h3>
+                        <h3 className="text-sm font-semibold text-ink">{t('uat3.aging.grandTotal')} ({currency})</h3>
                         <p className="metric-value text-xl font-semibold text-ink" dir="ltr">{formatMoney(totals.total, currency)}</p>
                     </div>
                     <SegmentedBar currency={currency} label={`${t('fc.rec.s.aging')} ${currency}`} segments={BANDS.map((band) => ({ key: band, label: t(`fc2.band.${band}` as TranslationKey), value: totals[band] ?? '0', tone: bandTone(band) }))} />
+                    {aging.anonymous_totals[currency] && (
+                        <p className="mt-2 flex flex-wrap gap-x-4 text-[13px] text-ink-muted" data-testid="aging-split">
+                            <span>{t('uat3.aging.identified')} <strong dir="ltr">{formatMoney(aging.totals[currency]?.total ?? '0', currency)}</strong></span>
+                            <span>{t('uat3.aging.anonymous')} <strong dir="ltr">{formatMoney(aging.anonymous_totals[currency].total, currency)}</strong></span>
+                        </p>
+                    )}
                 </section>
             ))}
             {Object.keys(openingByCurrency).length > 0 && (
@@ -90,9 +109,16 @@ export function AgingSection({ aging, canExport, query, openingByCurrency = {} }
                         </li>
                     );
                 })}
+                {aging.anonymous.map((row) => (
+                    <li key={`anonymous-${row.currency_code}`} className="surface-card p-3 text-sm">
+                        <p className="truncate font-semibold">{t('uat3.aging.anonymous')}</p>
+                        <p className="mt-1 flex justify-between"><span className="text-ink-muted">{t('common.total')}</span><strong dir="ltr">{formatMoney(row.total, row.currency_code)}</strong></p>
+                        {Number(row.overdue) > 0 && <p className="flex justify-between text-danger"><span>{t('fc2.col.overdue')}</span><span dir="ltr">{formatMoney(row.overdue, row.currency_code)}</span></p>}
+                    </li>
+                ))}
             </ul>
             {aging.rows.length > 0 && <div className="md:hidden"><PageNav page={aging.page} pages={aging.pages} total={aging.total_rows} /></div>}
-            <TableShell label={t('fc.rec.s.aging')} className={aging.rows.length === 0 ? '' : 'hidden md:block'} state={aging.rows.length === 0 ? 'empty' : 'ready'} emptyTitle={t('fc3.aging.empty')}>
+            <TableShell label={t('fc.rec.s.aging')} className={empty ? '' : 'hidden md:block'} state={empty ? 'empty' : 'ready'} emptyTitle={t('fc3.aging.empty')}>
                 <table className="erp-table min-w-[1180px] text-sm">
                     <thead><tr>
                         <th className="px-3 py-2.5">{t('common.customer')}</th><th className="num px-3 py-2.5">{t('fc2.col.receivable')}</th><th className="num px-3 py-2.5">{t('fc2.col.unbilled')}</th><th className="num px-3 py-2.5">{t('common.total')}</th>
@@ -112,13 +138,22 @@ export function AgingSection({ aging, canExport, query, openingByCurrency = {} }
                                 )}
                             </tr>
                         ))}
-                        {Object.entries(aging.totals).map(([currency, totals]) => (
-                            <tr key={currency} className="font-semibold">
-                                <td className="px-3 py-2.5">{t('common.total')} ({currency})</td>
-                                <td className="num px-3 py-2.5" dir="ltr">{formatMoney(totals.receivable, currency)}</td><td className="num px-3 py-2.5" dir="ltr">{formatMoney(totals.unbilled, currency)}</td><td className="num px-3 py-2.5" dir="ltr">{formatMoney(totals.total, currency)}</td>
-                                {BANDS.map((band) => <td key={band} className="num px-3 py-2.5" dir="ltr">{formatMoney(totals[band], currency)}</td>)}
+                        {aging.anonymous.map((row) => (
+                            <tr key={`anonymous-${row.currency_code}`} className="border-t-2 border-line" data-testid="aging-anonymous">
+                                <td className="px-3 py-2.5 font-medium">{t('uat3.aging.anonymous')}</td>
+                                <td className="num px-3 py-2.5" dir="ltr">{formatMoney(row.receivable, row.currency_code)}</td>
+                                <td className="num px-3 py-2.5" dir="ltr">{formatMoney(row.unbilled, row.currency_code)}</td>
+                                <td className="num px-3 py-2.5 font-medium" dir="ltr">{formatMoney(row.total, row.currency_code)}</td>
+                                {BANDS.map((band) => <td key={band} className={`num px-3 py-2.5 ${band !== 'not_due' && band !== 'undated' && Number(row.bands[band]) > 0 ? 'text-danger' : ''}`} dir="ltr">{formatMoney(row.bands[band] ?? '0', row.currency_code)}</td>)}
                             </tr>
                         ))}
+                        {Object.entries(aging.grand_totals).flatMap(([currency, grand]) => [
+                            ...(hasAnonymous ? [
+                                totalsRow(`identified-${currency}`, t('uat3.aging.identified'), currency, aging.totals[currency], 'border-t-2 border-line'),
+                                totalsRow(`unidentified-${currency}`, t('uat3.aging.anonymous'), currency, aging.anonymous_totals[currency], ''),
+                            ] : []),
+                            totalsRow(`grand-${currency}`, t('uat3.aging.grandTotal'), currency, grand, 'font-semibold'),
+                        ])}
                     </tbody>
                 </table>
                 <PageNav page={aging.page} pages={aging.pages} total={aging.total_rows} />

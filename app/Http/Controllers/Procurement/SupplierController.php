@@ -6,10 +6,13 @@ use App\Actions\Procurement\SaveSupplierAction;
 use App\Http\Controllers\Controller;
 use App\Models\Supplier;
 use App\Services\ActiveTenantContext;
+use App\Services\Finance\SupplierFiche;
 use App\Services\Procurement\SupplierCatalogQuery;
 use App\Services\Procurement\SupplierFiscalAdvisor;
+use App\Services\Sandbox\SandboxContext;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response as InertiaResponse;
 
@@ -66,6 +69,21 @@ class SupplierController extends Controller
             'search' => ['nullable', 'string', 'max:255'],
             'status' => ['nullable', 'in:active,inactive'],
         ]);
+        $financeFilters = $request->validate([
+            'tab' => ['nullable', Rule::in(['overview', ...SupplierFiche::TABS])],
+            'currency' => ['nullable', 'string', 'size:3'],
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
+            'as_of' => ['nullable', 'date_format:Y-m-d'],
+        ]);
+        // PUR-08: the finance tabs are live only, like the finance document screens.
+        $fiche = app(SupplierFiche::class);
+        $financeAccess = app(SandboxContext::class)->isSandbox() ? null : $fiche->access($user, $supplier->organization);
+        $tab = $financeFilters['tab'] ?? 'overview';
+        if ($tab !== 'overview') {
+            abort_if($financeAccess === null, 404);
+            abort_unless($financeAccess[$tab], 403);
+        }
         $canViewProducts = $user->hasPermission($organizationId, 'products.view');
 
         return Inertia::render('Procurement/Suppliers/Show', [
@@ -85,8 +103,17 @@ class SupplierController extends Controller
                 'manage' => $canViewProducts && $user->hasPermission($organizationId, 'supplier_catalog.manage'),
                 'editSupplier' => $user->hasPermission($organizationId, 'suppliers.manage'),
                 'viewPrices' => SupplierCatalogQuery::canViewPrices($user, $organizationId),
+                // PUR-UAT-FIX-01: related records reachable from the supplier (finance documents are live only).
+                'viewPurchaseOrders' => $user->hasPermission($organizationId, 'procurement.view'),
+                'viewInvoices' => ! app(SandboxContext::class)->isSandbox() && $user->hasPermission($organizationId, 'supplier_invoices.view'),
             ],
             'defaultCurrency' => config('platform.currency_code', 'MAD'),
+            'finance' => $financeAccess,
+            'financeFilters' => ['tab' => $tab] + $financeFilters,
+            // Computed for the requested tab only.
+            'financeTab' => fn () => $tab === 'overview' ? null : ['key' => $tab, 'data' => $fiche->tab($user, $supplier, $tab, $financeFilters)],
+            // Open debts and payment choices, fetched when a payment dialog opens.
+            'payables' => Inertia::optional(fn () => ($financeAccess['pay'] ?? false) ? $fiche->payables($user, $supplier) : null),
         ]);
     }
 

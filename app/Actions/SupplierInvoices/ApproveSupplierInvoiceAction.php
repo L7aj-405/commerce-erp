@@ -4,8 +4,11 @@ namespace App\Actions\SupplierInvoices;
 
 use App\Actions\SupplierInvoices\Concerns\AuthorizesSupplierInvoiceAction;
 use App\Enums\FinanceObligationCategory;
+use App\Enums\PurchaseOrderStatus;
 use App\Enums\SupplierInvoiceStatus;
 use App\Models\FinanceObligation;
+use App\Models\PurchaseOrder;
+use App\Models\PurchaseOrderLine;
 use App\Models\Supplier;
 use App\Models\SupplierInvoice;
 use App\Models\SupplierInvoiceInstallment;
@@ -13,6 +16,8 @@ use App\Models\User;
 use App\Services\AuditLogger;
 use App\Services\Finance\FinanceClosedPeriodGuard;
 use App\Services\Finance\FinanceNumberGenerator;
+use App\Services\Inventory\Valuation\InventoryCostEngine;
+use App\Services\Inventory\Valuation\ValuationMath;
 use App\Services\SupplierInvoices\SupplierInvoiceCalculator;
 use App\Services\SupplierInvoices\SupplierInvoiceDuplicateGuard;
 use App\Services\SupplierInvoices\SupplierInvoiceMatchingService;
@@ -20,6 +25,7 @@ use App\Services\SupplierInvoices\SupplierInvoiceObligationScope;
 use App\Services\SupplierInvoices\SupplierInvoiceScheduleBuilder;
 use App\Services\SupplierInvoices\SupplierInvoiceSettings;
 use App\Services\SupplierInvoices\SupplierInvoiceWarnings;
+use App\Support\Decimal;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -27,7 +33,9 @@ use Illuminate\Validation\ValidationException;
 /**
  * Approves a supplier invoice DRAFT exactly once and generates one finance obligation per installment (the payable).
  *
- * Lock order: invoice -> supplier -> (period share lock, number sequences, inserts). Approval is a compare-and-swap on
+ * Lock order (PUR-02 A-02 / P-09, canonical levels 4 -> 5 -> 7 -> 8): purchase orders -> their lines -> invoice -> supplier
+ * -> (other approved invoice lines FOR SHARE, period share lock, number sequences, inserts). The invoice's purchase-order
+ * references are read plainly first and re-verified under lock. Approval is a compare-and-swap on
  * status draft -> approved, so concurrent approvals produce one set of obligations; the others return the approved
  * invoice unchanged. Writes no stock, payment or account movement.
  */
@@ -45,6 +53,7 @@ class ApproveSupplierInvoiceAction
         private readonly SupplierInvoiceWarnings $warnings,
         private readonly SupplierInvoiceSettings $settings,
         private readonly AuditLogger $audit,
+        private readonly InventoryCostEngine $costs,
     ) {}
 
     /**
@@ -64,6 +73,16 @@ class ApproveSupplierInvoiceAction
     private function approve(User $actor, SupplierInvoice $invoice, array $data): array
     {
         $organization = $invoice->organization;
+        [$plainOrderId, $plainLineIds] = $this->references((int) $organization->getKey(), (int) $invoice->getKey());
+        $lineOrderIds = $plainLineIds === [] ? [] : PurchaseOrderLine::query()->where('organization_id', $organization->getKey())
+            ->whereKey($plainLineIds)->pluck('purchase_order_id')->all();
+        $orderIds = collect([$plainOrderId, ...$lineOrderIds])->filter()->map(fn ($id) => (int) $id)->unique()->sort()->values()->all();
+        $purchaseOrders = $orderIds === [] ? collect() : PurchaseOrder::query()->where('organization_id', $organization->getKey())
+            ->whereKey($orderIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
+        if ($plainLineIds !== []) {
+            PurchaseOrderLine::query()->where('organization_id', $organization->getKey())->whereKey($plainLineIds)->orderBy('id')->lockForUpdate()->get(['id']);
+        }
+
         $locked = SupplierInvoice::query()->where('organization_id', $organization->getKey())->whereKey($invoice->getKey())->lockForUpdate()->firstOrFail();
         if ($locked->status === SupplierInvoiceStatus::Approved) {
             return ['invoice' => $locked, 'approved_now' => false];
@@ -72,6 +91,10 @@ class ApproveSupplierInvoiceAction
             throw ValidationException::withMessages(['invoice' => 'Une facture annulée ne peut pas être approuvée.']);
         }
         $invoice = $locked->load(['lines', 'installments', 'store']);
+        if ([$invoice->purchase_order_id === null ? null : (int) $invoice->purchase_order_id, $this->lineReferences($invoice)] !== [$plainOrderId, $plainLineIds]) {
+            throw ValidationException::withMessages(['invoice' => 'La facture a été modifiée entre-temps : rechargez la page.']);
+        }
+        $this->assertPurchaseOrdersCoherent($invoice, $purchaseOrders);
 
         if ($this->settings->requireDistinctApprover()
             && in_array((int) $actor->getKey(), [(int) $invoice->created_by_user_id, (int) $invoice->last_saved_by_user_id], true)) {
@@ -85,6 +108,9 @@ class ApproveSupplierInvoiceAction
         if ($this->settings->requireSupplierIceOnApproval() && trim((string) $supplier->ice) === '') {
             throw ValidationException::withMessages(['invoice' => 'L’ICE du fournisseur est obligatoire pour approuver une facture.']);
         }
+        $this->assertExchangeRate($invoice);
+        // PUR-06: cost states of the received articles (level 11) before the period and finance locks.
+        $this->costs->lockStates($organization, $this->costs->variantsForInvoice($invoice));
 
         $total = $this->assertTotals($invoice, $data['control_total_ttc'] ?? null);
         $installments = $this->installments($invoice, $supplier, $total);
@@ -92,7 +118,7 @@ class ApproveSupplierInvoiceAction
         $this->periods->assertOpen($organization, [$invoice->invoice_date, ...$dueDates], 'invoice');
         $this->assertDedupe($invoice);
 
-        $match = $this->matching->match($invoice);
+        $match = $this->matching->match($invoice, lockOthers: true);
         $note = trim((string) ($data['match_note'] ?? ''));
         if ($match['status'] !== 'po_matched') {
             if (! filter_var($data['acknowledge_unmatched'] ?? false, FILTER_VALIDATE_BOOLEAN)) {
@@ -121,12 +147,23 @@ class ApproveSupplierInvoiceAction
                 'supplier_tax_identifier_snapshot' => $supplier->tax_identifier,
                 'supplier_rc_snapshot' => $supplier->rc_number,
                 'match_status_at_approval' => $match['status'],
+                // P-37: the paper total the approver typed and that was validated equal to the computed total.
+                'control_total_ttc' => Decimal::normalize((string) $data['control_total_ttc'], 'control_total_ttc'),
                 'match_note' => $note === '' ? null : $note,
                 'row_version' => (int) $invoice->row_version + 1,
                 'updated_at' => now(),
             ]);
         if ($affected !== 1) {
             throw ValidationException::withMessages(['invoice' => 'La facture n’est plus un brouillon : rechargez la page.']);
+        }
+
+        // PUR-06 (D-C2): invoice price differences against the valued receipts, before the number sequences.
+        $revaluation = $this->costs->matchInvoice($invoice, $actor);
+        if ($revaluation !== []) {
+            $this->audit->record('inventory_cost.revalued', $actor, $organization, $invoice->store, $invoice, newValues: [
+                'origin' => 'supplier_invoice_approved', 'invoice_number' => $invoice->invoice_number,
+                'entries' => array_map(fn ($entry) => $entry->only(['id', 'entry_type', 'product_variant_id', 'purchase_order_line_id', 'supplier_invoice_line_id', 'matched_quantity', 'unit_cost', 'received_unit_cost', 'value_delta', 'expense_amount']), $revaluation),
+            ]);
         }
 
         $obligations = $this->createObligations($actor, $invoice, $supplier, $installments);
@@ -147,6 +184,42 @@ class ApproveSupplierInvoiceAction
         ]);
 
         return ['invoice' => SupplierInvoice::query()->where('organization_id', $organization->getKey())->whereKey($invoice->getKey())->firstOrFail(), 'approved_now' => true];
+    }
+
+    /** @return array{0: ?int, 1: list<int>} the invoice's purchase order and referenced purchase-order line ids (plain read) */
+    private function references(int $organizationId, int $invoiceId): array
+    {
+        $orderId = SupplierInvoice::query()->where('organization_id', $organizationId)->whereKey($invoiceId)->value('purchase_order_id');
+        $lineIds = DB::table('supplier_invoice_lines')->where('organization_id', $organizationId)->where('supplier_invoice_id', $invoiceId)
+            ->whereNotNull('purchase_order_line_id')->pluck('purchase_order_line_id')->map(fn ($id) => (int) $id)->unique()->sort()->values()->all();
+
+        return [$orderId === null ? null : (int) $orderId, $lineIds];
+    }
+
+    /** @return list<int> */
+    private function lineReferences(SupplierInvoice $invoice): array
+    {
+        return $invoice->lines->pluck('purchase_order_line_id')->filter()->map(fn ($id) => (int) $id)->unique()->sort()->values()->all();
+    }
+
+    /**
+     * A-02: never approve against a cancelled purchase order, nor one of another supplier or currency.
+     *
+     * @param  Collection<int, PurchaseOrder>  $purchaseOrders  locked, keyed by id
+     */
+    private function assertPurchaseOrdersCoherent(SupplierInvoice $invoice, Collection $purchaseOrders): void
+    {
+        foreach ($purchaseOrders as $purchaseOrder) {
+            if ($purchaseOrder->status === PurchaseOrderStatus::Cancelled) {
+                throw ValidationException::withMessages(['invoice' => "La commande fournisseur {$purchaseOrder->purchase_order_number} est annulée : cette facture ne peut pas être approuvée sur elle."]);
+            }
+            if ((int) $purchaseOrder->supplier_id !== (int) $invoice->supplier_id) {
+                throw ValidationException::withMessages(['invoice' => "La commande fournisseur {$purchaseOrder->purchase_order_number} appartient à un autre fournisseur."]);
+            }
+            if (strtoupper((string) $purchaseOrder->currency_code) !== strtoupper((string) $invoice->currency_code)) {
+                throw ValidationException::withMessages(['invoice' => "La commande fournisseur {$purchaseOrder->purchase_order_number} est en {$purchaseOrder->currency_code}, la facture en {$invoice->currency_code}."]);
+            }
+        }
     }
 
     /** Stored totals must equal a fresh computation and the paper total typed by the approver. */
@@ -200,6 +273,15 @@ class ApproveSupplierInvoiceAction
         ])->all());
 
         return $invoice->installments->sortBy([fn ($a, $b) => $a->due_date <=> $b->due_date, fn ($a, $b) => $a->position <=> $b->position])->values();
+    }
+
+    /** D-C5: a foreign-currency invoice carries its rate to the base currency (never guessed). */
+    private function assertExchangeRate(SupplierInvoice $invoice): void
+    {
+        if (strtoupper((string) $invoice->currency_code) !== InventoryCostEngine::baseCurrency()
+            && ($invoice->exchange_rate === null || ValuationMath::cmp((string) $invoice->exchange_rate, '0') <= 0)) {
+            throw ValidationException::withMessages(['exchange_rate' => "La facture est en {$invoice->currency_code} : indiquez le taux de change vers ".InventoryCostEngine::baseCurrency().' avant de l’approuver.']);
+        }
     }
 
     private function assertDedupe(SupplierInvoice $invoice): void

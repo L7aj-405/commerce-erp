@@ -89,7 +89,7 @@ class InventoryIntegrityEngineTest extends InventoryIntegrityTestCase
         $this->assertSame(['orphan_reservation'], $types['ORPHAN']);
         $this->assertSame(['open_order_missing_hold'], $types['UNHELD']);
         $this->assertSame(['ledger_mismatch'], $types['LEDGER']);
-        $this->assertSame(['duplicate_movement'], $types['DUPLICATE']);
+        $this->assertSame(['duplicate_movement', 'movement_chain_break'], $types['DUPLICATE']);
         $this->assertSame(['impossible_quantity', 'ledger_mismatch'], $types['IMPOSSIBLE']);
         $this->assertSame(['orphan_reservation:'.$orphan->id], $anomalies->where('repair', 'release_orphan')->pluck('key')->all());
         $this->assertSame(['STRANDED'], $anomalies->where('repair', 'reconcile_reserved')->pluck('sku')->all());

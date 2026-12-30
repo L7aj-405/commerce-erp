@@ -4,6 +4,7 @@ namespace App\Actions\Finance\Customers;
 
 use App\Actions\Payments\ReversePaymentAction;
 use App\Enums\FinancialAccountStatus;
+use App\Enums\PaymentMethod;
 use App\Models\Customer;
 use App\Models\FinancialAccount;
 use App\Models\Payment;
@@ -39,6 +40,15 @@ class ManageCustomerInstrumentAction
         'submitted' => ['cleared', 'rejected', 'cancelled'],
         'cleared' => ['rejected'],
     ];
+
+    /**
+     * The payment method an instrument settles with when cleared. The destination account must accept it, both when the
+     * instrument is recorded and when it is cleared. An effet (LCN) has no method of its own: it settles as a bank transfer.
+     */
+    public static function settlementMethod(string $type): PaymentMethod
+    {
+        return $type === 'cheque' ? PaymentMethod::Cheque : PaymentMethod::BankTransfer;
+    }
 
     public function __construct(
         private readonly RecordCustomerSettlementAction $settlement,
@@ -76,6 +86,10 @@ class ManageCustomerInstrumentAction
             $account = FinancialAccount::query()->where('organization_id', $customer->organization_id)->whereKey($data['financial_account_id'])->lockForUpdate()->firstOrFail();
             if ($account->status !== FinancialAccountStatus::Active) {
                 throw ValidationException::withMessages(['financial_account_id' => 'Le compte de destination doit être actif.']);
+            }
+            // Refuse now what clearance would refuse later: the account of a recorded instrument cannot be changed.
+            if (! $account->acceptsMethod(self::settlementMethod($type))) {
+                throw ValidationException::withMessages(['financial_account_id' => 'Le compte financier sélectionné n’est pas compatible avec ce mode de paiement.']);
             }
             $orderId = null;
             if (! empty($data['sales_order_id'])) {
@@ -170,7 +184,7 @@ class ManageCustomerInstrumentAction
         }
 
         return $this->settlement->execute($actor, $customer, [
-            'financial_account_id' => $row->financial_account_id, 'method' => $row->type === 'cheque' ? 'cheque' : 'bank_transfer', 'amount' => $amount, 'payment_date' => $date,
+            'financial_account_id' => $row->financial_account_id, 'method' => self::settlementMethod($row->type)->value, 'amount' => $amount, 'payment_date' => $date,
             'reference' => $row->instrument_number, 'external_reference' => $row->customer_reference, 'notes' => 'Compensation '.$row->type.' '.$row->instrument_number, 'allocations' => $allocations,
         ], $row->idempotency_key);
     }

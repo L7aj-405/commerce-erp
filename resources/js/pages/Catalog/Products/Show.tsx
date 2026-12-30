@@ -1,6 +1,9 @@
 import ReservationDiagnostics, { type ProductIntegrity } from "@/components/inventory-integrity/ReservationDiagnostics";
 import { useConfirm } from '@/components/ui/ConfirmDialog';
 import ProductImage from "@/components/catalog/ProductImage";
+import VariantEditDialog, { type EditableVariant, type TaxRateOption } from "@/components/catalog/VariantEditDialog";
+import { Alert } from "@/components/ui/Alert";
+import { purchaseOrderReturnFrom } from "@/utils/purchaseOrderReturn";
 import type { SupplierRelation } from "@/components/procurement/SupplierRelationDialog";
 import VariantSuppliersSection from "@/components/procurement/VariantSuppliersSection";
 import { Button, ButtonLink } from "@/components/ui/Button";
@@ -10,10 +13,11 @@ import CatalogLayout from "@/layouts/CatalogLayout";
 import { useI18n } from "@/i18n";
 import { formatMoney, formatQuantity } from "@/utils/format";
 import { plainText } from "@/utils/plainText";
-import { Head, router } from "@inertiajs/react";
+import type { SharedPageProps } from "@/types/app";
+import { Head, Link, router, usePage } from "@inertiajs/react";
 import { useState, type ReactNode } from "react";
 
-type Variant = {
+type Variant = EditableVariant & {
     id: number;
     label: string | null;
     sku: string | null;
@@ -32,6 +36,9 @@ type Product = {
     description: string | null;
     image_url: string | null;
     status: string;
+    brand_id: number | null;
+    default_category_id: number | null;
+    default_unit_id: number | null;
     brand: { name: string } | null;
     default_category: { name: string } | null;
     default_unit: { name: string; symbol: string } | null;
@@ -75,8 +82,10 @@ export default function ProductShow({
     supplierCatalog,
     defaultCurrency,
     can,
+    taxRates = [],
     integrity = null,
 }: {
+    taxRates?: TaxRateOption[];
     integrity?: ProductIntegrity | null;
     product: Product;
     stock: Stock;
@@ -92,10 +101,50 @@ export default function ProductShow({
         viewSuppliers: boolean;
         manageSuppliers: boolean;
         viewSupplierPrices: boolean;
+        updateVariant?: boolean;
+        manageCost?: boolean;
     };
 }) {
     const { t } = useI18n();
     const confirm = useConfirm();
+    // PUR-06: cost history is live only and needs both permissions (the server enforces the same).
+    const page = usePage<SharedPageProps & { sandbox?: { active: boolean } }>();
+    const { tenant, sandbox } = page.props;
+    // PUR-UAT-FIX-01: opened from a purchase order ("Compléter la fiche article" or a line link).
+    const query = new URLSearchParams(page.url.includes("?") ? page.url.slice(page.url.indexOf("?") + 1) : "");
+    const poReturn = purchaseOrderReturnFrom(page.url);
+    const focusedVariantId = Number(query.get("variant")) || null;
+    const [editingVariant, setEditingVariant] = useState<Variant | null>(() =>
+        can.updateVariant && query.get("complete") === "1" ? (product.variants.find((v) => v.id === focusedVariantId) ?? null) : null,
+    );
+    const [activating, setActivating] = useState(false);
+    const returnUrl = page.url;
+    const activateProduct = () => {
+        setActivating(true);
+        router.patch(
+            `/catalog/products/${product.id}`,
+            {
+                name: product.name,
+                description: product.description,
+                image_url: product.image_url,
+                brand_id: product.brand_id,
+                category_id: product.default_category_id,
+                unit_id: product.default_unit_id,
+                status: "active",
+            },
+            {
+                preserveScroll: true,
+                onFinish: () => setActivating(false),
+                // The update redirects to the bare product URL: come back with the purchase-order context.
+                onSuccess: () => {
+                    if (poReturn) router.visit(returnUrl, { preserveScroll: true });
+                },
+            },
+        );
+    };
+    const inactiveVariants = product.variants.filter((variant) => variant.status !== "active");
+    const canViewCosts =
+        !sandbox?.active && ["inventory.valuation.view", "product_cost.view"].every((permission) => tenant.permissions.includes(permission));
     const [descriptionOpen, setDescriptionOpen] = useState(false);
     const first = product.variants[0];
     const firstPrice = first ? priceByVariant[first.id] : undefined;
@@ -131,9 +180,55 @@ export default function ProductShow({
                                 {t("products.show.viewStock")}
                             </ButtonLink>
                         )}
+                        {canViewCosts && (
+                            <ButtonLink href={`/inventory/valuation/entries?product=${product.id}`} variant="secondary">
+                                {t("products.show.costHistory")}
+                            </ButtonLink>
+                        )}
                     </>
                 }
             />
+
+            {poReturn && (
+                <div className="mb-3 text-sm">
+                    <Link href={poReturn} className="text-ink-muted hover:text-ink">
+                        ← {t("variants.backToPurchaseOrder")}
+                    </Link>
+                </div>
+            )}
+            {(product.status !== "active" || (poReturn !== null && inactiveVariants.length > 0)) && (
+                <Alert
+                    tone="warning"
+                    className="mb-4"
+                    title={t("variants.complete.title")}
+                    actions={
+                        product.status !== "active" && can.update ? (
+                            <Button type="button" size="sm" loading={activating} onClick={activateProduct}>
+                                {t("variants.complete.activateProduct")}
+                            </Button>
+                        ) : undefined
+                    }
+                >
+                    <ul className="list-disc ps-5">
+                        {product.status !== "active" && <li>{t("variants.complete.productInactive")}</li>}
+                        {inactiveVariants.length > 0 && <li>{t("variants.complete.variantsInactive")}</li>}
+                        {!can.update && !can.updateVariant && <li>{t("variants.complete.noRight")}</li>}
+                    </ul>
+                </Alert>
+            )}
+            {poReturn && product.status === "active" && inactiveVariants.length === 0 && (
+                <Alert
+                    tone="success"
+                    className="mb-4"
+                    actions={
+                        <ButtonLink href={poReturn} size="sm">
+                            {t("variants.backToPurchaseOrder")}
+                        </ButtonLink>
+                    }
+                >
+                    {t("variants.complete.ready")}
+                </Alert>
+            )}
 
             <div className="space-y-6">
                 <section className="grid gap-6 surface-card p-5 sm:p-6 md:grid-cols-[minmax(200px,260px)_1fr] lg:grid-cols-[minmax(240px,300px)_1fr]">
@@ -265,7 +360,7 @@ export default function ProductShow({
                                 )}
                                 {can.stock && (
                                     <ButtonLink
-                                        href={`/inventory/movements?search=${stockSearch}`}
+                                        href={`/inventory/movements?product=${product.id}`}
                                         variant="secondary"
                                         size="sm"
                                     >
@@ -349,13 +444,18 @@ export default function ProductShow({
                                     <th className="px-3 py-2.5 text-end font-medium">{t("products.show.netPrice")}</th>
                                     <th className="px-3 py-2.5 text-start font-medium">TVA</th>
                                     <th className="px-3 py-2.5 text-start font-medium">{t("common.status")}</th>
+                                    {can.updateVariant && (
+                                        <th className="px-3 py-2.5 text-end font-medium">
+                                            <span className="sr-only">{t("common.actions")}</span>
+                                        </th>
+                                    )}
                                 </tr>
                             </thead>
                             <tbody className="divide-y divide-line">
                                 {product.variants.map((variant) => {
                                     const p = priceByVariant[variant.id];
                                     return (
-                                        <tr key={variant.id} className="align-middle">
+                                        <tr key={variant.id} className={`align-middle ${variant.id === focusedVariantId ? "bg-raised" : ""}`}>
                                             <td className="px-3 py-2">
                                                 <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-field bg-raised">
                                                     <ProductImage
@@ -401,6 +501,19 @@ export default function ProductShow({
                                             <td className="px-3 py-2">
                                                 <StatusBadge status={variant.status} />
                                             </td>
+                                            {can.updateVariant && (
+                                                <td className="px-3 py-2 text-end">
+                                                    <Button
+                                                        type="button"
+                                                        size="sm"
+                                                        variant={variant.status === "active" ? "secondary" : "primary"}
+                                                        onClick={() => setEditingVariant(variant)}
+                                                        aria-label={`${t("variants.edit.action")} ${variant.label ?? variant.sku ?? ""}`}
+                                                    >
+                                                        {variant.status === "active" ? t("variants.edit.action") : t("variants.edit.complete")}
+                                                    </Button>
+                                                </td>
+                                            )}
                                         </tr>
                                     );
                                 })}
@@ -420,6 +533,16 @@ export default function ProductShow({
                     />
                 )}
             </div>
+
+            {editingVariant && can.updateVariant && (
+                <VariantEditDialog
+                    variant={editingVariant}
+                    productName={product.name}
+                    taxRates={taxRates}
+                    canManageCost={Boolean(can.manageCost)}
+                    onClose={() => setEditingVariant(null)}
+                />
+            )}
 
             <div className="mt-8 flex flex-wrap items-center gap-2 border-t border-line pt-6">
                 <ButtonLink href="/catalog/products" variant="secondary">

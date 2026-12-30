@@ -188,7 +188,7 @@ class PosSupplierProcurementTest extends PosTestCase
         // Supplier availability is pre-sale evidence, never a requirement state.
         $this->actingAs($owner)->patchJson("/procurement/{$procurementId}/availability", [
             'supplier_availability_status' => 'confirmed_available', 'quantity' => '3',
-        ])->assertUnprocessable();
+        ])->assertNotFound();
     }
 
     // --- 9–18. never an instant sale on a supplier promise -----------------------

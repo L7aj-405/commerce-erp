@@ -7,6 +7,7 @@ use App\Enums\PaymentMethod;
 use App\Enums\PaymentStatus;
 use App\Services\Mcp\McpExecutionContext;
 use Mcp\Schema\ToolAnnotations;
+use Mcp\Server\Builder;
 
 /**
  * MCP-W7 registration: invoices and payments. A tool is listed only when the
@@ -22,7 +23,7 @@ final class FinanceToolRegistrar
         private readonly FinanceTools $tools,
     ) {}
 
-    /** @param \Mcp\Server\Builder $builder @param array<string, mixed> $outputSchema */
+    /** @param Builder $builder @param array<string, mixed> $outputSchema */
     public function register($builder, ToolAnnotations $readOnly, array $outputSchema): void
     {
         $id = ['type' => 'integer', 'minimum' => 1];
@@ -56,7 +57,7 @@ final class FinanceToolRegistrar
 
         if ($this->context->allows('invoices.issue')) {
             $builder->addTool([$this->tools, 'previewInvoiceIssue'], name: 'preview_invoice_issue', title: 'Preview invoice issue',
-                description: 'Checks whether a confirmed Sales Order is eligible for invoicing, with the ERP issue rules and without saving anything. Invoice issuance is blocked until the order is fully paid (sales_order_not_fully_paid lists total/paid/outstanding); other issues: sales_order_not_confirmed, invoice_already_issued (with the existing invoice), seller_profile_incomplete. Returns the invoice it would issue and a short-lived single-use preview_fingerprint when valid.',
+                description: 'Checks whether a confirmed Sales Order is eligible for invoicing without saving anything. Issuance follows the customer’s invoicing policy: sales_order_not_fully_paid (full payment required) or invoicing_policy_not_met (deposit or timing), with total/paid/outstanding; other issues: sales_order_not_confirmed, invoice_already_issued, seller_profile_incomplete. Returns the invoice it would issue and a single-use preview_fingerprint when valid.',
                 annotations: $readOnly, outputSchema: $outputSchema, inputSchema: $schema(['sales_order_id' => $id], ['sales_order_id']));
             $builder->addTool([$this->tools, 'issueInvoice'], name: 'issue_invoice', title: 'Issue invoice',
                 description: 'Issues the canonical immutable invoice previewed by preview_invoice_issue (official number, frozen snapshot, linked to the Sales Order). Does not record payment and does not confirm or change the order. Requires the preview fingerprint and an idempotency key; an order already invoiced returns MCP_INVOICE_ALREADY_ISSUED with the existing invoice instead of a duplicate.',

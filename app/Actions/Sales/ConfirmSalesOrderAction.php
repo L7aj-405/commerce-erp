@@ -94,11 +94,12 @@ class ConfirmSalesOrderAction
             });
     }
 
-    public function execute(User $actor, SalesOrder $order): SalesOrder
+    /** `$settledAtCheckout`: verified money tendered in the same checkout transaction (POS), see CustomerCreditGuard::checkoutSettlement(). */
+    public function execute(User $actor, SalesOrder $order, string $settledAtCheckout = '0'): SalesOrder
     {
         $this->authorizeOrder($actor, $order, 'sales_orders.confirm');
 
-        return DB::transaction(function () use ($actor, $order) {
+        return DB::transaction(function () use ($actor, $order, $settledAtCheckout) {
             $order = SalesOrder::query()->whereKey($order->getKey())->lockForUpdate()->firstOrFail();
             // Credit control: take the per-customer lock BEFORE any consistent read, so the exposure the check later reads is
             // never an older InnoDB snapshot than the commitments a concurrent confirmation just committed.
@@ -311,7 +312,7 @@ class ConfirmSalesOrderAction
             $this->marginSnapshots->execute($order, $lines);
 
             // Finance clients: customer credit control (off by default; first confirmation only; serialized per customer).
-            $this->credit->assertCanConfirm($actor, $order);
+            $this->credit->assertCanConfirm($actor, $order, $settledAtCheckout);
             $order->status = SalesOrderStatus::Confirmed;
             $order->confirmed_at = now();
             // W4.5 payment term, stamped once (a revision re-confirming the order keeps it).

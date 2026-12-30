@@ -4,6 +4,8 @@ namespace Tests\Feature\Finance;
 
 use App\Actions\Finance\ManageFinanceObligationAction;
 use App\Actions\Finance\RecordFinanceOutgoingPaymentAction;
+use App\Actions\Returns\CreateCustomerReturnAction;
+use App\Actions\Returns\ReceiveCustomerReturnAction;
 use App\Actions\Sales\ConfirmSalesOrderAction;
 use App\Models\AuditLog;
 use App\Models\Supplier;
@@ -27,7 +29,16 @@ class ExportStudioTest extends InvoiceRegisterTestCase
     {
         $cases = [];
         foreach (ExportReportRegistry::keys() as $key) {
-            $cases[$key] = [$key];
+            // PUR-06: needs an approved supplier invoice matched to a receipt; every template and format of this report is
+            // exercised by ValuationExportsPur06Test.
+            // PUR-07: the fixtures have no supplier return nor credit note; SupplierReturnExportsPur07Test covers both reports.
+            // PUR-08: nor any supplier invoice, installment or supplier-linked payment; PurchaseReportsPur08Test covers the six.
+            // INV-02: nor any stock movement, closing or count session; the inventory history tests cover these five.
+            if (! in_array($key, ['purchase_price_differences', 'supplier_returns', 'supplier_credit_notes', 'purchase_journal', 'purchase_vat',
+                'supplier_ledger', 'supplier_invoices', 'supplier_installment_plans', 'supplier_aging',
+                'inventory_as_of', 'inventory_period_reconciliation', 'inventory_annual_comparison', 'inventory_period_snapshot', 'inventory_count_variances'], true)) {
+                $cases[$key] = [$key];
+            }
         }
 
         return $cases;
@@ -79,6 +90,38 @@ class ExportStudioTest extends InvoiceRegisterTestCase
         $preview = $this->postJson('/exports/invoices/preview', ['config' => ['mode' => 'professional'] + $config])->assertOk();
         $total = collect($preview->json('rows'))->firstWhere('kind', 'total')['cells'];
         $this->assertSame(['1 234,67', '34,57', '1 200,10'], array_map(fn (string $v) => preg_replace('/[\x{00A0}\x{202F}]/u', ' ', $v), array_slice($total, 3)));
+    }
+
+    /** UAT-FIX-01 T29: the stock export's totals option produces totals (and per-warehouse subtotals) in PDF and XLSX. */
+    public function test_stock_export_totals_are_real_in_both_formats(): void
+    {
+        $north = $this->createWarehouse($this->org, 'Dépôt Nord');
+        $south = $this->createWarehouse($this->org, 'Dépôt Sud');
+        $a = $this->createProduct($this->org, 'Stock Alpha', 'STK-A', ['default_sale_price' => '10.0000'])->variants->first();
+        $b = $this->createProduct($this->org, 'Stock Beta', 'STK-B', ['default_sale_price' => '10.0000'])->variants->first();
+        $this->openStock($this->owner, $this->org, $north, $a, '3.0000');
+        $this->openStock($this->owner, $this->org, $north, $b, '4.0000');
+        $this->openStock($this->owner, $this->org, $south, $a, '5.0000');
+        $this->assertTrue(collect($this->getJson('/exports/inventory_stock/options')->assertOk()->json('columns'))->firstWhere('key', 'on_hand')['summable']);
+
+        $columns = ['product', 'warehouse', 'on_hand', 'reserved', 'available'];
+        $filters = ['search' => 'STK-'];
+        $preview = collect($this->postJson('/exports/inventory_stock/preview', ['config' => $this->config('xlsx', $columns, ['subtotal_by' => 'warehouse']), 'filters' => $filters])->assertOk()->json('rows'));
+        $this->assertSame(['7', '5'], $preview->where('kind', 'subtotal')->map(fn (array $row) => $row['cells'][2])->values()->all());
+        $this->assertSame('12', $preview->firstWhere('kind', 'total')['cells'][2]);
+
+        $sheet = $this->sheet($this->postJson('/exports/inventory_stock/download', ['config' => $this->config('xlsx', $columns), 'filters' => $filters])->assertOk());
+        $total = collect($sheet)->first(fn (array $row) => ($row[0] ?? null) === 'Total');
+        $this->assertNotNull($total, 'the workbook ends with a total row');
+        $this->assertEquals([12, 0, 12], array_slice($total, 2, 3));
+
+        $pdf = $this->pdfText($this->postJson('/exports/inventory_stock/download', ['config' => $this->config('pdf', $columns), 'filters' => $filters])->assertOk()->getContent());
+        $this->assertStringContainsString($this->squash('Total'), $pdf);
+        $this->assertStringContainsString('12', $pdf);
+
+        // Unticked, nothing is added.
+        $plain = collect($this->postJson('/exports/inventory_stock/preview', ['config' => $this->config('xlsx', $columns, ['totals' => false]), 'filters' => $filters])->json('rows'));
+        $this->assertNull($plain->firstWhere('kind', 'total'));
     }
 
     public function test_a_payment_amount_appears_once_however_many_articles_were_sold(): void
@@ -135,7 +178,8 @@ class ExportStudioTest extends InvoiceRegisterTestCase
         $expected = [
             'finance' => ['collections', 'collection_movements', 'invoices', 'unbilled_orders', 'receivables_aging'],
             'month_end' => ['supplier_balances', 'supplier_obligations', 'disbursements'],
-            'inventory' => ['inventory_stock', 'inventory_movements'],
+            // PUR-05: the condition ledger holds quantities only (no cost) and its export needs what its page needs.
+            'inventory' => ['inventory_stock', 'inventory_movements', 'inventory_condition_ledger'],
         ];
         $members = [
             'finance' => $this->member(['finance.view', 'finance.export']),
@@ -374,7 +418,12 @@ class ExportStudioTest extends InvoiceRegisterTestCase
     {
         $invoice = $this->invoice();
         $this->pay($invoice, '40.0000');
-        $this->returnableInvoice('FAC-2026-9000');
+        $returnable = $this->returnableInvoice('FAC-2026-9000')->salesOrder->fresh();
+        // A real return held in quarantine: the source of the condition-ledger rows.
+        $return = app(CreateCustomerReturnAction::class)->execute($this->owner, $returnable, [[
+            'sales_order_line_id' => $returnable->lines()->firstOrFail()->getKey(), 'quantity' => '1', 'disposition' => 'quarantine',
+        ]], 'Contrôle qualité', 'restock', (string) Str::uuid());
+        app(ReceiveCustomerReturnAction::class)->execute($this->owner, $return);
         $order = $this->createDraftOrder($this->owner, $this->org, $this->store, null, ['sale_date' => '2026-11-12']);
         $this->addCustomLine($this->owner, $order, ['unit_price_excl_tax' => '55.0000']);
         app(ConfirmSalesOrderAction::class)->execute($this->owner, $order);

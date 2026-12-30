@@ -59,8 +59,8 @@ class HandleInertiaRequests extends Middleware
             // PILOT-1.1: lets guest pages hide "create account" when public registration is off.
             'features' => [
                 'public_registration' => (bool) config('auth.public_registration'),
-                // Kill switch for Supplier Invoices (off by default): lets the UI hide the menu entry while the routes are 404.
-                'supplier_invoices' => app(SupplierInvoiceSettings::class)->enabled(),
+                // Supplier Invoices activation (organisation policy, else the platform flag, off by default): lets the UI hide the menu entry while the routes are 404.
+                'supplier_invoices' => app(SupplierInvoiceSettings::class)->enabledFor($organization),
             ],
             // UX-R12: what the organization chose to display in Finance. Never an authorization.
             'financeExperience' => fn () => $user && $organization ? $this->financeExperience($user, $organization) : null,
@@ -83,6 +83,7 @@ class HandleInertiaRequests extends Middleware
                 : ['unread_count' => 0, 'recent' => [], 'poll_seconds' => 20, 'preferences' => ['sound_enabled' => false, 'sound_volume' => 0.5, 'disabled_categories' => []]],
             'flash' => [
                 'success' => fn () => $request->session()->get('success'),
+                'creditWarning' => fn () => $request->session()->get('credit_warning'),
                 'warehouseCreatedId' => fn () => $request->session()->get('warehouse_created_id'),
                 'invitationUrl' => fn () => $request->session()->get('invitationUrl'),
                 'fulfillmentFollowUpProposal' => fn () => $request->session()->get('fulfillment_follow_up_proposal'),

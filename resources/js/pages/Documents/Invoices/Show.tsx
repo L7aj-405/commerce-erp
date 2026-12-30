@@ -1,3 +1,5 @@
+import { invoicePolicyRefusalText } from '@/utils/invoicePolicyRefusal';
+import type { InvoicePolicyRefusal } from '@/utils/invoicePolicyRefusal';
 import DatePicker from '@/components/ui/DatePicker';
 import { Dialog } from '@/components/ui/Dialog';
 import DocBadge from '@/components/ui/DocBadge';
@@ -6,6 +8,8 @@ import CustomerIdentificationNotice from '@/components/customers/CustomerIdentif
 import type { CustomerAssignment } from '@/components/customers/assignment';
 import { Button, ButtonLink } from '@/components/ui/Button';
 import SendDocumentEmailModal from '@/components/documents/SendDocumentEmailModal';
+import SourcedInvoiceSettlement from '@/components/documents/SourcedInvoiceSettlement';
+import type { SourcedInvoiceInfo } from '@/components/documents/SourcedInvoiceSettlement';
 import StampDocumentAction from '@/components/documents/StampDocumentAction';
 import ActivityTimeline from '@/components/timeline/ActivityTimeline';
 import { useI18n } from '@/i18n';
@@ -129,7 +133,12 @@ type Props = {
     currentVersion: HistoryEntry | null;
     orderExpandedAfterInvoice: boolean;
     relatedOrderPaymentSummary: { paid: string; collected: string; refunded: string; net: string; remaining: string; status: string };
+    sourced?: SourcedInvoiceInfo | null;
     issueBlockedReason: string | null;
+    issuePolicyBlock: string | null;
+    issuePolicyRefusal?: InvoicePolicyRefusal | null;
+    /** UAT-FIX-01: every source order that does not meet its own invoicing condition (a consolidated draft names each). */
+    issuePolicyRefusals?: { order_id: number; order_number: string | null; refusal: InvoicePolicyRefusal; message: string }[];
     creditNotes: { id: number; credit_note_number: string; credit_note_date: string; total_incl_tax: string }[];
     creditSummary: { credited: string; pending: string; net: string; receivable: string; refund_obligation: string; state: 'none' | 'partial' | 'full' };
     sharing: Sharing | null;
@@ -164,7 +173,11 @@ export default function InvoiceShow({
     currentVersion,
     orderExpandedAfterInvoice,
     relatedOrderPaymentSummary,
+    sourced = null,
     issueBlockedReason,
+    issuePolicyBlock,
+    issuePolicyRefusal,
+    issuePolicyRefusals = [],
     creditNotes,
     creditSummary,
     sharing,
@@ -195,7 +208,10 @@ export default function InvoiceShow({
     });
     const issueForm = useForm({});
     const cancellation = useForm({ reason: '' });
-    const issueBlockedByPayment = isDraft && Number(relatedOrderPaymentSummary.remaining) > 0.00005;
+    // CP-02: the server decides (customer policy, deposit, timing); never a client-side "remaining > 0" rule.
+    const issueBlockedByPayment = isDraft && Boolean(issuePolicyBlock);
+    // UAT-FIX-01: a consolidated draft is blocked by ANY of its orders; each failing order is named with its own condition.
+    const multiOrderPolicy = (sourced?.orders?.length ?? 0) > 1 && issuePolicyRefusals.length > 0;
     // A locked field stays editable while it still holds text, so an older draft can be cleared.
     const locked = (field: 'customer_name' | 'customer_company' | 'customer_tax_identifier' | 'customer_email' | 'customer_phone' | 'billing_address') =>
         identityLocked && !invoice[field];
@@ -205,6 +221,15 @@ export default function InvoiceShow({
         event.preventDefault();
         form.patch(`/invoices/${invoice.id}`, { preserveScroll: true });
     };
+    // UAT-FIX-03 FIX-08: a policy refusal returned by the issue POST is worded like the panel, not as the raw server sentence.
+    const issueErrorText = (error: string) => {
+        const refused = issuePolicyRefusals.find((r) => error.endsWith(r.message));
+        if (!refused) return error;
+        const text = invoicePolicyRefusalText(t, refused.refusal, refused.message);
+        return multiOrderPolicy ? `${refused.order_number} : ${text}` : text;
+    };
+    // Recording a payment only answers a payment condition, never a delivery one.
+    const paymentRefusal = issuePolicyRefusals.length === 0 || issuePolicyRefusals.some((r) => r.refusal.code === 'after_deposit' || r.refusal.code === 'after_full_payment');
     const [confirmIssue, setConfirmIssue] = useState(false);
     const issue = () => issueForm.post(`/invoices/${invoice.id}/issue`, { preserveScroll: true, onSuccess: () => setConfirmIssue(false) });
     const cancel = (event: FormEvent) => {
@@ -347,7 +372,7 @@ export default function InvoiceShow({
                             </thead>
                             <tbody>
                                 <tr className="font-medium text-ink [&>td]:border [&>td]:border-line [&>td]:px-2 [&>td]:py-1.5">
-                                    <td>{invoice.invoice_number ?? 'Brouillon'}</td>
+                                    <td>{invoice.invoice_number ?? t('invoices.draft')}</td>
                                     <td>{invoice.representative_name || '—'}</td>
                                     <td>{invoice.payment_method_summary || '—'}</td>
                                     <td>{formatDate(invoice.invoice_date)}</td>
@@ -360,8 +385,8 @@ export default function InvoiceShow({
                                 <thead>
                                     <tr style={{ background: accentColor }} className="text-white [&>th]:px-2 [&>th]:py-2 [&>th]:font-normal">
                                         <th className="text-start">{t('invoices.reference')}</th><th className="text-start">{t('invoices.designation')}</th><th>{t('invoices.presentation')}</th><th className="text-end">{t('invoices.quantity')}</th>
-                                        <th className="text-right">PU HT</th>
-                                        <th className="text-right">PT HT</th>
+                                        <th className="text-end">{t('invoices.unitPriceExcl')}</th>
+                                        <th className="text-end">{t('invoices.lineTotalExcl')}</th>
                                         {hasDiscount && <th className="text-end">{t('invoices.discountExcl')}</th>}<th className="text-end">{t('invoices.totalIncl')}</th>
                                     </tr>
                                 </thead>
@@ -415,13 +440,13 @@ export default function InvoiceShow({
                             ) : (
                                 <SummaryRow term={t('invoices.totalExcl')} value={formatMoney(invoice.subtotal_excl_tax, currency)} />
                             )}
-                            <SummaryRow term="TVA" value={formatMoney(invoice.tax_total, currency)} />
+                            <SummaryRow term={t('invoices.vat')} value={formatMoney(invoice.tax_total, currency)} />
                             <div
                                 className="flex justify-between border-t-2 pt-1 text-base font-bold"
                                 style={{ borderColor: accentColor, color: accentColor }}
                             >
-                                <span>TOTAL TTC</span>
-                                <span className="tabular-nums">{formatMoney(invoice.total_incl_tax, currency)}</span>
+                                <span>{t('invoices.grandTotalIncl')}</span>
+                                <span className="tabular-nums" dir="ltr">{formatMoney(invoice.total_incl_tax, currency)}</span>
                             </div>
                         </div>
 
@@ -439,14 +464,15 @@ export default function InvoiceShow({
                             </p>
                         )}
                     </section>
+                    {sourced && <SourcedInvoiceSettlement invoiceId={invoice.id} currency={currency} info={sourced} />}
 
                     <section className="surface-card p-4 text-sm">
                         <p className="font-medium text-ink">{t('invoices.financialPosition')} <span className="ms-1 rounded-full bg-raised px-2 py-0.5 text-[11px] font-normal text-ink-muted">{t('ux21.doc.operational')}</span></p>
                         <dl className="mt-2 grid gap-1 text-ink-muted sm:grid-cols-2">
                             <SummaryRow term={t('invoices.issuedCredits')} value={deduct(creditSummary.credited)} />
-                            <SummaryRow term="Facturation nette" value={formatMoney(creditSummary.net, currency)} />
-                            <SummaryRow term="Encaissements" value={formatMoney(relatedOrderPaymentSummary.collected, currency)} />
-                            <SummaryRow term="Remboursements" value={deduct(relatedOrderPaymentSummary.refunded)} />
+                            <SummaryRow term={t('finance.netBilling')} value={formatMoney(creditSummary.net, currency)} />
+                            <SummaryRow term={t('finance.collections.title')} value={formatMoney(relatedOrderPaymentSummary.collected, currency)} />
+                            <SummaryRow term={t('finance.refunds')} value={deduct(relatedOrderPaymentSummary.refunded)} />
                             <SummaryRow term={t('invoices.netCollected')} value={formatMoney(relatedOrderPaymentSummary.net, currency)} />
                             <SummaryRow term={t('invoices.remainingReceivable')} value={formatMoney(creditSummary.receivable, currency)} />
                             {invoice.due_date && <SummaryRow term={t('invoices.dueDate')} value={formatDate(invoice.due_date)} />}
@@ -520,7 +546,7 @@ export default function InvoiceShow({
                                                             <dd className="metric-value font-semibold text-ink" dir="ltr">{formatMoney(invoice.total_incl_tax, currency)}</dd>
                                                         </div>
                                                     </dl>
-                                                    {Object.values(issueForm.errors as Record<string, string | undefined>).map((error) => error && <p key={error} className="text-sm text-danger">{error}</p>)}
+                                                    {Object.values(issueForm.errors as Record<string, string | undefined>).map((error) => error && <p key={error} role="alert" className="text-sm text-danger">{issueErrorText(error)}</p>)}
                                                     <div className="flex flex-wrap justify-end gap-2">
                                                         <Button type="button" variant="secondary" onClick={() => setConfirmIssue(false)} disabled={issueForm.processing}>
                                                             {t('common.back')}
@@ -541,12 +567,24 @@ export default function InvoiceShow({
                                                     <p className="font-medium">
                                                         {t('invoices.fullPaymentRequired')}
                                                     </p>
-                                                    <p className="mt-1 font-normal">{t('invoices.fullPaymentReason')}</p>
-                                                    <p className="mt-1">
-                                                        {t('invoices.paid')} : {formatMoney(relatedOrderPaymentSummary.net, currency)} · {t('invoices.remaining')} :{' '}
-                                                        {formatMoney(relatedOrderPaymentSummary.remaining, currency)}
-                                                    </p>
-                                                    {can.viewOrder && can.recordPayment && (
+                                                    {multiOrderPolicy ? (
+                                                        <ul className="mt-1 list-disc space-y-1 ps-4 font-normal" aria-label={t('invoices.policyBlockedOrders')}>
+                                                            {issuePolicyRefusals.map((r) => (
+                                                                <li key={r.order_id}>
+                                                                    <span className="font-medium">{r.order_number}</span> : {invoicePolicyRefusalText(t, r.refusal, r.message)}
+                                                                </li>
+                                                            ))}
+                                                        </ul>
+                                                    ) : (
+                                                        <>
+                                                            <p className="mt-1 font-normal">{invoicePolicyRefusalText(t, issuePolicyRefusal, issuePolicyBlock)}</p>
+                                                            <p className="mt-1">
+                                                                {t('invoices.paid')} : {formatMoney(relatedOrderPaymentSummary.net, currency)} · {t('invoices.remaining')} :{' '}
+                                                                {formatMoney(relatedOrderPaymentSummary.remaining, currency)}
+                                                            </p>
+                                                        </>
+                                                    )}
+                                                    {paymentRefusal && can.viewOrder && can.recordPayment && (
                                                         <Link href={keep(`/sales/orders/${invoice.sales_order.id}`)} className="mt-2 inline-block font-medium underline">
                                                             {t('invoices.recordPaymentCta')}
                                                         </Link>
@@ -614,11 +652,11 @@ export default function InvoiceShow({
                                             <span className="text-ink-muted">{t('invoices.version')} {entry.version}{entry.is_current ? ` · ${t('invoices.currentInvoice')}` : ''}</span>
                                             {entry.id === invoice.id ? (
                                                 <span className="font-medium text-ink">
-                                                    {entry.invoice_number ?? 'Brouillon'}
+                                                    {entry.invoice_number ?? t('invoices.draft')}
                                                 </span>
                                             ) : (
                                                 <Link href={keep(`/invoices/${entry.id}`)} className="font-medium text-ink underline">
-                                                    {entry.invoice_number ?? 'Brouillon'}
+                                                    {entry.invoice_number ?? t('invoices.draft')}
                                                 </Link>
                                             )}
                                         </div>
@@ -754,7 +792,7 @@ export default function InvoiceShow({
                                         className="control-input w-full"
                                     />
                                     <div className="flex gap-2">
-                                        <Button type="submit" variant="danger" loading={cancellation.processing} loadingText="Annulation…">
+                                        <Button type="submit" variant="danger" loading={cancellation.processing} loadingText={t('invoices.cancelling')}>
                                             {t('auth.confirm')}
                                         </Button>
                                         <button
@@ -783,7 +821,7 @@ function SummaryRow({ term, value }: { term: string; value: string }) {
     return (
         <div className="flex justify-between text-ink-muted">
             <span>{term}</span>
-            <span className="tabular-nums text-ink">{value}</span>
+            <span className="tabular-nums text-ink" dir="ltr">{value}</span>
         </div>
     );
 }

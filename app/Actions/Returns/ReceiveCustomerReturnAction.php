@@ -12,8 +12,11 @@ use App\Models\Invoice;
 use App\Models\SalesOrder;
 use App\Models\User;
 use App\Services\AuditLogger;
+use App\Services\Inventory\Valuation\CostBasis;
+use App\Services\Inventory\Valuation\InventoryCostEngine;
 use App\Services\InventoryBalanceLocker;
 use App\Services\Returns\CreditNoteDrafter;
+use App\Services\Returns\ReturnConditionStock;
 use App\Services\SalesOrderPaymentCalculator;
 use App\Services\Sandbox\SandboxContext;
 use App\Support\Decimal;
@@ -29,6 +32,7 @@ class ReceiveCustomerReturnAction
         private readonly AuditLogger $audit,
         private readonly ProcessCustomerReturnFinancialsAction $financials,
         private readonly CreditNoteDrafter $creditNotes,
+        private readonly InventoryCostEngine $costs,
     ) {}
 
     /** Physical reception (stock). Requires sales_returns.receive only; it grants no financial authority. */
@@ -52,11 +56,29 @@ class ReceiveCustomerReturnAction
             if ($customerReturn->status !== 'draft') {
                 throw ValidationException::withMessages(['return' => 'Seul un retour brouillon peut être réceptionné.']);
             }
-            if ($customerReturn->disposition === 'restock') {
+            // CP-06: each line follows its own disposition (or the historical header rule when it has none).
+            $byDisposition = $customerReturn->lines->whereNotNull('product_variant_id')
+                ->groupBy(fn ($line) => ReturnConditionStock::effective($customerReturn, $line));
+            foreach (['quarantine', 'damaged'] as $condition) {
+                foreach ($byDisposition->get($condition, collect()) as $line) {
+                    $warehouse = $line->warehouse_id !== null ? $line->warehouse : $customerReturn->warehouse;
+                    if (! $warehouse || (int) $warehouse->organization_id !== (int) $customerReturn->organization_id) {
+                        throw ValidationException::withMessages(['return' => __('returns.destination_inactive', ['product' => $line->product_name])]);
+                    }
+                    app(ReturnConditionStock::class)->hold($actor, $customerReturn, $line, $warehouse, $condition);
+                }
+            }
+            $restockLines = $byDisposition->get('resalable', collect());
+            if ($restockLines->isNotEmpty()) {
                 // Non-stock items never move inventory. Lines recorded before per-line destinations use the header.
                 // Balances are locked in (warehouse, variant) order so two receptions cannot deadlock each other.
-                $stockLines = $customerReturn->lines->whereNotNull('product_variant_id')
+                $stockLines = $restockLines
                     ->sortBy(fn ($line) => sprintf('%020d-%020d', $line->warehouse_id ?? $customerReturn->warehouse_id, $line->product_variant_id));
+                // PUR-06: every balance first (canonical order), then the cost states ascending, before any change.
+                $this->balances->lockMany($customerReturn->organization, $stockLines
+                    ->map(fn ($line) => [$line->warehouse_id !== null ? $line->warehouse : $customerReturn->warehouse, $line->productVariant])
+                    ->filter(fn (array $pair) => $pair[0] !== null && (int) $pair[0]->organization_id === (int) $customerReturn->organization_id)->values()->all());
+                $this->costs->lockStates($customerReturn->organization, $stockLines->pluck('product_variant_id'));
                 foreach ($stockLines as $line) {
                     $warehouse = $line->warehouse_id !== null ? $line->warehouse : $customerReturn->warehouse;
                     if (! $warehouse || (int) $warehouse->organization_id !== (int) $customerReturn->organization_id || $warehouse->status !== WarehouseStatus::Active) {
@@ -80,6 +102,7 @@ class ReceiveCustomerReturnAction
                     $movement->metadata = ['customer_return_line_id' => $line->id, 'disposition' => 'restock'];
                     $movement->performed_by_user_id = $actor->id;
                     $movement->save();
+                    $this->costs->recordMovement($movement, CostBasis::average(), $actor); // PUR-06: back in at the average (P6-2)
                     $balance->on_hand = $after;
                     $balance->save();
                 }
@@ -94,7 +117,7 @@ class ReceiveCustomerReturnAction
                     'cancellation_reason' => 'Brouillon devenu obsolète après réception du retour '.$customerReturn->return_number]);
             $this->commissionReversals->execute($actor, $customerReturn);
             $this->payments->recalculate($customerReturn->salesOrder);
-            $this->audit->record('sales_return.received', $actor, $customerReturn->organization, $customerReturn->store, $customerReturn, oldValues: ['status' => 'draft'], newValues: ['status' => 'received', 'disposition' => $customerReturn->disposition, 'stock_reintroduced' => $customerReturn->disposition === 'restock']);
+            $this->audit->record('sales_return.received', $actor, $customerReturn->organization, $customerReturn->store, $customerReturn, oldValues: ['status' => 'draft'], newValues: ['status' => 'received', 'disposition' => $customerReturn->disposition, 'stock_reintroduced' => $restockLines->isNotEmpty()]);
 
             $this->creditNotes->discardObsoleteDrafts($customerReturn, $order);
             // R04: the financial consequence is recorded as required and processed by whoever may issue credit notes -

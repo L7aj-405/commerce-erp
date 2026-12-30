@@ -2,10 +2,10 @@
 
 namespace App\Models;
 
-use App\Models\Concerns\RoutesToSandboxInventory;
 use App\Enums\PurchaseOrderStatus;
 use App\Enums\SupplierAvailabilityStatus;
 use App\Enums\SupplierProcurementStatus;
+use App\Models\Concerns\RoutesToSandboxInventory;
 use App\Models\Concerns\ScopesToActiveOrganization;
 use App\Support\Decimal;
 use Illuminate\Database\Eloquent\Model;
@@ -156,13 +156,21 @@ class SalesOrderProcurement extends Model
             ->whereIn('sales_order_procurement_id', $procurementIds)
             ->whereHas('purchaseOrder', fn ($query) => $query->where('status', '!=', PurchaseOrderStatus::Cancelled->value))
             ->when($lock, fn ($query) => $query->lockForUpdate())
-            ->get(['sales_order_procurement_id', 'quantity'])
+            ->get(['sales_order_procurement_id', 'quantity', 'closed_quantity'])
             ->groupBy('sales_order_procurement_id')
-            ->map(fn ($lines) => $lines->reduce(fn (string $sum, PurchaseOrderLine $line) => Decimal::add($sum, (string) $line->quantity), '0.0000'))
+            // A quantity closed short (PUR-02 P-05) will never arrive: it is no longer "on order".
+            ->map(fn ($lines) => $lines->reduce(fn (string $sum, PurchaseOrderLine $line) => Decimal::add($sum, Decimal::subtract((string) $line->quantity, (string) ($line->closed_quantity ?? '0'))), '0.0000'))
             ->mapWithKeys(fn (string $sum, $id) => [(int) $id => $sum])
             ->all();
     }
 
-    public function financeObligations(): HasMany { return $this->hasMany(FinanceObligation::class); }
-    public function financeSupplierInstallmentPlans(): HasMany { return $this->hasMany(FinanceSupplierInstallmentPlan::class); }
+    public function financeObligations(): HasMany
+    {
+        return $this->hasMany(FinanceObligation::class);
+    }
+
+    public function financeSupplierInstallmentPlans(): HasMany
+    {
+        return $this->hasMany(FinanceSupplierInstallmentPlan::class);
+    }
 }

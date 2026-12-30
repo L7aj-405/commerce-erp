@@ -4,9 +4,13 @@ namespace App\Services\SupplierInvoices;
 
 use App\Enums\SupplierInvoiceStatus;
 use App\Models\FinanceObligation;
+use App\Models\GoodsReceipt;
 use App\Models\SupplierInvoice;
 use App\Models\User;
 use App\Services\Finance\FinanceObligationCalculator;
+use App\Services\Inventory\Valuation\InventoryCostEngine;
+use App\Services\Sandbox\SandboxContext;
+use App\Support\InventoryQuantity;
 use Illuminate\Support\Carbon;
 
 /**
@@ -62,7 +66,13 @@ final class SupplierInvoicePresenter
             'purchase_order' => $invoice->purchaseOrder ? [
                 'id' => $invoice->purchaseOrder->id, 'number' => $invoice->purchaseOrder->purchase_order_number,
             ] : null,
+            // PUR-05 T08 (R-10): the deliveries behind the invoiced purchase-order lines (information; matching stays on the lines).
+            'goods_receipts' => $this->goodsReceipts($invoice),
             'currency_code' => $invoice->currency_code,
+            'exchange_rate' => $invoice->exchange_rate === null ? null : (string) $invoice->exchange_rate,
+            'exchange_rate_date' => $invoice->exchange_rate_date?->toDateString(),
+            'base_currency' => InventoryCostEngine::baseCurrency(),
+            'valuation_rate_missing' => strtoupper((string) $invoice->currency_code) !== InventoryCostEngine::baseCurrency() && $invoice->exchange_rate === null,
             'subtotal_ht' => (string) $invoice->subtotal_ht,
             'total_tva' => (string) $invoice->total_tva,
             'rounding_adjustment' => (string) $invoice->rounding_adjustment,
@@ -124,6 +134,28 @@ final class SupplierInvoicePresenter
     }
 
     /** @return array{status: string, lines: list<array{line_id: int, flags: list<string>}>} */
+    /** @return list<array{id: int, receipt_number: string, status: string, received_on: ?string, url: string, lines: list<array{purchase_order_line_id: int, accepted: string, quarantine: string, rejected: string}>}> */
+    private function goodsReceipts(SupplierInvoice $invoice): array
+    {
+        $lineIds = $invoice->lines->pluck('purchase_order_line_id')->filter()->map(fn ($id) => (int) $id)->unique()->values()->all();
+        if ($lineIds === [] || app(SandboxContext::class)->isSandbox()) {
+            return [];
+        }
+
+        return GoodsReceipt::query()->where('organization_id', $invoice->organization_id)
+            ->whereHas('lines', fn ($query) => $query->whereIn('purchase_order_line_id', $lineIds))
+            ->with(['lines' => fn ($query) => $query->whereIn('purchase_order_line_id', $lineIds)])
+            ->orderBy('received_on')->orderBy('id')->limit(100)->get()
+            ->map(fn ($receipt) => [
+                'id' => (int) $receipt->id, 'receipt_number' => $receipt->receipt_number, 'status' => $receipt->status->value,
+                'received_on' => $receipt->received_on?->toDateString(), 'url' => '/procurement/goods-receipts/'.$receipt->id,
+                'lines' => $receipt->lines->map(fn ($line) => ['purchase_order_line_id' => (int) $line->purchase_order_line_id,
+                    'accepted' => InventoryQuantity::normalize((string) $line->accepted_quantity),
+                    'quarantine' => InventoryQuantity::normalize((string) $line->quarantine_quantity),
+                    'rejected' => InventoryQuantity::normalize((string) $line->rejected_quantity)])->values()->all(),
+            ])->values()->all();
+    }
+
     public function matching(SupplierInvoice $invoice): array
     {
         return $this->matching->match($invoice);

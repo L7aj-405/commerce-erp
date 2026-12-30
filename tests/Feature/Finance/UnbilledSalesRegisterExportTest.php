@@ -109,7 +109,7 @@ class UnbilledSalesRegisterExportTest extends UnbilledRegisterTestCase
         $this->assertStringContainsString('<autoFilter', $sheet);
         $this->assertStringNotContainsString('<f>', $sheet);
         $this->assertStringContainsString('paperSize="8"', $sheet);
-        $this->assertMatchesRegularExpression('/_xlnm.Print_Titles" localSheetId="0">Registre!\$\d+:\$\d+</', $book['parts']['xl/workbook.xml']);
+        $this->assertMatchesRegularExpression('/_xlnm\.Print_Titles" localSheetId="0">(?:Registre|\'Registre\')!\$\d+:\$\d+</', $book['parts']['xl/workbook.xml']);
         $this->assertStringNotContainsString('<drawing', $sheet, 'no logo configured: the company name');
 
         $this->assertSame(1, DB::table('audit_logs')->where('event', 'finance_clients.unbilled_register_exported')->count());

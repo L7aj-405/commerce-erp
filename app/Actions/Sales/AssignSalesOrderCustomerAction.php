@@ -72,14 +72,23 @@ class AssignSalesOrderCustomerAction
         ]);
 
         return DB::transaction(function () use ($actor, $order, $data, $customerId, $attributes, $reason) {
-            // Locking reads first, in the order invoice issuance uses them: credit terms, invoices, order.
+            // ERP lock order (FIX-01): sales order -> customer credit terms -> invoices (by primary key) -> payments. It is the
+            // order invoice issuance, order confirmation, POS additions, payment reversal / correction and settlement use;
+            // the former terms -> invoices -> order sequence deadlocked against issuance (order -> invoice).
+            $order = SalesOrder::query()->where('organization_id', $order->organization_id)->where('store_id', $order->store_id)
+                ->whereKey($order->getKey())->lockForUpdate()->firstOrFail();
+            // The customer lock comes BEFORE any consistent read (eager loads included): on MySQL REPEATABLE READ the first plain
+            // read fixes the snapshot, and the credit exposure must include a concurrent assignment that held this lock.
             if ($customerId !== null) {
                 $this->credit->lockCustomer($this->as($order, $customerId));
             }
-            $invoices = Invoice::query()->where('organization_id', $order->organization_id)->where('store_id', $order->store_id)
-                ->where('sales_order_id', $order->getKey())->orderBy('id')->lockForUpdate()->get();
-            $order = SalesOrder::query()->where('organization_id', $order->organization_id)->where('store_id', $order->store_id)
-                ->whereKey($order->getKey())->lockForUpdate()->with(['organization', 'store'])->firstOrFail();
+            $order->load(['organization', 'store']);
+            // Every invoice creator locks the order first, so no invoice of this order can appear while it is held: its ids are
+            // read here and the rows locked by primary key. A locking scan by sales_order_id may run on invoice_org_id_unique
+            // and next-key-lock the organization's other invoices (deadlock with another order's issuance, captured on MySQL).
+            $invoiceIds = Invoice::query()->where('organization_id', $order->organization_id)->where('store_id', $order->store_id)
+                ->where('sales_order_id', $order->getKey())->orderBy('id')->pluck('id');
+            $invoices = Invoice::query()->whereIn('id', $invoiceIds)->orderBy('id')->lockForUpdate()->get();
 
             if ($order->customer_id !== null && $this->isReplay($order, $data['operation_id'], $customerId)) {
                 return $order;

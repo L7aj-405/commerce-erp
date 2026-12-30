@@ -92,6 +92,26 @@ class FinanceReconcileCommandTest extends PosTestCase
         $this->assertSame(1, Artisan::call('finance:reconcile', ['organization' => $organization->id]));
     }
 
+    public function test_a_customer_advance_is_reconciled_but_an_over_allocated_payment_is_not(): void
+    {
+        [$owner, $organization] = $this->seededOrganization(invoice: false);
+        $customer = $this->createCustomer($organization, 'Client avance');
+        $paymentId = DB::table('payments')->where('organization_id', $organization->id)->value('id');
+        // MA-00: a customer payment left partly unallocated is an advance (cash received, a customer credit).
+        DB::table('payments')->where('id', $paymentId)->update(['customer_id' => $customer->id]);
+        DB::table('payment_allocations')->where('payment_id', $paymentId)->update(['amount' => '1.0000']);
+
+        $report = $this->reconcile($organization);
+        $this->assertSame('pass', $this->check($report, 'R-3')['status']);
+        $this->assertSame('pass', $this->check($report, 'R-5')['status']);
+
+        // Allocated beyond the money received: always an anomaly.
+        DB::table('payment_allocations')->where('payment_id', $paymentId)->update(['amount' => '999.0000']);
+        $r5 = $this->check($this->reconcile($organization), 'R-5');
+        $this->assertSame('fail', $r5['status']);
+        $this->assertContains('payment_not_equal_to_allocations', array_column($r5['samples'], 'kind'));
+    }
+
     public function test_it_detects_a_tampered_issued_invoice_snapshot(): void
     {
         [, $organization] = $this->seededOrganization(invoice: true);

@@ -5,7 +5,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { Badge } from "@/components/ui/StatusBadge";
 import { useI18n } from "@/i18n";
 import type { ReactNode } from "react";
-import type { ReviewData } from "./pos-shared";
+import type { CreditPreview, ReviewData } from "./pos-shared";
 import { originExplanation } from "./PosCheckoutPanel";
 import type { ActiveSale } from "./types";
 
@@ -16,6 +16,7 @@ type Props = {
     currencyCode: string;
     busy: boolean;
     error?: string | null;
+    credit?: CreditPreview | null;
     onBack: () => void;
     onConfirm: (print: boolean) => void;
 };
@@ -33,11 +34,14 @@ export default function PosReviewModal({
     currencyCode,
     busy,
     error,
+    credit,
     onBack,
     onConfirm,
 }: Props) {
     const { t } = useI18n();
     if (!data) return null;
+    // UAT-FIX-03: a refusal is known before the irreversible checkout; the server still decides (re-checked under lock).
+    const creditBlocks = credit?.status === "block";
 
     return (
         <Dialog
@@ -54,11 +58,22 @@ export default function PosReviewModal({
                             {error}
                         </Alert>
                     )}
+                    {credit && credit.status !== "none" && credit.reason && (
+                        <Alert tone={creditBlocks ? "danger" : "warning"} className="mb-2.5 px-3 py-2">
+                            {t(`uat3.credit.${creditBlocks ? "block" : "warn"}.${credit.reason}`)}
+                            {credit.exposure_after && credit.credit_limit && (
+                                <span className="mt-0.5 block text-[13px] text-ink-muted">
+                                    {t("uat3.credit.exposureAfter")} <bdi dir="ltr"><Money value={credit.exposure_after} currency={credit.currency} /></bdi> · {t("uat3.credit.limit")} <bdi dir="ltr"><Money value={credit.credit_limit} currency={credit.currency} /></bdi>
+                                </span>
+                            )}
+                        </Alert>
+                    )}
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                         <Button
                             type="button"
                             size="lg"
                             loading={busy}
+                            disabled={creditBlocks}
                             loadingText={t("pos.validating")}
                             onClick={() => onConfirm(false)}
                             className="order-1 sm:order-2 sm:flex-1"
@@ -70,6 +85,7 @@ export default function PosReviewModal({
                             size="lg"
                             variant="outline"
                             loading={busy}
+                            disabled={creditBlocks}
                             loadingText={t("pos.validating")}
                             onClick={() => onConfirm(true)}
                             className="order-2 sm:order-3 sm:flex-1"

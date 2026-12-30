@@ -40,7 +40,7 @@ type CustomerTab = {
     id: number;
     status: string;
     type: string;
-    links: { sheet: string; financial_account?: string };
+    links: { sheet: string; financial_account?: string; consolidated_invoice?: string };
     terms?: { payment_term_id: number | null; payment_term_days: number | null; credit_enabled: boolean; credit_limit: string | null; invoicing_policy: string | null } | null;
 };
 type SupplierTab = { id: number; active: boolean; payment_term_id: number | null; default_payment_term_days: number | null; default_currency_code: string | null; links: { sheet: string } };
@@ -355,6 +355,11 @@ function ClientTab({ party, customer, terms, can, archived }: { party: Party; cu
                     {customer.links.financial_account && (
                         <ButtonLink href={customer.links.financial_account} variant="outline" size="sm">
                             {t('cts.financialAccount')}
+                        </ButtonLink>
+                    )}
+                    {customer.links.consolidated_invoice && (
+                        <ButtonLink href={customer.links.consolidated_invoice} variant="outline" size="sm">
+                            {t('cp4.consolidate')}
                         </ButtonLink>
                     )}
                 </div>

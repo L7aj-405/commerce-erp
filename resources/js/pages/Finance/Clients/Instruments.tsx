@@ -1,4 +1,5 @@
 import { ParentTabs, UNAVAILABLE, useQueryParams, useSection } from '@/components/finance/FinanceClientsKit';
+import { Alert } from '@/components/ui/Alert';
 import { Button, ButtonLink } from '@/components/ui/Button';
 import EmptyState from '@/components/ui/EmptyState';
 import { BanknoteIcon, ClockAlertIcon, ShieldCheckIcon, TriangleAlertIcon, UndoIcon, WalletIcon } from '@/components/ui/icons';
@@ -7,6 +8,7 @@ import { SelectField, TextAreaField, TextField } from '@/components/ui/form';
 import PageHeader from '@/components/ui/PageHeader';
 import { TablePager, TableShell } from '@/components/ui/TableShell';
 import { useI18n } from '@/i18n';
+import { localizeFlash } from '@/i18n/flashMessages';
 import type { TranslationKey } from '@/i18n/translations';
 import ApplicationShell from '@/layouts/ApplicationShell';
 import { formatBusinessDate, formatMoney } from '@/utils/format';
@@ -29,7 +31,8 @@ type Props = {
     lifecycle: { state: string; currency_code: string; total: string; count: number }[];
     events: { instrument_id: number; from_state: string | null; to_state: string; event_date: string; note: string | null }[];
     customers: { id: number; display_name: string }[];
-    accounts: { id: number; name: string; currency_code: string }[];
+    accounts: { id: number; name: string; currency_code: string; accepted_methods: string[] | null }[];
+    instrumentMethods: Record<string, string>;
     can: { manage: boolean; export?: boolean };
 };
 
@@ -69,7 +72,7 @@ function LifecycleStrip({ lifecycle, active, query }: { lifecycle: Props['lifecy
 }
 
 /** FC-07 — incoming customer cheques and effects. Receiving or holding one moves no money; only clearance posts the (single) payment. */
-export default function FinanceClientsInstruments({ organization, instruments, filters, lifecycle, events, customers, accounts, can }: Props) {
+export default function FinanceClientsInstruments({ organization, instruments, filters, lifecycle, events, customers, accounts, instrumentMethods, can }: Props) {
     const { t } = useI18n();
     const today = useBusinessToday();
     const section = useSection(SECTIONS, 'portfolio');
@@ -79,6 +82,7 @@ export default function FinanceClientsInstruments({ organization, instruments, f
     const [form, setForm] = useState({ customer_id: '', type: 'cheque', instrument_number: '', issuing_bank: '', customer_reference: '', amount: '', received_date: today, expected_collection_date: '', maturity_date: '', financial_account_id: '', notes: '' });
     const [busy, setBusy] = useState(false);
     const [showForm, setShowForm] = useState(false);
+    const compatibleAccounts = accounts.filter((a) => (a.accepted_methods ?? []).includes(instrumentMethods[form.type] ?? ''));
     // Server-side: the register, its totals, its pagination and its export all use the same filtered dataset.
     const rows = instruments.data;
     const exportQuery = new URLSearchParams({ section, ...(filters.search ? { search: filters.search } : {}), ...(filters.from ? { from: filters.from } : {}), ...(filters.to ? { to: filters.to } : {}) }).toString();
@@ -93,10 +97,20 @@ export default function FinanceClientsInstruments({ organization, instruments, f
         setBusy(true);
         router.post('/finance/clients/instruments', { ...form, idempotency_key: key }, { preserveScroll: true, onSuccess: () => { setKey(newOperationId()); setShowForm(false); setForm({ ...form, instrument_number: '', amount: '', customer_reference: '', notes: '' }); }, onFinish: () => setBusy(false) });
     };
+    // UAT-FIX-02 FIX-03: a refused transition (e.g. clearance on an account that does not accept the instrument's method, another
+    // store, a date out of range) used to come back as session errors this page never displayed: the click looked ignored.
+    const [moving, setMoving] = useState<number | null>(null);
+    const [moveError, setMoveError] = useState<{ number: string; target: string; messages: string[] } | null>(null);
     const move = (i: Instrument, to: string) => {
         const note = to === 'rejected' || to === 'cancelled' ? window.prompt(t('fc4.inst.reasonPrompt')) : null;
         if ((to === 'rejected' || to === 'cancelled') && !note) return;
-        router.post(`/finance/clients/instruments/${i.id}/etat`, { to, date: today, note }, { preserveScroll: true });
+        setMoveError(null);
+        setMoving(i.id);
+        router.post(`/finance/clients/instruments/${i.id}/etat`, { to, date: today, note }, {
+            preserveScroll: true,
+            onError: (errs) => setMoveError({ number: i.instrument_number, target: to, messages: Object.values(errs).filter(Boolean).map((m) => localizeFlash(t, String(m))) }),
+            onFinish: () => setMoving(null),
+        });
     };
 
     return (
@@ -109,19 +123,25 @@ export default function FinanceClientsInstruments({ organization, instruments, f
                     <h3 className="mb-3 text-base font-semibold text-ink">{t('fc4.inst.new')}</h3>
                     <div className="grid gap-3 md:grid-cols-4">
                         <SelectField label={t('common.customer')} value={form.customer_id} onChange={(e) => setForm({ ...form, customer_id: e.target.value })} error={errors.customer_id} required><option value="">—</option>{customers.map((c) => <option key={c.id} value={c.id}>{c.display_name}</option>)}</SelectField>
-                        <SelectField label={t('fc2.col.type')} value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })}><option value="cheque">{t('fc2.inst.cheque')}</option><option value="effet">{t('fc2.inst.effet')}</option></SelectField>
+                        <SelectField label={t('fc2.col.type')} value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value, financial_account_id: '' })}><option value="cheque">{t('fc2.inst.cheque')}</option><option value="effet">{t('fc2.inst.effet')}</option></SelectField>
                         <TextField label={t('fc4.inst.number')} value={form.instrument_number} onChange={(e) => setForm({ ...form, instrument_number: e.target.value })} error={errors.instrument_number} required />
                         <TextField label={t('fc4.inst.bank')} value={form.issuing_bank} onChange={(e) => setForm({ ...form, issuing_bank: e.target.value })} />
                         <TextField label={t('common.amount')} inputMode="decimal" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} error={errors.amount} required />
                         <TextField type="date" label={t('fc4.inst.received')} value={form.received_date} onChange={(e) => setForm({ ...form, received_date: e.target.value })} error={errors.received_date} required />
                         <TextField type="date" label={t('fc3.inst.expected')} value={form.expected_collection_date} onChange={(e) => setForm({ ...form, expected_collection_date: e.target.value })} />
                         <TextField type="date" label={t('fc4.inst.maturity')} value={form.maturity_date} onChange={(e) => setForm({ ...form, maturity_date: e.target.value })} />
-                        <SelectField label={t('fc2.settle.account')} value={form.financial_account_id} onChange={(e) => setForm({ ...form, financial_account_id: e.target.value })} error={errors.financial_account_id} required><option value="">—</option>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.currency_code})</option>)}</SelectField>
+                        <SelectField label={t('fc2.settle.account')} value={form.financial_account_id} onChange={(e) => setForm({ ...form, financial_account_id: e.target.value })} error={errors.financial_account_id ? localizeFlash(t, errors.financial_account_id) : undefined} required><option value="">—</option>{compatibleAccounts.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.currency_code})</option>)}</SelectField>
                         <TextField label={t('fc4.inst.customerRef')} value={form.customer_reference} onChange={(e) => setForm({ ...form, customer_reference: e.target.value })} />
                         <TextAreaField label={t('fc2.settle.notes')} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} rows={1} className="md:col-span-2" />
                     </div>
+                    {compatibleAccounts.length === 0 && <Alert tone="warning" className="mt-3">{t(form.type === 'effet' ? 'uat3.inst.noAccountEffet' : 'uat3.inst.noAccountCheque')}</Alert>}
                     <div className="mt-3 flex gap-2"><Button type="submit" loading={busy}>{t('fc4.inst.submit')}</Button><Button type="button" variant="secondary" onClick={() => setShowForm(false)}>{t('common.cancel')}</Button></div>
                 </form>
+            )}
+            {moveError && (
+                <Alert tone="danger" className="mb-4" title={t('fc4.inst.moveFailed').replace('{number}', moveError.number).replace('{state}', state(moveError.target))} onDismiss={() => setMoveError(null)}>
+                    <ul className="list-disc ps-5">{moveError.messages.map((m) => <li key={m}>{m}</li>)}</ul>
+                </Alert>
             )}
             <LifecycleStrip lifecycle={lifecycle} active={section === 'rejected' ? (stateParam === 'cancelled' ? 'cancelled' : 'rejected') : section}
                 query={new URLSearchParams(Object.entries(q).filter(([, v]) => v !== '') as [string, string][]).toString()} />
@@ -155,7 +175,7 @@ export default function FinanceClientsInstruments({ organization, instruments, f
                                             <td className="px-3 py-2"><DocBadge tone={TONE[i.state] ?? 'neutral'}>{state(i.state)}</DocBadge>
                                                 <History events={history} />
                                             </td>
-                                            <td className="px-3 py-2 text-end">{can.manage && (NEXT[i.state] ?? []).map((to) => <Button key={to} size="sm" variant="outline" className="ms-1" onClick={() => move(i, to)}>{state(to)}</Button>)}</td>
+                                            <td className="px-3 py-2 text-end">{can.manage && (NEXT[i.state] ?? []).map((to) => <Button key={to} size="sm" variant="outline" className="ms-1" disabled={moving !== null} loading={moving === i.id} onClick={() => move(i, to)}>{state(to)}</Button>)}</td>
                                         </tr>
                                     );
                                 })}
@@ -182,7 +202,7 @@ export default function FinanceClientsInstruments({ organization, instruments, f
                                 </p>
                                 <History events={events.filter((e) => e.instrument_id === i.id)} />
                                 {can.manage && (NEXT[i.state] ?? []).length > 0 && (
-                                    <div className="mt-2 flex flex-wrap gap-2">{(NEXT[i.state] ?? []).map((to) => <Button key={to} size="sm" variant="outline" onClick={() => move(i, to)}>{state(to)}</Button>)}</div>
+                                    <div className="mt-2 flex flex-wrap gap-2">{(NEXT[i.state] ?? []).map((to) => <Button key={to} size="sm" variant="outline" disabled={moving !== null} loading={moving === i.id} onClick={() => move(i, to)}>{state(to)}</Button>)}</div>
                                 )}
                             </article>
                         ))}
